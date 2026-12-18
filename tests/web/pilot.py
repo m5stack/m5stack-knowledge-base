@@ -305,6 +305,67 @@ def sample(page, args, stage):
         unsupported = ask("内容", "U104 读到 6500ppm 时的精度")
         assert unsupported["outcome"] == "insufficient_evidence" and not unsupported["results"]
         expect(page.locator("#work")).to_contain_text("适用量程内的测量精度")
+        stage[0] = "measurement"
+        missing_rate = ask("规格", "CoreS3 的 Flash 容量和屏幕刷新率是多少")
+        assert missing_rate["outcome"] == "insufficient_evidence"
+        assert missing_rate["coverage"]["missing_attributes"] == {"CoreS3": ["display"]}
+        (capacity,) = missing_rate["results"]
+        assert capacity["key"] == "flash" and capacity["citation"]["line_start"] == 69
+        expect(page.locator(".results:visible .fact-value")).to_have_count(1)
+        report["unsubstantiated_refresh_rate"] = missing_rate["outcome"]
+        stage[0] = "related-passages"
+        page.set_viewport_size({"width": 390, "height": 844})
+        unsupported = ask("内容", "CoreS3 的麦克风灵敏度是多少")
+        assert unsupported["outcome"] == "insufficient_evidence" and not unsupported["results"]
+        with page.expect_response(lambda r: r.url.endswith("/api/v1/search")) as extra:
+            button(page, "查看同型号相关原文").click()
+        related = extra.value.json()
+        assert related["related"] and related["outcome"] == "found"
+        assert all(
+            r["type"] == "passage"
+            and r["review_required"]
+            and r["product"] == "CoreS3"
+            and "value" not in r
+            and "matched_keys" not in r
+            for r in related["results"]
+        )
+        lead = related["results"][0]
+        assert lead["citation"]["source_rev"] == DOCS and lead["citation"]["line_start"] == 81
+        section = page.get_by_role("region", name="同型号相关原文")
+        expect(section).to_contain_text("仅供核对")
+        expect(section.locator("blockquote").first).to_contain_text("双麦克风输入")
+        expect(section.locator(".fact-value")).to_have_count(0)
+        report["related"] = {"outcome": unsupported["outcome"], "line": 81, "review_required": True}
+        shot("related")
+        if report["read"] == "verified":
+            button(section, "读正文").first.click()
+            expect(page.locator(".marked")).to_contain_text("双麦克风输入")
+            report["related"]["positioning"] = "verified"
+            shot("related-line")
+            page.keyboard.press("Escape")
+        button(page, "返回原查询").click()
+        expect(section).to_be_hidden()
+        page.set_viewport_size({"width": 1440, "height": 940})
+        if args.drawings:
+            stage[0] = "drawing-source"
+            figure = ask("文件", "找 U104 的原理图")
+            assert figure["outcome"] == "found"
+            (ref,) = figure["results"]
+            assert ref["availability"] == "reference_only" and "links" not in ref
+            assert ref["filename"] == "SCH_UNIT_CO2L.pdf" and ref["sku"] == "U104"
+            expect(button(page, "下载")).to_have_count(0)
+            expect(page.locator(".results:visible .state")).to_have_text("尚未归档")
+            report["drawing"] = {"availability": ref["availability"], "sku": "U104"}
+            if report["read"] == "verified":
+                assert ref["source_citation"]["line_start"] == 57
+                button(page, "详情").click()
+                button(page, "定位来源行").click()
+                expect(page.locator(".marked")).to_contain_text(ref["filename"])
+                report["drawing"]["source_line"] = 57
+                shot("drawing-source")
+                page.keyboard.press("Escape")
+                page.keyboard.press("Escape")
+                expect(page.locator("dialog[open]")).to_have_count(0)
         stage[0] = "clarify"
         family = ask("内容", "Unit INA226 能测到几安的电流")
         assert family["outcome"] == "ambiguous" and family["total"] == 2
@@ -382,14 +443,22 @@ if __name__ == "__main__":
         "--expanded", action="store_true", help="Check batch downloads and expanded product evidence"
     )
     parser.add_argument(
+        "--drawings",
+        action="store_true",
+        help="Also check a pinned schematic lead on the expanded pilot",
+    )
+    parser.add_argument(
         "--preview", action="store_true", help="Compare both text previews with originals"
     )
     parser.add_argument(
         "--plan", type=Path, help="Approved local plan.json for independent code hashes"
     )
+    options = parser.parse_args()
+    if options.drawings and not options.expanded:
+        parser.error("--drawings requires --expanded")
     stage = ["setup"]
     try:
-        main(parser.parse_args(), stage)
+        main(options, stage)
     except Exception as error:  # noqa: BLE001 - redact playwright credential diagnostics
         # Browser diagnostics can contain DOM text, typed input, private hosts and session metadata.
         sys.exit(f"FAILED {stage[0]} ({type(error).__name__})")
