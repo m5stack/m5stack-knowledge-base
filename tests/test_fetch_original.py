@@ -13,9 +13,9 @@ import pytest
 
 from benchmarks.replay_files import FIXTURE, seed, service
 from kb.access import revoke
+from kb.client import fetch_original as cli
 from kb.db import Store, transaction
 from kb.originals import blob_path
-from ops import fetch_original as cli
 
 
 @pytest.fixture

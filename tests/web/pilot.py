@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -224,10 +224,28 @@ def sample(page, args, stage):
         assert match["source_citation"]["line_start"] == 319
         assert match["source_citation"]["asset_id"] == fact["citation"]["asset_id"]
         button(page, "详情").click()
+        reads = []
+
+        def inspect_read(request):
+            target = urlsplit(request.url)
+            if target.path.endswith("/text"):
+                reads.append(parse_qs(target.query))
+
+        page.on("request", inspect_read)
         button(page, "定位来源行").click()
         expect(page.locator(".marked")).to_contain_text("AXP2101")
+        assert len(reads) == 1 and reads[0]["line"] == ["319"]
+        assert reads[0]["asset_id"] == [fact["citation"]["asset_id"]]
+        page.remove_listener("request", inspect_read)
+        report["manual"]["positioning_requests"] = len(reads)
         shot("manual-source")
         report["manual"]["source_line"] = 319
+        button(page, "上一页").click()
+        expect(page.locator(".marked")).to_have_count(0)
+        button(page, "下一页").click()
+        expect(page.locator(".marked")).to_contain_text("AXP2101")
+        button(page, "定位引用行").click()
+        expect(page.locator(".marked")).to_contain_text("AXP2101")
         page.keyboard.press("Escape")
         expect(page.locator("dialog[open]")).to_have_count(1)
         page.keyboard.press("Escape")

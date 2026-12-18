@@ -766,6 +766,17 @@ def clarifications(page, output, limited=False):
     screenshot(page, output, "clarify-empty")
     page.set_viewport_size({"width": 1440, "height": 900})
 
+    submit(
+        "facts", [fact], clarification="请确认完整型号。",
+        candidate_products=["DemoBoard", "DemoBoard-B"],
+        coverage={"missing_products": ["DemoBoard-B"]},
+    )
+    expect(choices.locator("option")).to_have_count(3)
+    choices.select_option("DemoBoard-B")
+    selected_query = submit("facts", [], outcome="insufficient_evidence", via_button=True)
+    assert selected_query["filters"]["product"] == "DemoBoard-B"
+    expect(choices).to_have_count(0)
+    btn(form, "重置").click()
     q.fill("CoreS3 的 Flash 和续航时间")
     submit(
         "facts",

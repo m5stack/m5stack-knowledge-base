@@ -1,6 +1,6 @@
 # 用命令行选择和领取原件
 
-在仓库根目录使用 Python 3.11 及以上版本，安装项目依赖。服务地址放在环境变量 `BASE_URL`。将个人令牌保存在仅本人可读的文件中，用 `KB_TOKEN_FILE` 指定该文件。服务使用内部 CA 时，用 `KB_CA_FILE` 指定 PEM 格式的 CA 证书文件。命令行参数无需包含令牌。
+仓库环境使用 Python 3.11 及以上版本，先运行 `uv sync --frozen`。已安装 wheel 的环境可直接用 `kb find` 和 `kb get`，省略下文的 `uv run`。仓库内仍支持 `python -m ops.fetch_original`。服务地址放在环境变量 `BASE_URL`。将个人令牌保存在仅本人可读的文件中，用 `KB_TOKEN_FILE` 指定该文件。服务使用内部 CA 时，用 `KB_CA_FILE` 指定 PEM 格式的 CA 证书文件。命令行参数无需包含令牌。
 
 远端只接受 HTTPS。开发时允许通过 `localhost`、`127.0.0.1` 或 `::1` 的 HTTP 回环连接。客户端不会跟随重定向。文件查询和下载都需要目标集合的 `files.read` 权限。指定辅助证据集合时还需要相应的 `search` 权限。
 
@@ -9,7 +9,7 @@
 以下命令仅查目录。先确认产品、用途、适用硬件与资料版次，再选定一条记录。
 
 ```sh
-uv run python -m ops.fetch_original find \
+uv run kb find \
   --q '找一下 K128 的原理图' --collection schematics \
   --filters '{"role":"mainboard","kind":"schematic_pdf"}' --selection one
 ```
@@ -17,7 +17,7 @@ uv run python -m ops.fetch_original find \
 加上 `--mcp` 可用 MCP 的 `find_files` 查找。例如，限定数据手册集合，并允许服务从产品文档核实器件型号。
 
 ```sh
-uv run python -m ops.fetch_original find --mcp \
+uv run kb find --mcp \
   --q '找 CoreS3 管供电的芯片手册' \
   --collection datasheets --evidence-collection products-docs
 ```
@@ -34,7 +34,7 @@ uv run python -m ops.fetch_original find --mcp \
 ```sh
 read -r asset_id
 read -r sha256
-uv run python -m ops.fetch_original get \
+uv run kb get \
   --asset-id "$asset_id" --sha256 "$sha256" --output ./chosen.pdf
 ```
 

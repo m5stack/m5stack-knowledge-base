@@ -28,6 +28,9 @@ class TextRequest(Model):
     revision: int = Field(ge=1)
     offset: int = Field(default=0, ge=0, le=16777216)
     limit: int = Field(default=4000, ge=1, le=16000)
+    line: int | None = Field(default=None, ge=1, le=16777216, strict=True)
+    before: int = Field(default=0, ge=0, le=20, strict=True)
+    asset_id: Short | None = None
 
 
 class IndexRequest(Model):
@@ -112,11 +115,14 @@ def read(store, db, user, body: TextRequest):
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
     )
     check(item and item["collection"] in user.allowed("text.read"), 404, "Unknown revision")
+    check(body.asset_id is None or body.asset_id == item["asset_id"], 409, "Citation mismatch")
     check(ready(item), 409, "Text unavailable for this revision")
     verified_bytes(store, db, item)
     try:
         with store.connect(index=True) as idx:
-            result = knowledge.read_text(idx, item, body.offset, body.limit)
+            result = knowledge.read_text(
+                idx, item, body.offset, body.limit, line=body.line, before=body.before
+            )
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")
     check(result, 409, "Text unavailable for this revision")
@@ -224,8 +230,25 @@ def register_retrieval(app, store):
             return search(store, db, req.state.identity, body, mode)
 
     @router.get("/docs/{doc_id}/revisions/{revision}/text")
-    def read_text(req: Request, doc_id: Short, revision: int, offset: int = 0, limit: int = 4000):
-        body = TextRequest(doc_id=doc_id, revision=revision, offset=offset, limit=limit)
+    def read_text(
+        req: Request,
+        doc_id: Short,
+        revision: int,
+        offset: int = 0,
+        limit: int = 4000,
+        line: int | None = None,
+        before: int = 0,
+        asset_id: str | None = None,
+    ):
+        body = TextRequest(
+            doc_id=doc_id,
+            revision=revision,
+            offset=offset,
+            limit=limit,
+            line=line,
+            before=before,
+            asset_id=asset_id,
+        )
         with store.connect() as db:
             result = read(store, db, req.state.identity, body)
             req.state.audit.update(result["citation"])

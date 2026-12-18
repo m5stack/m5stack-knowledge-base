@@ -15,6 +15,10 @@ uv run kb serve
 
 向 `POST /api/v1/admin/keys` 提交[授权策略](ACCESS-AND-FILES.md)。HTTP 请求通过 Authorization 的 Bearer 方案认证，密钥创建时只展示一次。无隐式全库授权。Web 用 `POST /api/v1/session` 换取 8 小时 HttpOnly 会话，同源写请求要带 `X-KB-Request: web`。`GET /api/v1/me` 返回当前权限。撤销或轮换立即使旧会话失效。按身份每分钟默认 6000 次，可调 `KB_REQUESTS_PER_MINUTE`。
 
+## 安装只读客户端
+
+用 `uv build --wheel` 打包当前版本，发布者核对 wheel 的 SHA-256 后，在独立环境安装受信任的文件。若需要可复现安装，先使用上文导出的带哈希依赖执行 `uv pip install --require-hashes -r requirements.txt`，再用 `uv pip install --no-deps` 安装指定 wheel。命令行入口 `kb query`、`kb read`、`kb find`、`kb get` 读取 `BASE_URL`、`KB_TOKEN_FILE` 和可选的 `KB_CA_FILE`，无需本地清单或服务管理权限。参见[查证据](QUERY.md)和[领原件](FETCH.md)。不要在用户终端分发引导密钥。
+
 ## 受控来源
 
 `POST /api/v1/admin/collections` 创建集合，参数为 `id` 和 `channel`。受控同步使用 `sync`，协作写入使用 `upload`。产品、手册、设计、图纸和固件集合默认只接受同步，`progress`、`daily-reports` 接受授权上传。管理权限本身不授予取件权。
@@ -53,7 +57,7 @@ uv run kb serve
 
 运行 `uv run kb worker`，与 API 共用同一个状态目录。也可以用 `uv run kb worker --once` 处理完队列后退出。部署使用[独立进程](../ops/m5kb-worker.service)。本地解析器读取 UTF-8 文本和有文字层的 PDF，保留原文行号、表格列与 PDF 页码。无文字层的扫描件需要另行处理。解析失败保留原件。修复来源或解析配置后，管理员可提交 `POST /api/v1/admin/reindex`，请求体为 `{"doc_id":"…"}`、`{"collection":"products-docs"}` 或 `{}`。处理期间受影响内容标记待解析。
 
-网页入口为服务根路径。文件、内容、规格、协作和管理按登录者的权限显示。历史文本使用 `GET /api/v1/docs/{doc_id}/revisions/{revision}/text`，字符偏移从 0 开始，行号与页码从 1 开始。原件与派生正文分别检查权限。问答返回证据和结构化判定，不自动编写推测性的答案。
+网页入口为服务根路径。文件、内容、规格、协作和管理按登录者的权限显示。历史文本使用 `GET /api/v1/docs/{doc_id}/revisions/{revision}/text`，字符偏移从 0 开始，行号与页码从 1 开始。用 `line` 和可选的 `before` 可直接定位行号。带上引用里的 `asset_id` 可锁定资产。资产不符返回 409，行号不存在返回 400。下一页使用 `offset`，不再传行号和前文行数。原件与派生正文分别检查权限。问答返回证据和结构化判定，不自动编写推测性的答案。
 
 ### 批量领取文件
 

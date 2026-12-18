@@ -1,7 +1,8 @@
-"""Local operator CLI. Only `init` displays a newly created bootstrap credential."""
+"""Local operations and authenticated read-only clients for HTTP and MCP."""
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 import uvicorn
@@ -13,7 +14,19 @@ from .db import Store
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(prog="kb")
+    if len(sys.argv) > 1 and sys.argv[1] in ("query", "find", "get", "read"):
+        from .client import fetch_original, query, read
+
+        if sys.argv[1] == "query":
+            raise SystemExit(query.main(sys.argv[2:]))
+        if sys.argv[1] == "read":
+            raise SystemExit(read.main(sys.argv[2:]))
+        raise SystemExit(fetch_original.main(sys.argv[1:]))
+    parser = argparse.ArgumentParser(
+        prog="kb",
+        description=__doc__,
+        epilog="Remote commands: kb query, kb find, kb get and kb read. Use --help after a command.",
+    )
     commands = parser.add_subparsers(dest="action", required=True)
     init = commands.add_parser("init")
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")

@@ -141,14 +141,15 @@ function searchInfo(data, hasGaps) {
   return compact(filters);
 }
 
-function refineQuery(form, results) {
+function refineQuery(form, data) {
   const edit = button('补充问题', () => {
     form.q.focus();
     form.q.setSelectionRange(form.q.value.length, form.q.value.length);
     form.q.scrollIntoView({ block: 'center' });
   }, 'text', 'edit');
   // Never infer candidates from the full catalog or issue a file lookup.
-  const names = [...new Set(results.map(item => item.product).filter(Boolean))];
+  const candidates = data.candidate_products ?? (data.results || []).map(item => item.product);
+  const names = [...new Set(candidates.filter(name => typeof name === 'string' && name))];
   if (names.length < 2) return edit;
   const choices = select('candidate', names.map(name => [name, name]), '选择型号');
   choices.setAttribute('aria-label', '候选型号');
@@ -297,7 +298,7 @@ export function explorer(mode, navigate) {
       else if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
       if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
       const explanation = clarify ? '' : searchInfo(data, hasGaps);
-      const actions = clarify ? [refineQuery(form, data.results || [])] : [];
+      const actions = clarify ? [refineQuery(form, data)] : [];
       notify(outcome, compact([note.join(' '), explanation]), note.length ? 'warn' : '', ...actions);
     }
   }

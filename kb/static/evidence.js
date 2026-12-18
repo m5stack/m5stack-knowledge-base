@@ -62,11 +62,10 @@ export function readText(citation) {
   const message = status();
   const text = el('div', 'reading');
   const range = el('span', 'sub');
-  const prev = button('上一页', () => load(history.at(-1), 'prev'));
+  const prev = button('上一页', () => load(Math.max(0, current.offset - 8000), 'prev'));
   const next = button('下一页', () => load(current.next_offset));
   const jump = button('定位引用行', () => load(0, 'locate'), 'text');
   const controls = el('div', 'actions page-controls', range, prev, next, jump);
-  const history = [];
   let current;
   let pending = false;
   controls.hidden = true;
@@ -81,22 +80,24 @@ export function readText(citation) {
     notify(message, '正在读取指定修订…');
     const ref = citation.line_start;
     const initial = offset;
-    const visited = direction === 'locate' && initial ? [...history, current.offset] : [];
     try {
-      // A long document stays paged. Stop bounded jumps instead of fetching the entire source.
       const path = `/docs/${idPart(citation.doc_id)}/revisions/${idPart(citation.revision)}/text`;
-      let page;
-      for (let index = 0; ; index++) {
-        page = await api(path + `?offset=${offset}&limit=8000`, { signal });
-        if (direction !== 'locate' || page.citation?.line_end >= ref || page.next_offset == null || index >= 10) break;
-        visited.push(offset);
-        offset = page.next_offset;
+      const params = new URLSearchParams({ limit: direction === 'prev' ? current.offset - offset : 8000 });
+      if (direction === 'locate') {
+        params.set('line', ref);
+        params.set('before', 4);
+      } else {
+        params.set('offset', offset);
       }
-      if (direction === 'prev') history.pop();
-      else if (direction === 'locate') history.splice(0, history.length, ...visited);
-      else if (current) history.push(current.offset);
+      if (citation.asset_id) params.set('asset_id', citation.asset_id);
+      const page = await api(path + '?' + params.toString(), { signal });
+      if (page.citation?.doc_id !== citation.doc_id || page.citation?.revision !== citation.revision
+          || (citation.asset_id && page.citation?.asset_id !== citation.asset_id)
+          || (direction === 'locate' && !(page.citation.line_start <= ref && page.citation.line_end >= ref))) {
+        throw new Error('正文与当前引用不一致，请重新查询。');
+      }
       current = page;
-      prev.disabled = history.length === 0;
+      prev.disabled = page.offset === 0;
       next.disabled = page.next_offset == null;
       controls.hidden = false;
       range.textContent = compact([position(page.citation || {}), `共 ${page.total} 字符`]);
@@ -110,9 +111,7 @@ export function readText(citation) {
         text.append(el('div', hit ? 'line marked' : 'line', el('span', 'line-number', number), el('span', '', line)));
       }
       const target = text.querySelector('.marked');
-      const seek = direction === 'locate' && !target && page.next_offset != null;
-      notify(message, seek ? '引用行在更后面的页面，可继续定位。' : '', '',
-        button('继续定位', () => load(page.next_offset, 'locate'), 'text'));
+      notify(message, '');
       if (target) target.scrollIntoView({ block: 'center' });
       else panel.scrollTop = 0;
     } catch (error) {

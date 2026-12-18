@@ -1,21 +1,21 @@
 # 一次查询取证和找文件
 
-`ops.query` 用一次命令提交一个内容问题和一个可选的文件问题。两次请求分别鉴权，独立返回结果。客户端不自动下载原件，也不会把内容答案填进文件过滤条件。
+`kb query` 用一次命令提交一个内容问题和一个可选的文件问题。两次请求分别鉴权，独立返回结果。客户端不自动下载原件，也不会把内容答案填进文件过滤条件。
 
 ## 提问
 
-在仓库根目录运行命令。沿用[原件客户端](FETCH.md)的环境设置。将服务地址写入 `BASE_URL`，将个人令牌文件的位置写入 `KB_TOKEN_FILE`。使用内部 CA 时，通过 `KB_CA_FILE` 指定证书文件。远端须使用 HTTPS，客户端拒绝重定向。请勿把令牌放在命令行参数里。
+在仓库根目录用 `uv run kb`。如果已在独立环境安装项目的 wheel，直接用 `kb`，不需要开发目录。仓库内仍兼容 `python -m ops.query`。沿用[原件客户端](FETCH.md)的环境设置。将服务地址写入 `BASE_URL`，将个人令牌文件的位置写入 `KB_TOKEN_FILE`。使用内部 CA 时，通过 `KB_CA_FILE` 指定证书文件。远端须使用 HTTPS，客户端拒绝重定向。请勿把令牌放在命令行参数里。
 
 只查内容时直接输入问题。默认调用 `search`，可返回带出处的事实或段落。指定 `--facts` 可只查结构化事实。
 
 ```sh
-uv run python -m ops.query 'CoreS3 的 Flash 多大' --facts --collection products-docs
+uv run kb query 'CoreS3 的 Flash 多大' --facts --collection products-docs
 ```
 
 同时需要主机图纸时，在 `--files` 后明确写出文件目标。内容权限和原件权限可以不同。
 
 ```sh
-uv run python -m ops.query 'CoreS3 的 Flash 多大' \
+uv run kb query 'CoreS3 的 Flash 多大' \
   --facts --collection products-docs --filters '{"product":"CoreS3"}' \
   --files '找一下 K128 的主机原理图' --file-collection schematics \
   --file-filters '{"kind":"schematic_pdf","role":"mainboard"}' --limit 5
@@ -24,7 +24,7 @@ uv run python -m ops.query 'CoreS3 的 Flash 多大' \
 加上 `--mcp` 后，两项操作都通过 MCP 调用。以下示例在两个问题中分别给出已知型号。若需要从产品文档确认芯片型号，服务端会按可用证据和授权处理手册请求。
 
 ```sh
-uv run python -m ops.query 'CoreS3 用了哪颗电源管理芯片' \
+uv run kb query 'CoreS3 用了哪颗电源管理芯片' \
   --collection products-docs \
   --files '找 CoreS3 管供电的芯片手册' --file-collection datasheets --mcp
 ```
@@ -42,7 +42,7 @@ uv run python -m ops.query 'CoreS3 用了哪颗电源管理芯片' \
 | `found` | 内容侧查看 `results` 中的数值、单位、条件或原文片段。文件侧逐条检查 `availability` |
 | `insufficient_evidence` | 证据不足。部分已知数据仍可显示，`coverage` 可列出缺失的属性、产品或未完成索引的产品 |
 | `conflict` | 各来源结论有冲突。逐条对照条件和引用，不能默认采用第一条 |
-| `ambiguous` | 按 `clarification` 指示补充型号、工作条件、版本或用途。在对应分支重查 |
+| `ambiguous` | 按 `clarification` 指示补充型号、工作条件、版本或用途。型号不明确时可按 `candidate_products` 列出的完整名称重查。有些候选可能缺少该属性，不能据第一页自动认定型号 |
 | `not_found` | 当前允许范围内没有匹配项。若出现 `degraded: true`，本次检索可能不完整 |
 | `denied` 或 `error` | 该请求被拒或失败。有数字 `status` 时可据此排查身份、范围和服务状态。另一项的结果仍会保留 |
 
@@ -55,16 +55,40 @@ uv run python -m ops.query 'CoreS3 用了哪颗电源管理芯片' \
 已导入[扩展产品页](OPERATIONS.md#产品扩容)的读者可以试用以下问题。所有判断来自当前身份可见的修订。
 
 ```sh
-uv run python -m ops.query 'Unit INA226 能测到几安的电流'
-uv run python -m ops.query 'Unit INA226 能测到几安的电流' --filters '{"product":"Unit INA226-1A"}'
-uv run python -m ops.query 'U182 待机电流是多少' --facts
-uv run python -m ops.query 'U182 在 RS-485 口 16V 供电时待机电流是多少' --facts --mcp
+uv run kb query 'Unit INA226 能测到几安的电流'
+uv run kb query 'Unit INA226 能测到几安的电流' --filters '{"product":"Unit INA226-1A"}'
+uv run kb query 'U182 待机电流是多少' --facts
+uv run kb query 'U182 在 RS-485 口 16V 供电时待机电流是多少' --facts --mcp
 ```
 
 第一问有多个额定规格，先确认购买的 SKU 或完整型号。第三问的同一表格单元格包含两种供电方式。补齐工况后，`matched_condition` 显示匹配的原文节选，`value` 仍保留整个单元格。网页可在“补充问题”处继续修改，也可从已有候选中选择型号。缺少相符的接口、电压或负载时，不会跨工况拼出答案。
 
 正文描述请用内容检索。比如定时拍照的续航需要原文同时给出频率和工作时间。不能把另一段中的联网功能附加到原有工况，也不能用电池容量替代续航。规格查询只返回表格等结构化证据。
 
+## 从检索结果直接读原文
+
+读正文还需要对应集合的 `text.read` 权限。以下命令选中第一条证据，从引用所在行附近开始读。两段命令都可以选择 HTTP 或追加 `--mcp`。
+
+```sh
+uv run kb query 'CoreS3 的 Flash 多大' --facts --collection products-docs |
+  uv run kb read --from-query 1 --before 2 --limit 800 --mcp
+```
+
+`--from-query N` 读取标准输入中最多 4 MiB 的单个查询结果。N 从 1 开始。只接受 `content.outcome=found` 且没有降级的结果。它沿用所选证据的文档、修订、资产标识和起始行。遇到缺证、冲突或需要澄清的情况，请先查看查询结果，再明确选定单项引用。
+
+也可以把引用的四个字段依次填入以下命令。使用明确修订可回读历史版本。若资产和修订不符，服务会拒绝回读。
+
+```sh
+read -r doc_id
+read -r revision
+read -r asset_id
+read -r line_start
+uv run kb read --doc-id "$doc_id" --revision "$revision" --asset-id "$asset_id" \
+  --line "$line_start" --before 4 --limit 1000
+```
+
+行号从 1 开始。`--before` 最多向前取 20 行，前文不超过本次字符额度的一半。返回的 `offset`、`next_offset` 和 `total` 以规范化正文的 Unicode 字符计数。下一次阅读可在相同的文档、资产与修订下改用 `--offset` 传入 `next_offset`，此时省略 `--line` 和 `--before`。每次最多返回 16000 个字符。原文件字节仍按[原件领取说明](FETCH.md)单独下载。
+
 ## 隔离复验
 
-运行 `uv run pytest -q tests/test_query_cli.py`。测试创建临时库、合成资料和独立身份，通过回环服务分别运行 HTTP 与 MCP 命令，并检查授权、撤权、证据行号、冲突、歧义、原件缺失和审计记录。测试不需要现有服务的地址或令牌。
+运行 `uv run pytest -q tests/test_query_cli.py tests/test_citation_read.py`。测试创建临时库、合成资料和独立身份，通过回环服务分别运行 HTTP 与 MCP 命令，并检查授权、撤权、证据行号、冲突、歧义、原件缺失和审计记录。测试不需要现有服务的地址或令牌。

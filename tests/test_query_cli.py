@@ -12,10 +12,10 @@ import pytest
 
 from benchmarks.replay_files import FIXTURE, seed, service
 from kb.access import Policy, issue, revoke
+from kb.client import query
 from kb.db import Store, transaction
 from kb.originals import publish, stage
 from kb.worker import run
-from ops import query
 
 QUESTION = "DemoBoard 的 Flash 多大"
 MIXED = [
@@ -124,6 +124,31 @@ def test_missing_power_is_a_clarification_and_selection_retains_original(live):
     assert item["value"] == "USB 5V@23mA / Grove 3V@12mA"
     assert first["results"][0]["citation"] == item["citation"]
     assert invoke("DemoBoard USB 3V 待机电流")["content"]["outcome"] == "insufficient_evidence"
+
+
+def test_family_choice_survives_limit_and_keeps_an_unanswered_variant(live):
+    invoke, store, *_ = live
+    with store.connect() as db, transaction(db):
+        for index, model in enumerate(["Unit Bench-10", "Unit Bench-20"], 1):
+            path = f"family/{index}.md"
+            body = SPEC + ("| Flash | 8MB | 默认 |" if index == 1 else "| 产品重量 | 20g | 默认 |")
+            publish(
+                db,
+                "products-docs",
+                f"model-{index}",
+                {"path": path, "product": model, "sku": f"B400-{index}", "series": "Bench"},
+                stage(store, path, body.encode()),
+            )
+    assert run(store, once=True) == {"ready": 2}
+    for q in ["Unit Bench 的 Flash 多大", "B400 的 Flash 多大"]:
+        first = invoke(q, "--facts", "--limit", "1")["content"]
+        assert first["outcome"] == "ambiguous" and first["total"] == 1
+        assert first["candidate_products"] == ["Unit Bench-10", "Unit Bench-20"]
+        assert first["coverage"]["missing_products"] == ["Unit Bench-20"]
+        absent = invoke(q, "--filters", '{"product":"Unit Bench-20"}')["content"]
+        assert absent["outcome"] == "insufficient_evidence" and not absent["results"]
+        match = invoke(q, "--filters", '{"sku":"B400-1"}')["content"]
+        assert match["outcome"] == "found" and match["results"][0]["value"] == "8MB"
 
 
 @pytest.mark.parametrize("missing", [None, 1, "", "  ", []])

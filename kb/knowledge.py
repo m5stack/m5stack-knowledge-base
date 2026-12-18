@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import technical
+from . import technical, variants
 from .catalog import _BRAND, _skus, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
@@ -144,7 +144,32 @@ def _citation(asset: dict, first: int, last: int, page: int | None = None) -> di
     return cite
 
 
-def read_text(db: sqlite3.Connection, asset: dict, offset: int, limit: int) -> dict | None:
+def _line_offset(text: str, line: int) -> int:
+    """Locate one line without materializing a list of every line in a long manual."""
+    if line == 1:
+        return 0
+    if line < 1 or text.count("\n") < line - 1:
+        raise ValueError("Line not present in this revision")
+    # Halve the search interval each time. Total characters examined is bounded
+    # by a small multiple of the length, even if the document has tiny lines.
+    start, end, left = 0, len(text), line - 1
+    while end - start > 1024:
+        middle = (start + end) // 2
+        count = text.count("\n", start, middle)
+        if count < left:
+            start, left = middle, left - count
+        else:
+            end = middle
+    for _ in range(left):
+        start = text.index("\n", start, end) + 1
+    if start == len(text):
+        raise ValueError("Line not present in this revision")
+    return start
+
+
+def read_text(
+    db: sqlite3.Connection, asset: dict, offset: int, limit: int, *, line=None, before=0
+) -> dict | None:
     """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
     if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
         raise ValueError("Invalid text range")
@@ -155,6 +180,17 @@ def read_text(db: sqlite3.Connection, asset: dict, offset: int, limit: int) -> d
     if row is None:
         return None
     text = row["text"]
+    if line is not None:
+        if offset:
+            raise ValueError("Choose a line or a character offset")
+        target = offset = _line_offset(text, line)
+        for _ in range(min(before, line - 1)):
+            earlier = text.rfind("\n", 0, offset - 1) + 1
+            if target - earlier > limit // 2:
+                break
+            offset = earlier
+    elif before:
+        raise ValueError("Context requires a line number")
     segment = text[offset : offset + limit]
     first = text.count("\n", 0, offset) + 1
     last = first + segment[:-1].count("\n")
@@ -469,9 +505,12 @@ def _scope(assets, q, resolved, members):
             [a if _owner(a) == a.get("product") else {**a, "product": _owner(a)} for a in catalog], q
         )
         if not names and not resolved.get("series"):
-            names, q = technical.rated_family(
-                catalog, q, selected=bool(resolved.get("product") or resolved.get("sku"))
-            )
+            selected = bool(resolved.get("product") or resolved.get("sku"))
+            products = [a for a in catalog if a["collection"] == "products-docs"]
+            names, q = variants.variant_candidates(products, q, selected=selected)
+            if not names:
+                other = [a for a in catalog if a["collection"] != "products-docs"]
+                names, q = technical.rated_family(other, q, selected=selected)
             family = len(names) > 1
         if not names:
             series_name = resolved.get("series")
@@ -722,11 +761,15 @@ def query(
             response["coverage"]["missing_attributes"] = missing_attributes
         if (missing or missing_attributes) and not conflict:
             response["outcome"] = "insufficient_evidence"
-    if response["outcome"] == "found" and (family or ask_condition):
+    if family and not (unknown or conflict):
+        # Even a model with no answer is an option. The first page may contain
+        # evidence for one model only; never infer a selection from that page.
         response["outcome"] = "ambiguous"
-        if family:
-            response["clarification"] = "有多款型号符合描述，请确认完整型号或 SKU。"
-        elif "load_point" in keys:
+        response["candidate_products"] = names
+        response["clarification"] = "有多款型号符合描述，请确认完整型号或 SKU。"
+    elif response["outcome"] == "found" and ask_condition:
+        response["outcome"] = "ambiguous"
+        if "load_point" in keys:
             response["clarification"] = "不同负载下的参数不同，请补充负载和供电电压。"
         else:
             response["clarification"] = "资料列出多组电流，请补充供电接口、电压或工作模式。"

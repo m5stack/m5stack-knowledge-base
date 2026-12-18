@@ -70,7 +70,7 @@ TOOLS = {
     "read": (
         "text.read",
         TextRequest,
-        "Read a character range from a fixed extracted document revision.",
+        "Read a fixed revision. Use a zero-based offset or one-based line with optional preceding lines. Pin asset_id from a citation.",
     ),
     "write_document": (
         "write",
