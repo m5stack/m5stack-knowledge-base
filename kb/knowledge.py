@@ -796,6 +796,7 @@ def query(
         or literal_key
         or unknown
         or attribute
+        or literal.component_measures(rest, keys)
         or set(keys).intersection(technical.TERMS)
         or set(keys)
         & {

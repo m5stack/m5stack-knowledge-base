@@ -6,7 +6,7 @@ import re
 
 from . import lexical, technical
 from .parsers import PARSER_VERSION
-from .parsers_facts import fold
+from .parsers_facts import QUESTIONS, fold
 
 _PREFIX = re.compile(
     r"^(?:(?:请问|麻烦|请|帮我|帮忙|查一下|查下|查询|告诉我|它|这个产品|这个型号|的)\s*)+"
@@ -20,6 +20,17 @@ _METRIC = re.compile(
     r"(?:电流|电压)(?:检测|测量|测试|采样|的|时|输入|输出){0,4}(分辨率|误差|精度|纹波|量程|灵敏度|偏差)"
 )
 _LIMITS = (("最大", r"最大|最高|上限|[≤<]"), ("最小", r"最小|最低|下限|[≥>]"))
+_COMPONENTS = lexical._TOPICS | {
+    "flash",
+    "ram",
+    "psram",
+    "sram",
+    "keyboard",
+    "audio_codec",
+    "rtc",
+    "magnetometer",
+    "pmic",
+}
 _CJK = r"[\u3400-\u9fff]"
 _SPACE = re.compile(rf"\s+(?={_CJK})|(?<={_CJK})\s+")
 _QUALIFIED = technical._MEASURED | {
@@ -61,16 +72,50 @@ def _unit(token):
     return unit if lexical._LITERAL.fullmatch(unit) else None
 
 
+def component_measures(q, keys):
+    """Bind physical quantities to the component in each clause of a question."""
+    topics = _COMPONENTS.intersection(keys)
+    if not topics:
+        return {}
+    grouped = {}
+    pending = set()
+    for part in re.split(r"[、，,；;和与及&]|(?a:\band\b)", lexical._normalize(q)):
+        names = {name for name in topics if QUESTIONS[name].search(part)}
+        if not names:
+            pending.clear()
+            continue
+        # A bare coordinated noun can share the following measurement.
+        # A qualified noun such as "Flash 容量" has its own meaning.
+        rest = part
+        for name in sorted(names):
+            rest = QUESTIONS[name].sub(" ", rest)
+        rest = _PREFIX.sub("", rest.strip()).rstrip(" ?。!")
+        if not rest:
+            pending.update(names)
+            continue
+        rest = re.sub(r"(?:分别|各自)?(?:是什么|如何)$", "", rest).strip()
+        units = lexical._requirements(rest)[0]
+        if units:
+            for name in names | pending:
+                grouped.setdefault(name, []).append((rest, units))
+        pending.clear()
+    return grouped
+
+
 def reading_filter(q, keys):
     """Enforce explicit output units and the type of measurement on typed facts too."""
-    if not q or len(keys) > 1 or "supply" in keys:
+    if not q or "supply" in keys:
         return None
-    metric = _METRIC.search(q)
-    suffix = _EXPLICIT.search(fold(q))
+    metric = len(keys) <= 1 and _METRIC.search(q)
+    suffix = len(keys) <= 1 and _EXPLICIT.search(fold(q))
     unit = suffix and _unit(suffix[1])
-    qualified = keys and keys[0] in {"voltage", "current", "standby_current", "sleep_current"}
+    qualified = len(keys) == 1 and keys[0] in {"voltage", "current", "standby_current", "sleep_current"}
     limits = [rx for bound, rx in _LIMITS if qualified and bound in q]
-    if not (metric or unit or limits):
+    # Component aliases choose a topic, not a physical quantity. Apply the
+    # same dimensional check to facts even when a schematic shares the scope
+    # and the single-page refinement cannot run.
+    measures = component_measures(q, keys)
+    if not (metric or unit or limits or measures):
         return None
     allowed = ()
     if unit:
@@ -93,6 +138,14 @@ def reading_filter(q, keys):
         ):
             return False
         value = lexical._reading(actual + " " + (item["unit"] or ""))
+        name = item.get("matched_key", item["key"])
+        if name == "mcu" and "mcu" not in keys and "soc" in keys:
+            name = "soc"
+        for topic, units in measures.get(name, ()):
+            if not lexical._technical(
+                topic, lexical._normalize(item["attribute"]) + " " + value, units, exact_label=True
+            ):
+                return False
         return not required or bool(required.search(value))
 
     return supports

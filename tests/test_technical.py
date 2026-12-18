@@ -464,3 +464,66 @@ def test_wiring_and_address_coexistence_are_searchable_without_claiming_a_value(
         assert result["results"][0]["type"] == "passage"
     absent(ask("Probe7 默认 I2C 地址是多少"))
     assert ask("Probe7 电池容量是多少")["results"][0]["value"] == "210mAh"
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+@pytest.mark.parametrize("extra_doc", [False, True])
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "屏幕刷新率是多少",
+        "摄像头帧率是多少",
+        "摄像头夜视距离多远",
+        "Flash 读取速度是多少",
+        "麦克风采样率",
+    ],
+)
+def test_component_identity_cannot_prove_its_other_measurements(sandbox, ask, mode, extra_doc):
+    add, query = sandbox
+    add(
+        SPEC
+        + "|触摸 IPS LCD 屏幕|2.0 英寸，320 x 240|\n|摄像头|GC0308@0.3 MP|\n|Flash|16MB|\n|麦克风|MIC2020|"
+    )
+    if extra_doc:
+        add("配件原理图。", collection="schematics")
+    result = query("Probe7 " + ask, mode=mode)
+    absent(result)
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_distinctive_measurement_still_available_with_a_second_source(sandbox, mode):
+    add, query = sandbox
+    add(SPEC + "|屏幕|刷新率 60 Hz，分辨率 320 x 240|\n|Flash|16MB，读取速度 8MB/s|")
+    add("配件原理图。", collection="schematics")
+    for q, want in (
+        ("屏幕刷新率是多少", "60 Hz"),
+        ("屏幕分辨率", "320 x 240"),
+        ("Flash 读取速度是多少", "8MB/s"),
+        ("Flash 多大", "16MB"),
+    ):
+        answer = query("Probe7 " + q, mode=mode)
+        assert answer["outcome"] == "found" and want in answer["results"][0]["value"]
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+@pytest.mark.parametrize(
+    "question, supported",
+    [
+        ("摄像头帧率和屏幕刷新率分别是多少", []),
+        ("Flash 容量和摄像头夜视距离分别是多少", ["Flash"]),
+        ("屏幕刷新率和 Flash 容量是多少", ["Flash"]),
+        ("屏幕和摄像头刷新率分别是多少", []),
+        ("摄像头帧率和屏幕分辨率分别是什么", ["屏幕"]),
+        ("屏幕分辨率和 Flash 读取速度", ["屏幕"]),
+        ("屏幕分辨率和 Flash 容量分别是多少", ["Flash", "屏幕"]),
+    ],
+)
+def test_multi_component_measurements_never_borrow_a_value_from_another_clause(
+    sandbox, mode, question, supported
+):
+    add, query = sandbox
+    add(SPEC + "|屏幕|2 英寸，320 x 240|\n|摄像头|GC0308@0.3 MP|\n|Flash|16MB|")
+    add("配件原理图。", collection="schematics")
+    result = query("Probe7 " + question, mode=mode)
+    assert result["outcome"] == ("found" if len(supported) == 2 else "insufficient_evidence")
+    assert sorted(r["attribute"] for r in result["results"]) == supported
