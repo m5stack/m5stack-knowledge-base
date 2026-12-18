@@ -30,7 +30,8 @@ async def main():
         ClientSession(rx, tx) as mcp,
     ):
         hello = await mcp.initialize()
-        names = sorted(tool.name for tool in (await mcp.list_tools()).tools)
+        tools = {tool.name: tool for tool in (await mcp.list_tools()).tools}
+        names = sorted(tools)
         assert {
             "find_files",
             "list_files",
@@ -39,7 +40,16 @@ async def main():
             "read",
             "facts",
         } <= set(names)
-        assert not any("admin" in name or "write" in name for name in names)
+        assert not any("admin" in name for name in names)
+        profile = (await http.get("/api/v1/me")).raise_for_status().json()
+        allowed = set(profile["write_collections"])
+        allowed.update(g["collection"] for g in profile["write_docs"] + profile["write_prefixes"])
+        writable = "write" in profile["scopes"] and any(
+            c["id"] in allowed and c["channel"] == "upload" for c in profile["collections"]
+        )
+        assert ("write_document" in names) == ("get_write_job" in names) == writable
+        for name, tool in tools.items():
+            assert tool.annotations.readOnlyHint == (name != "write_document")
 
         async def call(name, params):
             replied = await mcp.call_tool(name, params)

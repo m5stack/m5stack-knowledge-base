@@ -114,6 +114,13 @@ class Metadata(Model):
 
 
 def metadata(collection, key, values):
+    if collection == "daily-reports":
+        when = values.get("report_date")
+        check(
+            isinstance(when, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", when),
+            400,
+            "Use YYYY-MM-DD for report_date",
+        )
     m = Metadata.model_validate(values)
     m.path = relative(m.path)
     if m.path_in_repo:
@@ -122,7 +129,10 @@ def metadata(collection, key, values):
         m.evidence_path = relative(m.evidence_path)
     if collection == "daily-reports":
         check(
-            m.report_date and m.author_id and key == f"report:{m.author_id}:{m.report_date}",
+            m.report_date
+            and m.author_id
+            and m.author_id.strip() == m.author_id
+            and key == f"report:{m.author_id}:{m.report_date}",
             400,
             "Use report:<author_id>:<report_date> and matching fields",
         )
@@ -307,6 +317,25 @@ def queue(db, asset_id, actor, status):
     return job_id
 
 
+def check_revision(before, expected, create):
+    if before:
+        check(not create, 409, "Existing document")
+        check(expected is not None, 428, "Expected revision required")
+        check(expected == before["revision"], 409, "Revision conflict")
+    else:
+        check(expected in (None, 0), 409, "Revision conflict")
+
+
+def document_key(key):
+    key = TypeAdapter(Short).validate_python(key)
+    check(
+        key.strip() == key and key not in {".", ".."} and "/" not in key and "\\" not in key,
+        400,
+        "Invalid business key",
+    )
+    return key
+
+
 def publish(
     db,
     collection,
@@ -323,12 +352,7 @@ def publish(
 ):
     """Must run under BEGIN IMMEDIATE. A missing blob denotes an explicit offline reference."""
     assert db.in_transaction
-    key = TypeAdapter(Short).validate_python(key)
-    check(
-        key.strip() == key and key not in {".", ".."} and "/" not in key and "\\" not in key,
-        400,
-        "Invalid business key",
-    )
+    key = document_key(key)
     policy = db.execute("SELECT channel FROM collections WHERE id=?", (collection,)).fetchone()
     check(policy, 403, "Unknown or forbidden collection")
     if collection == "rules" or rule:
@@ -359,12 +383,7 @@ def publish(
             )
     elif not rollback:
         check(policy["channel"] == "sync", 403, "Wrong source channel")
-    if before:
-        check(not create, 409, "Existing document")
-        check(expected is not None, 428, "Expected revision required")
-        check(expected == before["revision"], 409, "Revision conflict")
-    else:
-        check(expected in (None, 0), 409, "Revision conflict")
+    check_revision(before, expected, create)
     values = metadata(collection, key, values)
     meta = canonical(values)
     sha = blob.sha256 if blob else None

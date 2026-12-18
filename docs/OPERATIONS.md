@@ -55,7 +55,18 @@ uv run kb serve
 
 网页入口为服务根路径。文件、内容、规格、协作和管理按登录者的权限显示。历史文本使用 `GET /api/v1/docs/{doc_id}/revisions/{revision}/text`，字符偏移从 0 开始，行号与页码从 1 开始。原件与派生正文分别检查权限。问答返回证据和结构化判定，不自动编写推测性的答案。
 
-Agent 使用服务根路径下的 `/mcp`，选择 Streamable HTTP，绑定本人的 Bearer 身份。按授权公开 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read`、`applicable_rules`。工具返回的原件地址是站内相对地址，仍须用同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
+Agent 使用服务根路径下的 `/mcp`，选择 Streamable HTTP，绑定本人的 Bearer 身份。按授权公开 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read`、`applicable_rules`。对至少有一处有效上传授权的写入者，另提供 `write_document` 与 `get_write_job`。工具返回的原件地址是站内相对地址，仍须用同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
+
+例如，在已授权的进度集合调用 `write_document`，提交的是整篇 Markdown。首次创建明确传入整数 0。修改时填入读到的当前修订号，元数据可只传要修改的字段。
+
+```json
+{"collection":"progress","doc_key":"sample","markdown":"样机已送测","expected_revision":0}
+```
+
+- 回执含 `doc_id`、`asset_id` 和 `revision`，有新任务时用 `get_write_job` 传入 `{"job_id":"…"}` 查看本人任务。未变更时返回 `unchanged`，不产生新修订。
+- 工具失败检查 `isError` 和 `structuredContent.status`。409 表示冲突。重新获取当前修订，读回并合并后再提交。只写身份应停止并交给有权读取的协作者处理。不得直接递增修订号重试。
+- 写入授权可限单篇或路径前缀。移动文档要求同时有权写入新旧路径。日报使用 `report:作者标识:YYYY-MM-DD`，`metadata.author_id` 和 `metadata.report_date` 必须与业务键一致。同步集合与规则发布不经过此工具。
+- `uv run python -m benchmarks.check_handoff` 用两个独立身份和本机临时库回放同时更新、冲突、合并、旧版回读和原件校验，不改变试点资料。
 
 设置上一节的环境变量后，可分开复验以下路径。
 

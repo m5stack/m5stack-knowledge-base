@@ -1,12 +1,23 @@
-"""Stateless Streamable HTTP transport. Only read operations are exposed as tools."""
+"""Stateless Streamable HTTP transport with independently authorized collaboration."""
 
 from __future__ import annotations
 
 from fastapi import HTTPException, Request, Response
+from pydantic import Field
 
-from .access import Model, Short
+from .access import Collection, Model, Short
 from .db import canonical, digest
-from .files import Directory, FileQuery, authorize_asset, directory, find_files, project
+from .files import (
+    Directory,
+    DocumentUpdate,
+    FileQuery,
+    authorize_asset,
+    directory,
+    find_files,
+    job_receipt,
+    project,
+    write,
+)
 from .retrieval import ContentQuery, TextRequest, read, search
 from .rules import RulesQuery, applicable_rules
 
@@ -15,6 +26,18 @@ VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
 class Original(Model):
     asset_id: Short
+
+
+class WriteDocument(DocumentUpdate):
+    collection: Collection
+    doc_key: Short
+    expected_revision: int = Field(
+        ge=0, strict=True, description="Use 0 to create, otherwise supply the exact current revision."
+    )
+
+
+class WriteJob(Model):
+    job_id: Short
 
 
 TOOLS = {
@@ -45,13 +68,66 @@ TOOLS = {
         TextRequest,
         "Read a character range from a fixed extracted document revision.",
     ),
+    "write_document": (
+        "write",
+        WriteDocument,
+        "Publish the complete Markdown document under a write grant. On conflict, stop and reread before merging.",
+    ),
+    "get_write_job": (
+        "write",
+        WriteJob,
+        "Check the status of your own submission. This does not return document content.",
+    ),
 }
+
+
+def list_tools(store, user):
+    policy = user.policy
+    writable = set()
+    if "write" in policy.scopes:
+        grants = set(policy.write_collections) | {
+            grant.collection for grant in policy.write_docs + policy.write_prefixes
+        }
+        with store.connect() as db:
+            writable = {
+                c[0] for c in db.execute("SELECT id FROM collections WHERE channel='upload'")
+            } & grants
+    tools = []
+    for name, (scope, schema, desc) in TOOLS.items():
+        allowed = writable if scope == "write" else user.allowed(scope)
+        if not allowed or (name == "applicable_rules" and "rules" not in allowed):
+            continue
+        operations = {"readOnlyHint": True, "openWorldHint": False}
+        args = schema.model_json_schema()
+        if name == "write_document":
+            operations.update(readOnlyHint=False, destructiveHint=True, idempotentHint=False)
+            args["properties"]["collection"]["enum"] = sorted(writable)
+        tools.append(
+            {"name": name, "description": desc, "inputSchema": args, "annotations": operations}
+        )
+    return tools
 
 
 def invoke(store, db, user, name, arguments, req):
     scope, schema, _ = TOOLS[name]
     user.require(scope)
     body = schema.model_validate(arguments)
+    if name == "write_document":
+        result = write(
+            store,
+            user,
+            body.collection,
+            body.doc_key,
+            body.metadata,
+            body.markdown.encode(),
+            expected=body.expected_revision,
+        )
+        req.state.audit.update(collection=body.collection, **result)
+        return result
+    if name == "get_write_job":
+        receipt = job_receipt(db, user, body.job_id)
+        req.state.audit.update(receipt)
+        return receipt
     if name == "applicable_rules":
         return applicable_rules(db, user, body, store=store)
     if name == "find_files":
@@ -100,19 +176,7 @@ def register_mcp(app, store):
         elif method == "ping":
             result = {}
         elif method == "tools/list":
-            result = {
-                "tools": [
-                    {
-                        "name": name,
-                        "description": desc,
-                        "inputSchema": schema.model_json_schema(),
-                        "annotations": {"readOnlyHint": True, "openWorldHint": False},
-                    }
-                    for name, (scope, schema, desc) in TOOLS.items()
-                    if user.allowed(scope)
-                    and (name != "applicable_rules" or "rules" in user.allowed(scope))
-                ]
-            }
+            result = {"tools": list_tools(store, user)}
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments", {})

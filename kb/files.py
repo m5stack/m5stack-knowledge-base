@@ -19,8 +19,11 @@ from .originals import (
     Blob,
     as_asset,
     blob_path,
+    check_revision,
     current,
+    document_key,
     lookup,
+    metadata,
     publish,
     stage,
     unavailable,
@@ -264,6 +267,7 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
             403,
             "Read-only source",
         )
+        key = document_key(key)
         before = current(db, collection, key)
         old = json.loads(before["metadata"]) if before else {}
         path = relative(values.get("path") or old.get("path") or (key.replace(":", "_") + ".md"))
@@ -290,12 +294,38 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
         )
         if not create:
             check(path.lower().endswith((".md", ".txt")), 415, "Markdown requires a text file")
-        merged = {**old, **values, "path": path}
+        # Do not stage already-stale bytes or merge metadata from a different
+        # base. Publication checks the revision again inside the write lock.
+        check_revision(before, expected, create)
+        merged = metadata(collection, key, {**old, **values, "path": path})
         blob = stage(store, path, data)
         with transaction(db):
             return publish(
                 db, collection, key, merged, blob, identity=user, expected=expected, create=create
             )
+
+
+def job_receipt(db, user: Identity, job_id: str, *, allow_admin=False):
+    job = db.execute(
+        """SELECT j.job_id,j.status,j.error,j.actor,j.created_at,j.updated_at,a.asset_id,
+        a.revision,a.doc_id,a.parse_status,d.collection,d.doc_key,d.path FROM jobs j JOIN assets a
+        USING(asset_id) JOIN documents d USING(doc_id) WHERE job_id=? AND d.deleted_at IS NULL""",
+        (job_id,),
+    ).fetchone()
+    check(
+        job
+        and (
+            (allow_admin and "admin.read" in user.policy.scopes)
+            or (
+                job["actor"] == user.id
+                and user.can_write(job["collection"], job["doc_key"], job["path"])
+            )
+        ),
+        404,
+        "Unknown job",
+    )
+    user.recheck(db)
+    return {k: v for k, v in dict(job).items() if k not in {"actor", "doc_key", "path"}}
 
 
 def register_files(app, store):
@@ -398,27 +428,8 @@ def register_files(app, store):
 
     @router.get("/jobs/{job_id}")
     def job(req: Request, job_id: str):
-        user = req.state.identity
         with store.connect() as db:
-            j = db.execute(
-                """SELECT j.job_id,j.status,j.error,j.actor,j.created_at,j.updated_at,a.asset_id,
-                a.revision,a.doc_id,a.parse_status,d.collection,d.doc_key,d.path FROM jobs j JOIN assets a
-                USING(asset_id) JOIN documents d USING(doc_id) WHERE job_id=? AND d.deleted_at IS NULL""",
-                (job_id,),
-            ).fetchone()
-            check(
-                j
-                and (
-                    ("admin.read" in user.policy.scopes)
-                    or (
-                        j["actor"] == user.id
-                        and user.can_write(j["collection"], j["doc_key"], j["path"])
-                    )
-                ),
-                404,
-                "Unknown job",
-            )
-            return {k: j[k] for k in dict(j) if k not in {"actor", "doc_key", "path"}}
+            return job_receipt(db, req.state.identity, job_id, allow_admin=True)
 
     @router.delete("/admin/docs/{doc_id}")
     def delete(
