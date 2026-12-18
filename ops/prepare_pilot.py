@@ -21,6 +21,37 @@ COMMITS = ["db7268821ed1fc29512575f12d735dfde2b1eff0", "e2cfcb78d66fdd7b54468077
 LIMIT = 64 * 1024**2
 PAGE = "static/zh_CN/core/CoreS3.md"
 PRODUCT_SOURCE = "M5Stack product documentation"
+MECH_SHA = "e113f76db8d829b8737cfcc79c1835fa98274a9fc828ef5df5173b1c9c58e585"
+MECH_PATH = "Products/K128_CoreS3/Structures/CoreS3.stl"
+MECH_LICENSE = {
+    "path": "M5_Hardware/LICENSE",
+    "sha256": "44611d917bece311f5c8eeffce83d8bf9e9ca3f815d262f694ff4a7996af50ea",
+}
+
+
+def core_structure(docs):
+    """Pin the documentation independently of the hardware repository."""
+    raw = read_git(docs, DOCS, PAGE, LIMIT)
+    sha = hashlib.sha256(raw).hexdigest()
+    viewer = f'  <StlItem src="https://github.com/m5stack/M5_Hardware/blob/master/{MECH_PATH}" />'
+    if (
+        sha != "de4727afdf77454bc9e7e8c584a13156c22e7a781aef026dcad45f802ff60046"
+        or raw.decode("utf-8-sig").splitlines()[306] != viewer
+    ):
+        raise ValueError("CoreS3 structure evidence changed")
+    return {
+        "kind": "design_source",
+        "role": "mechanical",
+        "product": "CoreS3",
+        "sku": "K128",
+        "subject": "CoreS3",
+        "evidence_collection": "products-docs",
+        "evidence_path": PAGE,
+        "evidence_line": 307,
+        "evidence_sha256": sha,
+        "evidence_source_rev": DOCS,
+        "license_ref": MECH_LICENSE,
+    }
 
 
 def prepare(out: Path, docs: Path, originals: Path, unified: Path):
@@ -136,28 +167,16 @@ def prepare(out: Path, docs: Path, originals: Path, unified: Path):
             read_local(originals, name, LIMIT),
             sha,
         )
-    design = source("design-sources", "M5_Hardware", MECH)
-    add(
-        design,
-        "Products/K128_CoreS3/Structures/CoreS3.stl",
-        {
-            "kind": "design_source",
-            "role": "mechanical",
-            "product": "CoreS3",
-            "sku": "K128",
-            "subject": "CoreS3",
-        },
-        read_local(originals, "CoreS3.stl", LIMIT),
-        "e113f76db8d829b8737cfcc79c1835fa98274a9fc828ef5df5173b1c9c58e585",
-    )
     licenses = source("licenses", "M5_Hardware", MECH)
     add(
         licenses,
-        "M5_Hardware/LICENSE",
+        MECH_LICENSE["path"],
         {"role": "license"},
         read_local(originals, "LICENSE", LIMIT),
-        "44611d917bece311f5c8eeffce83d8bf9e9ca3f815d262f694ff4a7996af50ea",
+        MECH_LICENSE["sha256"],
     )
+    design = source("design-sources", "M5_Hardware", MECH)
+    add(design, MECH_PATH, core_structure(docs), read_local(originals, "CoreS3.stl", LIMIT), MECH_SHA)
     for rev in COMMITS:
         src = source("code:M5Unified", "M5Unified " + rev[:12], rev, current=rev == COMMITS[-1])
         for file in ("src/utility/IMU_Class.cpp", "LICENSE"):
