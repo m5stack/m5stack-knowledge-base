@@ -32,6 +32,15 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.usability
 
 覆盖两种竖屏、手机横屏、桌面、只授予检索的身份及延迟响应。检查型号澄清后的首条结果、阅读与原件选择、关闭嵌套弹窗的焦点、浏览器后退和连续两次 Escape。后退恢复当前会话已打开的栏目，不重新提交旧请求。该组用例不计入真实原件下载的验收。
 
+## 缺证后的原文核对
+
+```sh
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.related
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.related_live
+```
+
+第一组使用合成响应检查额外请求、错误、取消、页面切换和过期响应。第二组用临时目录、合成 Markdown、实际解析任务和回环服务，在三种引擎的 320 与 1440 像素宽度分别测试正文读者及仅检索身份。核对缺证后手动打开原文、定位引用行、返回原查询、历史和多型号不提供入口、无权读取时返回 403。两组都不连接外部部署。
+
 ## 已部署试点的只读验收
 
 `tests.web.pilot` 使用 [试点清单](../../ops/prepare_pilot.py) 中的 CoreS3 样本。先在受控环境配置 `BASE_URL` 与 `KB_TOKEN_FILE`，分别指向服务源站与仅本用户可读的个人访问密钥文件。需要原理图、结构设计、M5Unified 源码、手册的原件权限和产品文档的检索权限。有产品正文权限时也会校验高亮行。

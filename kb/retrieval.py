@@ -23,6 +23,10 @@ class ContentQuery(Query):
     attribute: str = Field(default="", max_length=128)
 
 
+class SearchQuery(ContentQuery):
+    related: bool = Field(default=False, strict=True)
+
+
 class TextRequest(Model):
     doc_id: Short
     revision: int = Field(ge=1)
@@ -59,6 +63,16 @@ def ready(asset):
 @consistent_read
 def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     allowed = user.restrict("search", body.collections, body.filters)
+    related = isinstance(body, SearchQuery) and body.related
+    if related:
+        check(
+            mode == "search"
+            and body.q.strip()
+            and not body.attribute.strip()
+            and not body.include_history,
+            400,
+            "Related passages require a current search question without an attribute",
+        )
     check(
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
@@ -99,6 +113,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             )
     except sqlite3.DatabaseError:
         return {
+            **({"related": True} if related else {}),
             "results": [],
             "total": 0,
             "outcome": "insufficient_evidence",
@@ -230,13 +245,19 @@ def follow_component(store, db, user, body, assets, direct):
 def register_retrieval(app, store):
     router = APIRouter(prefix="/api/v1")
 
-    @router.post("/search")
-    @router.post("/facts")
     def ask(req: Request, body: ContentQuery):
         mode = req.url.path.rsplit("/", 1)[1]
         req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
         with store.connect() as db:
             return search(store, db, req.state.identity, body, mode)
+
+    @router.post("/search")
+    def query_search(req: Request, body: SearchQuery):
+        return ask(req, body)
+
+    @router.post("/facts")
+    def query_facts(req: Request, body: ContentQuery):
+        return ask(req, body)
 
     @router.get("/docs/{doc_id}/revisions/{revision}/text")
     def read_text(

@@ -18,7 +18,7 @@ from .files import (
     project,
     write,
 )
-from .retrieval import ContentQuery, TextRequest, read, search
+from .retrieval import ContentQuery, SearchQuery, TextRequest, read, search
 from .rules import RulesQuery, applicable_rules
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -59,11 +59,13 @@ TOOLS = {
     ),
     "search": (
         "search",
-        ContentQuery,
+        SearchQuery,
         (
             "Search visible evidence. Cite immutable revisions. On ambiguous, ask for clarification. "
             "Respect missing evidence and conflicts. A review_required passage is a reading lead. "
-            "Check its field and conditions before using a value."
+            "Check its field and conditions before using a value. After missing evidence, "
+            "related=true offers passages for manual review on a single current product page. "
+            "It does not establish any fact or resolve conflicting conditions."
         ),
     ),
     "facts": (

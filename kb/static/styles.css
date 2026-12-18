@@ -203,8 +203,10 @@ button.tree-link[aria-current] { background: var(--active); border-left-color: v
 .notice.warn { color: var(--warning); }
 .notice.error { color: var(--danger); }
 .notice.success { color: var(--success); }
-.results > .notice, .panel > .notice { padding: 10px var(--pad); background: var(--m5-surface-subtle); border-top: 1px solid var(--m5-line); }
-.results > .notice.warn, .panel > .notice.warn { background: #fff8ec; }
+.results > .notice, .panel > .notice, .related-review > .notice {
+  padding: 10px var(--pad); background: var(--m5-surface-subtle); border-top: 1px solid var(--m5-line);
+}
+.results > .notice.warn, .panel > .notice.warn, .related-review > .notice.warn { background: #fff8ec; }
 .notice .clarify { flex-basis: 100%; color: var(--m5-ink); }
 .clarify select { width: min(230px, 100%); }
 .results > .notice.error, .panel > .notice.error { background: #fff5f5; }

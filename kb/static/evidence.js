@@ -9,6 +9,20 @@ function position(citation) {
     c.refdes && '位号 ' + c.refdes]);
 }
 
+// A related passage is a reading lead. Only render the source text, without
+// the value fields or the field-specific label used by ordinary spec excerpts.
+export function relatedPassage(item, openAsset) {
+  if (item?.type !== 'passage' || item.review_required !== true || typeof item.snippet !== 'string'
+      || !item.snippet.trim() || !item.citation?.doc_id || !item.citation.asset_id
+      || item.citation.collection !== 'products-docs' || !Number.isInteger(item.citation.revision)
+      || item.citation.revision < 1 || !Number.isInteger(item.citation.line_start) || item.citation.line_start < 1
+      || !Number.isInteger(item.citation.line_end) || item.citation.line_end < item.citation.line_start) {
+    throw new Error('无法核对相关原文的内容或引用，请返回原查询后重试。');
+  }
+  const { type, product, heading, title, section, snippet, citation } = item;
+  return evidence({ type, product, heading, title, section, snippet, citation }, openAsset);
+}
+
 export function evidence(result, openAsset) {
   const c = result.citation || {};
   const title = result.type === 'fact'

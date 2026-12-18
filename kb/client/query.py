@@ -24,7 +24,9 @@ def filters(text):
 def parse(argv):
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("question", help="Question for search or facts")
-    parser.add_argument("--facts", action="store_true", help="Request structured facts")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--facts", action="store_true", help="Request structured facts")
+    mode.add_argument("--related", action="store_true", help="Review passages from one product page")
     parser.add_argument("--mcp", action="store_true", help="Use MCP tools for both queries")
     parser.add_argument("--collection", action="append", help="Content collection, repeatable")
     parser.add_argument("--filters", type=filters, default={}, metavar="JSON")
@@ -96,6 +98,8 @@ def string_list(items):
 def content(http, args):
     mode = "facts" if args.facts else "search"
     query = {"q": args.question, "filters": args.filters, "limit": args.limit}
+    if args.related:
+        query["related"] = True
     if args.collection:
         query["collections"] = args.collection
     if args.mcp:
@@ -115,6 +119,24 @@ def content(http, args):
         "total": body["total"],
         "results": [evidence(row) for row in body["results"]],
     }
+    if args.related:
+        if (
+            body.get("related") is not True
+            or body["outcome"] not in ("found", "not_found", "insufficient_evidence")
+            or (body["outcome"] == "found") != bool(body["total"])
+            or any(
+                row.get("type") != "passage"
+                or row.get("review_required") is not True
+                or row["citation"]["collection"] != "products-docs"
+                or {"value", "attribute", "matched_condition", "matched_keys"}.intersection(row)
+                for row in body["results"]
+            )
+            or len({row["citation"]["asset_id"] for row in body["results"]}) > 1
+        ):
+            raise Failure("invalid_response")
+        result["related"] = True
+    elif body.get("related"):
+        raise Failure("invalid_response")
     if body["outcome"] == "ambiguous":
         result.update(strings(body, ("clarification",)))
         if "candidate_products" in body:

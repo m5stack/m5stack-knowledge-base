@@ -208,6 +208,60 @@ def test_related_source_only_is_preserved_by_the_client(live):
     assert row["citation"]["line_start"] == row["citation"]["line_end"] == 13
 
 
+def test_explicit_related_cannot_become_a_structured_answer(live):
+    invoke, *_ = live
+    # DemoBoard also has a PDF guide. Pin one of its two pages explicitly.
+    assert invoke(QUESTION, "--related")["content"]["outcome"] == "not_found"
+    content = invoke(QUESTION, "--related", "--limit", "1", "--filters", '{"filename":"base.md"}')[
+        "content"
+    ]
+    assert content["outcome"] == "found" and content["related"] is True
+    (row,) = content["results"]
+    assert row["review_required"] and row["type"] == "passage" and "12MB" in row["snippet"]
+    assert "attribute" not in row and "value" not in row
+    assert row["citation"]["line_start"] == 4
+    assert invoke("Clash7 Flash", "--related")["content"]["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize("mutation", ["marker", "role", "value", "type", "collection", "asset"])
+def test_disallow_unmarked_or_mixed_review_results(mutation):
+    row = {
+        "type": "passage",
+        "review_required": True,
+        "snippet": "Check the source",
+        "citation": {
+            "doc_id": "d1",
+            "asset_id": "a1",
+            "revision": 1,
+            "collection": "products-docs",
+            "line_start": 2,
+            "line_end": 2,
+        },
+    }
+    response = {"outcome": "found", "related": True, "total": 1, "results": [row]}
+    if mutation == "marker":
+        del response["related"]
+    elif mutation == "role":
+        row["review_required"] = False
+    elif mutation == "value":
+        row.update(value="3V")
+    elif mutation == "type":
+        row.update(type="fact", attribute="voltage", value="3V")
+    elif mutation == "collection":
+        row["citation"]["collection"] = "progress"
+    else:
+        response.update(total=2)
+        response["results"].append({**row, "citation": {**row["citation"], "asset_id": "a2"}})
+    with (
+        httpx.Client(
+            base_url="http://localhost",
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=response)),
+        ) as http,
+        pytest.raises(query.Failure),
+    ):
+        query.content(http, query.parse([QUESTION, "--related"]))
+
+
 def test_one_denied_side_does_not_drop_or_widen_the_other(live):
     invoke, _, _, _, _ = live
     for actor, denied, ok in (
@@ -347,6 +401,7 @@ def test_untrusted_diagnostics_never_reach_output(monkeypatch, capsys, mcp, prob
         ["q", "--file-collection", "test"],
         ["q", "--limit", "101"],
         ["q", "--limit", "0"],
+        ["q", "--related", "--facts"],
         ["q", "--filters", "[]"],
         ["q", "--files", "f", "--file-filters", "null"],
         ["q", "--filters", "invalid"],

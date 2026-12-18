@@ -3,7 +3,7 @@ import { api, button, bytes, collectionName, compact, el, empty, heading, icon, 
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
-import { evidence } from './evidence.js';
+import { evidence, relatedPassage } from './evidence.js';
 import { batchActions } from './batch.js';
 
 const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
@@ -143,6 +143,16 @@ function searchInfo(data, hasGaps) {
   return compact(filters);
 }
 
+function canReview(request, data) {
+  const resolved = data.resolved_filters || {};
+  return request.q.trim() && !request.include_history
+    && ['not_found', 'insufficient_evidence'].includes(data.outcome)
+    && !data.related && !data.degraded && !data.clarification && !data.candidate_products?.length
+    && !data.trace?.some(step => ['conflict', 'ambiguous'].includes(step.outcome))
+    && !request.attribute && [resolved, request.filters].every(f => !f.products && !f.series && !f.attribute)
+    && [resolved.product, resolved.sku].some(value => typeof value === 'string' && value.trim());
+}
+
 function refineQuery(form, data) {
   const edit = button('补充问题', () => {
     form.q.focus();
@@ -192,13 +202,93 @@ export function explorer(mode, navigate) {
   const batch = files ? batchActions(body) : null;
   const more = button('加载更多', () => load(current, { cursor: next }));
   const pager = el('div', 'pager', more);
-  const results = el('section', 'results', toolbar, message, outcome, body, pager, batch?.bar);
+  const review = mode === 'search' && el('section', 'related-review');
+  const results = el('section', 'results', toolbar, message, outcome, review, body, pager, batch?.bar);
   const pane = el('div', files ? 'split' : '', files && directory.tree, results);
   root.append(el('div', 'panel', form.form, pane));
   let current, lastDirectory, next, loading, inFlight;
   const rows = new Map();
   const showDetail = id => openAsset(id, navigate);
+  let clearReview;
+  if (review) {
+    review.id = 'related-passages';
+    review.hidden = true;
+    review.setAttribute('aria-label', '同型号相关原文');
+    for (const event of ['input', 'change', 'reset']) form.form.addEventListener(event, () => clearReview?.());
+  }
+
+  // The optional lookup owns neither the normal request nor its pagination.
+  function offerReview(request, original) {
+    const label = '查看同型号相关原文';
+    const toggle = button(label, () => review.hidden ? open() : close());
+    toggle.setAttribute('aria-controls', review.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    outcome.append(toggle);
+    let pending;
+    function close() {
+      pending?.abort();
+      review.hidden = true;
+      review.replaceChildren();
+      body.hidden = resultCount.hidden = false;
+      pager.hidden = !next;
+      toggle.textContent = label;
+      toggle.setAttribute('aria-expanded', 'false');
+    }
+    clearReview = () => {
+      close();
+      toggle.remove();
+      clearReview = null;
+    };
+    async function open() {
+      pending = new AbortController();
+      const signal = pending.signal;
+      const focus = document.activeElement;
+      const notice = status();
+      review.replaceChildren(notice);
+      review.hidden = false;
+      body.hidden = resultCount.hidden = pager.hidden = true;
+      toggle.setAttribute('aria-expanded', 'true');
+      toggle.textContent = '取消查看';
+      notify(notice, '正在查找同型号相关原文…');
+      try {
+        const data = await api(paths.search, { method: 'POST', body: { ...request, related: true }, signal });
+        if (signal.aborted || !review.isConnected) return;
+        if (review.closest('[hidden]')) return close();
+        if (data.degraded || data.outcome === 'degraded') {
+          return notify(notice, '暂时无法完整检索相关原文，请稍后重试。', 'warn');
+        }
+        const scope = data.resolved_filters || {};
+        // A catalog change between clicks can resolve the same words to
+        // another product. Require the original binding and one page.
+        if (data.related !== true || !['found', 'not_found'].includes(data.outcome)
+          || !Array.isArray(data.results) || (data.outcome === 'found') !== Boolean(data.results.length)
+          || !Number.isInteger(data.total) || data.total < data.results.length || data.results.length > request.limit
+          || scope.products || scope.series || scope.attribute
+          || ['product', 'sku'].some(key => original[key] && original[key] !== scope[key])
+          || new Set(data.results.map(row => row?.citation?.asset_id)).size > 1) {
+          throw new Error('无法核对本次相关原文，请返回原查询后重试。');
+        }
+        if (!data.results.length) return notify(notice, '未找到可供核对的同型号相关原文。');
+        const articles = data.results.map(item => relatedPassage(item, showDetail));
+        const total = data.total > articles.length ? ` / ${data.total}` : '';
+        notify(notice, `同型号相关原文 ${articles.length}${total} 条，仅供核对，不代表已确认数值。`, 'warn');
+        review.append(...articles);
+      } catch (error) {
+        if (!signal.aborted) notify(notice, error.message, 'error');
+      } finally {
+        if (!signal.aborted && review.isConnected) {
+          toggle.textContent = '返回原查询';
+          const first = review.querySelector('article') || notice;
+          if (focus === document.activeElement && first.getBoundingClientRect().bottom > window.innerHeight) {
+            toggle.scrollIntoView({ block: 'start' });
+          }
+        }
+      }
+    }
+  }
+
   function cancelPending() {
+    clearReview?.();
     inFlight?.abort();
     batch?.reset();
     loading = null;
@@ -309,6 +399,7 @@ export function explorer(mode, navigate) {
     if (!target) return;
     const signature = JSON.stringify([target, cursor]);
     if (loading === signature) return;
+    clearReview?.();
     loading = signature;
     inFlight?.abort();
     inFlight = new AbortController();
@@ -361,6 +452,9 @@ export function explorer(mode, navigate) {
         } else rows.set(rows.size, evidence(item, showDetail));
       }
       showHeader(target, data, rows.size);
+      if (review && canReview(options.body, data) && JSON.stringify(form.request()) === JSON.stringify(target.request)) {
+        offerReview(options.body, data.resolved_filters);
+      }
       notify(message);
       next = !files && rows.size && rows.size < data.total && rows.size < 100
         ? Math.min(100, rows.size + target.request.limit) : data.next_cursor;

@@ -16,7 +16,7 @@ from bisect import bisect_right
 from collections import Counter
 
 from . import lexical, literal, prose, technical, variants
-from .catalog import _BRAND, _skus, has_spoken_label, names_in_query, spoken_labels
+from .catalog import _BRAND, _skus, filter_assets, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
@@ -621,6 +621,73 @@ def _missing_attributes(items, names, keys, rest):
     return absent
 
 
+_REVIEW_SKIP = re.compile(
+    r"版本历史|历史版本|变更记录|修订记录|产品比较|对比|比较|比較|changelog|comparison|revision history",
+    re.IGNORECASE,
+)
+
+
+def _related(db, scope, members, resolved, rest, unknown, limit):
+    """Return review leads only. No second scope resolution, inference or fact extraction."""
+    response = {
+        "related": True,
+        "resolved_filters": resolved,
+        "outcome": "not_found",
+        "total": 0,
+        "results": [],
+    }
+    if (
+        not (resolved.get("product") or resolved.get("sku"))
+        or resolved.get("products")
+        or resolved.get("series")
+        or has_spoken_label(rest)
+        or technical.incomplete_name(rest)
+    ):
+        return response
+    # Count pending, unavailable and failed siblings before choosing a page.
+    # A ready page alone cannot establish that a product is unambiguous.
+    pages = filter_assets([r for r in members if r["collection"] == "products-docs"], resolved)
+    if len(pages) != 1:
+        return response
+    page = pages[0]
+    sid = page["asset_id"]
+    if (
+        sid not in scope
+        or not page.get("product")
+        or page.get("lifecycle") == "superseded"
+        or page.get("is_current") is False
+    ):
+        return response
+    terms = _terms(rest)
+    words = set(_tokens(re.sub("是多少|多少|支持|可以|哪些|多大", " ", terms)))
+    if not words:
+        return response
+    comparison_lines = {
+        n
+        for pair in db.execute(
+            "SELECT DISTINCT header_line,line FROM facts WHERE asset_id=? AND origin='comparison'",
+            (sid,),
+        )
+        for n in pair
+    }
+
+    def relevant(row, owner):
+        # The title and a shared heading can rank an excerpt but cannot be
+        # its sole match. Keep the full snippet, including all conditions.
+        if row["line_start"] in comparison_lines or _REVIEW_SKIP.search(row["heading"]):
+            return False
+        # A heading can also be the first line of a Markdown snippet.
+        snippet = re.sub(r"^#{1,6}\s+[^\n]*(?:\n|$)", "", row["snippet"])
+        return not words.isdisjoint(_tokens(snippet))
+
+    items, total = _passages(db, {sid: page}, terms, limit, required=unknown, support=relevant)
+    if items:
+        response.update(
+            outcome="found", results=[{**row, "review_required": True} for row in items], total=total
+        )
+    return response
+
+
 def query(
     db: sqlite3.Connection,
     assets: list[dict],
@@ -652,6 +719,17 @@ def query(
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
     scope, names, q, unknown, api_scope, rest, family = _scope(assets, q.strip(), resolved, members)
+    if request.get("related"):
+        if (
+            mode != "search"
+            or not request.get("q", "").strip()
+            or attribute
+            or request.get("include_history")
+        ):
+            raise ValueError("Expected a current search question without an attribute")
+        return _related(
+            db, scope, assets if members is None else members, resolved, rest, unknown, limit
+        )
     # A product called "Battery Base" can have dimensions, weight and
     # current. Its name does not request an extra battery fact.
     keys = requested_keys(rest, attribute)
