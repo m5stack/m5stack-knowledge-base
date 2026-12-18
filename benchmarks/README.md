@@ -90,6 +90,20 @@ uv run python -m benchmarks.compare_originals "$RESULTS" "$@"
 
 比较两次结果时在 `"$RESULTS"` 后追加另一个目录。比较器核对集合、来源修订、路径、文档、修订及资产的联合摘要，还比对状态、大小和内容摘要。它要求两个实例来自同一份清单。独立初始化的库会生成新标识。首块时间从原件 GET 开始，端到端时间含选择、取件和校验。MCP 查询后仍由受保护的 HTTP GET 传输字节。
 
+### 分别初始化的新库与升级库
+
+两个库独立生成的文档与资产标识不同。对每个库分别运行上面的八批循环，每次都使用与本库匹配的输入清单。使用 `FRESH` 和 `UPGRADED` 指向两个结果目录，比较同一集合、来源提交和路径上的原件。
+
+```sh
+uv run python -m benchmarks.compare_originals "$FRESH" "$UPGRADED" --by-source \
+  --batch files --batch pages --batch ui-files --batch drawing \
+  --batch manual-singles --batch manual-shared --batch structures --batch footprints
+```
+
+- 每个库内部仍检查 HTTP 与 MCP 选中的文档、资产、修订和下载结果完全一致。跨库只比对来源、可用性、长度和内容摘要。重复来源、缺失来源摘要或原件不一致都会报错。旧报告无 `source_binding_sha256` 时请重新取件。
+- `source_manifest_sha256` 是来源及交付内容的汇总摘要。`revision_differences_from_first` 按参数顺序列出各库相对第一个库修订号不同的记录数。试点返回 `[0, 1]`，差异为补齐 CoreS3 模型出处的修订。
+- 此检查无法证明历史、许可关系、元数据和权限一致。验证备份恢复请省略 `--by-source`，保留全部库内标识的严格比较，另测撤权、撤回与历史引用。两个模式的汇总摘要不能替代 `kb backup` 给出的清单校验值。
+
 ### 更新与负载
 
 [运行步骤](../docs/OPERATIONS.md)给出 `check_updates`、`check_idle` 和 `service_load` 的环境与参数。前者回放私有进度更新对可见检索的影响。后两者使用已部署的试验服务，先核对目标和测试时间。下载指标与检索负载分开统计。

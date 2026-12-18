@@ -13,6 +13,8 @@ import httpx
 
 
 def evaluate(client, plan, *, mcp=False):
+    if not __debug__:
+        raise RuntimeError("Original verification requires Python assertions")
     rows = []
     for source in json.loads(plan.read_text())["sources"]:
         for entry in source["entries"]:
@@ -41,8 +43,10 @@ def evaluate(client, plan, *, mcp=False):
 
                 result = call("find_files", query)
             else:
-                result = client.post("/api/v1/files/search", json=query).json()
-            assert result.get("outcome") == "found" and len(result["results"]) == 1, path
+                response = client.post("/api/v1/files/search", json=query)
+                assert response.status_code == 200
+                result = response.json()
+            assert result.get("outcome") == "found" and len(result["results"]) == 1
             asset = result["results"][0]
             if mcp:
                 chosen = call("get_original_file", {"asset_id": asset["asset_id"]})
@@ -50,8 +54,6 @@ def evaluate(client, plan, *, mcp=False):
                     chosen["asset_id"] == asset["asset_id"] and chosen["revision"] == asset["revision"]
                 )
                 asset = chosen
-            assert asset["source_rev"] == source["source_rev"]
-            assert asset["filename"] == Path(path).name
             binding = [
                 source["collection"],
                 source["source_rev"],
@@ -61,16 +63,32 @@ def evaluate(client, plan, *, mcp=False):
                 asset["asset_id"],
             ]
             assert asset["collection"] == source["collection"]
+            assert asset["source_rev"] == source["source_rev"]
+            assert asset["filename"] == Path(path).name
+            expected_path = path
+            if source["collection"].startswith("code:"):
+                assert asset["repo"] == source["collection"][5:]
+                assert asset["commit"] == source["source_rev"]
+                expected_path = source["source_rev"] + "/" + path
+            if "path" in asset:
+                assert asset["path"] == expected_path
+            if "path_in_repo" in asset:
+                assert asset["path_in_repo"] == path
             row = {
                 "collection": source["collection"],
                 "input": len(rows) + 1,
                 "revision": asset["revision"],
                 "availability": asset["availability"],
+                # The first three fields survive a fresh import into an
+                # independently initialized library. Never publish raw paths.
+                "source_binding_sha256": hashlib.sha256(
+                    json.dumps(binding[:3], separators=(",", ":")).encode()
+                ).hexdigest(),
                 "binding_sha256": hashlib.sha256(
                     json.dumps(binding, separators=(",", ":")).encode()
                 ).hexdigest(),
             }
-            if entry.get("reference_only"):
+            if entry.get("reference_only") or source.get("connector") == "references":
                 assert asset["availability"] == "reference_only" and "links" not in asset
             else:
                 assert asset["availability"] == "available"
