@@ -70,7 +70,7 @@ uv run kb query 'Module ASR 在 5 V 供电时的待机电流是多少毫安' --c
 uv run kb query 'Module ASR 在 9.71 V 供电时的待机电流是多少' --collection products-docs
 ```
 
-当前产品页第 63 行分开列出待机和各工作档位。第一问可引用待机时的 `DC 5V@52.14mA`，第二问没有对应电压的证据。查看 `attribute` 和 `value` 了解原表，`matched_key`、`matched_condition` 和 `unit` 说明哪一段读数适用。保留原文单位，不从瓦数推算，不把电池容量当作电流。
+当前产品页第 63 行分开列出待机和各工作档位。第一问可引用待机时的 `DC 5V@52.14mA`，第二问没有对应电压的证据。`kb query` 在两种协议下都保留原表字段 `attribute`、字段键 `key` 和完整的 `value`。本例中 `matched_key=standby_current` 表示本次匹配的是待机电流，`matched_condition` 是选中的原文节选，`unit` 是该读数的单位。`citation.header_line` 和 `citation.line_start` 分别指向表头与该行。当整格只含所需读数时可以省略 `matched_condition`。保留原文单位，不从瓦数推算，不把电池容量当作电流。
 
 只有普通检索已定位到一篇当前产品页且查不到直接字段时，才检查功耗栏中的具名工作或待机读数。指定 `--facts`、显式属性或历史范围时，不使用这一补充路径。状态不明、有同条件的多条读数或另设工况列时，应核对原表。
 

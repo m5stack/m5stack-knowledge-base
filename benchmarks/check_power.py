@@ -16,6 +16,7 @@ import httpx
 from fastapi import HTTPException
 
 from kb.client.fetch_original import Failure, client
+from kb.client.query import evidence
 from ops.product_sync import LIMIT, Bundle, _bytes
 
 from .check_cells import SNAPSHOT, _read, fingerprint
@@ -126,6 +127,15 @@ def assess(body, page, case):
         or body.get("coverage", {}).get("missing_attributes")
     ):
         return "unverified_condition"
+    # The public CLI intentionally projects a subset of the service
+    # response. It must still preserve the meaning of the chosen reading.
+    visible = evidence(item)
+    if (
+        any(visible.get(k) != item.get(k) for k in ("key", "matched_key", "unit", "matched_condition"))
+        or not cite.get("header_line")
+        or visible["citation"].get("header_line") != cite["header_line"]
+    ):
+        return "incomplete_client_evidence"
     return "verified"
 
 

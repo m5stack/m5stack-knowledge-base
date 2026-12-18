@@ -127,6 +127,59 @@ def test_missing_power_is_a_clarification_and_selection_retains_original(live):
     assert invoke("DemoBoard USB 3V 待机电流")["content"]["outcome"] == "insufficient_evidence"
 
 
+def test_electrical_reading_keeps_the_selected_property_and_table_location(live):
+    invoke, store, *_ = live
+    path = "readings.md"
+    with store.connect() as db, transaction(db):
+        body = (
+            "## 规格参数\n|项目|参数|\n|---|---|\n|功耗|待机状态: DC 5V@23mA<br>工作状态: DC 5V@41mA|\n"
+        )
+        publish(
+            db,
+            "products-docs",
+            "readings",
+            {"path": path, "product": "MeterBoard", "sku": "E924"},
+            stage(store, path, body.encode()),
+        )
+    assert run(store, once=True) == {"ready": 1}
+    for state, key, value in [("待机", "standby_current", "23mA"), ("工作", "current", "41mA")]:
+        result = invoke(f"MeterBoard 在 5 V 供电时的{state}电流是多少毫安")["content"]
+        assert result["outcome"] == "found"
+        (row,) = result["results"]
+        assert row["attribute"] == "功耗" and row["matched_key"] == key
+        assert row["key"] != row["matched_key"] and row["unit"] == "mA"
+        assert row["matched_condition"] == f"{state}状态: DC 5V@{value}"
+        assert row["citation"]["header_line"] == 2 and row["citation"]["line_start"] == 4
+    assert (
+        invoke("MeterBoard 在 9V 供电时的工作电流是多少")["content"]["outcome"]
+        == "insufficient_evidence"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("matched_key", 5), ("key", []), ("matched_key", " "), ("header_line", 0), ("header_line", 4)],
+)
+def test_invalid_table_metadata_is_rejected(field, value):
+    row = {
+        "type": "fact",
+        "attribute": "功耗",
+        "value": "工作 41mA",
+        "citation": {
+            "doc_id": "d_doc",
+            "asset_id": "a_file",
+            "revision": 1,
+            "collection": "products-docs",
+            "line_start": 4,
+            "line_end": 4,
+        },
+    }
+    target = row["citation"] if field == "header_line" else row
+    target[field] = value
+    with pytest.raises(query.Failure):
+        query.evidence(row)
+
+
 def test_family_choice_survives_limit_and_keeps_an_unanswered_variant(live):
     invoke, store, *_ = live
     with store.connect() as db, transaction(db):
@@ -223,7 +276,9 @@ def test_explicit_related_cannot_become_a_structured_answer(live):
     assert invoke("Clash7 Flash", "--related")["content"]["outcome"] == "not_found"
 
 
-@pytest.mark.parametrize("mutation", ["marker", "role", "value", "type", "collection", "asset"])
+@pytest.mark.parametrize(
+    "mutation", ["marker", "role", "value", "matched_key", "type", "collection", "asset"]
+)
 def test_disallow_unmarked_or_mixed_review_results(mutation):
     row = {
         "type": "passage",
@@ -245,6 +300,8 @@ def test_disallow_unmarked_or_mixed_review_results(mutation):
         row["review_required"] = False
     elif mutation == "value":
         row.update(value="3V")
+    elif mutation == "matched_key":
+        row.update(matched_key="voltage")
     elif mutation == "type":
         row.update(type="fact", attribute="voltage", value="3V")
     elif mutation == "collection":

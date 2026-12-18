@@ -56,8 +56,17 @@ def evidence(row):
     """Only return a fact or excerpt with a revision-bound location."""
     item = strings(row, ("type", "product", "sku", "hardware_version", "version"))
     if item["type"] == "fact":
-        item.update(strings(row, ("attribute", "value", "unit", "condition", "matched_condition")))
+        # One printed field can contain different properties, e.g. the
+        # standby and operating currents listed together under "power".
+        item.update(
+            strings(
+                row,
+                ("attribute", "value", "unit", "condition", "matched_condition", "key", "matched_key"),
+            )
+        )
         if not item.get("attribute") or not item.get("value"):
+            raise Failure("invalid_response")
+        if any(not item[k].strip() for k in ("key", "matched_key") if k in item):
             raise Failure("invalid_response")
         if "matched_condition" in item and (
             not item["matched_condition"].strip() or item["matched_condition"] not in item["value"]
@@ -77,13 +86,15 @@ def evidence(row):
     location = strings(cite, ("collection", "doc_id", "asset_id", "refdes"))
     if not location["collection"] or not all(ID.fullmatch(location[k]) for k in ("doc_id", "asset_id")):
         raise Failure("invalid_response")
-    for key in ("revision", "line_start", "line_end", "column", "page"):
-        if key in {"column", "page"} and cite.get(key) is None:
+    for key in ("revision", "line_start", "line_end", "column", "header_line", "page"):
+        if key in {"column", "header_line", "page"} and cite.get(key) is None:
             continue
         if type(cite[key]) is not int or cite[key] < 1:
             raise Failure("invalid_response")
         location[key] = cite[key]
     if location["line_start"] > location["line_end"]:
+        raise Failure("invalid_response")
+    if "header_line" in location and location["header_line"] >= location["line_start"]:
         raise Failure("invalid_response")
     item["citation"] = location
     return item
@@ -128,7 +139,14 @@ def content(http, args):
                 row.get("type") != "passage"
                 or row.get("review_required") is not True
                 or row["citation"]["collection"] != "products-docs"
-                or {"value", "attribute", "matched_condition", "matched_keys"}.intersection(row)
+                or {
+                    "value",
+                    "attribute",
+                    "key",
+                    "matched_condition",
+                    "matched_key",
+                    "matched_keys",
+                }.intersection(row)
                 for row in body["results"]
             )
             or len({row["citation"]["asset_id"] for row in body["results"]}) > 1
