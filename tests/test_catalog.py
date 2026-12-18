@@ -466,3 +466,94 @@ def test_sku_and_model_must_identify_the_same_product_even_for_shared_manuals(ca
     assert not filter_assets([shared], {"product": "PanelX", "sku": "T042-Lite"})
     assert ids(select_files(rows, {"q": "Panel X T042 原理图"})["results"]) == {"board"}
     assert ids(select_files(rows, {"q": "PanelX-Lite T042-Lite 手册"})["results"]) == {"shared"}
+
+
+def test_other_collection_cannot_turn_a_firmware_constraint_into_an_alternative():
+    example = record(
+        "demo",
+        collection="firmware",
+        kind="firmware",
+        product="CoreS3",
+        sku="K128",
+        role="example",
+        subject="Arduino Display 显示例程重建镜像",
+        path="display.ino.merged.bin",
+    )
+    guide = record(
+        "guide",
+        collection="uiflow2-docs",
+        kind="document",
+        product="UIFlow2",
+        sku=None,
+        role="guide",
+        subject="IMU",
+        path="hardware/imu.md",
+    )
+    for rows in ([example], [example, guide]):
+        for q in (
+            "CoreS3 UIFlow2 固件",
+            "UIFlow2 firmware for CoreS3",
+            "K128 UIFlow2 固件",
+            "CoreS3 K128 UIFlow2 固件",
+            "CoreS3 出厂固件",
+            "CoreS3 factory firmware",
+            "列出 CoreS3 的所有 UIFlow2 固件",
+        ):
+            assert select_files(rows, {"q": q})["outcome"] == "not_found"
+        assert ids(select_files(rows, {"q": "找 CoreS3 的 Arduino 显示例程固件"})["results"]) == {
+            "demo"
+        }
+    for filters in (
+        {"kind": "firmware"},
+        {"product": "CoreS3", "kind": "firmware"},
+        {"asset_id": "demo"},
+    ):
+        result = select_files([example, guide], {"q": "CoreS3 UIFlow2", "filters": filters})
+        assert result["outcome"] == "not_found"
+
+
+def test_firmware_requires_each_group_but_preserves_coordinated_targets():
+    def image(asset_id, product, sku, subject, **extra):
+        return record(
+            asset_id,
+            product=product,
+            sku=sku,
+            subject=subject,
+            collection="firmware",
+            kind="firmware",
+            family=asset_id,
+            path=f"{asset_id}.bin",
+            role="firmware",
+            **extra,
+        )
+
+    rows = [
+        image("p", "PanelX", "T001", "DemoOS v1.0", aliases=["Panel X"]),
+        image("l", "PanelX-Lite", "T002", "DemoOS v1.0"),
+        image("wrong", "PanelX", "T001", "DemoOS-Pro"),
+        image("unrelated", "OtherBoard", "T003", "PanelX DemoOS"),
+        record("guide", product="DemoOS", sku=None, kind="document", subject="User guide"),
+    ]
+    for q in (
+        "DemoOS firmware for Panel X",
+        "PanelX DemoOS 固件",
+        "T001 DemoOS 固件",
+        "PanelX T001 DemoOS 固件",
+    ):
+        result = select_files(rows, {"q": q})
+        assert result["outcome"] == "found" and ids(result["results"]) == {"p"}
+    q = "DemoOS firmware for PanelX and PanelX-Lite"
+    request = {"q": q, "limit": 1}
+    result = select_files(rows, request)
+    assert result["outcome"] == "ambiguous" and ids(result["results"]) == {"p", "l"}
+    for body in (dict(request, selection="list"), {"q": "列出 PanelX 和 PanelX-Lite 的 DemoOS 固件"}):
+        result = select_files(rows, body)
+        assert result["outcome"] == "found" and ids(result["results"]) == {"p", "l"}
+    chosen = select_files(rows, dict(request, filters={"asset_id": "l"}))
+    assert chosen["outcome"] == "found" and ids(chosen["results"]) == {"l"}
+    assert ids(select_files(rows, {"q": "列出 PanelX、PanelX-Lite 的固件"})["results"]) == {
+        "p",
+        "l",
+        "wrong",
+    }
+    assert not select_files(rows, {"q": "PanelX T002 固件"})["results"]

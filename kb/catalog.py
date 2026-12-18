@@ -313,6 +313,8 @@ def filter_assets(assets: list[dict], filters: dict, include_history: bool = Fal
 class _Intent:
     filters: dict = field(default_factory=dict)
     products: set[str] = field(default_factory=set)
+    product_groups: list[set[str]] = field(default_factory=list)
+    sku_conflict: bool = False
     versions: list[str] = field(default_factory=list)
     terms: list[str] = field(default_factory=list)
     purpose: str = ""
@@ -401,12 +403,29 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     for row in assets:
         for sku in _skus(row):
             skus[_fold(sku)] = sku
-        for key, index in (("subject", subjects), ("repo", repos)):
-            if row.get(key):
-                index[_fold(row[key])] = row[key]
+        if row.get("repo"):
+            repos[_fold(row["repo"])] = row["repo"]
+        subject = _fold(row.get("subject"))
+        # A descriptive firmware title can itself contain a model and
+        # runtime. Do not let that whole phrase hide explicit identifiers.
+        if (
+            subject
+            and subject in text
+            and (row.get("kind") != "firmware" or not _word_spans(subject, labels))
+        ):
+            subjects[subject] = row["subject"]
     spans = _word_spans(text, labels.keys() | subjects.keys() | repos.keys() | skus.keys())
-    for _, _, label in spans:
+    previous = None
+    for start, end, label in spans:
         if label in labels:
+            # A single alias can name several products. Coordinated targets
+            # ("Board A and Board B") also form one set of alternatives.
+            joiner = text[previous:start].strip() if previous is not None else ""
+            if joiner in {"和", "与", "及", "或", "、", "，", ",", "&", "and", "or"}:
+                intent.product_groups[-1].update(labels[label])
+            else:
+                intent.product_groups.append(set(labels[label]))
+            previous = end
             if label in skus:
                 sku_products.update(labels[label])
             else:
@@ -420,7 +439,10 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     if sku_products:
         if intent.products:
             if not intent.products.intersection(sku_products):
-                intent.inconsistent = True
+                # The second name may be a firmware family rather than
+                # another device. Require explicit evidence on that asset.
+                intent.sku_conflict = True
+                intent.products = sku_products
             else:
                 intent.products.intersection_update(sku_products)
         else:
@@ -497,7 +519,7 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
 def resolve_query(assets: list[dict], q: str) -> dict:
     """Single-valued hints for an authorized evidence lookup, not a selection."""
     intent = _interpret(_visible(assets), q)
-    return {} if intent.inconsistent else intent.filters
+    return {} if intent.inconsistent or intent.sku_conflict else intent.filters
 
 
 _AUXILIARY = {"accessory", "base", "adapter", "template", "footprint", "expansion"}
@@ -558,7 +580,23 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
         and not {"filename", "path", "path_in_repo", "role", "asset_id"}.intersection(filters)
     ):
         return False
-    if len(intent.products) > 1:
+    if row.get("kind") == "firmware" and len(intent.product_groups) > 1:
+        # An OS or runtime can also be registered as a documentation product.
+        # Its presence in another collection must never turn "device runtime"
+        # into "device OR runtime". Require each independent name on this
+        # image, without inferring compatibility from a path or filename.
+        products = {row.get("product")}
+        if not intent.sku_conflict:
+            products.update(row.get("related_products") or [])
+        subject = _fold(row.get("subject"))
+        if all(group.isdisjoint(products) for group in intent.product_groups):
+            return False
+        for group in intent.product_groups:
+            if group.isdisjoint(products) and not _word_spans(subject, map(_fold, group)):
+                return False
+    elif intent.sku_conflict:
+        return False
+    elif len(intent.products) > 1:
         products = {row.get("product")}
         if related or row.get("kind") == "datasheet":
             products.update(row.get("related_products") or [])
