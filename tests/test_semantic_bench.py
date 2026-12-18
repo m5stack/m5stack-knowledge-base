@@ -311,15 +311,15 @@ def test_live_mock_sends_only_raw_query_and_limit_and_checks_both_mcp_views(monk
     assert bench.main(["--live"]) == 1 and len(calls) == 54
 
 
-@pytest.mark.parametrize("suite,n", [("field", 16), ("reserve", 24)])
+@pytest.mark.parametrize("suite,n", [("field", 16), ("reserve", 24), ("acceptance", 36)])
 def test_independent_set_is_digest_locked(tmp_path, monkeypatch, suite, n):
     data = bench.load_fixture(suite)
     assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
         e["product"] for c in DATA["cases"] for e in c["evidence"]
     )
     assert len(data["cases"]) == len({c["id"] for c in data["cases"]}) == n
-    if suite == "reserve":
-        previous = bench.load_fixture("field")
+    for name in {"field": [], "reserve": ["field"], "acceptance": ["field", "reserve"]}[suite]:
+        previous = bench.load_fixture(name)
         assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
             e["product"] for c in previous["cases"] for e in c["evidence"]
         )

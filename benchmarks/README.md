@@ -31,6 +31,7 @@
 | `uv run python -m benchmarks.check_history DOCS` | 两次 Git 快照、元数据更新、回滚、删除、重建与恢复的临时库回放 |
 | `uv run python -m benchmarks.check_product_sync DOCS` | 以十个历史提交演练[产品页增量更新](../docs/PRODUCT-SYNC.md)、两来源原子发布、旧引用和公开范围缩减 |
 | `uv run python -m benchmarks.check_semantic --suite reserve --live` | 独立保留的[24 道新题](products-reserve-blind.json)，每次使用同一冻结快照、问题、证据与首位完整性规则 |
+| `uv run python -m benchmarks.check_semantic --suite acceptance --live` | 独立冻结的[36 道验收题](products-acceptance-blind.json)，覆盖 41 款另外的产品与 24 个系列。只传问题和条数。每题须同时满足证据和双协议一致性要求 |
 
 ### 原件逐件核对与恢复对照
 

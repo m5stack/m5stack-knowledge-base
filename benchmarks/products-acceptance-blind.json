@@ -1,0 +1,1207 @@
+{
+  "schema_version": 1,
+  "source_rev": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "collection": "products-docs",
+  "catalog": {
+    "path": "static/json/product_collection_cn.json",
+    "sha256": "fd3c8ad494666f1961c998f8e7a5d24c7accc02754fde411dd82bf86c69da3a6",
+    "public": true
+  },
+  "instructions": "仅 q 是检索输入。所有期望内容仅供离线核对。证据数组列出需覆盖的公开文献位置。反例中的证据用于说明条件或适用边界，不代表可以据此给出唯一数值。",
+  "coordinates": "路径相对于公开文档仓库，行号和表格列均从 1 开始。整页摘要按原始文件字节计算。行摘要按 UTF-8 去掉行尾换行符后计算，单元格摘要按保留原标记、去掉首尾空白的单元格计算。",
+  "counts": {
+    "questions": 36,
+    "products": 41,
+    "series": 24,
+    "expect": {
+      "specification": 20,
+      "body_only": 8,
+      "clarify": 4,
+      "insufficient_evidence": 4
+    },
+    "anchors": {
+      "name": 18,
+      "sku": 14,
+      "ambiguous": 4
+    }
+  },
+  "cases": [
+    {
+      "id": "acceptance-01",
+      "q": "我的 I2C 总线上 0x3C 已经被占了，Unit Glass2 能换成哪个地址？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "可通过焊盘切换到 0x3D。",
+      "reason": "需要区分默认地址与可切换的另一个地址。",
+      "evidence": [
+        {
+          "product": "Unit Glass2",
+          "sku": "U158-B",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Glass2.md",
+          "title": "Unit Glass2",
+          "sha256": "f36aa711bb6bb1caa28eb539d24a1532f544f28460c7f12a1225bca0a01c0bc9",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 52,
+          "line_sha256": "66ae73d6febb6b9d39ae71431cea926146eeeae366e10c06315ee86b8ca5af95",
+          "key_values": [
+            "0x3C",
+            "焊盘",
+            "0x3D"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "7b833a5637e95162cc8e93c27eb9c497ebda7c5c662809f8f1351f72532fad52"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-02",
+      "q": "U193 那块灯板准备长时间亮着做展台，文档建议把亮度调到百分之几？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "建议用 10% 亮度，以减少发热和功耗。",
+      "reason": "亮度建议见正文。规格表里的白灯亮度是测功耗时用的条件。",
+      "evidence": [
+        {
+          "product": "Unit Puzzle",
+          "sku": "U193",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Puzzle.md",
+          "title": "Unit Puzzle",
+          "sha256": "04f5b784c4fc381b5e626a1000c6667c3fe7f6cb1d3b9f601e22114ae6b074e1",
+          "section": "描述",
+          "section_line": 18,
+          "line": 22,
+          "line_sha256": "750ef48367adb5adc28710975bc4d36e05b7f275330b9abbc818ee2d96cfbd7b",
+          "key_values": [
+            "推荐",
+            "10% 亮度",
+            "发热"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-03",
+      "q": "展厅底噪差不多 54 分贝，Module ASR 的资料里，这种环境下多远还能唤醒？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "环境噪音为 54 dB 时，标注的唤醒距离可达 1.8 米。",
+      "reason": "表中有两种噪音条件，距离要和所问条件配对。",
+      "evidence": [
+        {
+          "product": "Module ASR",
+          "sku": "M147",
+          "series": "Module",
+          "path": "static/zh_CN/module/Module_ASR.md",
+          "title": "Module ASR",
+          "sha256": "34a33eb34fc4550880efe68999f5c0411e8aac54ac7c3a66825b22b24527ffc0",
+          "section": "规格参数",
+          "section_line": 51,
+          "line": 62,
+          "line_sha256": "9fe9876dc17e8d55cb8027a8584b2ea87b11f7b5481f0ced8bb3a77b3bcc721e",
+          "key_values": [
+            "54dB",
+            "1.8 米"
+          ],
+          "attribute": "唤醒距离",
+          "column": 2,
+          "raw_cell_sha256": "e3f0f142f8bb536d794b942f14e638e128840cbf1011814a05cc8892f73c33a1"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-04",
+      "q": "算 K053 的电流预算，单路直流电机和单路舵机各自的峰值电流是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "单路电机峰值 1 A，单路舵机峰值 0.4 A。",
+      "reason": "两种输出分别标注了单通道峰值，不能共用一个数。",
+      "evidence": [
+        {
+          "product": "Atom Motion",
+          "sku": "K053",
+          "series": "Atom Kit",
+          "path": "static/zh_CN/atom/Atom_Motion.md",
+          "title": "Atom Motion",
+          "sha256": "cb3d851f5861361664de4e8e9c941f421b6ed9210d9c6c31e756657b0df97b58",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 49,
+          "line_sha256": "c6e203a4ffa8ffe19e687f8e4b1d5ee5375d1fb7cadd1aa0eb2168ebbde0fa19",
+          "key_values": [
+            "1A"
+          ],
+          "attribute": "单通道电机工作峰值电流",
+          "column": 2,
+          "raw_cell_sha256": "cf3d835a30188f3d1566497df9ea64cb8074aacf0a83d6506953258d6ec76f24"
+        },
+        {
+          "product": "Atom Motion",
+          "sku": "K053",
+          "series": "Atom Kit",
+          "path": "static/zh_CN/atom/Atom_Motion.md",
+          "title": "Atom Motion",
+          "sha256": "cb3d851f5861361664de4e8e9c941f421b6ed9210d9c6c31e756657b0df97b58",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 50,
+          "line_sha256": "3ecee4f2620fef3ddba14b2b7f7e391ad75e62f4a5f0d41538d88d856e360c49",
+          "key_values": [
+            "0.4A"
+          ],
+          "attribute": "单通道舵机工作峰值电流",
+          "column": 2,
+          "raw_cell_sha256": "236c8935b68094ae8b038f82d9caa0949446644b0e6794b631110e71595ef848"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-05",
+      "q": "这块板标签上只看得清 Unit RF433，最后一个字母磨掉了。工作电流该填多少？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请先确认是发射板 T 还是接收板 R。发射板为 12 mA，接收板为 8 mA。",
+      "reason": "两个型号的工作电流不同，频率相同无法确定是哪一块。",
+      "evidence": [
+        {
+          "product": "Unit RF433T",
+          "sku": "U114",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_RF433T.md",
+          "title": "Unit RF433T",
+          "sha256": "6bb86afabb32be8c966942cd82b9593ae023ddd5e0125762ee80eb1ae5c7b8c8",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 43,
+          "line_sha256": "48a7049f5b19b4400e7ab5eee438518ba114677adce8622bd32305a5d8b65a68",
+          "key_values": [
+            "12mA"
+          ],
+          "attribute": "工作电流",
+          "column": 2,
+          "raw_cell_sha256": "3d1ce93a7a7a178ee5b31b0ca467dc0bfa538133339157e57c5e33e9552f2dd5"
+        },
+        {
+          "product": "Unit RF433R",
+          "sku": "U113",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_RF433R.md",
+          "title": "Unit RF433R",
+          "sha256": "3910d8a3be48a3d6a57f64ff239ad010e79abaf14a92ffe16c76036840fa497a",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 43,
+          "line_sha256": "5b8390cd2c828d9e5a432453ec779ab2bade5379094c8830041792c5a264fd39",
+          "key_values": [
+            "8mA"
+          ],
+          "attribute": "工作电流",
+          "column": 2,
+          "raw_cell_sha256": "088cd9da038812e3b2b7ff7bb45c7b2c322b08a9f12b2ee3bbd52742779f1416"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-06",
+      "q": "给 Faces Keyboard3 画键位图，实物上一共有多少个按键？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "共有 35 个按键。",
+      "reason": "按键数量指物理键数，组合键能输入的字符另算。",
+      "evidence": [
+        {
+          "product": "Faces Keyboard3",
+          "sku": "A003-V3",
+          "series": "Faces",
+          "path": "static/zh_CN/faces/Faces_Keyboard3.md",
+          "title": "Faces Keyboard3",
+          "sha256": "0640f80e14450eb0241f821a72cc2c878691c80ff7d39393e62a3009c5e3938e",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 52,
+          "line_sha256": "b864e3897de944f2ee690665e18f75091211b89f04ffe33b9beabad0ebcc2fd1",
+          "key_values": [
+            "35 键"
+          ],
+          "attribute": "按键数量",
+          "column": 2,
+          "raw_cell_sha256": "6c53b7e9af69faaa0fcf563303ad97623d7c4fefdb2d497429a8e3fdb561ce5b"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-07",
+      "q": "想给花盆做定量浇水，Unit Watering 自带的小泵标称每分钟能抽多少毫升水？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "页面未给出每分钟的出水量，只列出水泵功率 5 W。",
+      "reason": "水泵功率不能直接换算成体积流量。",
+      "evidence": [
+        {
+          "product": "Unit Watering",
+          "sku": "U101",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Watering.md",
+          "title": "Unit Watering",
+          "sha256": "946a0ed19e540b1250b8d1c82ec8a92eb04e32c1c421911a7856790abc966b7a",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 42,
+          "line_sha256": "b64a24ae4373d82359caab64d60ff82aeeb71a2b04374b616d58cbe47e7949c8",
+          "key_values": [
+            "5W"
+          ],
+          "attribute": "水泵功率",
+          "column": 2,
+          "raw_cell_sha256": "72871fd4e141d9fc3db55db0cd5eff5bf2e2a7fcc099eccb0647b612bbcb3060"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-08",
+      "q": "好几路摄像头要一起看，LLM-8850 Kit 的视频解码器支持几路 1080P 并行解码？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "支持 16 路 1080P 并行解码。",
+      "reason": "需要查询并行解码路数，单路可处理的最高分辨率属于另一项指标。",
+      "evidence": [
+        {
+          "product": "LLM-8850 Kit",
+          "sku": "AI-002-8G/AI-002-4G",
+          "series": "AI 加速卡",
+          "path": "static/zh_CN/ai_hardware/LLM-8850_Kit.md",
+          "title": "LLM-8850 Kit",
+          "sha256": "22dbec666855dd51c4a83ec61ea4e47cc2f939008c70deb91f73b9f0d0d1c818",
+          "section": "规格参数",
+          "section_line": 70,
+          "line": 78,
+          "line_sha256": "26a95b248f7fab6a9b4d29476220e5e3ad1cd6805d7d4e6ed343e67c66d09bfb",
+          "key_values": [
+            "16 路",
+            "1080P",
+            "并行解码"
+          ],
+          "attribute": "视频解码器",
+          "column": 2,
+          "raw_cell_sha256": "7858d7281f2c5455fffb9157e7f414a122a6cf76cbdcbc4bd1392aa08f8309bb"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-09",
+      "q": "两个 I2C 传感器地址撞了又都改不了，接在 U040-B-V21 上怎么分别读它们？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "将两个传感器分接到不同通道，轮询切换通道后分别读取。",
+      "reason": "多路复用单元靠选择通道让同地址设备共存，拨码开关调整的是单元自己的地址。",
+      "evidence": [
+        {
+          "product": "Unit PaHub v2.1",
+          "sku": "U040-B-V21",
+          "series": "拓展单元",
+          "path": "static/zh_CN/unit/Unit_PaHub_v2.1.md",
+          "title": "Unit PaHub v2.1",
+          "sha256": "2cf0cbb0513210132bb200558c690492e036a432e0e67239f9b8681ac59205ae",
+          "section": "描述",
+          "section_line": 17,
+          "line": 19,
+          "line_sha256": "8a2cba9737232c04d1ade802b2cab68d8655e9b05bec3ae75fae97e4057deebe",
+          "key_values": [
+            "不同通道",
+            "相同或不同",
+            "轮询通道"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-10",
+      "q": "Chain Switch 的滑块从一头推到另一头，程序读到的原始数值范围是多少？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "滑动位置读数范围为 0 至 4095。",
+      "reason": "这里问数字输出范围，需查看滑动位置检测项。",
+      "evidence": [
+        {
+          "product": "Chain Switch",
+          "sku": "U227",
+          "series": "人机交互",
+          "path": "static/zh_CN/chain/Chain_Switch.md",
+          "title": "Chain Switch",
+          "sha256": "4c3ec8760717bfcdda01fdbf988f7e1aa377b5d9568e20af28d6436292eabcf3",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 55,
+          "line_sha256": "45dd4b466563f3be7e06d1fea8961b6709ca0816efabc80d6f54d0f1a024e2fc",
+          "key_values": [
+            "12 位 ADC",
+            "0 ~ 4095"
+          ],
+          "attribute": "滑动位置检测",
+          "column": 2,
+          "raw_cell_sha256": "7f41c399814509e4f2c285f42f4ac9a0c14461b58013b9cfe4d355120ccb9c20"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-11",
+      "q": "在移植 A174 这片屏的驱动，控制芯片是哪颗，屏幕分辨率是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "驱动芯片为 ST7789V2，分辨率为 135 × 240 像素。",
+      "reason": "控制器型号和像素矩阵各占一行，需要同时核对。",
+      "evidence": [
+        {
+          "product": "Display 1.14 Inch",
+          "sku": "A174",
+          "series": "显示屏",
+          "path": "static/zh_CN/accessory/display/Display_1.14_Inch.md",
+          "title": "Display 1.14 Inch",
+          "sha256": "970799b20ccfcf47e64cd07ad2b8606667a74bd0a646a3bab7f414de49836d17",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 52,
+          "line_sha256": "84a61c58b3599adbe8e0646fd846225b76f9d37b53d75346115f72465be3eacd",
+          "key_values": [
+            "ST7789V2"
+          ],
+          "attribute": "驱动芯片",
+          "column": 2,
+          "raw_cell_sha256": "0fac3a3f620313cbaf1638a34f6a8545e6640643beda4884f585ec59ff7ff01d"
+        },
+        {
+          "product": "Display 1.14 Inch",
+          "sku": "A174",
+          "series": "显示屏",
+          "path": "static/zh_CN/accessory/display/Display_1.14_Inch.md",
+          "title": "Display 1.14 Inch",
+          "sha256": "970799b20ccfcf47e64cd07ad2b8606667a74bd0a646a3bab7f414de49836d17",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 53,
+          "line_sha256": "7bb1d25c6b2a3406744f99bfca708b741642c0381df128a1aad475556a93eb42",
+          "key_values": [
+            "135 × 240"
+          ],
+          "attribute": "分辨率",
+          "column": 2,
+          "raw_cell_sha256": "ba7898fad9b6758d3104a5508497db410d1ab77244a171c1e16b9a8ec6dfec11"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-12",
+      "q": "Unit DDS 的锯齿波，规格里写的是固定频率还是能自己调？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "锯齿波频率固定为 13.6 kHz。",
+      "reason": "波形列表对锯齿波单独有限定，通用输出频率范围不适用于这一问。",
+      "evidence": [
+        {
+          "product": "Unit DDS",
+          "sku": "U105",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_DDS.md",
+          "title": "Unit DDS",
+          "sha256": "75cb694ba7bbb1f532d53f64ad840bf9199ffdf6558be00446222109c5181673",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 49,
+          "line_sha256": "53109ba8c012e580662928e382718a17ed6c55cb4ce34906a3f3c18614846f0a",
+          "key_values": [
+            "锯齿波",
+            "固定频率",
+            "13.6KHz"
+          ],
+          "attribute": "支持波形",
+          "column": 2,
+          "raw_cell_sha256": "89577bc663e9d8bdc924d3f0587480a9c41b389866d2b34b7e56f7f640fc1cba"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-13",
+      "q": "用 Unit M5Bit 跑串口，Microbit 上默认哪只脚发、哪只脚收？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "P8 发出数据，P12 接收数据。",
+      "reason": "默认串口连接说明把 TX 和 RX 分别对应到了具体引脚。",
+      "evidence": [
+        {
+          "product": "Unit M5Bit",
+          "sku": "A051",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_M5Bit.md",
+          "title": "Unit M5Bit",
+          "sha256": "8e02c924ab64dfedca9731cebba0e5ea6c10077aa2cf6f88d4367fcde5590d08",
+          "section": "描述",
+          "section_line": 11,
+          "line": 17,
+          "line_sha256": "825252f150007809895eb65c09f64787982d4cdc717d3d0a8bb7fb212396f526",
+          "key_values": [
+            "P8 (TX)",
+            "P12 (RX)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-14",
+      "q": "采购单把型号截成了 Stamp-AddOn Cam，后面几位没了。这颗摄像头最大能拍多少像素的照片？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请确认后缀是 0308 还是 3660。两款最大分辨率分别为 640 × 480 和 2048 × 1536。",
+      "reason": "同系列两款摄像头的像素矩阵上限不同。",
+      "evidence": [
+        {
+          "product": "Stamp-AddOn Cam0308",
+          "sku": "A178",
+          "series": "摄像头",
+          "path": "static/zh_CN/stamp/Stamp-AddOn_Cam0308.md",
+          "title": "Stamp-AddOn Cam0308",
+          "sha256": "112e05674d2d62ec56ec553d7c578e34ee909d2d6f39773b3a7ed041806acc14",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 49,
+          "line_sha256": "e08735cfc091eca70eb2f124841455964888c0e5aa34b5bfcf36d9c70d0c8bdb",
+          "key_values": [
+            "640 x 480"
+          ],
+          "attribute": "最大分辨率",
+          "column": 2,
+          "raw_cell_sha256": "886d5ee479670fe23e99bfa9262f0cf0d641b1a139e4fd562035a223c31596f9"
+        },
+        {
+          "product": "Stamp-AddOn Cam3660",
+          "sku": "A182",
+          "series": "摄像头",
+          "path": "static/zh_CN/stamp/Stamp-AddOn_Cam3660.md",
+          "title": "Stamp-AddOn Cam3660",
+          "sha256": "5777f05121a83cae21b44acea3fc00463ad67ec545c2902fb56cd0724aa54f23",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 50,
+          "line_sha256": "11337c775b817b6b112f4ddedc955d0e58614cda5fac42a947a00ecfa4b643ee",
+          "key_values": [
+            "2048 x 1536"
+          ],
+          "attribute": "最大分辨率",
+          "column": 2,
+          "raw_cell_sha256": "3c8658c2dc33b92c58a257480acb1d751a7917807c1c653dbd4b6b34bf509cf9"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-15",
+      "q": "修 T002 的电源部分，降压那颗 IC 的料号能帮我查一下吗？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "稳压降压芯片为 AOZ1282CI。",
+      "reason": "板上还有电平转换芯片，维修电源部分应核对降压器件。",
+      "evidence": [
+        {
+          "product": "Tail RS485",
+          "sku": "T002",
+          "series": "Atom Tail",
+          "path": "static/zh_CN/atom/Tail_RS485.md",
+          "title": "Tail RS485",
+          "sha256": "11a05a0f801b70bba88dc04e8fdc6ff11bcdd281bed276482ea6b80a081c3519",
+          "section": "规格参数",
+          "section_line": 34,
+          "line": 41,
+          "line_sha256": "a5533ba4e5e4b91dffe12bf7666fd4bf48eb0a5d12afa07ec7ab083f1718d5b4",
+          "key_values": [
+            "AOZ1282CI"
+          ],
+          "attribute": "稳压降压 IC",
+          "column": 2,
+          "raw_cell_sha256": "bc72279a641a2d45e9bc0e2ecbca2f11668c906a9fe2ee7698a800bdca4a08e1"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-16",
+      "q": "想用 U177 称小零件，这台秤最小能分辨多少克的重量变化？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "该页没有给出最小可分辨的重量变化，只标出最大称重能力为 5 kg。",
+      "reason": "量程上限不能说明最小分度或分辨率。",
+      "evidence": [
+        {
+          "product": "Unit Mini Scales",
+          "sku": "U177",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Mini_Scales.md",
+          "title": "Unit Mini Scales",
+          "sha256": "a2c0ab3914b920b531da5a0d6d04ee5634c9819946907729a9ba5587bb143694",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 47,
+          "line_sha256": "0871e5502c15928c75f2c0ddb29091e42e9070291a0a303f391df3985919709b",
+          "key_values": [
+            "5KG"
+          ],
+          "attribute": "称重能力",
+          "column": 2,
+          "raw_cell_sha256": "c5875f910eb73377905bcd0d0886fadf3e96ed215d37a8dd6898dceeeb83d811"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-17",
+      "q": "StamPLC PoE 的网口芯片有多少路独立硬件 Socket？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "有 8 路独立硬件 Socket。",
+      "reason": "这里要核对硬件连接资源数量，物理网口数无法代替。",
+      "evidence": [
+        {
+          "product": "StamPLC PoE",
+          "sku": "A165",
+          "series": "扩展模块",
+          "path": "static/zh_CN/stamplc/StamPLC_PoE.md",
+          "title": "StamPLC PoE",
+          "sha256": "1ec3ecdf184ed03315c208c4ab981acdf637bbe65d0e9428fb3282bbaa2719bf",
+          "section": "规格参数",
+          "section_line": 54,
+          "line": 62,
+          "line_sha256": "8c486bb2fa9a35eef9df8f5705611a787eac82100db2d4d144c29b9091fc7d98",
+          "key_values": [
+            "8 路",
+            "硬件 Socket"
+          ],
+          "attribute": "硬件 Socket 数量",
+          "column": 2,
+          "raw_cell_sha256": "82173e059ea934cb6e4153ae8ff3a5361db6f06b5c0916ecdbc034518a1f9001"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-18",
+      "q": "请帮我对下 Base LAN v1.2 的装箱配件，随底座送的两种 TTL 转接板分别转什么接口？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "一款将 TTL 转到 RS485，另一款转到 RS232。",
+      "reason": "通信拓展板的说明明确列出了标配的两种转接板。",
+      "evidence": [
+        {
+          "product": "Base LAN v1.2",
+          "sku": "K012-B-V12",
+          "series": "Base",
+          "path": "static/zh_CN/base/Base_LAN_v1.2.md",
+          "title": "Base LAN v1.2",
+          "sha256": "4536f3d77ebb7f06bb47e68851cf6b13c0afdc53b377b540c4fe42d7d237fda0",
+          "section": "操作说明",
+          "section_line": 69,
+          "line": 73,
+          "line_sha256": "602787ca111f36c79bfc85165645304752192558f551945ddb9245eece73266f",
+          "key_values": [
+            "标配",
+            "TTL-RS485",
+            "TTL-RS232"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-19",
+      "q": "U086 和 U087 一起挂到总线上，我要扫哪两个 I2C 地址，分别对应哪块板？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "U086 对应 0x48，U087 对应 0x49。",
+      "reason": "电流表和电压表各有独立的通信地址，要分别查两份产品页。",
+      "evidence": [
+        {
+          "product": "Unit AMeter",
+          "sku": "U086",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_AMeter.md",
+          "title": "Unit AMeter",
+          "sha256": "8ee77e77616a4b71ef487c34118d88202712109a02ffebf1965636d7bc4757b7",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 52,
+          "line_sha256": "92f0f9b64aa73756c80a31d480df3dc2e08ab749b91f8c1b47e585b4f4b642eb",
+          "key_values": [
+            "I2C",
+            "0x48"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "3a648cd2ede2c98c4d45d5bf86c838670ac861c9fd8930e1869a8b541853ca46"
+        },
+        {
+          "product": "Unit VMeter",
+          "sku": "U087",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_VMeter.md",
+          "title": "Unit VMeter",
+          "sha256": "faca916ad142c700826162f6bb488ddcd8fd450c4a782255c1c28d41447946f4",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 53,
+          "line_sha256": "aedd0aa1e4b21d1e20e5b747cf2d32e4d817b0e863d4e94e0d901e07110464af",
+          "key_values": [
+            "I2C",
+            "0x49"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "955720bfe66ee2f15d38df4b50547ae3bf6a8447e1c59d2fd73c7a9dc939ebe8"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-20",
+      "q": "压接 PwrCAN Cable 的信号线，要配多少 AWG 的线芯？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "信号线为 26 AWG。",
+      "reason": "同一条线缆内电源线和信号线的线径不同。",
+      "evidence": [
+        {
+          "product": "PwrCAN Cable",
+          "sku": "A146/A146-B",
+          "series": "线材",
+          "path": "static/zh_CN/accessory/PwrCAN_Cable.md",
+          "title": "PwrCAN Cable",
+          "sha256": "64a85bd1eee22ea7e2b3d36c2029786af768574226bac0846c0a5de75ddae106",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 43,
+          "line_sha256": "dc993fc3aeb551674e7ab7049f895f85dd8e3beaead1e47b3da211f71f931145",
+          "key_values": [
+            "信号线",
+            "26AWG"
+          ],
+          "attribute": "线径",
+          "column": 2,
+          "raw_cell_sha256": "2bdee2ab9dbe362651b47890c8b0f800c8367505230e204a47a883826d922082"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-21",
+      "q": "Unit Fingerprint2 最多能存多少枚指纹？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "容量为 100 枚指纹。",
+      "reason": "要按指纹枚数统计，单枚数据的字节数不能说明可保存的枚数。",
+      "evidence": [
+        {
+          "product": "Unit Fingerprint2",
+          "sku": "U203",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Fingerprint2.md",
+          "title": "Unit Fingerprint2",
+          "sha256": "8426761e40cd793050ac428f4e32aa84a40be97c0c6a04deb665f519d0860949",
+          "section": "规格参数",
+          "section_line": 49,
+          "line": 58,
+          "line_sha256": "00edaec4f5f5ea3c1ffbd658943f5709afa421554936cb49e8d8cd8d30a669cd",
+          "key_values": [
+            "100 枚"
+          ],
+          "attribute": "指纹容量",
+          "column": 2,
+          "raw_cell_sha256": "cf60bbd1f5792937d9c66afce721be8e4230d8b596a080515f51204348160353"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-22",
+      "q": "同事只说给我留了一包 CLIP 安装套件，没说哪一款。能确定里面带的是磁吸挂件还是 GoPro 支架吗？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请核对包装上的 A 或 B 标记。CLIP-A 含磁吸挂件，CLIP-B 含 GoPro 支架。",
+      "reason": "两套配件的包装清单不同，缺少后缀时不能确定收到哪一套。",
+      "evidence": [
+        {
+          "product": "CLIP-A",
+          "sku": "A148-A",
+          "series": "其他",
+          "path": "static/zh_CN/accessory/CLIP-A.md",
+          "title": "CLIP-A",
+          "sha256": "5d71dbf25f7766c6b7785160051a4521f5a0eb1a74575bb7462e67aceda4c566",
+          "section": "包装内容",
+          "section_line": 23,
+          "line": 27,
+          "line_sha256": "8f97485eea7209a22786c063438070a48013ba61b0e6fdaf3539aa6de67e8bc9",
+          "key_values": [
+            "磁吸挂件"
+          ]
+        },
+        {
+          "product": "CLIP-B",
+          "sku": "A148-B",
+          "series": "其他",
+          "path": "static/zh_CN/accessory/CLIP-B.md",
+          "title": "CLIP-B",
+          "sha256": "06dd27fbd3261dd25c6ce04a46db172745d9c1537fee1b45d535ec5d7afc9fc2",
+          "section": "包装内容",
+          "section_line": 24,
+          "line": 27,
+          "line_sha256": "caa9a0b07333b122c233e53bdc42e2cf49b51c2e4997eb78208cb299e98feff9",
+          "key_values": [
+            "GoPro 支架"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-23",
+      "q": "A118 的间距和针数看着都对，能直接按 M5Stack 成品板上的端子外形来画封装吗？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "不能默认外形相同。产品页指出该端子的外形规格有差别，供 DIY 使用。",
+      "reason": "兼容性提示明确说明了外形差异，针数和间距相同不足以证明封装一致。",
+      "evidence": [
+        {
+          "product": "HY2.0-4P SMD",
+          "sku": "A118",
+          "series": "连接器",
+          "path": "static/zh_CN/accessory/converter/HY2.0-4P_SMD.md",
+          "title": "HY2.0-4P SMD",
+          "sha256": "872982d0602b68491fce685fb6356b9ed0d30d7686381d4955582f932a3753d4",
+          "section": "描述",
+          "section_line": 12,
+          "line": 16,
+          "line_sha256": "3b5df1781bad843dbe06e25b4989a92ad262131121ac0950975aa8a675399e67",
+          "key_values": [
+            "外形规格",
+            "有所不同",
+            "DIY"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-24",
+      "q": "给 U232 配 AB 编码器，产品页列的 PPR 支持范围是多大？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "支持 3 至 15 PPR。",
+      "reason": "编码器输入能力按每转脉冲数给出。",
+      "evidence": [
+        {
+          "product": "Unit EncoderMotor Driver",
+          "sku": "U232",
+          "series": "驱动单元",
+          "path": "static/zh_CN/unit/Unit_EncoderMotor_Driver.md",
+          "title": "Unit EncoderMotor Driver",
+          "sha256": "6b40332cebd0c415799e42ae5c337ab2cefcde4c586c5f394a110e2d2a00ba41",
+          "section": "规格参数",
+          "section_line": 69,
+          "line": 78,
+          "line_sha256": "25daaeade5ed1d24631ec36921282a3d6059040fff88f5968ba4eaaf70e33310",
+          "key_values": [
+            "AB 编码器",
+            "3 ~ 15 PPR"
+          ],
+          "attribute": "编码器",
+          "column": 2,
+          "raw_cell_sha256": "888d4a23ea78bc76a2536bf4f42da031eb7df3ebbf773f864626dc660071329d"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-25",
+      "q": "会议桌上摆一个 Atomic Voice Base，产品页有给麦克风最远能拾音多少米吗？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "没有给出最远拾音距离。麦克风一栏给出的信噪比为至少 65 dB。",
+      "reason": "信噪比不能直接推算可用的拾音距离。",
+      "evidence": [
+        {
+          "product": "Atomic Voice Base",
+          "sku": "A149",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_Voice_Base.md",
+          "title": "Atomic Voice Base",
+          "sha256": "2ede16790ccb81d6cb8576011013f79b6d2dbaf8505f5ff14aa75b2b6c95e456",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 55,
+          "line_sha256": "a9199dd59b572010c5b2e10bce9e45fe527ec854fa87cb28940cc0918ffbda56",
+          "key_values": [
+            "信噪比",
+            "≥65 dB"
+          ],
+          "attribute": "MEMS 麦克风",
+          "column": 2,
+          "raw_cell_sha256": "e7f211f0e4ed2747b29d0974af3d4a0dfc9c2628a5e7943db9de115bf27f8220"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-26",
+      "q": "Hat Yun 中间那层导光亚克力，边缘为什么还要做打磨？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "打磨是为了减少光散射，让灯光看起来更均匀、饱和。",
+      "reason": "结构介绍给出了这道加工工序对应的光学效果。",
+      "evidence": [
+        {
+          "product": "Hat Yun",
+          "sku": "U070",
+          "series": "其他",
+          "path": "static/zh_CN/hat/Hat_Yun.md",
+          "title": "Hat Yun",
+          "sha256": "f6f5563b728cdd11e29dbb93ae610df05c52eb8b4d223b64c5860f96aa6aae01",
+          "section": "描述",
+          "section_line": 12,
+          "line": 16,
+          "line_sha256": "5132ca846d7b280617bada3a55b14ca9c06e5c021a040ee6330f618ad9b4b19c",
+          "key_values": [
+            "导光亚克力",
+            "打磨",
+            "散射",
+            "均匀饱和"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-27",
+      "q": "在整理 Base DMX 的硬件清单，485 通信用的哪颗芯片？DMX 口配了哪几种 XLR 接头？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "485 通信用 SP3485EN-L/TR，DMX 连接器有 XLR-5 和 XLR-3 的公头、母头。",
+      "reason": "通信器件和灯光设备接头是两项不同的硬件信息。",
+      "evidence": [
+        {
+          "product": "Base DMX",
+          "sku": "M128",
+          "series": "Base",
+          "path": "static/zh_CN/base/Base_DMX.md",
+          "title": "Base DMX",
+          "sha256": "847bd3b3f155c48573bbf353db581e47fe4c728684aaa2fb5fd8cb1500ca5061",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 49,
+          "line_sha256": "7acd606f763b88e0ef52625d265be94f1cc566481b67493ee78fd0247958573b",
+          "key_values": [
+            "SP3485EN-L/TR"
+          ],
+          "attribute": "485 通讯",
+          "column": 2,
+          "raw_cell_sha256": "7ad894ffdb6454bbeac58cca262ce1b8564b6702ceda1154a13bad4aa06442c1"
+        },
+        {
+          "product": "Base DMX",
+          "sku": "M128",
+          "series": "Base",
+          "path": "static/zh_CN/base/Base_DMX.md",
+          "title": "Base DMX",
+          "sha256": "847bd3b3f155c48573bbf353db581e47fe4c728684aaa2fb5fd8cb1500ca5061",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 54,
+          "line_sha256": "6266b7a9ab2259f9e3d44547b1ab11a98b56111d8b4491f026934ee2d078c3ec",
+          "key_values": [
+            "XLR-5",
+            "XLR-3",
+            "公母头"
+          ],
+          "attribute": "DMX 接口",
+          "column": 2,
+          "raw_cell_sha256": "98165d6899e018cc2ba48e939a6a568218648104c2ef165a6d4a1269c65500d6"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-28",
+      "q": "第一次用串口控制 U197，默认的通信参数怎么填？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "默认 9600 bps，格式为 8N1。",
+      "reason": "使用通信方式一栏中的默认串口参数。",
+      "evidence": [
+        {
+          "product": "Unit AudioPlayer",
+          "sku": "U197",
+          "series": "音频单元",
+          "path": "static/zh_CN/unit/Unit_AudioPlayer.md",
+          "title": "Unit AudioPlayer",
+          "sha256": "b78d2dc32bb02d66243ad4b871eff81678d5340db66c69e7e57959495450bf13",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 56,
+          "line_sha256": "fa08d0163864f61b70ef0012df69758505cfa7a61401946232222c8d94c950e1",
+          "key_values": [
+            "默认",
+            "9600bps@8N1"
+          ],
+          "attribute": "通信方式",
+          "column": 2,
+          "raw_cell_sha256": "2a4b5383220fca77bc7a5c4b872ff4160a0d1cfaa7505304abc334c4ed7bf348"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-29",
+      "q": "PoE-P4 那块 AddOn Display 只拍到了板子背面，没看出是输入还是输出款。上面的视频转换芯片是哪颗？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请确认型号里的 In 或 Out。输入款用 LT6911D，输出款用 LT8912B。",
+      "reason": "两块扩展板的转换方向不同，芯片也不同。",
+      "evidence": [
+        {
+          "product": "AddOn Display In For PoE-P4",
+          "sku": "U220",
+          "series": "以太网",
+          "path": "static/zh_CN/addon/AddOn_Display_In_For_PoE-P4.md",
+          "title": "AddOn Display In For PoE-P4",
+          "sha256": "64c1baad64aa45be93481609e89344487906a2f345203e43a1ee116f71bcad85",
+          "section": "规格参数",
+          "section_line": 49,
+          "line": 53,
+          "line_sha256": "febece8672e9dc89aa41559c031ce28e0d9bb7c72a68bb289cc5969502396498",
+          "key_values": [
+            "LT6911D"
+          ],
+          "attribute": "转换芯片",
+          "column": 2,
+          "raw_cell_sha256": "572c3c07d9fc4c37531834e77b2274fd6f289f7d1e5c627047388a4d7d7c6356"
+        },
+        {
+          "product": "AddOn Display Out For PoE-P4",
+          "sku": "U221",
+          "series": "以太网",
+          "path": "static/zh_CN/addon/AddOn_Display_Out_For_PoE-P4.md",
+          "title": "AddOn Display Out For PoE-P4",
+          "sha256": "632c0fbcb5c1431c51d55a0d69908c1b712f6a64a357a56335ae01a11cd57458",
+          "section": "规格参数",
+          "section_line": 54,
+          "line": 58,
+          "line_sha256": "d626aa335791d4ac7c440dc751af024ebe78c2ae92c6e2d488e066e4dda0ece8",
+          "key_values": [
+            "LT8912B"
+          ],
+          "attribute": "转换芯片",
+          "column": 2,
+          "raw_cell_sha256": "1c1b5bbdbef01e8d71cc6f63f08c586af1f3dce4709c58893628fb42858544df"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-30",
+      "q": "Unit NFC 当卡用的时候能模拟哪些 NFC 类型？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "卡模拟模式列出 NFC-A 和 NFC-F。",
+      "reason": "读写器模式还有其他协议，回答时要限定在卡模拟模式。",
+      "evidence": [
+        {
+          "product": "Unit NFC",
+          "sku": "U216",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_NFC.md",
+          "title": "Unit NFC",
+          "sha256": "901d5ede6242c53fddd05fec5e077e1cd649c18cd2ca104d96c88d21172ec4cb",
+          "section": "规格参数",
+          "section_line": 49,
+          "line": 56,
+          "line_sha256": "c5436ba2d1eebadba0faee487a6548c2c155daf173aa54b5879fdd0de7cc7d8b",
+          "key_values": [
+            "卡模拟模式",
+            "NFC-A / NFC-F"
+          ],
+          "attribute": "支持协议",
+          "column": 2,
+          "raw_cell_sha256": "d3019c56e8d4dd6c0cd0922613d7350e3c05a0de2c41fafb70714b8a2971c485"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-31",
+      "q": "U185 默认增益下容易饱和，切到宽模式能改善吗，会牺牲什么？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "宽模式可避免传感器饱和，代价是检测距离缩短。",
+      "reason": "规格表列出模式名称，正文还说明了不同模式的取舍。",
+      "evidence": [
+        {
+          "product": "Unit TMOS PIR",
+          "sku": "U185",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_TMOS_PIR.md",
+          "title": "Unit TMOS PIR",
+          "sha256": "d053345923ed8e20095d0183434bb259cc26b36862b6820864d24ba4a278c820",
+          "section": "描述",
+          "section_line": 14,
+          "line": 18,
+          "line_sha256": "fc2f0f7882cf954f0410e5d27172606b954f6d8fb2a35927d803141d2e4755b3",
+          "key_values": [
+            "宽模式",
+            "检测距离短",
+            "避免传感器饱和"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-32",
+      "q": "A106-V21 从 RS485 那边取电时，Grove 口能给外设带多大电流？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "在 RS485 供电条件下，Grove 接口带载能力为 5 V、1.3 A。",
+      "reason": "这里要核对外设接口的供电能力，设备自身工作电流另有记录。",
+      "evidence": [
+        {
+          "product": "Atom DTU NBIoT2 v1.1",
+          "sku": "A106-V21",
+          "series": "Atom DTU",
+          "path": "static/zh_CN/atom/Atom_DTU_NBIoT2_v1.1.md",
+          "title": "Atom DTU NBIoT2 v1.1",
+          "sha256": "08ea3358750e064266de48ce27d9f1176d84e9c9ecae7f5770806174327c4cf5",
+          "section": "规格参数",
+          "section_line": 53,
+          "line": 66,
+          "line_sha256": "6693d29917baeb27935f415b89369d322d8ea1e8655a54bc777af687fbe5e799",
+          "key_values": [
+            "5V@1.3A",
+            "RS485 供电"
+          ],
+          "attribute": "Grove 接口带载能力",
+          "column": 2,
+          "raw_cell_sha256": "cca98cd673ffe4f2dac93725172d4174bc067bd4e6bcebb035f85a09d925169d"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-33",
+      "q": "M014-B 只带一组舵机时功率上限多少瓦？两组同时带载时整板最高又是多少瓦？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "单组最高 25 W，两组同时带载时总功率最高 35 W。",
+      "reason": "两种带载方式分别给出上限，双组总功率不能按单组数值翻倍。",
+      "evidence": [
+        {
+          "product": "Module13.2 Servo2",
+          "sku": "M014-B",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_Servo2.md",
+          "title": "Module13.2 Servo2",
+          "sha256": "b358cf10dd94c0d7a97136a4fd04ed1c96e19761649b11348ccc13594ba1c284",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 59,
+          "line_sha256": "1f85daadc339f5d9b89ea488a8da121a4e53f51e12c9034c72f64d4586d78478",
+          "key_values": [
+            "25W"
+          ],
+          "attribute": "单组最大带载能力",
+          "column": 2,
+          "raw_cell_sha256": "4f798581e580c9b8a9aac7abfd2b0ab3095ff771d4f366c583115bd8db7887cb"
+        },
+        {
+          "product": "Module13.2 Servo2",
+          "sku": "M014-B",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_Servo2.md",
+          "title": "Module13.2 Servo2",
+          "sha256": "b358cf10dd94c0d7a97136a4fd04ed1c96e19761649b11348ccc13594ba1c284",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 58,
+          "line_sha256": "68e1b0eb92b949109231777501b8fe94695293d19e8e23ff5e540114d33f63ce",
+          "key_values": [
+            "总功率",
+            "35W"
+          ],
+          "attribute": "双组同时带载能力",
+          "column": 2,
+          "raw_cell_sha256": "85aa5a6cd371cc1ea6e6503001deca5e496fb644a7e698941be0cef9a5f2ecc2"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-34",
+      "q": "做巡线演示，RoverC-Pro 用原配电池充满后，能连续跑多少分钟？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "该页没有给出连续行驶时间。它只说明配有 700 mAh 的可充电电池。",
+      "reason": "电池容量不足以确定小车持续行驶时的续航。",
+      "evidence": [
+        {
+          "product": "RoverC-Pro",
+          "sku": "K036-B",
+          "series": "机器人",
+          "path": "static/zh_CN/hat/RoverC-Pro.md",
+          "title": "RoverC-Pro",
+          "sha256": "d344ef3e7f53a53f78cfdeed5281c97a9a2453b593da087d43a974c93472a882",
+          "section": "描述",
+          "section_line": 17,
+          "line": 19,
+          "line_sha256": "86280ee1e15862f4c920ce260cc6fd1270c91689d8e086a0dd205c715d67d064",
+          "key_values": [
+            "16340",
+            "700mAh",
+            "可更换充电电池"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "acceptance-35",
+      "q": "给 A133-B 印一批条码标签，打印对比度最低要做到多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "要求打印对比度至少达到 20%。",
+      "reason": "对比度按百分比给出下限，条码线宽是另一项指标。",
+      "evidence": [
+        {
+          "product": "Atomic QRCode2 Base",
+          "sku": "A133-B",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_QRCode2_Base.md",
+          "title": "Atomic QRCode2 Base",
+          "sha256": "f17daf0efab4303e84a0dcb508ccba5f3c16fd0c42c83536e67ba3fb13cb3522",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 49,
+          "line_sha256": "2f9817c0b73f37e6042f05b274b51525b33d8bbd5a209de1b61a972718f90353",
+          "key_values": [
+            "≥ 20%"
+          ],
+          "attribute": "打印对比度",
+          "column": 2,
+          "raw_cell_sha256": "cd5ca1f268f6685d3921549a1dbcf376d629847206f5493f26e2071c85fdfff0"
+        }
+      ]
+    },
+    {
+      "id": "acceptance-36",
+      "q": "Chain DLight 选了 18bit，测量周期设成 100ms 怎么没生效？想尽量快的话该选哪一档？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "18 位转换要 100 ms，测量周期必须更长。相等时设置失败，原配置保留，可选的最快一档是 500 ms。",
+      "reason": "操作说明要求严格大于转换时间，还列出了该分辨率下可用的周期。",
+      "evidence": [
+        {
+          "product": "Chain DLight",
+          "sku": "U236",
+          "series": "传感器",
+          "path": "static/zh_CN/chain/Chain_DLight.md",
+          "title": "Chain DLight",
+          "sha256": "d85b78de61dbf950af8bb8eec4ad0be263523cae2917627cc43acc127b535b5e",
+          "section": "操作说明",
+          "section_line": 72,
+          "line": 86,
+          "line_sha256": "aaaee8d8b4a18e48fd420c597e1bbbd4788c92d7838d20856cfde9d29403c19b",
+          "key_values": [
+            "严格大于",
+            "保持原配置",
+            "18bit",
+            "100ms",
+            "500ms"
+          ]
+        }
+      ]
+    }
+  ]
+}
