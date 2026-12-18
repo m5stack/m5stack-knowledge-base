@@ -1,5 +1,5 @@
 import { api, button, bytes, collectionName, compact, el, empty, heading, icon, kindName,
-  notify, person, setBusy, status } from './core.js';
+  notify, person, select, setBusy, status } from './core.js';
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
@@ -15,6 +15,12 @@ const attributes = new Map(Object.entries({
   display: '显示屏', wifi: 'Wi-Fi', bluetooth: '蓝牙', keyboard: '键盘', key_count: '按键数量',
   speaker: '扬声器', rtc: '实时时钟', magnetometer: '磁力计', sensitivity: '灵敏度', voltage: '输入电压',
   temperature: '工作温度', current: '工作电流', standby_current: '待机电流',
+  measurement_period: '测量周期', sampling_rate: '采样速率', supply: '供电要求', dc_input: '直流输入电压',
+  light_range: '照度范围', target_temperature: '目标温度', sensor_temperature: '传感器工作温度',
+  snr: '信噪比', gain: '增益', brightness_steps: '亮度等级', load_point: '负载特性',
+  headset_standard: '耳机标准', bus_address: '总线地址', axis_output: '摇杆输出', push_output: '按键输出',
+  stick_angle: '摇杆角度', gas_accuracy: '适用量程内的测量精度', measurement_current: '电流量程',
+  battery_energy: '电池能量（瓦时）',
 }));
 const instructions = {
   files: '按产品和版本查找原件，或从集合目录逐级浏览。',
@@ -118,14 +124,38 @@ function fileRow(asset, ambiguous, showDetail, message) {
   return row;
 }
 
-function searchInfo(data) {
+function searchInfo(data, hasGaps) {
   const filters = Object.entries(data.resolved_filters || {}).map(([name, value]) => {
+    if (hasGaps && ['product', 'products', 'attribute'].includes(name)) return '';
     if (name === 'kind') value = kindName(value);
+    if (name === 'attribute') value = attributes.get(value) || value;
     if (Array.isArray(value)) value = value.join('、');
     if (typeof value === 'object') return '';
-    return value ? `${labels[name] || name} ${value}` : '';
+    return value ? `${name === 'products' ? labels.product : labels[name] || name} ${value}` : '';
   });
   return compact(filters);
+}
+
+function refineQuery(form, results) {
+  const edit = button('补充问题', () => {
+    form.q.focus();
+    form.q.setSelectionRange(form.q.value.length, form.q.value.length);
+    form.q.scrollIntoView({ block: 'center' });
+  }, 'text', 'edit');
+  // Never infer candidates from the full catalog or issue a file lookup.
+  const names = [...new Set(results.map(item => item.product).filter(Boolean))];
+  if (names.length < 2) return edit;
+  const choices = select('candidate', names.map(name => [name, name]), '选择型号');
+  choices.setAttribute('aria-label', '候选型号');
+  const apply = button('按型号查询', () => {
+    const product = form.form.elements.namedItem('product');
+    product.value = choices.value;
+    product.dispatchEvent(new Event('input', { bubbles: true }));
+    form.form.requestSubmit();
+  });
+  apply.disabled = true;
+  choices.addEventListener('change', () => { apply.disabled = !choices.value; });
+  return el('div', 'actions clarify', choices, apply, edit);
 }
 
 export function explorer(mode, navigate) {
@@ -213,39 +243,45 @@ export function explorer(mode, navigate) {
   }
 
   function showHeader(target, data, count) {
+    const clarify = !files && data.outcome === 'ambiguous';
     toolbar.hidden = false;
     if (target.collection) {
       breadcrumb.replaceChildren(breadcrumbs(target, browse));
       directory.highlight(target, data.directories);
     } else {
-      breadcrumb.replaceChildren(el('strong', '', '查询结果'));
+      breadcrumb.replaceChildren(el('strong', '', clarify ? '请补充查询条件' : '查询结果'));
       if (files) {
         directory.highlight();
         breadcrumb.append(button('返回目录', () => browse(lastDirectory?.collection || defaultCollection, lastDirectory?.path), 'text'));
       }
     }
     const total = data.total == null || count === data.total ? '' : ` / ${data.total}`;
-    resultCount.textContent = `${count}${total} 项`;
-    const explanation = searchInfo(data);
+    resultCount.textContent = clarify && !count ? '' : `${count}${total} ${clarify ? '条候选证据' : '项'}`;
     const note = [];
     if (files && data.outcome === 'ambiguous') {
       const prompt = data.clarification || '有多份匹配。请核对对象和版次，选定其中一份。';
       const all = button('列出全部', () => search({ ...target.request, selection: 'list' }), 'text');
       notify(outcome, prompt, 'warn', all);
     } else {
+      if (clarify) note.push(data.clarification || '请说明要查询的型号或使用条件。');
       const facts = data.trace?.find(hop => hop.step === 'facts')?.outcome;
       if (data.outcome === 'conflict' || facts === 'conflict') note.push('资料有冲突，请核对各条证据。');
-      if (data.outcome === 'insufficient_evidence' || facts === 'insufficient_evidence') {
+      const missingAttributes = data.coverage?.missing_attributes || {};
+      const gaps = Object.entries(missingAttributes);
+      const missing = (data.missing_products || data.coverage?.missing_products || [])
+        .filter(name => !Object.hasOwn(missingAttributes, name));
+      const hasGaps = gaps.length > 0 || missing.length > 0;
+      const insufficient = data.outcome === 'insufficient_evidence' || facts === 'insufficient_evidence';
+      if (insufficient && !hasGaps) {
         note.push('证据不足，当前资料无法确认结论。');
       }
-      const missing = data.missing_products || data.coverage?.missing_products;
-      const gaps = Object.entries(data.coverage?.missing_attributes || {});
       if (gaps.length) {
         const details = gaps.slice(0, 8).map(([product, keys]) =>
           product + ' 缺少' + keys.map(k => attributes.get(k) || k).join('、') + '的证据');
         if (gaps.length > 8) details.push('另有 ' + (gaps.length - 8) + ' 款型号未列出');
         note.push(details.join('。') + '。');
-      } else if (missing?.length) note.push('缺少资料的型号　' + missing.join('、'));
+      }
+      if (missing.length) note.push('缺少资料的型号　' + missing.join('、') + '。');
       const state = data.index_status || {};
       const pending = (state.pending || 0) + (state.processing || 0);
       if (pending) note.push(`检索范围内有 ${pending} 份内容待解析。`);
@@ -253,7 +289,9 @@ export function explorer(mode, navigate) {
       if (data.degraded === 'index_unavailable') note.push('内容索引暂不可用，请稍后重试。');
       else if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
       if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
-      notify(outcome, compact([...note, explanation]), note.length ? 'warn' : '');
+      const explanation = clarify ? '' : searchInfo(data, hasGaps);
+      const actions = clarify ? [refineQuery(form, data.results || [])] : [];
+      notify(outcome, compact([note.join(' '), explanation]), note.length ? 'warn' : '', ...actions);
     }
   }
 
@@ -304,7 +342,7 @@ export function explorer(mode, navigate) {
       }
       showHeader(target, data, rows.size);
       notify(message);
-      next = !files && rows.size < data.total && rows.size < 100
+      next = !files && rows.size && rows.size < data.total && rows.size < 100
         ? Math.min(100, rows.size + target.request.limit) : data.next_cursor;
       pager.hidden = !next;
       const old = [...body.children];
@@ -313,7 +351,7 @@ export function explorer(mode, navigate) {
         children.push(el('div', 'cross-evidence', el('h3', '', '查找依据'),
           ...data.evidence.map(result => evidence(result, showDetail))));
       }
-      if (!rows.size) {
+      if (!rows.size && (files || !['ambiguous', 'insufficient_evidence'].includes(data.outcome))) {
         children.push(target.collection ? empty('此目录为空', '可以切换其他集合，或使用上方的查找。')
           : empty('没有符合条件的结果', '请核对型号、资料版本与查询范围。'));
       } else if (files && data.results.length) {

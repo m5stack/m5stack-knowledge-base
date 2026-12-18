@@ -15,7 +15,12 @@ export function evidence(result, openAsset) {
     ? compact([result.product, result.attribute || result.key])
     : compact([result.product, result.heading || result.title || result.section || c.filename || collectionName(c.collection)]);
   const body = el('article', 'evidence', el('h3', '', title || '原文证据'));
-  if (result.value != null) body.append(el('p', 'fact-value', result.value));
+  if (result.matched_condition) {
+    const values = el('dl', 'condition-values',
+      el('dt', '', '匹配条件与数值'), el('dd', 'fact-value', result.matched_condition));
+    if (result.value != null) values.append(el('dt', '', '完整原文'), el('dd', '', result.value));
+    body.append(values);
+  } else if (result.value != null) body.append(el('p', 'fact-value', result.value));
   if (result.condition) body.append(el('p', 'sub', '适用条件　' + result.condition));
   if (result.snippet && result.type !== 'fact') body.append(el('blockquote', '', result.snippet));
   if (c.doc_id) {

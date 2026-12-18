@@ -418,7 +418,7 @@ def knowledge(page, output, limited=False):
     page.keyboard.press("Escape")
     q.fill("DemoChip 一次充电能撑多久")
     q.press("Enter")
-    expect(page.locator(".results:visible")).to_contain_text("证据不足")
+    expect(page.locator(".results:visible .notice.warn")).to_have_text("DemoChip 缺少续航时间的证据。")
     btn(page, "内容").click()
     page.get_by_role("searchbox").fill("DemoChip")
     page.get_by_role("searchbox").press("Enter")
@@ -432,6 +432,137 @@ def knowledge(page, output, limited=False):
     expect(page.locator(".results:visible .evidence")).to_have_count(5)
     btn(page, "加载更多").click()
     expect(page.locator(".results:visible .evidence")).to_have_count(10)
+
+
+def clarifications(page, output, limited=False):
+    """Exercise both knowledge tabs with synthetic response variants and real role-based UI."""
+    form = page.locator(".query:visible")
+    q = form.get_by_role("searchbox")
+    results = page.locator(".results:visible")
+    warning = results.locator(".notice.warn")
+    rows = results.locator("article.evidence")
+    choices = results.get_by_label("候选型号")
+
+    def submit(endpoint, items, *, outcome="ambiguous", via_button=False, **fields):
+        suffix = "/api/v1/" + endpoint
+        body = {"outcome": outcome, "results": items, "total": len(items), **fields}
+        page.route("**" + suffix, lambda route: route.fulfill(json=body), times=1)
+        with page.expect_response(lambda r: r.url.endswith(suffix)) as response:
+            if via_button:
+                btn(results, "按型号查询").click()
+            else:
+                q.press("Enter")
+        request = response.value.request.post_data_json
+        assert "selection" not in request
+        expect(results).to_have_attribute("aria-busy", "false")
+        expect(rows).to_have_count(len(items))
+        expect(btn(results, "列出全部")).to_have_count(0)
+        expect(btn(results, "下载")).to_have_count(0)
+        return request
+
+    fact = {
+        "type": "fact",
+        "product": "DemoBoard",
+        "attribute": "工作电流",
+        "value": "背光开启 120 mA\n背光关闭 < 50 mA",
+        "citation": {
+            "doc_id": "d_fixture",
+            "revision": 2,
+            "collection": "products-docs",
+            "asset_id": "a_fixture",
+            "line_start": 11,
+            "links": {"original": "/api/v1/files/a_fixture/original"},
+        },
+    }
+    other = {
+        "type": "passage",
+        "product": "DemoModule",
+        "snippet": "模块在 5 V 下测试。",
+        "citation": {
+            "doc_id": "d_other",
+            "collection": "products-docs",
+            "revision": 1,
+            "line_start": 3,
+        },
+    }
+    btn(page, "内容").click()
+    btn(form, "重置").click()
+    form.locator("[name=collection]").select_option("products-docs")
+    form.locator("[name=hardware_version]").fill("v1.0")
+    q.fill("工作电流是多少")
+    question = "请确认型号 <b>DemoBoard</b> 或 DemoModule。"
+    submit("search", [fact, other], clarification=question)
+    expect(warning).to_contain_text(question)
+    expect(warning.locator("b")).to_have_count(0)
+    expect(rows.first).to_contain_text("第 11 行")
+    expect(rows.last).to_contain_text(other["snippet"])
+    expect(rows.last).to_contain_text("第 3 行")
+    expect(btn(results, "读正文")).to_have_count(0 if limited else 2)
+    expect(btn(results, "查看原件")).to_have_count(0 if limited else 1)
+    expect(btn(results, "按型号查询")).to_be_disabled()
+    expect(choices.locator("option")).to_have_count(3)
+    if not limited:
+        screenshot(page, output, "clarify-model")
+        page.set_viewport_size({"width": 320, "height": 844})
+        screenshot(page, output, "clarify-model")
+    choices.select_option("DemoBoard")
+    selected = {**fact, "matched_condition": "背光关闭 < 50 mA"}
+    request = submit("search", [selected], outcome="found", via_button=True)
+    assert request["filters"] == {"hardware_version": "v1.0", "product": "DemoBoard"}
+    assert request["collections"] == ["products-docs"] and request["q"] == "工作电流是多少"
+    expect(warning).to_have_count(0)
+    expect(rows.locator("dd.fact-value")).to_have_text(selected["matched_condition"])
+    expect(rows.locator(".condition-values dd").last).to_have_text(fact["value"])
+    expect(rows.locator(".condition-values dd").last).to_be_visible()
+    if limited:
+        expect(btn(results, "读正文")).to_have_count(0)
+        expect(btn(results, "查看原件")).to_have_count(0)
+        return
+
+    page.set_viewport_size({"width": 1440, "height": 900})
+    btn(page, "规格").click()
+    btn(form, "重置").click()
+    q.fill("DemoBoard 工作电流")
+    submit("facts", [fact, {**fact, "condition": "省电模式"}], clarification="请说明背光状态。")
+    expect(warning).to_contain_text("请说明背光状态。")
+    expect(choices).to_have_count(0)
+    expect(rows.last).to_contain_text("省电模式")
+    btn(results, "补充问题").click()
+    expect(q).to_be_focused()
+    page.keyboard.insert_text("，背光关闭")
+    request = submit("facts", [selected], outcome="found")
+    assert request["q"] == "DemoBoard 工作电流，背光关闭"
+    expect(rows.locator(".condition-values dt")).to_have_text(["匹配条件与数值", "完整原文"])
+    expect(rows.locator(".condition-values dd")).to_have_text(
+        [selected["matched_condition"], fact["value"]]
+    )
+    screenshot(page, output, "condition")
+    page.set_viewport_size({"width": 390, "height": 844})
+    screenshot(page, output, "condition")
+    q.fill("这个模块的参数是什么")
+    submit("facts", [], clarification="请提供完整型号。")
+    expect(warning).to_contain_text("请提供完整型号。")
+    expect(results).not_to_contain_text("没有符合条件的结果")
+    expect(choices).to_have_count(0)
+    expect(btn(results, "加载更多")).to_have_count(0)
+    btn(results, "补充问题").click()
+    expect(q).to_be_focused()
+    expect(q).to_have_value("这个模块的参数是什么")
+    screenshot(page, output, "clarify-empty")
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    q.fill("CoreS3 的 Flash 和续航时间")
+    submit(
+        "facts",
+        [{"type": "fact", "product": "CoreS3", "attribute": "Flash", "value": "16MB"}],
+        outcome="insufficient_evidence",
+        resolved_filters={"product": "CoreS3"},
+        coverage={"missing_products": ["CoreS3"], "missing_attributes": {"CoreS3": ["runtime"]}},
+    )
+    expect(warning).to_have_text("CoreS3 缺少续航时间的证据。")
+    expect(rows).to_contain_text("16MB")
+    submit("facts", [], outcome="insufficient_evidence")
+    expect(warning).to_have_text("证据不足，当前资料无法确认结论。")
 
 
 def edit(page, client, auth, output):
@@ -703,12 +834,14 @@ def exercise(browser, output):
                 layout(page, client, auth, output)
                 files(page, expected, output)
                 knowledge(page, output)
+                clarifications(page, output)
                 edit(page, client, auth, output)
                 admin(page, output)
                 logout(page)
                 login(page, auth["text_reader"])
                 expect(btn(page, "文件")).to_have_count(0)
                 knowledge(page, output, limited=True)
+                clarifications(page, output, limited=True)
                 logout(page)
                 login(page, auth["writer"])
                 expect(btn(page, "文件")).to_have_count(0)

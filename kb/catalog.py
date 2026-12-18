@@ -89,7 +89,62 @@ def _spelling(name: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", name).casefold().replace("‐", "-").split())
 
 
-def _labels(assets: list[dict]) -> dict[str, set[str]]:
+_SERIES_WORD = r"(?:unit|hat|module|base)"
+_SERIES_PREFIX = re.compile(r"^" + _SERIES_WORD + " ", re.IGNORECASE | re.ASCII)
+_ROMAN = {n: i for i, n in enumerate(("II", "III", "IV", "V", "VI", "VII", "VIII", "IX"), start=2)}
+_GENERATION = re.compile(
+    r"([a-z]{3,})(?:[ -]?([1-9])|[ -](" + "|".join(_ROMAN) + r"))"
+    r"((?:[ +]|-(?![0-9])|\.(?=[a-z])).*)?",
+    re.IGNORECASE | re.ASCII,
+)
+_MINI = re.compile(r"(?<!\S)mini(?!\S)", re.IGNORECASE | re.ASCII)
+_ORDINAL = r"(?:第 *)?[一二三四五六七八九十两零〇0-9]{1,4} *代(?!码|号|理|表)"
+_SPOKEN_MARKER = re.compile(r"迷你|" + _ORDINAL)
+_BEFORE_MODEL = re.compile(r"迷你(?:版)? *$")
+_AFTER_MODEL = re.compile(r" *(?:迷你|" + _ORDINAL + ")")
+_WRONG_SERIES = re.compile(r"(?<![a-z0-9_.+/-])" + _SERIES_WORD + r" $")
+_EXTRA_VARIANT = re.compile(
+    r" (?:pro|lite|plus|mini|max|ultra|se|\d+(?:\.\d+)?(?:ma|a))(?![a-z0-9_.+/-])"
+)
+
+
+def has_spoken_label(q: str) -> bool:
+    """Cheap gate for optional localized model names, excluding e.g. 'Board2代码'."""
+    return "迷你" in q or ("代" in q and _SPOKEN_MARKER.search(q) is not None)
+
+
+def spoken_labels(product: str) -> list[str]:
+    """Derive query spellings from one visible canonical title, never a SKU or path."""
+    title = " ".join(unicodedata.normalize("NFKC", product).replace("‐", "-").split())
+    model = _SERIES_PREFIX.sub("", title)
+    variants = []
+    # A short ordinal must be attached to a word, not a rating (10A), chip
+    # number (ABC123) or revision (v1.2). Preserve every following qualifier.
+    # A mixed-case name ending in one capital and a digit can also denote
+    # a platform code (S3, C6). Leave these intact.
+    if (match := _GENERATION.fullmatch(model)) and not re.match(r"[a-zA-Z]+[a-z][A-Z][1-9]", model):
+        stem, digit, roman, tail = match.groups("")
+        number = int(digit) if digit else _ROMAN[roman.upper()]
+        for numeral in ("一二三四五六七八九"[number - 1], str(number)):
+            for prefix in ("", "第"):
+                for space in ("", " "):
+                    variants.append(f"{stem}{space}{prefix}{numeral}代{tail}")
+    # Translate only the standalone Mini marker. Other words must survive
+    # verbatim even for a model with several suffixes or punctuation.
+    if mini := _MINI.search(model):
+        before, after = model[: mini.start()].strip(), model[mini.end() :].strip()
+        if before or after:
+            for marker in ("迷你版", "迷你"):
+                for space in ("", " "):
+                    variants.append(space.join(filter(None, (before, marker, after))))
+                    if not before or not after:
+                        variants.append(space.join(filter(None, (after, marker, before))))
+    if model != title:
+        variants.extend([title[: -len(model)] + variant for variant in variants])
+    return list(dict.fromkeys(variants))
+
+
+def _labels(assets: list[dict], text: str = "") -> dict[str, set[str]]:
     """Build a query-local dictionary. Never borrow identity hints across scopes."""
     names: dict[str, set[str]] = defaultdict(set)
     canonical: dict[str, set[str]] = defaultdict(set)
@@ -107,6 +162,11 @@ def _labels(assets: list[dict]) -> dict[str, set[str]]:
             canonical[_fold(related)].add(related)
             if not related.isascii():
                 names[_spelling(related)].add(related)
+    if has_spoken_label(text):
+        for products in canonical.values():
+            for product in products:
+                for label in spoken_labels(product):
+                    names[_fold(label)].add(product)
     # An alias must never shadow an exact model in the same visible catalog.
     names.update(canonical)
     return names
@@ -146,10 +206,29 @@ def _query_text(q: str) -> str:
     return " ".join(_fold(q).split())
 
 
+def _model_spans(text: str, labels) -> list[tuple[int, int, str]]:
+    spans = _word_spans(text, labels)
+    if not has_spoken_label(text):
+        return spans
+    # Unknown variants must not fall back to a visible base name or a
+    # shorter alias from a different series. Keep other mentions independent.
+    return [
+        (start, end, label)
+        for start, end, label in spans
+        if not _BEFORE_MODEL.search(text[:start])
+        and not _AFTER_MODEL.match(text[end:])
+        and not (
+            has_spoken_label(label)
+            and (_WRONG_SERIES.search(text[:start]) or _EXTRA_VARIANT.match(text[end:]))
+        )
+    ]
+
+
 def names_in_query(assets: list[dict], q: str) -> list[str]:
     """Return canonical products in mention order; conflicting aliases stay plural."""
-    labels = _labels(_visible(assets))
-    spans = _word_spans(_query_text(q), labels)
+    text = _query_text(q)
+    labels = _labels(_visible(assets), text)
+    spans = _model_spans(text, labels)
     return list(dict.fromkeys(name for _, _, hit in spans for name in sorted(labels[hit])))
 
 
@@ -208,7 +287,9 @@ def _latest(records: list[dict]) -> list[dict]:
     return [r for r, v in zip(records, numbers) if v == last]
 
 
-def _versions(records: list[dict], include_history: bool) -> list[dict]:
+def _versions(
+    records: list[dict], include_history: bool, *, separate_products: bool = False
+) -> list[dict]:
     if include_history:
         return records
     chosen = []
@@ -225,6 +306,9 @@ def _versions(records: list[dict], include_history: bool) -> list[dict]:
             row.get("kind"),
             family,
             row.get("subject") or row.get("product"),
+            # A newer release cannot resolve a collision between models
+            # sharing the same subject and family.
+            row.get("product") if separate_products else None,
             row.get("role"),
             row.get("locale"),
             _version_number(_value(row, "hardware_version")) or row.get("hardware_version"),
@@ -419,7 +503,7 @@ _TYPED_VERSION = re.compile(
 
 def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     """Resolve identifiers from the visible catalog before parsing ordinary words."""
-    labels = _labels(assets)
+    labels = _labels(assets, text)
     sku_products = set()
     skus, subjects, repos = {}, {}, {}
     for row in assets:
@@ -436,7 +520,7 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
             and (row.get("kind") != "firmware" or not _word_spans(subject, labels))
         ):
             subjects[subject] = row["subject"]
-    spans = _word_spans(text, labels.keys() | subjects.keys() | repos.keys() | skus.keys())
+    spans = _model_spans(text, labels.keys() | subjects.keys() | repos.keys() | skus.keys())
     previous = None
     for start, end, label in spans:
         if label in labels:
@@ -471,7 +555,10 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
             intent.products = sku_products
     if len(intent.products) == 1:
         intent.add("product", next(iter(intent.products)))
-    return _without(text, spans)
+    remaining = _without(text, spans)
+    if has_spoken_label(remaining):
+        intent.inconsistent = True
+    return remaining
 
 
 def _interpret(assets: list[dict], q: str) -> _Intent:
@@ -739,7 +826,9 @@ def select_files(assets: list[dict], request: dict) -> dict:
                     for v in intent.versions
                 )
             ]
-            rows = _versions(rows, False) + explicit_releases
+            rows = (
+                _versions(rows, False, separate_products=len(intent.products) > 1) + explicit_releases
+            )
         rows = list({r["asset_id"]: r for r in rows}.values())
         rows.sort(
             key=lambda row: (

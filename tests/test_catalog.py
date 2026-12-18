@@ -5,7 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from kb.catalog import filter_assets, names_in_query, resolve_query, select_files
+from kb.catalog import (
+    filter_assets,
+    has_spoken_label,
+    names_in_query,
+    resolve_query,
+    select_files,
+    spoken_labels,
+)
 
 FIXTURE = json.loads((Path(__file__).parents[1] / "benchmarks/file-queries.json").read_text())
 
@@ -92,6 +99,130 @@ def test_standalone_brand_before_an_exact_model_only():
         assert ids(select_files(rows, {"q": q})["results"]) == {"board"}
     for q in ("M5Stack-X1 PanelX 原理图", "M5Stack UnknownBoard 原理图", "M5Stack PanelX Pro 原理图"):
         assert select_files(rows, {"q": q})["outcome"] == "not_found"
+
+
+def test_spoken_model_names_bind_full_titles_and_preserve_mention_order():
+    rows = [
+        record("a", product="Unit Thermal2", sku="XA01"),
+        record("b", product="Hat Mini JoyC", sku="XA02"),
+        record("c", product="Module Prism3", sku="XA03"),
+        record("d", product="Unit Mini Gyro-Pro", sku="XA04"),
+        record("e", product="Base Orbit-Ⅳ", sku="XA05"),
+        record("f", product="Beacon Mini", sku="XA06"),
+        record("g", product="Unit Prism3 10A", sku="XA07"),
+    ]
+    for label, row in zip(
+        (
+            "Thermal 二代",
+            "迷你版 JoyC",
+            "Prism第三代",
+            "迷你Gyro-Pro",
+            "Orbit 四代",
+            "Beacon 迷你版",
+            "Prism 3代 10A",
+        ),
+        rows,
+        strict=True,
+    ):
+        assert label in spoken_labels(row["product"])
+        q = f"请找 {label.swapcase()} 的原理图"
+        assert names_in_query(rows, q) == [row["product"]]
+        assert resolve_query(rows, q) == {"product": row["product"], "kind": "schematic_pdf"}
+        assert select_files(rows, {"q": q})["results"] == [row]
+    q = "迷你版 JoyC 和 Thermal 二代、XA02、Module Prism 第3代"
+    assert names_in_query(rows, q) == ["Hat Mini JoyC", "Unit Thermal2", "Module Prism3"]
+    assert ids(select_files(rows, {"q": q, "selection": "list"})["results"]) == {"b"}
+    q = "迷你版 JoyC 和 Thermal 二代、Module Prism 第3代"
+    assert ids(select_files(rows, {"q": q, "selection": "list"})["results"]) == {"a", "b", "c"}
+
+
+def test_spoken_collision_needs_disambiguation_and_respects_hard_filters():
+    rows = [
+        record("u", product="Unit Nimbus2", sku="XZ10"),
+        record("h", product="Hat Nimbus-II", sku="XZ20", version="v2.0"),
+        record("o", product="Nimbus", sku="XZ30"),
+        record("old", product="Hat Nimbus-II", sku="XZ20", version="v1.0"),
+    ]
+    q = "Nimbus 二代原理图"
+    assert names_in_query(rows, q) == ["Hat Nimbus-II", "Unit Nimbus2"]
+    result = select_files(rows, {"q": q, "limit": 1})
+    assert result["outcome"] == "ambiguous" and ids(result["results"]) == {"u", "h"}
+    assert "产品型号" in result["clarification"]
+    assert "product" not in resolve_query(rows, q)
+    assert select_files(rows, {"q": "Hat " + q})["results"] == [rows[1]]
+    assert select_files(rows, {"q": q, "filters": {"sku": "XZ10"}})["results"] == [rows[0]]
+    for filters in ({"product": "Nimbus"}, {"sku": "XZ30"}, {"product": "Nimbus 二代"}):
+        assert select_files(rows, {"q": q, "filters": filters})["outcome"] == "not_found"
+    assert not filter_assets(rows, {"product": "Nimbus 二代"})
+    # An exact, visible canonical title retains priority over inferred aliases.
+    literal = record("lit", product="Nimbus 二代", sku="XZ40")
+    assert names_in_query([*rows, literal], q) == ["Nimbus 二代"]
+
+
+def test_spoken_aliases_do_not_drop_unknown_markers_prefixes_or_suffixes():
+    rows = [
+        record("n", product="Nimbus", sku="XZ01"),
+        record("s", product="Unit Nimbus2", sku="XZ02"),
+        record("t", product="Hat Mini Nimbus", sku="XZ03"),
+        record("w", product="Module Mini Wing-Pro", sku="XZ04"),
+        record("z", product="Module Volt2 10A", sku="XZ05"),
+    ]
+    for label in (
+        "Nimbus 三代",
+        "Nimbus 二代-Pro",
+        "Nimbus 二代 Lite",
+        "Nimbus 二代 1A",
+        "Hat Nimbus 二代",
+        "Unit 迷你版 Nimbus",
+        "迷你版 NimbusX",
+        "迷你版 Nimbus-Pro",
+        "迷你版 Wing",
+        "Volt 二代",
+        "Volt 二代 1A",
+        "Extra-Nimbus 二代",
+    ):
+        assert names_in_query(rows, label) == [], label
+        assert select_files(rows, {"q": label + "的原理图"})["outcome"] == "not_found", label
+    for title in (
+        "Unit Switch10A",
+        "Sensor 1A",
+        "Zoom123",
+        "Readout4-20mA",
+        "Miniature",
+        "Focus v1.2",
+        "CoreS3",
+        "Module DeltaC6-Pro",
+    ):
+        assert spoken_labels(title) == []
+    assert names_in_query(rows, "Nimbus 三代和迷你版 Nimbus") == ["Hat Mini Nimbus"]
+    assert select_files(rows, {"q": "Nimbus 二代", "filters": {"product": "Nimbus"}})["results"] == []
+
+
+def test_spoken_aliases_use_only_authorized_visible_canonical_models():
+    rows = [
+        record("base", product="Pixel", aliases=["Unit Pixel2"], sku="XX11"),
+        record("other", product="Unit Pixel2", collection="elsewhere", sku="XX12"),
+        record("gone", product="Hat Mini Pixel", lifecycle="deleted", sku="XX13"),
+        record("old", product="Pixel3", revision=1, current_revision=2, sku="XX14"),
+    ]
+    visible = [r for r in rows if r["collection"] == "schematics"]
+    for q in ("Pixel 二代", "Pixel 三代", "迷你版 Pixel"):
+        assert names_in_query(visible, q) == []
+        assert not resolve_query(visible, q)
+        result = select_files(rows, {"q": q, "collections": ["schematics"]})
+        assert result == {"outcome": "not_found", "resolved_filters": {}, "results": []}
+
+
+def test_ordinary_queries_skip_spoken_alias_generation(monkeypatch):
+    def unexpected(_product):
+        pytest.fail("ordinary lookup generated spoken forms")
+
+    monkeypatch.setattr("kb.catalog.spoken_labels", unexpected)
+    rows = [record("p", product="Unit Pixel2")]
+    for q in ("Unit Pixel2", "Unit Pixel2代码", "找一下 Unit Pixel2 的源代码"):
+        assert not has_spoken_label(q)
+        assert names_in_query(rows, q) == ["Unit Pixel2"]
+        assert resolve_query(rows, q)["product"] == "Unit Pixel2"
 
 
 @pytest.fixture

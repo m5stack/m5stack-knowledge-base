@@ -205,6 +205,8 @@ button.tree-link[aria-current] { background: var(--active); border-left-color: v
 .notice.success { color: var(--success); }
 .results > .notice, .panel > .notice { padding: 10px var(--pad); background: var(--m5-surface-subtle); border-top: 1px solid var(--m5-line); }
 .results > .notice.warn, .panel > .notice.warn { background: #fff8ec; }
+.notice .clarify { flex-basis: 100%; color: var(--m5-ink); }
+.clarify select { width: min(230px, 100%); }
 .results > .notice.error, .panel > .notice.error { background: #fff5f5; }
 .empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 58px 20px; }
 .empty > .icon { width: 36px; height: 36px; stroke-width: 1.4; margin-bottom: 8px; color: var(--m5-blue); }
@@ -255,7 +257,11 @@ button.filename { justify-content: flex-start; padding: 0; min-height: 0; text-a
 .rule-level { color: var(--m5-blue-deep); }
 .rule .warn { margin-bottom: 8px; }
 .evidence blockquote { padding-block: 10px; max-width: 90ch; white-space: pre-wrap; }
-.fact-value { font-size: 21px; line-height: 1.45; font-weight: 600; margin-top: 6px; }
+.fact-value { font-size: 21px; line-height: 1.45; font-weight: 600; margin-top: 6px; white-space: pre-wrap; }
+.condition-values { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin-top: 12px; }
+.condition-values dt { color: var(--m5-ink-2); font-size: 13px; padding-top: 2px; }
+.condition-values dd { white-space: pre-wrap; }
+.condition-values .fact-value { margin: 0; font-size: 18px; color: var(--m5-blue-deep); }
 .source { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-top: 10px; }
 .source .actions { flex: none; }
 .citation { color: var(--m5-ink-2); font-size: 13px; }
@@ -412,6 +418,9 @@ td:not(:has(button)) { min-width: 132px; }
   .file-row .actions { grid-area: actions; }
   .file-row .actions button { min-width: 44px; }
   .source { flex-direction: column; gap: 4px; }
+  .condition-values { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .condition-values dt:not(:first-child) { margin-top: 6px; }
+  .clarify select { width: 100%; }
   .actions { gap: 6px; }
   .metrics { grid-template-columns: 1fr 1fr; row-gap: 14px; }
   .metrics div:nth-child(3) { padding-left: 0; border-left: 0; }
