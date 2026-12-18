@@ -235,6 +235,74 @@ def sample(page, args, stage):
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     shot("manual-mobile")
+    if args.expanded:
+        page.set_viewport_size({"width": 1440, "height": 940})
+        stage[0] = "batch-selection"
+        inventory = ask("文件", "列出 CoreS3 的全部资料")
+        assert inventory["outcome"] == "found" and inventory["total"] == 15
+        rows = page.locator(".results:visible article.file-row")
+        expect(rows.locator(".batch-check")).to_have_count(4)
+        for result in inventory["results"]:
+            choice = rows.filter(has_text=result["filename"]).locator(".batch-check input")
+            if result["availability"] != "available":
+                expect(choice).to_have_count(0)
+            elif result["role"] in ("mainboard", "mechanical"):
+                choice.check()
+        button(page, "批量取件").click()
+        panel = page.locator("dialog[open]")
+        expect(panel).to_contain_text("共 2 份原件")
+        shot("batch-selection")
+        stage[0] = "batch-downloads"
+        with (
+            page.expect_download(lambda d: d.suggested_filename == "Sch_M5_CoreS3_v1.0.pdf") as a,
+            page.expect_download(lambda d: d.suggested_filename == "CoreS3.stl") as b,
+        ):
+            button(panel, "确认取件").click()
+        for event, original in zip((a, b), report["originals"][:2], strict=True):
+            body = event.value.path().read_bytes()
+            assert hashlib.sha256(body).hexdigest() == original["sha256"]
+            assert len(body) == original["size_bytes"]
+        expect(panel).to_contain_text("已发起 2 / 2 份下载")
+        report["batch_verified"] = 2
+        shot("batch-complete")
+        page.keyboard.press("Escape")
+        stage[0] = "power"
+        standby = ask("规格", "U182 待机电流")
+        assert standby["outcome"] == "ambiguous" and "电压" in standby["clarification"]
+        expect(page.locator("#work")).to_contain_text(standby["clarification"])
+        button(page, "补充问题").click()
+        expect(page.locator(".query:visible").get_by_role("searchbox")).to_be_focused()
+        answer = ask("规格", "U182 在 RS-485 口 16V 供电时待机电流是多少")
+        assert answer["outcome"] == "found"
+        (point,) = answer["results"]
+        assert point["matched_condition"] in point["value"] == standby["results"][0]["value"]
+        assert "32mA" in point["matched_condition"] and "70mA" not in point["matched_condition"]
+        shown = page.locator(".results:visible .condition-values")
+        expect(shown.locator(".fact-value")).to_have_text(point["matched_condition"])
+        expect(shown).to_contain_text(point["value"])
+        assert point["citation"]["line_start"] == 75 and point["citation"]["source_rev"] == DOCS
+        report["condition_line"] = 75
+        shot("condition")
+        stage[0] = "missing"
+        unsupported = ask("内容", "U104 读到 6500ppm 时的精度")
+        assert unsupported["outcome"] == "insufficient_evidence" and not unsupported["results"]
+        expect(page.locator("#work")).to_contain_text("适用量程内的测量精度")
+        stage[0] = "clarify"
+        family = ask("内容", "Unit INA226 能测到几安的电流")
+        assert family["outcome"] == "ambiguous" and family["total"] == 2
+        expect(page.locator("#work")).to_contain_text(family["clarification"])
+        shot("variants")
+        page.get_by_role("combobox", name="候选型号").select_option("Unit INA226-1A")
+        with page.expect_response(lambda r: r.url.endswith("/api/v1/search")) as observed:
+            button(page, "按型号查询").click()
+        answer = observed.value.json()
+        assert answer["outcome"] == "found"
+        (small,) = answer["results"]
+        assert small["product"] == "Unit INA226-1A" and "±1A" in small["value"]
+        assert small["citation"]["line_start"] == 54 and small["citation"]["source_rev"] == DOCS
+        expect(page.locator(".results:visible .evidence")).to_have_count(1)
+        expect(page.locator(".results:visible .evidence")).to_contain_text(small["value"])
+        report["clarification"] = {"variants": 2, "selected": small["sku"], "line": 54}
     return report
 
 
@@ -292,6 +360,9 @@ def main(args, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument(
+        "--expanded", action="store_true", help="Check batch downloads and expanded product evidence"
+    )
     parser.add_argument(
         "--preview", action="store_true", help="Compare both text previews with originals"
     )

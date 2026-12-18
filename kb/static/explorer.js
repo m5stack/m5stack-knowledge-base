@@ -4,6 +4,7 @@ import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
 import { evidence } from './evidence.js';
+import { batchActions } from './batch.js';
 
 const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
 const paths = { files: '/files/search', search: '/search', facts: '/facts' };
@@ -21,6 +22,10 @@ const attributes = new Map(Object.entries({
   headset_standard: '耳机标准', bus_address: '总线地址', axis_output: '摇杆输出', push_output: '按键输出',
   stick_angle: '摇杆角度', gas_accuracy: '适用量程内的测量精度', measurement_current: '电流量程',
   battery_energy: '电池能量（瓦时）',
+  accessory_size: '配件规格', radio_distance: '通信距离', startup_time: '启动时间',
+  mode_current: '对应模式的电流', sleep_current: '休眠电流', read_current: '连续读取电流',
+  distance_error: '对应方式的测距误差', accuracy: '测量精度', command_count: '命令词数量',
+  output_voltage: '输出电压', bus_type: '总线类型', package_contents: '包装内容',
 }));
 const instructions = {
   files: '按产品和版本查找原件，或从集合目录逐级浏览。',
@@ -100,7 +105,7 @@ function breadcrumbs(target, browse) {
   return nav;
 }
 
-function fileRow(asset, ambiguous, showDetail, message) {
+function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const name = button(el('span', '', asset.filename), () => showDetail(asset.asset_id), 'filename', iconFor(asset));
   const path = asset.path_in_repo || asset.path;
   const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
@@ -113,7 +118,7 @@ function fileRow(asset, ambiguous, showDetail, message) {
   if (!ambiguous && canDownload(asset)) actions.append(downloadButton(asset, message));
   actions.append(button(ambiguous ? '选定' : '详情', () => showDetail(asset.asset_id), ambiguous ? 'outline' : 'quiet'));
   const row = el('article', 'file-row',
-    el('div', 'identity', name, el('div', 'sub', location)),
+    el('div', 'identity', checkbox, name, el('div', 'sub', location)),
     el('div', 'target', el('strong', '', subject || '—'), el('div', 'sub', target)),
     el('div', 'edition', compact([hardware, version]) || source || '—',
       el('div', 'sub', compact([`修订 ${asset.revision}`, version && source || '']))),
@@ -181,9 +186,10 @@ export function explorer(mode, navigate) {
   const form = makeQuery(mode, allowed, search, start);
   const toolbar = el('div', 'toolbar', breadcrumb, resultCount, refresh);
   const body = el('div', 'matches');
+  const batch = files ? batchActions(body) : null;
   const more = button('加载更多', () => load(current, next));
   const pager = el('div', 'pager', more);
-  const results = el('section', 'results', toolbar, message, outcome, body, pager);
+  const results = el('section', 'results', toolbar, message, outcome, body, pager, batch?.bar);
   const pane = el('div', files ? 'split' : '', files && directory.tree, results);
   root.append(el('div', 'panel', form.form, pane));
   let current, lastDirectory, next, loading, inFlight;
@@ -191,6 +197,7 @@ export function explorer(mode, navigate) {
   const showDetail = id => openAsset(id, navigate);
   function cancelPending() {
     inFlight?.abort();
+    batch?.reset();
     loading = null;
     current = null;
     results.setAttribute('aria-busy', 'false');
@@ -307,6 +314,8 @@ export function explorer(mode, navigate) {
     current = target;
     for (const btn of [refresh, form.submit, more]) setBusy(btn, true);
     results.setAttribute('aria-busy', 'true');
+    if (changed) batch?.reset();
+    if (batch) batch.review.disabled = true;
     if (changed) {
       body.replaceChildren();
       notify(outcome);
@@ -329,7 +338,10 @@ export function explorer(mode, navigate) {
       }
       const data = await api(path, options);
       if (signal.aborted) return;
-      if (!cursor || !files) rows.clear();
+      if (!cursor || !files) {
+        rows.clear();
+        batch?.reset();
+      }
       const ambiguous = data.outcome === 'ambiguous';
       for (const dir of data.directories || []) {
         const entry = button(dir.name, () => browse(target.collection, dir.path), 'folder-entry', 'folder');
@@ -337,8 +349,10 @@ export function explorer(mode, navigate) {
         rows.set('dir:' + dir.path, entry);
       }
       for (const item of data.results || []) {
-        if (files) rows.set('file:' + item.asset_id, fileRow(item, ambiguous, showDetail, message));
-        else rows.set(rows.size, evidence(item, showDetail));
+        if (files) {
+          const checkbox = (target.collection || data.outcome === 'found') && batch.offer(item);
+          rows.set('file:' + item.asset_id, fileRow(item, ambiguous, showDetail, message, checkbox));
+        } else rows.set(rows.size, evidence(item, showDetail));
       }
       showHeader(target, data, rows.size);
       notify(message);
@@ -369,10 +383,12 @@ export function explorer(mode, navigate) {
         if (body.children[index] !== node) body.insertBefore(node, body.children[index] || null);
       });
       while (body.childElementCount > children.length) body.lastElementChild.remove();
+      batch?.sync();
       if (cursor && pager.hidden && document.activeElement === more) refresh.focus({ preventScroll: true });
     } catch (error) {
       if (signal.aborted) return;
       if (error.status === 403 || error.status === 409) {
+        batch?.reset();
         body.replaceChildren();
         rows.clear();
         notify(outcome);
@@ -383,6 +399,7 @@ export function explorer(mode, navigate) {
     } finally {
       if (!signal.aborted) {
         results.setAttribute('aria-busy', 'false');
+        if (batch) batch.review.disabled = false;
         loading = null;
         for (const btn of [refresh, form.submit, more]) setBusy(btn, false);
       }

@@ -76,18 +76,26 @@ function preview(asset) {
   load();
 }
 
+export function requestDownload(asset, data) {
+  const link = el('a');
+  // Uploaded content is always an attachment, never HTML in the application origin.
+  const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
+  try {
+    link.href = url;
+    link.download = asset.filename || asset.asset_id;
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
+}
+
 export function downloadButton(asset, message, css = 'text', signal) {
   const btn = button('下载', () => run(btn, message, '正在取得原件…', async () => {
     const data = await getBytes(asset, signal);
     if (signal?.aborted) return;
-    const link = el('a');
-    // Uploaded content is always an attachment, never HTML in the application origin.
-    link.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
-    link.download = asset.filename || asset.asset_id;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    requestDownload(asset, data);
     const verified = asset.sha256 && globalThis.crypto?.subtle ? '，SHA-256 一致' : '';
     notify(message, `已发起下载 «${asset.filename || asset.asset_id}»（${bytes(data.byteLength)}）${verified}。`, 'success');
   }), css, 'download');

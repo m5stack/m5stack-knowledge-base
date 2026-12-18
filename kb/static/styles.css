@@ -240,6 +240,37 @@ button.filename { justify-content: flex-start; padding: 0; min-height: 0; text-a
 .filename span { font-size: 15px; font-weight: 550; }
 .filename .icon { align-self: flex-start; color: var(--m5-blue); margin-top: 1px; }
 .identity .sub { margin-left: 30px; }
+.batch-check { display: none; }
+.has-batch .identity:has(.batch-check) {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start;
+}
+.has-batch .batch-check {
+  display: grid; place-items: center; grid-row: 1 / 3;
+  width: 44px; height: 44px; margin: -11px 0 -10px -13px; cursor: pointer;
+}
+.batch-check input { cursor: pointer; }
+.has-batch article.file-row:has(.batch-check :checked) { background: var(--active); }
+.batch-bar {
+  position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 4px 12px; padding: 10px var(--pad); border-top: 1px solid var(--m5-blue);
+  background: white; box-shadow: 0 -4px 12px rgb(0 0 0 / .06);
+  border-radius: 0 0 var(--m5-radius-lg) 0;
+}
+.batch-bar strong { margin-right: auto; font-size: 14px; }
+.batch-bar .notice { flex-basis: 100%; }
+.batch-list { list-style: none; padding: 0; margin: 0; }
+.batch-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-block: 12px; border-top: 1px solid var(--m5-line);
+}
+.batch-list li button { flex: none; }
+.batch-list .notice { margin-top: 4px; }
+.batch-footer {
+  position: sticky; bottom: 0; padding-block: 12px; background: white;
+  border-top: 1px solid var(--m5-line); display: flex; align-items: center;
+  justify-content: space-between; flex-wrap: wrap; gap: 8px;
+}
+.batch-footer .actions { margin-left: auto; }
 .state { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 500; white-space: nowrap; }
 .state .icon { width: 16px; height: 16px; stroke-width: 2; }
 .state.ok { color: var(--success); }
@@ -408,6 +439,12 @@ td:not(:has(button)) { min-width: 132px; }
     gap: 4px 12px; padding-block: 14px 8px;
   }
   .identity { grid-area: identity; }
+  .has-batch .batch-check { margin-top: 0; margin-bottom: 0; }
+  .batch-bar { gap: 2px 4px; padding-block: 6px; border-radius: 0; }
+  .batch-bar button { padding-inline: 8px; }
+  .batch-bar strong { flex-basis: 100%; }
+  .batch-bar .primary { margin-left: auto; }
+  .batch-list li { align-items: flex-start; gap: 4px; }
   button.filename { min-height: 44px; }
   .filename .icon { align-self: center; margin-top: 0; }
   .identity .sub { margin: -4px 0 6px 30px; }
@@ -467,6 +504,8 @@ td:not(:has(button)) { min-width: 132px; }
   .login-card { padding: 18px; }
   .empty { padding: 32px 12px; }
   .toolbar .sub { white-space: nowrap; }
+  .batch-bar .icon { display: none; }
+  .batch-bar button { padding-inline: 5px; }
 }
 @media (max-height: 540px) {
   .mast { position: static; }

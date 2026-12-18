@@ -38,6 +38,11 @@ def provision(store):
             write_collections=["progress", "daily-reports"],
         )
         auth["editor"] = issue(db, policy, actor="local")
+        auth["batch_reader"] = issue(
+            db,
+            Policy(name="batch-reader", scopes=["files.read"], files_collections=["products-docs"]),
+            actor="local",
+        )
         auth["publisher"] = issue(db, Policy(name="publisher", scopes=["admin.write"]), actor="local")
         auth["derived"] = issue(
             db,
@@ -145,6 +150,8 @@ def layout(page, client, auth, output):
     expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
     expect(refresh).to_be_focused()
     assert page.evaluate("window.savedRow.isConnected")
+    page.get_by_label("选择 spec-01.md").check()
+    expect(page.locator(".batch-bar")).to_be_visible()
     change = client.post(
         "/api/v1/admin/collections",
         json={"id": "cursor-change", "channel": "upload"},
@@ -156,6 +163,7 @@ def layout(page, client, auth, output):
     assert expired.value.status == 409
     expect(btn(page, "重新查询")).to_be_visible()
     expect(page.locator(".matches article")).to_have_count(0)
+    expect(page.locator(".batch-bar")).to_be_hidden()
     btn(page, "重新查询").click()
     expect(page.locator(".folder-entry")).to_be_visible()
     btn(page, "加载更多").click()
@@ -358,6 +366,7 @@ def files(page, expected, output):
     assert result["outcome"] == "ambiguous"
     expect(page.locator(".matches article")).to_have_count(2)
     expect(btn(page, "下载")).to_have_count(0)
+    expect(page.locator(".batch-check")).to_have_count(0)
     screenshot(page, output, "ambiguous")
     chosen = btn(page, "选定").first
     chosen.focus()
@@ -384,6 +393,7 @@ def files(page, expected, output):
         assert search(page, question)["outcome"] == "found"
         expect(page.locator(".state")).to_have_text(label)
         expect(btn(page, "下载")).to_have_count(0)
+        expect(page.locator(".batch-check")).to_have_count(0)
     assert search(page, "找一下 DemoBoard 的源文件")["outcome"] == "ambiguous"
     expect(page.locator(".matches article")).to_have_count(3)
     btn(page, "列出全部").click()
@@ -395,6 +405,211 @@ def files(page, expected, output):
     with page.expect_download() as downloaded:
         btn(page, "下载").click()
     assert downloaded.value.path().read_bytes() == expected["a03"][2]
+
+
+def batch(page, output):
+    bar = page.locator(".batch-bar")
+    panel = page.locator("dialog.batch-dialog[open]")
+    line = panel.locator(".batch-list li")
+    checks = page.locator(".batch-check input:checked")
+    calls, downloads = [], []
+
+    def record_request(request):
+        if request.url.endswith("/original"):
+            calls.append(request.url.split("/")[-2])
+
+    def record_download(event):
+        downloads.append(event)
+
+    page.on("request", record_request)
+    page.on("download", record_download)
+    btn(page, "重置").click()
+    first = page.get_by_label("选择 spec-02.md")
+    last = page.get_by_label("选择 spec-22.md")
+    first.check()
+    expect(last).to_have_count(0)
+    btn(page, "加载更多").click()
+    last.check()
+    expect(first).to_be_checked()
+    expect(bar).to_contain_text("已选 2 份")
+    btn(bar, "全选已加载").click()
+    expect(bar).to_contain_text("最多 20 份")
+    expect(checks).to_have_count(2)
+    original = first.input_value()
+    final = last.input_value()
+    btn(bar, "批量取件").click()
+    expect(line).to_have_count(2)
+    expect(line.first).to_contain_text("spec-02.md")
+    expect(line.last).to_contain_text("spec-22.md")
+    expect(panel).to_contain_text("修订 1")
+    screenshot(page, output, "batch-review")
+    btn(panel, "返回选择").click()
+    assert not calls and not downloads
+    btn(bar, "批量取件").click()
+    with (
+        page.expect_download(lambda event: event.suggested_filename == "spec-02.md") as one,
+        page.expect_download(lambda event: event.suggested_filename == "spec-22.md") as two,
+    ):
+        btn(panel, "确认取件").click()
+    expect(panel).to_contain_text("已发起 2 / 2 份下载")
+    assert calls == [original, final]
+    assert one.value.path().read_bytes() == b"# Example 2\n<b>literal HTML</b>"
+    assert two.value.path().read_bytes() == b"# Example 22"
+    expect(line.locator(".success")).to_have_count(2)
+    screenshot(page, output, "batch-result")
+    btn(panel, "返回列表").click()
+
+    # A corrupt response of exactly the original length cannot pass the digest check.
+    first_bytes = one.value.path().read_bytes()
+    page.route(
+        f"**/files/{original}/original",
+        lambda route: route.fulfill(body=b"!" * len(first_bytes)),
+        times=1,
+    )
+    btn(bar, "批量取件").click()
+    with page.expect_download() as good:
+        btn(panel, "确认取件").click()
+    expect(panel).to_contain_text("已发起 1 / 2 份下载")
+    expect(line.first).to_contain_text("摘要不符")
+    assert len(downloads) == 3 and good.value.suggested_filename == "spec-22.md"
+    with page.expect_download() as retried:
+        btn(line.first, "单独下载").click()
+    assert retried.value.path().read_bytes() == first_bytes
+    assert calls[-3:] == [original, final, original]
+    expect(panel).to_contain_text("已发起 2 / 2 份下载")
+    btn(panel, "返回列表").click()
+
+    # Hold an in-flight response. Neither Stop nor Escape should start the next item.
+    held = []
+
+    def pause_response(route):
+        held.append(route)
+        page.evaluate("window.batchRequestHeld = true")
+
+    for close in (False, True):
+        calls.clear()
+        page.evaluate("window.batchRequestHeld = false")
+        page.route(f"**/files/{original}/original", pause_response, times=1)
+        btn(bar, "批量取件").click()
+        btn(panel, "确认取件").click()
+        page.wait_for_function("window.batchRequestHeld")
+        expect(line.first).to_contain_text("正在核验")
+        if close:
+            page.keyboard.press("Escape")
+        else:
+            btn(panel, "停止取件").click()
+            expect(panel).to_contain_text("已停止取件")
+            expect(line.last).to_contain_text("未发起下载")
+            btn(panel, "返回列表").click()
+        expect(panel).to_have_count(0)
+        held.pop().abort()
+        assert calls == [original] and len(downloads) == 4
+
+    calls.clear()
+    page.get_by_label("选择 spec-01.md").check()
+    # Keep interception active for the whole sequence. Toggling it between
+    # consecutive responses can race the preceding cancellation in WebKit.
+    pattern = "**/files/*/original"
+
+    def short_then_denied(route):
+        if route.request.url.endswith(f"/{original}/original"):
+            route.fulfill(body=b"short")
+        else:
+            route.fulfill(status=403, json={})
+
+    page.route(pattern, short_then_denied)
+    btn(bar, "批量取件").click()
+    btn(panel, "确认取件").click()
+    expect(line.first).to_contain_text("长度不符")
+    expect(line.last).to_contain_text("未发起下载")
+    expect(panel).to_contain_text("请刷新后核对权限")
+    expect(btn(panel, "单独下载")).to_have_count(0)
+    assert calls == [original, final] and len(downloads) == 4
+    page.unroute(pattern, short_then_denied)
+    btn(panel, "返回列表").click()
+    expect(bar).to_be_hidden()
+
+    # Non-file and unavailable entries never join a batch, even on explicit listing.
+    data = search(page, "列出 DemoBoard 的所有资料")
+    expect(bar).to_be_hidden()
+    expect(page.locator("article.file-row .batch-check")).to_have_count(6)
+    expect(page.locator("article:has(.problem) .batch-check")).to_have_count(0)
+    page.locator(".batch-check input").first.check()
+    btn(bar, "全选已加载").click()
+    expect(checks).to_have_count(6)
+    btn(bar, "清空选择").click()
+    expect(checks).to_have_count(0)
+    expect(bar).to_be_hidden()
+
+    # An explicit search uses a different paging endpoint from the directory.
+    page.locator(".query:visible button[aria-controls]").click()
+    page.locator('.query:visible [name="limit"]').select_option("5")
+    paged = search(page, "列出 DemoBoard 的所有资料")
+    assert paged["next_cursor"] and len(paged["results"]) == 5
+    first_hit = page.locator(".batch-check input").first
+    first_hit.check()
+    selected_id = first_hit.input_value()
+    btn(page, "加载更多").click()
+    expect(page.locator(".batch-check input")).to_have_count(6)
+    expect(checks).to_have_count(1)
+    assert checks.input_value() == selected_id
+    page.locator(".batch-check input").last.check()
+    expect(bar).to_contain_text("已选 2 份")
+    search(page, "DemoBoard 原理图")
+    expect(bar).to_be_hidden()
+    expect(page.locator(".batch-check")).to_have_count(0)
+    btn(page, "重置").click()
+
+    listed = [asset for asset in data["results"] if asset.get("links")]
+    listed[0]["size_bytes"] = 64 * 1024 * 1024
+    listed[2]["sha256"] = None
+    page.route("**/api/v1/files/search", lambda route: route.fulfill(json=data), times=1)
+    search(page, "列出 DemoBoard 的所有资料")
+    available = page.locator(".batch-check input")
+    expect(available).to_have_count(5)
+    available.first.check()
+    available.nth(1).click()
+    expect(bar).to_contain_text("不超过 64 MiB")
+    expect(checks).to_have_count(1)
+    assert len(downloads) == 4
+    page.remove_listener("request", record_request)
+    page.remove_listener("download", record_download)
+    btn(page, "重置").click()
+    expect(bar).to_be_hidden()
+
+
+def revoke_batch(page, client, auth):
+    reader = auth["batch_reader"]
+    login(page, reader)
+    checks = page.locator(".batch-check input")
+    ids = []
+    for index in range(3):
+        checks.nth(index).check()
+        ids.append(checks.nth(index).input_value())
+    calls = []
+
+    def record(request):
+        if request.url.endswith("/original"):
+            calls.append(request.url.split("/")[-2])
+
+    def revoke(route):
+        response = client.post(
+            f"/api/v1/admin/keys/{reader['id']}/revoke",
+            headers={"Authorization": "Bearer " + auth["admin"]["token"]},
+        )
+        assert response.status_code == 200
+        route.continue_()
+
+    page.on("request", record)
+    page.route(f"**/files/{ids[1]}/original", revoke, times=1)
+    btn(page, "批量取件").click()
+    with page.expect_response(lambda r: r.url.endswith(f"/{ids[1]}/original")) as rejected:
+        btn(page, "确认取件").click()
+    assert rejected.value.status == 401
+    expect(page.locator("#login")).to_be_visible()
+    expect(page.locator(".batch-bar")).to_have_count(0)
+    assert calls == ids[:2]
+    page.remove_listener("request", record)
 
 
 def knowledge(page, output, limited=False):
@@ -789,6 +1004,14 @@ def mobile(browser, url, auth, expected, output):
     expect(page.locator("dialog[open]")).to_contain_text("硬件版本")
     screenshot(page, output, "selected")
     btn(page, "关闭").tap()
+    search(page, "列出 DemoBoard 的所有资料")
+    page.locator(".batch-check").first.tap()
+    btn(page, "全选已加载").tap()
+    btn(page, "批量取件").tap()
+    expect(page.locator(".batch-list li")).to_have_count(6)
+    screenshot(page, output, "batch-review")
+    btn(page, "返回选择").tap()
+    btn(page, "清空选择").tap()
     btn(page, "筛选条件").tap()
     screenshot(page, output, "all-filters")
     btn(page, "协作").tap()
@@ -833,6 +1056,7 @@ def exercise(browser, output):
             try:
                 layout(page, client, auth, output)
                 files(page, expected, output)
+                batch(page, output)
                 knowledge(page, output)
                 clarifications(page, output)
                 edit(page, client, auth, output)
@@ -840,6 +1064,7 @@ def exercise(browser, output):
                 logout(page)
                 login(page, auth["text_reader"])
                 expect(btn(page, "文件")).to_have_count(0)
+                expect(page.locator(".batch-check")).to_have_count(0)
                 knowledge(page, output, limited=True)
                 clarifications(page, output, limited=True)
                 logout(page)
@@ -858,6 +1083,7 @@ def exercise(browser, output):
                 rules(page, auth, output)
                 matrix(page, client, auth, expected)
                 preview(page, client, auth, expected, sample, output)
+                revoke_batch(page, client, auth)
                 revoke_session(page, client, auth, expected, "schematic_reader", "a01", "下载")
                 revoke_session(page, client, auth, expected, "librarian", "a04", "预览原件")
             finally:
