@@ -42,13 +42,28 @@ uv run python -m ops.query 'CoreS3 用了哪颗电源管理芯片' \
 | `found` | 内容侧查看 `results` 中的数值、单位、条件或原文片段。文件侧逐条检查 `availability` |
 | `insufficient_evidence` | 证据不足。部分已知数据仍可显示，`coverage` 可列出缺失的属性、产品或未完成索引的产品 |
 | `conflict` | 各来源结论有冲突。逐条对照条件和引用，不能默认采用第一条 |
-| `ambiguous` | 按 `clarification` 指示区分型号、版本或用途，再补充文件过滤条件 |
+| `ambiguous` | 按 `clarification` 指示补充型号、工作条件、版本或用途。在对应分支重查 |
 | `not_found` | 当前允许范围内没有匹配项。若出现 `degraded: true`，本次检索可能不完整 |
 | `denied` 或 `error` | 该请求被拒或失败。有数字 `status` 时可据此排查身份、范围和服务状态。另一项的结果仍会保留 |
 
 内容引用 `citation` 含集合、文档标识、资产标识和修订号。`line_start` 与 `line_end` 为从 1 开始的起止行号。表格可附 `column`，PDF 可附 `page`。文件候选中的 `reference_only` 代表尚未归档，`unavailable` 代表原件当前不可取。选定 `available` 的具体版本后，使用同一记录的 `asset_id` 与 `sha256`，按照[原件领取说明](FETCH.md)另行核验和保存。
 
 退出码 0 表示所有请求正常返回，包括缺证、冲突、歧义和无匹配。退出码 1 表示至少一项请求失败，应分别读取标准输出中的两项状态。退出码 2 表示调用参数或本地配置错误，诊断写入标准错误。客户端省略服务端错误正文、原始请求、下载链接和来源路径。返回的证据和候选仍属于已授权资料，分享前须核对接收人的可见范围。
+
+## 补充条件后重查
+
+已导入[扩展产品页](OPERATIONS.md#产品扩容)的读者可以试用以下问题。所有判断来自当前身份可见的修订。
+
+```sh
+uv run python -m ops.query 'Unit INA226 能测到几安的电流'
+uv run python -m ops.query 'Unit INA226 能测到几安的电流' --filters '{"product":"Unit INA226-1A"}'
+uv run python -m ops.query 'U182 待机电流是多少' --facts
+uv run python -m ops.query 'U182 在 RS-485 口 16V 供电时待机电流是多少' --facts --mcp
+```
+
+第一问有多个额定规格，先确认购买的 SKU 或完整型号。第三问的同一表格单元格包含两种供电方式。补齐工况后，`matched_condition` 显示匹配的原文节选，`value` 仍保留整个单元格。网页可在“补充问题”处继续修改，也可从已有候选中选择型号。缺少相符的接口、电压或负载时，不会跨工况拼出答案。
+
+正文描述请用内容检索。比如定时拍照的续航需要原文同时给出频率和工作时间。不能把另一段中的联网功能附加到原有工况，也不能用电池容量替代续航。规格查询只返回表格等结构化证据。
 
 ## 隔离复验
 

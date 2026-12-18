@@ -57,11 +57,15 @@ TOOLS = {
         Original,
         "Confirm a fixed asset and obtain a protected URL, size and SHA-256.",
     ),
-    "search": ("search", ContentQuery, "Search visible passages and cite immutable source revisions."),
+    "search": (
+        "search",
+        ContentQuery,
+        "Search visible evidence. Cite immutable revisions. On ambiguous, ask for clarification. Respect missing evidence and conflicts.",
+    ),
     "facts": (
         "search",
         ContentQuery,
-        "Locate specification cells with values, conditions and citations.",
+        "Locate cited specifications. Ask for clarification on ambiguous. Use matched_condition only with the original value.",
     ),
     "read": (
         "text.read",

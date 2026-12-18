@@ -15,7 +15,8 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from .catalog import _BRAND, _skus, names_in_query
+from . import technical
+from .catalog import _BRAND, _skus, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
@@ -183,7 +184,10 @@ def _fact_results(db, assets, keys, q):
         SELECT f.* FROM facts f JOIN extracted e USING(asset_id)
         WHERE f.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
     """
-    if keys:
+    # New short labels are matched at query time, without changing already
+    # published facts. This branch is limited to explicitly named products.
+    semantic = bool(set(keys).intersection(technical.TERMS))
+    if keys and not semantic:
         sql += " AND f.key IN (SELECT value FROM json_each(?))"
         lookup = list(keys)
         if "microphone_count" in keys:
@@ -221,6 +225,28 @@ def _fact_results(db, assets, keys, q):
             citation=citation,
             snippet=f"{row['attribute']} | {row['value']}",
         )
+        if semantic and (meaning := technical.label_key(item, keys)):
+            item["matched_key"] = meaning
+            if meaning == "gas_accuracy" and not technical.covers_concentration(db, item, q):
+                continue
+        match = item.get("matched_key", item["key"])
+        if match == "runtime" and not technical.supports_runtime(q, item["value"]):
+            continue
+        if (
+            match in {"standby_current", "current", "load_point"}
+            and keys
+            and (
+                match == "load_point"
+                or re.search(r"\s+/\s+|[;；]", item["value"])
+                or technical.points(q)
+                or technical.ports(q)
+            )
+        ):
+            valid, ambiguous = technical.conditioned(item, q)
+            if not valid:
+                continue
+            if ambiguous:
+                item["_ask_condition"] = True
         items.append(item)
     if not keys and q and items:
         # "输入电压" is more specific than "电压".
@@ -353,7 +379,11 @@ def _without_models(q, assets):
     """Remove whole bound labels, preserving case in the unbound query."""
     text = " ".join(unicodedata.normalize("NFKC", q).replace("‐", "-").split())
     normalized = text.casefold()
+    assets = list(assets)
     labels = {fold(label).replace("‐", "-") for asset in assets for label in _labels(asset) if label}
+    if has_spoken_label(text):
+        for name in {_owner(a) for a in assets if _owner(a)}:
+            labels.update(map(fold, spoken_labels(name)))
     for label in sorted(labels, key=len, reverse=True):
         if label in normalized:
             text = re.sub(
@@ -377,7 +407,7 @@ def _terms(q):
         text += " acceleration accelerometer getAccel"
     if "灵敏度" in q:
         text += " sensitivity"
-    return text.strip()
+    return technical.hints(text.strip())
 
 
 def series_in_query(assets: list[dict], q: str) -> str | None:
@@ -421,6 +451,7 @@ def _scope(assets, q, resolved, members):
     ]
     series_name = series_in_query(catalog, q)
     names = []
+    family = False
     if series_name:
         # A series such as "摄像头" must not introduce an extra requested fact.
         pattern = r"\s+".join(re.escape(word) for word in series_name.split())
@@ -429,6 +460,11 @@ def _scope(assets, q, resolved, members):
         names = names_in_query(
             [a if _owner(a) == a.get("product") else {**a, "product": _owner(a)} for a in catalog], q
         )
+        if not names and not resolved.get("series"):
+            names, q = technical.rated_family(
+                catalog, q, selected=bool(resolved.get("product") or resolved.get("sku"))
+            )
+            family = len(names) > 1
         if not names:
             series_name = resolved.get("series")
     if series_name:
@@ -480,7 +516,7 @@ def _scope(assets, q, resolved, members):
         raise ValueError("Too many identifiers")
     # UIFlow2 hardware pages document callable APIs. The word "display" in
     # "UIFlow2 display fillRect" is not a request for a board's LCD dimensions.
-    return {a["asset_id"]: a for a in assets}, names, q, unknown, api_scope, rest
+    return {a["asset_id"]: a for a in assets}, names, q, unknown, api_scope, rest, family
 
 
 def _missing_attributes(items, names, keys, rest):
@@ -535,7 +571,7 @@ def query(
         raise ValueError("limit must be between 1 and 100")
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
-    scope, names, q, unknown, api_scope, rest = _scope(assets, q.strip(), resolved, members)
+    scope, names, q, unknown, api_scope, rest, family = _scope(assets, q.strip(), resolved, members)
     # A product called "Battery Base" can have dimensions, weight and
     # current. Its name does not request an extra battery fact.
     keys = requested_keys(rest, attribute)
@@ -544,18 +580,34 @@ def query(
     api_question = api_scope or re.search(
         r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", rest, re.IGNORECASE
     )
+    if not api_scope and has_spoken_label(rest):
+        return {
+            "resolved_filters": resolved,
+            "outcome": "insufficient_evidence",
+            "total": 0,
+            "results": [],
+        }
+    scoped = bool(names or resolved.get("product") or resolved.get("sku"))
+    if scoped and not attribute and not api_question and not resolved.get("series"):
+        keys = technical.properties(rest, keys)
+        unknown = technical.scoped_identifiers(unknown, keys)
     items = []
     passage_count = None
     conflict = False
     if (
         scope
         and not unknown
+        and (keys or not technical.tare(rest))
         and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
     ):
         items, conflict = _fact_results(db, scope, keys, rest.strip() or q)
     response = {"resolved_filters": resolved}
     wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
+    ask_condition = False
     if items:
+        for item in items:
+            if item.pop("_ask_condition", False):
+                ask_condition = True
         order = {name: i for i, name in enumerate(names)}
         items.sort(
             key=lambda x: (
@@ -569,10 +621,25 @@ def query(
         if "series" in resolved and len(keys) == 1 and not conflict:
             # For enumeration, count members once, not every copy in comparison tables.
             items = list({item["product"]: item for item in reversed(items)}.values())[::-1]
+    elif (
+        mode == "search"
+        and not attribute
+        and not unknown
+        and keys == ["runtime"]
+        and len(scope) > 0
+        and len(names) <= 1
+        and scoped
+        and technical.photo_task(rest)
+    ):
+        candidates, _ = _passages(db, scope, "定时拍照 连续工作 续航 每小时 每分钟 拍摄", 100)
+        items = [r for r in candidates if technical.supports_runtime(rest, r["snippet"])]
+        response["outcome"] = "found" if items else "insufficient_evidence"
+        wants_fact = not items
     elif wants_fact and (
         mode == "facts"
         or unknown
         or attribute
+        or set(keys).intersection(technical.TERMS)
         or set(keys)
         & {
             "product_weight",
@@ -623,5 +690,13 @@ def query(
             response["coverage"]["missing_attributes"] = missing_attributes
         if (missing or missing_attributes) and not conflict:
             response["outcome"] = "insufficient_evidence"
+    if response["outcome"] == "found" and (family or ask_condition):
+        response["outcome"] = "ambiguous"
+        if family:
+            response["clarification"] = "有多个额定规格，请确认完整型号或 SKU。"
+        elif "load_point" in keys:
+            response["clarification"] = "不同负载下的参数不同，请补充负载和供电电压。"
+        else:
+            response["clarification"] = "资料列出多组电流，请补充供电接口、电压或工作模式。"
     response.update(total=len(items) if passage_count is None else passage_count, results=items[:limit])
     return response

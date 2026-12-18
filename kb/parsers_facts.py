@@ -114,7 +114,9 @@ def requested_keys(q: str, attribute: str) -> list[str]:
         if not any(QUESTIONS[generic].search(p) and not QUESTIONS[specific].search(p) for p in parts):
             keys.remove(generic)
     if "microphone" in keys and re.search(
-        r"几个|多少个?|数量|几颗|how many|number of", q, re.IGNORECASE
+        r"(?:几|多少)[个颗路]|多少\s*(?:只|枚)?\s*(?:麦克风|咪头|话筒)|数量|how many|number of",
+        q,
+        re.IGNORECASE,
     ):
         keys[keys.index("microphone")] = "microphone_count"
     return keys
@@ -166,7 +168,7 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
     """Keep competing sources. A comparison table cannot overwrite a product spec."""
     candidates = []
     for item in items:
-        key = item["key"]
+        key = item.get("matched_key", item["key"])
         value = item["value"]
         if item["origin"] == "comparison" and value in {"✅", "❌", "✓", "✗"} and keys:
             continue

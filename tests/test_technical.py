@@ -1,0 +1,191 @@
+"""Synthetic counterexamples for unit, operating-point and evidence boundaries."""
+
+import sqlite3
+
+import pytest
+
+from kb import knowledge
+
+SPEC = "## 规格参数\n| 项目 | 参数 |\n| --- | --- |\n"
+GROUP = "Unit Meter87"
+
+
+@pytest.fixture
+def sandbox():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    knowledge.init_index(db)
+    assets = []
+
+    def add(text, name="Probe7", **extra):
+        key = str(len(assets))
+        asset = {
+            "product": name,
+            "collection": "products-docs",
+            "asset_id": key,
+            "doc_id": key,
+            "revision": 1,
+            "path": key + ".md",
+            **extra,
+        }
+        knowledge.publish(db, asset, knowledge.parse(asset, text.encode()))
+        assets.append(asset)
+        return asset
+
+    def ask(q, subset=None, mode="search", **params):
+        return knowledge.query(db, assets if subset is None else subset, {"q": q, **params}, mode)
+
+    try:
+        yield add, ask
+    finally:
+        db.close()
+
+
+def absent(response):
+    assert response["outcome"] == "insufficient_evidence"
+    assert response["results"] == [] and response["total"] == 0
+
+
+def test_operating_points_keep_row_and_exact_excerpt(sandbox):
+    add, ask = sandbox
+    light = "负载 40g，DC 9V / 48mA，转速 430rpm"
+    heavy = "负载 400g，DC 18V / 211mA，转速 195rpm"
+    row = light + " / " + heavy
+    add(SPEC + f"| 负载 | {row} |\n| 产品重量 | 30g |")
+    result = ask("Probe7 带着 0.4kg 转速多少，供电 18000mV")
+    assert result["outcome"] == "found"
+    (hit,) = result["results"]
+    assert hit["value"] == row and hit["snippet"] == "负载 | " + row
+    assert hit["matched_condition"] == heavy and hit["matched_condition"] in row
+    assert hit["citation"]["column"] == 2 and hit["citation"]["line_start"] == 4
+    assert hit["matched_key"] == "load_point"
+    assert hit["key"] == hit["attribute"] == "负载"
+    for test in ["400 克 9V", "40g 18V", "4g", "0.6 千克", "−9伏", "90V", "0.4g"]:
+        absent(ask(f"Probe7 负载 {test} 转速多少"))
+    whole = ask("Probe7 负载转速", limit=1)
+    assert whole["outcome"] == "ambiguous" and whole["clarification"]
+    assert "matched_condition" not in whole["results"][0]
+    assert not any(k.startswith("_") for k in whole["results"][0])
+
+
+def test_port_voltage_and_current_have_to_agree(sandbox):
+    add, ask = sandbox
+    a = "USB-C 口 DC 5V @12mA"
+    b = "RS-485 口 DC 9V @6mA"
+    add(SPEC + f"| 待机电流 | {a} / {b} |\n| 工作电流 | DC 8V / 20mA |")
+    ambiguous = ask("Probe7 待机多少毫安", mode="facts")
+    assert ambiguous["outcome"] == "ambiguous" and "电压" in ambiguous["clarification"]
+    assert "matched_condition" not in ambiguous["results"][0]
+    assert ask("Probe7 工作电流 8V")["outcome"] == "found"
+    for spec, expected in [("USB-C", a), ("5000 mV", a), ("RS485 9伏", b), ("DC9V", b)]:
+        result = ask("Probe7 " + spec + " 待机电流")
+        assert result["outcome"] == "found"
+        assert result["results"][0]["matched_condition"] == expected
+    for spec in ["RS-485 5V", "15V", "USB-C 9V", "CAN", "Grove", "RS232", "9mV"]:
+        absent(ask("Probe7 " + spec + " 待机电流"))
+
+
+def test_selecting_a_rated_variant_requires_a_visible_model(sandbox):
+    add, ask = sandbox
+    first = add(SPEC + "| 电流量程 | ±2A |", GROUP + "-2A", sku="P162")
+    second = add(SPEC + "| 电流量程 | ±8A |", GROUP + "-8A", sku="P163")
+    add(SPEC + "| 电流量程 | ±11A |", GROUP + "-11A", deleted=True)
+    question = GROUP + " 的电流能测到几安？"
+    ambiguous = ask(question, limit=1)
+    assert ambiguous["total"] == 2 and len(ambiguous["results"]) == 1
+    assert ambiguous["outcome"] == "ambiguous" and "型号" in ambiguous["clarification"]
+    assert "11A" not in str(ambiguous)
+    for doc in [first, second]:
+        choice = ask(question, [doc], filters={"product": doc["product"]})
+        assert choice["outcome"] == "found"
+        assert choice["results"][0]["sku"] == doc["sku"]
+        assert ask(doc["sku"] + " 的电流检测范围")["results"] == choice["results"]
+    for variant in ["-6A", "-8A-Pro", ".3", "-X", " Pro", " 12A"]:
+        assert not ask(GROUP + variant + " 的电流量程")["results"]
+
+
+def test_localized_names_are_bounded_and_no_evidence_borrowed(sandbox):
+    add, ask = sandbox
+    first = add(SPEC + "| 产品重量 | 86g |", "Unit Beacon2")
+    second = add(SPEC + "| 产品重量 | 17g |", "Hat Mini Beam")
+    assert ask("Beacon 第二代有多沉")["results"][0]["value"] == "86g"
+    assert ask("迷你版 Beam 重量")["results"][0]["value"] == "17g"
+    for q, shown in [
+        ("Beacon 二代", [second]),
+        ("迷你版 Beam", [first]),
+        ("Beacon 三代", [first, second]),
+        ("Hat Beacon 第二代", [first]),
+        ("迷你版 Beam-Plus", [first, second]),
+    ]:
+        absent(ask(q + " 有多沉", shown))
+
+
+@pytest.mark.parametrize("value", ["300", "300ppm", "1189.5", "1200.00"])
+def test_only_the_matching_document_range_supports_concentration(sandbox, value):
+    add, ask = sandbox
+    accuracy = "| 二氧化碳精度 | ±27 ppm |"
+    add(SPEC + accuracy)
+    add(SPEC + "| CO2 测量范围 | 0 ~ 4000 ppm |")
+    add(SPEC + "| O2 测量范围 | 0 ~ 5000 ppm |\n" + accuracy)
+    good = add(SPEC + "| CO₂ 测量范围 | 300 ppm ~ 1200 ppm |\n" + accuracy)
+    question = value if "ppm" in value else value + " ppm"
+    result = ask("Probe7 量到 " + question + " 的 CO2 误差")
+    assert result["outcome"] == "found"
+    assert [r["citation"]["asset_id"] for r in result["results"]] == [good["asset_id"]]
+    for test in ["-1", "299.99", "1200.1", "1,300", "1500", "2000-3000"]:
+        absent(ask(f"Probe7 在 {test} ppm 时精度多少"))
+
+
+def test_only_cited_values_supply_units_or_addresses(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| 供电电压 | 3V |\n| 电池 | 750mAh |\n| 通信接口 | SPI，0x05 |\n| 电源 | 9V |")
+    for q in ["电池多少瓦时", "电池能量是多少 Wh", "I²C 地址", "电源要几伏、几安"]:
+        absent(ask("Probe7 " + q))
+    add(SPEC + "| 电池电量 | 1.64Wh |\n| 通信接口 | I2C 地址 0x64 |\n| 电源 | DC 3V @ 100mA |")
+    for q, expected in [
+        ("电池多少瓦时", "1.64Wh"),
+        ("I²C 地址", "I2C 地址 0x64"),
+        ("供电几伏、几安", "DC 3V @ 100mA"),
+    ]:
+        assert [r["value"] for r in ask("Probe7 " + q)["results"]] == [expected]
+
+
+def test_periodic_photo_duration_cannot_cross_sentences(sandbox):
+    add, ask = sandbox
+    page = add("开启定时拍照，每两小时一张，待机时功耗下降。充电后可用八天。\n")
+    add("定时拍摄每小时一张。另一个实验中电池能用三天。\n" + SPEC + "| 续航 | 4小时 |")
+    valid = add("定时拍照（每小时一张）后可连续工作三天。还可支持无线上传。")
+    q = "Probe7 每小时拍1张的续航时间"
+    only = ask(q)
+    assert only["outcome"] == "found"
+    assert [r["citation"]["asset_id"] for r in only["results"]] == [valid["asset_id"]]
+    assert only["results"][0]["type"] == "passage"
+    absent(ask(q, mode="facts"))
+    absent(ask(q, [page]))
+    for unsupported in [
+        "每小时拍一张并上传",
+        "每分钟拍一张",
+        "每小时拍3张",
+        "每小时拍一张并补光",
+        "每半小时拍一张",
+    ]:
+        absent(ask("Probe7 " + unsupported + "，能用几天？"))
+
+
+def test_quantity_count_and_audio_condition_are_independent(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| 麦克风 | 双麦克风 |\n| 音频信噪比 | 800Hz 下为 53 dB |")
+    q = "Probe7 麦克风的信号比底噪高多少分贝"
+    assert [r["value"] for r in ask(q)["results"]] == ["800Hz 下为 53 dB"]
+    both = ask("Probe7 有几个麦克风，各自信噪比多少")
+    assert both["outcome"] == "found" and both["total"] == 2
+
+
+def test_tare_is_a_function_not_the_product_weight(sandbox):
+    add, ask = sandbox
+    add("顶盖含一颗清零去皮按钮。\n\n" + SPEC + "| 重量 | 87g |\n| 按键 | P07 |")
+    for q in ["扣掉容器重量的按键", "盒子重量扣除", "去皮按钮"]:
+        result = ask("Probe7 " + q, limit=1)
+        assert result["results"][0]["type"] == "passage"
+        assert "去皮" in result["results"][0]["snippet"]
+    assert ask("Probe7 产品重量")["results"][0]["value"] == "87g"

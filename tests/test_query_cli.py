@@ -61,7 +61,9 @@ def live(request):
             ):
                 page = f"hidden-folder/{key}.md"
                 body = (
-                    SPEC + f"| Flash | {size}MB | 标准配置 |\n\n## 引脚\n信号 CTRL_ENABLE 控制输出。\n"
+                    SPEC + f"| Flash | {size}MB | 标准配置 |\n"
+                    "| 待机电流 | USB 5V@23mA / Grove 3V@12mA | 待机 |\n"
+                    "\n## 引脚\n信号 CTRL_ENABLE 控制输出。\n"
                 )
                 publish(
                     db,
@@ -108,6 +110,33 @@ def live(request):
             assert not db.execute(
                 "SELECT 1 FROM audit WHERE action LIKE '%/original' OR action='mcp.get_original_file'"
             ).fetchone()
+
+
+def test_missing_power_is_a_clarification_and_selection_retains_original(live):
+    invoke, *_ = live
+    first = invoke("DemoBoard 待机电流")["content"]
+    assert first["outcome"] == "ambiguous" and "电压" in first["clarification"]
+    assert "matched_condition" not in first["results"][0]
+    second = invoke("DemoBoard 3V 待机电流", "--facts")["content"]
+    assert second["outcome"] == "found"
+    (item,) = second["results"]
+    assert item["matched_condition"] == "Grove 3V@12mA"
+    assert item["value"] == "USB 5V@23mA / Grove 3V@12mA"
+    assert first["results"][0]["citation"] == item["citation"]
+    assert invoke("DemoBoard USB 3V 待机电流")["content"]["outcome"] == "insufficient_evidence"
+
+
+@pytest.mark.parametrize("missing", [None, 1, "", "  ", []])
+def test_malformed_clarifications_are_rejected(missing):
+    body = {"outcome": "ambiguous", "total": 0, "results": [], "clarification": missing}
+    with (
+        httpx.Client(
+            base_url="http://localhost",
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=body)),
+        ) as client,
+        pytest.raises(query.Failure),
+    ):
+        query.content(client, query.parse(["technical"]))
 
 
 def test_two_authorized_queries_are_scoped_independently(live):

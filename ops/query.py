@@ -54,8 +54,12 @@ def evidence(row):
     """Only return a fact or excerpt with a revision-bound location."""
     item = strings(row, ("type", "product", "sku", "hardware_version", "version"))
     if item["type"] == "fact":
-        item.update(strings(row, ("attribute", "value", "unit", "condition")))
+        item.update(strings(row, ("attribute", "value", "unit", "condition", "matched_condition")))
         if not item.get("attribute") or not item.get("value"):
+            raise Failure("invalid_response")
+        if "matched_condition" in item and (
+            not item["matched_condition"].strip() or item["matched_condition"] not in item["value"]
+        ):
             raise Failure("invalid_response")
     elif item["type"] == "passage":
         item.update(strings(row, ("heading", "snippet")))
@@ -95,7 +99,7 @@ def content(http, args):
     else:
         body = checked(http.post("/api/v1/" + mode, json=query)).json()
     if (
-        body["outcome"] not in {"found", "not_found", "insufficient_evidence", "conflict"}
+        body["outcome"] not in {"found", "not_found", "insufficient_evidence", "conflict", "ambiguous"}
         or type(body["total"]) is not int
         or not isinstance(body["results"], list)
         or body["total"] < len(body["results"])
@@ -107,6 +111,10 @@ def content(http, args):
         "total": body["total"],
         "results": [evidence(row) for row in body["results"]],
     }
+    if body["outcome"] == "ambiguous":
+        result.update(strings(body, ("clarification",)))
+        if not result.get("clarification", "").strip():
+            raise Failure("invalid_response")
     if body.get("degraded"):
         result["degraded"] = True
     coverage = body.get("coverage", {})
