@@ -3,13 +3,19 @@
 import hashlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 
 import pytest
 from fastapi import HTTPException
 
-from kb.recovery import backup, restore, verify_backup
+from kb.db import Store, setting
+from kb.importer import Source, sync
+from kb.originals import blob_path
+from kb.recovery import backup, checksum, repair_original, restore, verify, verify_backup
+from kb.worker import run
 
 
 def files(folder):
@@ -173,3 +179,62 @@ def test_restore_does_not_create_live_state_inside_archive(saved, store):
     with pytest.raises(HTTPException):
         restore(store, archive, archive / "folder" / "restored")
     assert not (archive / "folder").exists() and before == files(archive)
+
+
+def test_reimported_bytes_require_repair_before_backup(store, admin, tmp_path):
+    file = tmp_path / "sample.md"
+    file.write_text("Sample document")
+    source = Source(
+        source="sample",
+        collection="products-docs",
+        source_rev="one",
+        root=".",
+        entries=[{"path": file.name}],
+    )
+    sync(store, source, tmp_path)
+    run(store, once=True)
+    good = tmp_path / "before-loss"
+    backup(store, good)
+    sha = checksum(file)
+    blob_path(store, sha).unlink()
+    with pytest.raises(HTTPException, match="need repair"):
+        verify(store)
+    # Replaying the same source can put the file back without closing its incident.
+    assert sync(store, source, tmp_path)["changed"] == 0
+    assert checksum(blob_path(store, sha)) == sha
+    failed = tmp_path / "unrepaired"
+    with pytest.raises(HTTPException, match="unresolved"):
+        backup(store, failed)
+    assert not failed.exists()
+    # A known-good backup is still usable if the live authority has lost its copy.
+    restored = tmp_path / "good-copy"
+    restore(store, good, restored)
+    assert verify(Store(restored))["indexed_revisions"] == 1
+    repair_original(store, sha, file)
+    receipt = backup(store, failed)
+    assert verify_backup(failed, expected=receipt["manifest_sha256"])["unique_blobs"] == 1
+
+
+def test_old_archive_with_unresolved_incident_cannot_pass_or_restore(saved, store, tmp_path):
+    archive, receipt = saved
+    original = next((archive / "sources").glob("*/*"))
+    sha = original.name
+    blob_path(store, sha).unlink()
+    with pytest.raises(HTTPException, match="need repair"):
+        verify(store)
+    # Reproduce the earlier archive format. All bytes and counts are intact but
+    # its manifest still marks the document unavailable.
+    manifest = archive / "snapshot.sqlite"
+    with store.connect() as db, closing(sqlite3.connect(manifest)) as dest:
+        db.backup(dest)
+        receipt["catalog_generation"] = int(setting(db, "catalog_generation"))
+    receipt["manifest_sha256"] = checksum(manifest)
+    (archive / "backup.json").write_text(json.dumps(receipt))
+    repair_original(store, sha, original)
+    before = files(archive)
+    with pytest.raises(HTTPException, match="unresolved"):
+        verify_backup(archive, expected=receipt["manifest_sha256"])
+    target = tmp_path / "restored"
+    with pytest.raises(HTTPException, match="unresolved"):
+        restore(store, archive, target, expected=receipt["manifest_sha256"])
+    assert not target.exists() and files(archive) == before

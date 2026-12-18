@@ -139,6 +139,19 @@ def _report(db, blobs):
     }
 
 
+def _restorable_objects(db):
+    blobs = inventory(db)
+    # A retry or an interrupted repair can put the exact bytes back while the
+    # manifest still withholds them. Rebuilding skips unavailable revisions.
+    check(
+        not db.execute("SELECT 1 FROM incidents WHERE resolved_at IS NULL LIMIT 1").fetchone()
+        and not db.execute("SELECT 1 FROM assets WHERE availability='unavailable' LIMIT 1").fetchone(),
+        409,
+        "Backup has unresolved original incidents. Repair originals and take a fresh backup",
+    )
+    return blobs
+
+
 def _backup_inventory(source: Path, expected: str | None = None):
     """Check the same closed manifest before either verification or restoration."""
     manifest = source / "snapshot.sqlite"
@@ -169,7 +182,7 @@ def _backup_inventory(source: Path, expected: str | None = None):
             check(
                 db.execute("PRAGMA user_version").fetchone()[0] == 1, 409, "Unsupported backup manifest"
             )
-            blobs = inventory(db)
+            blobs = _restorable_objects(db)
             report = _report(db, blobs)
         check(all(meta.get(k) == v for k, v in report.items()), 409, "Invalid backup inventory")
         return {**report, "manifest_sha256": checksum_before}, blobs
@@ -197,7 +210,7 @@ def verify_backup(source: Path, *, expected: str | None = None):
 
 
 def copy_objects(db, source, dest):
-    blobs = inventory(db)
+    blobs = _restorable_objects(db)
     for sha, size in blobs:
         src = blob_path(source, sha)
         dst = blob_path(dest, sha)
