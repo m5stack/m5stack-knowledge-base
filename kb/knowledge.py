@@ -747,9 +747,11 @@ def query(
     # An interrogative ending ("精度如何？") still asks for a value.
     # Instructional questions ("如何读取…") need procedure or API evidence.
     intent = re.sub(r"如何(?:呢|啊|呀)?\s*[?？。!！]*$", "", rest.strip())
-    api_question = api_scope or re.search(
-        r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", intent, re.IGNORECASE
-    )
+    procedure = api_scope or re.search(r"如何|怎么|用法|步骤|教程|API|驱动程序", intent, re.IGNORECASE)
+    # Pin and accelerometer names also occur as verbatim specification
+    # labels. Retain the procedural path unless the question is a count
+    # or a complete, unambiguous label on this product page.
+    api_question = procedure or (re.search("引脚|加速度", intent) and not lexical.asks_count(intent))
     if not api_scope and (has_spoken_label(rest) or technical.incomplete_name(rest)):
         return {
             "resolved_filters": resolved,
@@ -759,9 +761,10 @@ def query(
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
     literal_key = None
-    if scoped and not attribute and not api_question and not resolved.get("series"):
-        keys = technical.properties(rest, keys)
-        unknown = technical.scoped_identifiers(unknown, keys)
+    if scoped and not attribute and not procedure and not resolved.get("series"):
+        if not api_question:
+            keys = technical.properties(rest, keys)
+            unknown = technical.scoped_identifiers(unknown, keys)
         if not family and not resolved.get("products"):
             literal_key = literal.key(db, scope, rest, keys)
             if literal_key:
@@ -770,6 +773,7 @@ def query(
                 # for alternative observations of the same attribute.
                 keys = [literal_key]
                 unknown = []
+                api_question = False
     items = []
     passage_count = None
     conflict = False
@@ -782,6 +786,10 @@ def query(
         items, conflict = _fact_results(db, scope, keys, rest.strip() or q)
     response = {"resolved_filters": resolved}
     wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
+    # For an untyped count the lexical resolver must confirm a quantity.
+    # Keep keyword-only passages out even when a model number, unknown
+    # qualifier or large page makes refinement ineligible.
+    raw_count = scoped and not (keys or api_question or attribute) and lexical.asks_count(rest)
     ask_condition = False
     count_condition = False
     if items:
@@ -827,7 +835,7 @@ def query(
     ):
         response["outcome"] = "insufficient_evidence"
     else:
-        if scope:
+        if scope and not raw_count:
             terms = _terms(rest)
             items, passage_count = _passages(
                 db,
@@ -837,7 +845,7 @@ def query(
                 only_first=not q.strip() or (not terms and names),
                 required=unknown,
             )
-        if wants_fact:
+        if wants_fact or raw_count:
             # Lexical mentions are useful leads but not proof of a specification.
             response["outcome"] = "insufficient_evidence"
         else:
@@ -905,7 +913,14 @@ def query(
                 response["clarification"] = refined["clarification"]
             conflict = response["outcome"] == "conflict"
     if scoped and not (
-        unresolved or api_scope or attribute or family or ask_condition or conflict or literal_key
+        unresolved
+        or api_scope
+        or attribute
+        or family
+        or ask_condition
+        or conflict
+        or literal_key
+        or raw_count
     ):
         initial = dict(
             response, total=len(items) if passage_count is None else passage_count, results=items

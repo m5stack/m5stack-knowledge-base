@@ -131,9 +131,12 @@ def _count_query(q, keys, key):
 
 
 def _count_supported(item, text, keys):
-    if not keys and lexical._PER.search(text) and lexical._COUNT.search(text):
-        # A raw label can name the denominator ("per slot"), not what is
-        # counted. Apply the same single-observation test as scoped search.
+    if lexical.asks_count(text) and (
+        not keys
+        or (len(keys) == 1 and not set(keys) & _COUNTED.keys() and lexical._CONNECTOR.search(text))
+    ):
+        # A raw label can name the denominator ("per slot") or a component
+        # attached to a port. Neither supplies the number of connectors.
         return lexical._fact_support(item, text, *lexical._requirements(text)) and not item.pop(
             "_ask_condition", False
         )
@@ -193,7 +196,8 @@ def reading_filter(q, keys):
         _PREFIX.sub("", lexical._normalize(q))
         if set(keys) & _COUNTED.keys()
         or lexical._COUNT_FIELD.search(q)
-        or (not keys and lexical._PER.search(q))
+        or (not keys and lexical.asks_count(q))
+        or lexical._CONNECTOR.search(q)
         else ""
     )
     if "supply" in keys:

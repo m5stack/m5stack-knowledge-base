@@ -743,3 +743,76 @@ def test_multiple_supported_counts_clarify_the_scope_before_picking_an_observati
         assert result["outcome"] == "found" and result["total"] == 1
         (row,) = result["results"]
         assert row["matched_condition"] == target and target in row["value"]
+
+
+@pytest.mark.parametrize(
+    ("label", "value"),
+    [
+        ("外接引脚", "G0、G12、G32"),
+        ("引脚间距", "2.54mm"),
+        ("加速度计", "16 位三轴加速度计"),
+        ("外接接口", "HY2.0-4P"),
+        ("扩展接口", "UART@115200"),
+        ("主接口", "UART，旁边有 3 个按钮"),
+        ("内置接口", "兼容 3 个模块"),
+        ("USB 接口", "USB 2.0 Type-C"),
+        ("视频接口", "1920 x 1080"),
+        ("显示接口", "8 位 DVP 并行接口"),
+        ("音频接口", "3.5mm TRRS，支持 35Ω 阻抗"),
+        ("串行接口", "2 × 3"),
+    ],
+)
+def test_printed_field_is_not_an_implicit_count(page, label, value):
+    add, ask = page
+    add(SPEC + f"|{label}|{value}|")
+    for mode in ("search", "facts"):
+        answer = ask(f"Gauge9 的{label}是什么？", mode=mode)
+        assert answer["outcome"] == "found"
+        (row,) = answer["results"]
+        assert (row["type"], row["attribute"], row["value"]) == ("fact", label, value)
+        for suffix in ("数量是什么？", "个数是多少？", "有几个", "每路有几个"):
+            result = ask(f"Gauge9 的{label}{suffix}", mode=mode)
+            assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
+@pytest.mark.parametrize("value", ["2 x USB-C", "USB-C × 2", "2 个外部接口", "2 路"])
+def test_affirmative_port_counts_stay_on_the_same_row(page, value):
+    add, ask = page
+    add(SPEC + f"|扩展接口|{value}|\n|音频接口|3.5mm TRRS|")
+    for mode in ("search", "facts"):
+        for suffix in ("数量是什么", "有几个", "个数是多少"):
+            answer = ask("Gauge9 的扩展接口" + suffix, mode=mode)
+            assert answer["outcome"] == "found"
+            (row,) = answer["results"]
+            assert row["citation"]["line_start"] == 4 and row["value"] == value
+        assert not ask("Gauge9 的扩展接口每路有几个", mode=mode)["results"]
+        assert not ask("Gauge9 的音频接口个数", mode=mode)["results"]
+
+
+def test_count_and_function_of_a_connector_come_from_different_evidence(page):
+    add, ask = page
+    add(
+        "# Gauge9\n屏幕分辨率为 320x240，1 个高分辨率多媒体信号接口。\n\n"
+        "2 路千兆网接口。\n\n" + SPEC + "|高分辨率多媒体信号接口|用于传输高清视频和音频的接口|\n"
+        "|高清视频接口芯片|MCU123，支持最高 24 位的色深|"
+    )
+    answer = ask("Gauge9 的高分辨率多媒体信号接口是什么？")
+    assert (
+        answer["results"][0]["type"] == "fact" and answer["results"][0]["citation"]["line_start"] == 9
+    )
+    amount = ask("Gauge9 的高分辨率多媒体信号接口数量是多少？")
+    assert amount["outcome"] == "found"
+    assert amount["results"][0]["type"] == "passage"
+    cite = amount["results"][0]["citation"]
+    assert cite["line_start"] <= 2 <= cite["line_end"]
+    assert "1 个高分辨率多媒体信号接口" in amount["results"][0]["snippet"]
+    for mode in ("facts", "search"):
+        assert not ask("Gauge9 的高清视频接口芯片数量是什么？", mode=mode)["results"]
+    assert not ask("Gauge9 的高分辨率多媒体信号接口数量是多少？", mode="facts")["results"]
+
+
+def test_named_pin_does_not_override_an_instruction_or_api_lookup(page):
+    add, ask = page
+    add("# 使用说明\n操作之前先连接电源引脚。\n\n" + SPEC + "|电源引脚|G12|")
+    for query in ("如何连接电源引脚", "电源引脚的用法", "电源引脚 API"):
+        assert not any(row["type"] == "fact" for row in ask("Gauge9 " + query)["results"])

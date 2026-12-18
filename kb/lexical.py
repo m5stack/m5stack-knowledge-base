@@ -46,13 +46,14 @@ _SAME = (
 )
 _ASK = re.compile(
     "多少|多大|多长|多高|多快|多远|多宽|多厚|多深|多久|几[个路级档度位秒瓦安伏米种台次]|"
-    "上限|下限|阈值|数量|范围|量程|峰值|额定值|最大值|最小值|分辨率|频率|时延|阻值|精度|误差"
+    "上限|下限|阈值|数量|个数|范围|量程|峰值|额定值|最大值|最小值|分辨率|频率|时延|阻值|精度|误差"
 )
 _CLAUSE = re.compile(r"(?<!饱)和|与|以及|还有(?!多少|几)|[、;；]")
 _FIELD_QUESTION = re.compile(r"多少|多大|多高|多宽|多长|几[个路档台瓦安伏米]")
 _FOCUS = re.compile(r"([\u3400-\u9fff]{2})(?:是|为|有|各|要)?(?:多少|多大|多长|多宽|多高)")
 _COUNT = re.compile(r"(?:几|多少)\s*([个路级档种台次])\s*([\u3400-\u9fff]{2})?")
 _COUNT_FIELD = re.compile(r"数量|个数|(?<![参系指常])数(?=[是为有]?(?:多少|几)|[?。!]|$)")
+_QUANTITY = re.compile(r"数量|个数|(?:接口|端口|引脚|插槽)数(?!据|字)")
 _INTEGER = _COUNT_START + r"\d+"
 _COUNT_VALUE = re.compile(_INTEGER + r"\s*(?=$|[个组路条台次位档级件种枚只颗键]|按键)")
 _PER = re.compile(
@@ -107,7 +108,13 @@ _SPOKEN_UNITS = {
 }
 _SPOKEN = re.compile(r"(?:多少|几|单位[是为]?)\s*(" + "|".join(_SPOKEN_UNITS) + r")(?!时)")
 _PAIR = re.compile(r"(?<![a-z0-9.])(\d{2,5})\s*[x×*]\s*(\d{2,5})(?![a-z0-9.])")
-_MULTIPLE = re.compile(_INTEGER + r"\s*[x×](?![a-z0-9])")
+_MULTIPLE = re.compile(_INTEGER + r"\s*[x×](?![a-z]|\s*\d)")
+_PORT = r"(?:接口|连接器|端口|插槽|针脚|引脚)"
+_CONNECTOR = re.compile(_PORT + r"(?:的|各|每路|总共|有|一共|\s)*(?:数量|个数|数(?!据|字)|几个|多少个)")
+_PIECES = re.compile(
+    _INTEGER + r"\s*(?:[个组路条台次档级件种枚只颗键]|按键|通道|信道|接口|端口|插槽|针脚|引脚)"
+)
+_POSTFIX = re.compile(r"(?<![a-z0-9])(?:x|×|\\?\*)\s*\d+(?=\s*(?:$|[()，,、；;/]))")
 _CJK = re.compile(r"[\u3400-\u9fff]+")
 _BASIC = {
     "模块",
@@ -180,6 +187,9 @@ def _requirements(text):
     # A quantity used only to describe a component (e.g. a temperature sensor)
     # is not necessarily the measurement asked for.
     trimmed = text.rstrip(" ?!？。！")
+    # In a connector name "high resolution" modifies the signal, not
+    # the dimension requested. A separate resolution query still needs units.
+    trimmed = re.sub(r"[高低]分辨率(?=[\u3400-\u9fff]{0,10}" + _PORT + ")", "", trimmed)
     # “多长” after an explicit time noun doesn't request a length.
     trimmed = re.sub(r"(时间|时长|周期|持续|时延|延迟|间隔)[有是为]?多长", r"\1多久", trimmed)
     requested = bool(_ASK.search(trimmed))
@@ -313,12 +323,36 @@ def in_count_scope(evidence, terms, points):
     )
 
 
+def asks_count(text):
+    return bool(_QUANTITY.search(text) or _COUNT.search(text))
+
+
+def _printed_total(part, connector):
+    # A baud rate, protocol version, bit width or display resolution isn't
+    # a unit count. Naked integers need an explicit quantity field.
+    part = re.sub(r"\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?(?![a-z0-9])", " ", part)
+    if _MULTIPLE.search(part) or _POSTFIX.search(part):
+        return True
+    if re.search(r"(?:数量|个数|通道数|端口数|引脚数|接口数|插槽数)[\s:|为是]*\d+\s*$", part):
+        return True
+    if connector:
+        return re.search(
+            _INTEGER + rf"\s*(?:(?:个|路|组|根)\s*(?:$|[\w .+-]{{0,16}}{_PORT})|{_PORT})", part
+        )
+    return _PIECES.search(part)
+
+
 def _counted(text, evidence, counts):
     # A total elsewhere in the sentence cannot establish a per-unit count.
     scopes, points = count_scopes(text)
     parts = re.split("[,，;；。、\n]", evidence) if any(scopes) or points else [evidence]
     amounts = []
+    connector = _CONNECTOR.search(text)
     for part in parts:
+        if connector or (not counts and _QUANTITY.search(text)):
+            if _printed_total(part, connector):
+                amounts.append(part)
+            continue
         if not counts:
             if _COUNT_VALUE.search(part):
                 amounts.append(part)
@@ -361,10 +395,10 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
         or _SWITCH.search(text)
         or technical._LEVEL.search(text)
     )
-    if (counts or scoped_field) and not _counted(text, evidence, counts):
+    if (counts or scoped_field or _QUANTITY.search(text)) and not _counted(text, evidence, counts):
         return False
     question = re.sub(r"分别|各自|的数值(?=[是为]?多少)", "", text)
-    if not (exact_label or counts or units or capacity) and any(
+    if not (exact_label or counts or units or capacity or _QUANTITY.search(text)) and any(
         focus not in evidence for focus in _FOCUS.findall(question)
     ):
         return False
@@ -469,7 +503,7 @@ def _fact_support(row, text, units, quantitative, *, exact_label=False):
         evidence = context + " " + value
         if (
             subjects
-            and not _COUNT.search(text)
+            and not asks_count(text)
             and (_words(text) & _words(evidence)) <= subjects
             and not (_VERSION.search(text) and _versioned(subjects, value))
             and not (len(subjects) >= 2 and _has_parts(text, label) and "接口" in label)
@@ -709,6 +743,9 @@ def _passage_score(query, rows, units, quantitative, keys):
     """Rank by distinct, locally rare phrases in one affirmative source sentence."""
     words = _words(_FILL.sub(" ", _normalize(technical.hints(query))))
     subjects = _subjects(query)
+    # A shared substring such as 接口 does not tie a count of network
+    # ports to a question about the number of video interface chips.
+    counted = re.fullmatch(r"(.{2,})(?:数量|个数)[?。!]*", _compact(query)) if not keys else None
     stats = Counter()
     candidates = []
     for rank, row in enumerate(rows):
@@ -719,6 +756,8 @@ def _passage_score(query, rows, units, quantitative, keys):
             if keys and not QUESTIONS[keys[0]].search(sentence):
                 continue
             text = _reading(sentence)
+            if counted and counted[1] not in _compact(text):
+                continue
             hits = words & _words(text)
             seen |= hits
             if hits <= subjects or not _technical(query, text, units):
@@ -997,7 +1036,12 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     from .knowledge import _passages, _terms
 
     pool, total = rows, response["total"]
-    if keys or (rows and rows[0]["type"] == "fact") or len(rows) < min(_POOL, response["total"]):
+    if (
+        keys
+        or (not rows and asks_count(text))
+        or (rows and rows[0]["type"] == "fact")
+        or len(rows) < min(_POOL, response["total"])
+    ):
         pool, total = _passages(db, scope, _terms(rest), max(_POOL, limit), required=required)
     # Evaluate the leading table excerpt and the best sentence before
     # pagination. A row retrieved by FTS is not an inferred fact.
