@@ -111,22 +111,22 @@ def link(asset_id):
 
 def project(store, db, user, asset, *, links=True):
     item = {k: v for k, v in asset.items() if k != "indexed_version"}
-    # Pilot evidence_path names the product page at the asset's source_rev.
-    # Access to the drawing or manual is independent of access to the page.
+    # The initial pilot referenced product pages. Other connectors explicitly
+    # identify a synchronized source at the same revision as the target.
+    origin = item.pop("evidence_collection", "products-docs")
     path = item.pop("evidence_path", None)
     line = item.pop("evidence_line", None)
-    if path and any(
-        "products-docs" in user.allowed(scope) for scope in ("files.read", "search", "text.read")
-    ):
+    if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
         ref = db.execute(
             """SELECT c.show_path FROM documents d JOIN assets a USING(doc_id)
                JOIN collections c ON c.id=d.collection
-               WHERE d.collection='products-docs' AND d.path=? AND d.deleted_at IS NULL
+               WHERE d.collection=? AND c.channel='sync' AND d.path=? AND d.deleted_at IS NULL
                AND a.revision=d.current_revision AND a.availability='available'
                AND json_extract(a.metadata,'$.source_rev')=?""",
-            (path, item.get("source_rev")),
+            (origin, path, item.get("source_rev")),
         ).fetchone()
         if ref:
+            item["evidence_collection"] = origin
             if ref["show_path"]:
                 item["evidence_path"] = path
             if line is not None:
@@ -265,6 +265,7 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
                 "repo",
                 "commit",
                 "path_in_repo",
+                "evidence_collection",
                 "evidence_path",
                 "evidence_line",
             },

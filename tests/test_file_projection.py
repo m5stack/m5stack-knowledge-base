@@ -75,11 +75,15 @@ def test_product_page_projection_uses_its_own_grants_and_snapshot(store, key, ad
             return {k: v for k, v in found.items() if k.startswith("evidence_")}
 
         assert project_all(limited) == {}
-        assert project_all(combined) == {"evidence_line": 1}
+        assert project_all(combined) == {"evidence_line": 1, "evidence_collection": "products-docs"}
         http.patch(
             BASE + "/admin/collections/products-docs", headers=admin, json={"show_path": True}
         ).raise_for_status()
-        assert project_all(combined) == {"evidence_line": 1, "evidence_path": page_path}
+        assert project_all(combined) == {
+            "evidence_line": 1,
+            "evidence_path": page_path,
+            "evidence_collection": "products-docs",
+        }
         assert project_all(limited) == {}
         other = http.get(BASE + "/files/" + different["asset_id"], headers=combined).json()
         assert "evidence_line" not in other and "evidence_path" not in other

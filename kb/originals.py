@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import Field, TypeAdapter
 
-from .access import Identity, Model, Short, relative
+from .access import Collection, Identity, Model, Short, relative
 from .db import Store, advance, audit, canonical, check, now, transaction, uid
 
 Kind = Literal["document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet"]
@@ -108,6 +108,7 @@ class Metadata(Model):
     path_in_repo: str | None = None
     source: Short = "upload"
     source_rev: Short | None = None
+    evidence_collection: Collection | None = None
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
 
