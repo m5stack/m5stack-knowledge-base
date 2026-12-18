@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-PARSER_VERSION = "local-1"
+PARSER_VERSION = "local-2"
 # A fact must fit in a search snippet. Longer cells remain searchable as passages.
 MAX_SNIPPET = 400
 MAX_TEXT = 16 * 1024 * 1024
@@ -66,9 +66,9 @@ def _cells(line: str) -> list[str]:
 def _unit(value: str) -> str | None:
     # Do not call a clock rate the unit of an SoC, nor bits bytes.
     match = re.match(
-        r"^[+−-]?\s*\d+(?:\.\d+)?(?:\s*[x×~～–-]\s*\d+(?:\.\d+)?)*\s*"
+        r"^(?:[<>]=?|[≤≥])?\s*[±+−-]?\s*\d+(?:\.\d+)?(?:\s*[x×~～–-]\s*\d+(?:\.\d+)?)*\s*"
         r"(Gbit|Mbit|[kKmM]bit|GHz|MHz|kHz|Hz|MiB|GiB|KiB|GB|MB|KB|kB|Gb|Mb|Kb|"
-        r"mAh|Ah|Wh|mA|μA|µA|mW|mV|mm|cm|kg|mg|g|MP|dB(?:FS|V)?|°C|℃|"
+        r"mAh|Ah|Wh|mA|μA|µA|mW|mV|mm|cm|kg|mg|g|MP|[hkM]?Pa|dB(?:FS|V)?|°C|℃|"
         r"小时|分钟|天|英寸|寸|[hWVAm%\"])(?![a-zA-Z])",
         value,
     )

@@ -21,7 +21,7 @@ _LABELS = {
     "package_size": r"包装尺寸|package (?:size|dimensions?)",
     "dimensions": r"产品尺寸|外形尺寸|整机尺寸|尺寸|(?:product )?(?:size|dimensions?)",
     "runtime": r"续航(?:时间|时长|能力)?|电池续航(?:时间|时长)?|battery life|runtime",
-    "battery_capacity": r"(?:内置)?(?:锂)?电池(?:容量)?|(?:built.in )?battery(?: capacity)?",
+    "battery_capacity": r"(?:内置|可拆卸)?(?:锂)?电池(?:容量(?:大小)?)?|(?:built.in )?battery(?: capacity)?",
     "pmic": r"电源管理(?:芯片|单元|IC)?|PMIC|PMU|power management(?: IC| chip| unit)?",
     "camera": r"(?:内置)?摄像头(?:模组|传感器)?|相机|图像传感器|camera(?: sensor)?|image sensor",
     "microphone": r"(?:数字|模拟|内置|MEMS|PDM)?\s*(?:麦克风|咪头|MIC|microphones?)",
@@ -29,7 +29,7 @@ _LABELS = {
     "imu": r"(?:[六九69][ -]?(?:轴|axis)\s*)?(?:IMU|姿态传感器|运动传感器|惯性测量单元|陀螺仪)",
     "soc": r"主控(?:制器|芯片|模组)?(?:\s*SoC)?|处理器|SoC|CPU|main (?:controller|processor)(?: SoC)?|processor",
     "mcu": r"MCU|微控制器",
-    "flash": r"(?:板载|内置|SPI )?(?:Flash|闪存)(?:容量| storage| memory)?",
+    "flash": r"(?:板载|内置|SPI )?(?:Flash(?:\s*闪存)?|闪存)(?:容量| storage| memory)?",
     "psram": r"PSRAM|伪静态随机存储器",
     "sram": r"SRAM",
     "ram": r"RAM|内存",
@@ -37,6 +37,8 @@ _LABELS = {
     "wifi": r"wi[ -]?fi(?: \d)?|无线网络|无线通信|WLAN",
     "bluetooth": r"蓝牙|bluetooth|BLE",
     "keyboard": r"键盘|keyboard",
+    "key_count": r"键位数量|按键数量|键数|key count|number of keys",
+    "buttons": r"按键|buttons?",
     "speaker": r"扬声器|喇叭|speaker",
     "rtc": r"RTC|实时时钟",
     "magnetometer": r"(?:三轴)?磁力计|磁罗盘|magnetometer",
@@ -44,6 +46,7 @@ _LABELS = {
     "voltage": r"输入电压|input voltage",
     "temperature": r"工作温度(?:范围)?|operating temperature(?: range)?",
     "current": r"工作电流|operating current",
+    "standby_current": r"待机(?:工作)?电流|(?:standby|idle) current",
 }
 LABELS = {key: re.compile(rule, re.IGNORECASE) for key, rule in _LABELS.items()}
 _QUESTIONS = {
@@ -51,7 +54,7 @@ _QUESTIONS = {
     "product_weight": r"多重|多沉|重多少|重不重|重量|净重|几克|多少克|weigh(?:s|t)?\b|how heavy",
     "package_size": r"包装尺寸|package (?:size|dimensions?)",
     "dimensions": r"整机尺寸|产品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)",
-    "runtime": r"续航|(?:用|撑|坚持|工作|运行|待机)(?:多久|多长时间|多少小时|几小时)|使用时长|battery life|run ?time|how long.*(?:battery|charge)",
+    "runtime": r"续航|(?:用|顶|撑|坚持|工作|运行|待机)(?:多久|多长时间|(?:多少|几)个?小时|(?:多少|几)分钟)|使用时长|battery life|run ?time|how long.*(?:battery|charge)",
     "battery_capacity": r"电池(?:容量|多大|有多大)?|多少毫安时|battery(?: capacity)?",
     "pmic": r"电源管理|管供电|负责供电|供电管理|电源芯片|\bpmic\b|\bpmu\b|power management",
     "camera": r"摄像头|相机|拍照|图像传感器|camera|image sensor",
@@ -68,13 +71,15 @@ _QUESTIONS = {
     "wifi": r"wi[ -]?fi|无线(?:连接|网络|通信|通讯)|wlan",
     "bluetooth": r"蓝牙|bluetooth|(?<![a-z])ble\b|无线连接",
     "keyboard": r"键盘|keyboard",
+    "key_count": r"键位数量|按键数量|键数|(?:多少|几)个?(?:按键|键位|键)|how many keys|number of keys",
     "speaker": r"扬声器|喇叭|speaker",
     "rtc": r"(?<![a-z])rtc\b|实时时钟",
     "magnetometer": r"磁力计|磁罗盘|magnetometer",
     "sensitivity": r"灵敏度|sensitivity",
     "voltage": r"输入电压|input voltage",
     "temperature": r"工作温度|operating temperature",
-    "current": r"工作电流|operating current",
+    "current": r"工作(?:时|中)?(?:吃|用|需要|消耗)?(?:多少|多大)?电流|operating current",
+    "standby_current": r"待机(?:时|工作)?(?:吃|用|需要|消耗)?(?:多少|多大)?电流|(?:standby|idle) current",
 }
 QUESTIONS = {key: re.compile(rule, re.IGNORECASE | re.ASCII) for key, rule in _QUESTIONS.items()}
 
@@ -94,6 +99,8 @@ def requested_keys(q: str, attribute: str) -> list[str]:
     for specific, generic in [
         ("gross_weight", "product_weight"),
         ("runtime", "battery_capacity"),
+        ("key_count", "keyboard"),
+        ("standby_current", "current"),
         ("sensitivity", "microphone"),
         ("psram", "ram"),
         ("sram", "ram"),
@@ -163,6 +170,20 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
             and _MIC_COUNT.search(value)
         ):
             item["key"] = key = "microphone_count"
+        if key in {"keyboard", "buttons"} and "key_count" in keys:
+            # A pin number, or a reset button beside a keyboard, is not
+            # evidence of the number of keys on the keyboard itself.
+            pattern = r"(?<![a-z0-9])\d+\s*(?:个?键(?:位|键盘)?|[- ]?keys?\b)"
+            if key == "keyboard" or ("键盘" not in q and "keyboard" not in fold(q)):
+                pattern += r"|\d+\s*个?(?:按键|buttons?\b)"
+            if re.search(pattern, value, re.IGNORECASE):
+                key = "key_count"
+        if (
+            key == "current"
+            and "standby_current" in keys
+            and re.search(r"待机|\b(?:standby|idle)\b", item["condition"] or "", re.IGNORECASE)
+        ):
+            key = "standby_current"
         if keys and key not in keys and not (key == "mcu" and "soc" in keys):
             continue
         if (

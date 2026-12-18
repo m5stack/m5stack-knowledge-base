@@ -43,6 +43,32 @@ def test_ambiguity_before_pagination_and_selection_by_identifier():
     assert not filter_assets(assets, {"asset_id": "A05"})
 
 
+def test_dotted_model_compact_spelling_and_shared_sku():
+    rows = [
+        record("p", product="Unit Example.IO", sku="SKU:XA01/XA02"),
+        record("t", product="Unit Example-Ⅵ", sku="XA03"),
+        record("s", product="Unit Example-Ⅴ", sku="XA03"),
+        record("h", product="Bridge‑500\u202fBoard", sku="XA04"),
+    ]
+    for label, key in (
+        ("Unit Example.IO", "p"),
+        ("XA01", "p"),
+        ("XA02", "p"),
+        ("Unit Example-VI", "t"),
+        ("Bridge‑500\u202fBoard", "h"),
+        ("Bridge-500 Board", "h"),
+    ):
+        assert ids(select_files(rows, {"q": "找 " + label + " 的原理图"})["results"]) == {key}
+    assert ids(filter_assets(rows, {"product": "Unit Example-VI"})) == {"t"}
+    collision = record("exact", product="Unit Example-VI", sku="XA05")
+    assert ids(filter_assets(rows + [collision], {"product": "Unit Example-VI"})) == {"exact"}
+    assert names_in_query(rows + [collision], "Unit Example-VI") == ["Unit Example-VI"]
+    shared = select_files(rows, {"q": "XA03"})
+    assert shared["outcome"] == "ambiguous" and ids(shared["results"]) == {"s", "t"}
+    assert "产品型号" in shared["clarification"]
+    assert not filter_assets(rows, {"product": "Unit Example-VI", "sku": "XA04"})
+
+
 def record(id_, **attrs):
     row = {
         "asset_id": id_,

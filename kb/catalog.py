@@ -72,11 +72,21 @@ def _skus(asset: dict) -> list[str]:
     sku = _value(asset, "sku")
     if not sku:
         return []
-    return [sku, *(s.strip() for s in sku.split("/"))] if "/" in sku else [sku]
+    bare = re.sub(r"^sku\s*:\s*", "", sku, flags=re.IGNORECASE)
+    if bare == sku and "/" not in sku:
+        return [sku]
+    return list(dict.fromkeys([sku, bare, *(s.strip() for s in bare.split("/") if s.strip())]))
 
 
 def _product_labels(asset: dict) -> list[str]:
     return [asset.get("product"), *(asset.get("aliases") or []), *_skus(asset)]
+
+
+def _spelling(name: str) -> str:
+    # Product titles may use an ASCII Roman numeral where the directory
+    # uses a single glyph. This compatibility spelling is an alias only.
+    # Paths, SKUs, revisions and the labels returned to callers stay intact.
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().replace("‐", "-").split())
 
 
 def _labels(assets: list[dict]) -> dict[str, set[str]]:
@@ -87,11 +97,16 @@ def _labels(assets: list[dict]) -> dict[str, set[str]]:
         product = asset.get("product")
         if product:
             canonical[_fold(product)].add(product)
+            if not product.isascii():
+                names[_spelling(product)].add(product)
+                names[" ".join(_fold(product).split())].add(product)
             for label in _product_labels(asset):
                 if label:
                     names[_fold(label)].add(product)
         for related in asset.get("related_products") or []:
             canonical[_fold(related)].add(related)
+            if not related.isascii():
+                names[_spelling(related)].add(related)
     # An alias must never shadow an exact model in the same visible catalog.
     names.update(canonical)
     return names
@@ -232,6 +247,12 @@ def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list
         for row in assets:
             canonical = _fold(row.get("product"))
             direct |= canonical == product
+            if canonical and product and not canonical.isascii() and _spelling(canonical) == product:
+                names.add(canonical)
+            if product and (related or row.get("kind") == "datasheet"):
+                for model in row.get("related_products") or []:
+                    if _spelling(model) == product:
+                        names.add(_fold(model))
             if canonical and product and any(_fold(a) == product for a in row.get("aliases") or []):
                 names.add(canonical)
             if canonical and sku and any(_fold(s) == sku for s in _skus(row)):
@@ -487,9 +508,11 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         intent.add(key, match[2] or match[3])
         return " "
 
+    # A dotted product name can look like an extension. Resolve the full
+    # label first. Literal paths and exact basenames have already won above.
+    text = _identify(assets, text, intent)
     text = _FILE_WORD.sub(file_word, text)
     text = _COMMIT.sub(commit_word, _COMMIT_CUE.sub(commit_word, text))
-    text = _identify(assets, text, intent)
     text = _TYPED_VERSION.sub(version_word, text)
     text = re.sub(
         r"(?<![a-z0-9_])v\d+(?:\.\d+)*(?![a-z0-9_.])",
@@ -623,6 +646,7 @@ def _clarify(rows: list[dict]) -> str:
         return "需要设计文件，还是程序源码？"
     for key, question in (
         ("kind", "需要哪一类文件？"),
+        ("product", "请先选择产品型号。"),
         ("subject", "需要哪个对象的资料？"),
         ("hardware_version", "请指定适用的硬件版次。"),
         ("role", "请选择文件用途。"),

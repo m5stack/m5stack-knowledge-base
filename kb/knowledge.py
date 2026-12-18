@@ -11,10 +11,11 @@ import json
 import math
 import re
 import sqlite3
+import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from .catalog import names_in_query
+from .catalog import _skus, names_in_query
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
@@ -49,7 +50,7 @@ def init_index(db: sqlite3.Connection) -> None:
 _WORD = re.compile(
     r"[a-z0-9]+(?:[-._+][a-z0-9]+)*|[\u3400-\u9fff\u3040-\u30ff]+", re.IGNORECASE | re.ASCII
 )
-_UNIT = r"(?:kb|mb|gb|mg|g|kg|mv|v|ghz|mhz|khz|hz|mah|ma|mm|cm)"
+_UNIT = r"(?:kb|mb|gb|mg|g|kg|mv|v|ghz|mhz|khz|hz|mah|ma|mm|cm|m|pa|hpa|kpa|mpa)"
 _QUANTITY = re.compile(
     rf"(?<![a-z0-9_.+-])([+-]?\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z0-9_+-]|\.[a-z0-9])",
     re.ASCII,
@@ -182,6 +183,10 @@ def _fact_results(db, assets, keys, q):
         lookup = list(keys)
         if "microphone_count" in keys:
             lookup.extend(("microphone", "audio_codec"))
+        if "key_count" in keys:
+            lookup.extend(("keyboard", "buttons"))
+        if "standby_current" in keys:
+            lookup.append("current")
         if "soc" in keys:
             lookup.append("mcu")
         values.append(json.dumps(lookup))
@@ -336,17 +341,28 @@ def _owner(asset):
 
 
 def _labels(asset):
-    return [_owner(asset), *(asset.get("aliases") or []), *(asset.get("sku") or "").split("/")]
+    return [_owner(asset), *(asset.get("aliases") or []), *_skus(asset)]
 
 
-def _terms(q, scope, names):
+def _without_models(q, assets):
+    """Remove whole bound labels, preserving case in the unbound query."""
+    text = " ".join(unicodedata.normalize("NFKC", q).replace("‐", "-").split())
+    normalized = text.casefold()
+    labels = {fold(label).replace("‐", "-") for asset in assets for label in _labels(asset) if label}
+    for label in sorted(labels, key=len, reverse=True):
+        if label in normalized:
+            text = re.sub(
+                r"(?<![a-z0-9._+/-])" + re.escape(label) + r"(?![a-z0-9_+/-]|\.[a-z0-9])",
+                " ",
+                text,
+                flags=re.IGNORECASE | re.ASCII,
+            )
+    return text
+
+
+def _terms(q):
     """After scoping, the product name must not make every paragraph match."""
     text = fold(q)
-    if names:
-        labels = {fold(label) for asset in scope.values() for label in _labels(asset) if label}
-        for label in sorted(labels, key=len, reverse=True):
-            if label in text:
-                text = re.sub(r"(?<![a-z0-9._+-])" + re.escape(label) + r"(?![a-z0-9_+-])", " ", text)
     text = re.sub(
         r"请问|帮我|告诉我|查询|如何|怎么|是否|什么|有哪[些几]|的|(?a:\b(?:how|does|what|the|of|is|can|i)\b)",
         " ",
@@ -434,35 +450,29 @@ def _scope(assets, q, resolved, members):
     # A request about a near model must not become an all-product fact query.
     # Only an entire label can establish a product. A bare part number
     # occurring inside an unrelated board's name cannot erase the constraint.
-    identifiers = set(_WORD.findall(fold(series_name)))
-    query_text = fold(q)
-    for a in catalog:
-        if _owner(a) not in names:
-            continue
-        for label in _labels(a):
-            if label and fold(label) in query_text:
-                identifiers.update(_WORD.findall(fold(label)))
+    rest = _without_models(q, (a for a in catalog if _owner(a) in names)) if names else q
     unknown = [
         w
-        for w in _WORD.findall(fold(q))
+        for w in _WORD.findall(fold(rest))
         if w.isascii()
         and re.search("[a-z]", w)
         and (re.search("[0-9]", w) or w in {"se", "lite", "mini", "pro", "ultra", "plus"})
-        and w not in identifiers
         and not _QUANTITY.fullmatch(w)
     ]
     # Do not drop an unknown product simply because its name has no digits.
     for name in re.findall(
-        r"(?<![a-zA-Z0-9])([A-Z][a-z]+[A-Z][a-zA-Z-]*(?![a-zA-Z0-9])|[A-Z][a-zA-Z]+(?=\s*的))", q
+        r"(?<![a-zA-Z0-9])([A-Z][a-z]+[A-Z][a-zA-Z-]*(?![a-zA-Z0-9])|"
+        r"[A-Z]{2,}-[A-Z]+(?![a-zA-Z0-9])|[A-Z][a-zA-Z]+(?=\s*的))",
+        rest,
     ):
-        if fold(name) not in identifiers and not requested_keys(name, ""):
+        if not requested_keys(name, ""):
             unknown.append(name)
     unknown = list(dict.fromkeys([*unknown, *methods]))
     if len(unknown) > 32:
         raise ValueError("Too many identifiers")
     # UIFlow2 hardware pages document callable APIs. The word "display" in
     # "UIFlow2 display fillRect" is not a request for a board's LCD dimensions.
-    return {a["asset_id"]: a for a in assets}, names, q, unknown, api_scope
+    return {a["asset_id"]: a for a in assets}, names, q, unknown, api_scope, rest
 
 
 def query(
@@ -495,12 +505,14 @@ def query(
         raise ValueError("limit must be between 1 and 100")
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
-    scope, names, q, unknown, api_scope = _scope(assets, q.strip(), resolved, members)
-    keys = requested_keys(q, attribute)
+    scope, names, q, unknown, api_scope, rest = _scope(assets, q.strip(), resolved, members)
+    # A product called "Battery Base" can have dimensions, weight and
+    # current. Its name does not request an extra battery fact.
+    keys = requested_keys(rest, attribute)
     if attribute:
         resolved["attribute"] = keys[0]
     api_question = api_scope or re.search(
-        r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", q, re.IGNORECASE
+        r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", rest, re.IGNORECASE
     )
     items = []
     passage_count = None
@@ -510,7 +522,7 @@ def query(
         and not unknown
         and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
     ):
-        items, conflict = _fact_results(db, scope, keys, q)
+        items, conflict = _fact_results(db, scope, keys, rest.strip() or q)
     response = {"resolved_filters": resolved}
     wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
     if items:
@@ -538,12 +550,19 @@ def query(
             "runtime",
             "battery_capacity",
             "microphone_count",
+            "flash",
+            "ram",
+            "sram",
+            "psram",
+            "current",
+            "standby_current",
+            "key_count",
         }
     ):
         response["outcome"] = "insufficient_evidence"
     else:
         if scope:
-            terms = _terms(q, scope, names)
+            terms = _terms(rest)
             items, passage_count = _passages(
                 db,
                 scope,

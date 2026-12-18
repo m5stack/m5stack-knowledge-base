@@ -48,6 +48,66 @@ def ask(db, assets, q="", *, mode="search", **kwargs):
 SPEC = "## 规格参数\n| 规格 | 参数 |\n| --- | --- |\n"
 
 
+def test_only_unbound_words_determine_the_requested_property(db):
+    info = SPEC + "| 摄像头 | OV123 |\n| 锂电池 | 200mAh |\n| 产品重量 | 9g |"
+    a = add(db, info, model="MicroCamera-Battery Lite", sku="X012/X012-Plus")
+    b = add(db, SPEC + "| 产品重量 | 7g |", "b", "Unit Air-Ⅳ")
+    for name in ("MicroCamera-Battery Lite", "X012", "X012-Plus", "X012/X012-Plus"):
+        r = ask(db, [a, b], name + " 有多重")
+        assert [(x["product"], x["value"]) for x in r["results"]] == [(a["product"], "9g")]
+    assert ask(db, [a, b], "Unit Air-IV 的重量")["results"][0]["value"] == "7g"
+    for q in ("X012 和 GhostBoard 净重", "X012 Ultra 多重", "Unit ENV-XI 重量"):
+        assert not ask(db, [a, b], q)["results"]
+
+
+def test_units_keep_comparators_and_conditions(db):
+    a = add(
+        db,
+        SPEC + "| 气压相对精度 | ±0.18hPa |\n| 定位精度 | <2.3m (CEP90) |\n"
+        "| 气压绝对精度 | ≤8Pa |\n| 电池容量大小 | 130mAh |",
+    )
+    for key, value, unit in [
+        ("气压相对精度", "±0.18hPa", "hPa"),
+        ("定位精度", "<2.3m (CEP90)", "m"),
+        ("气压绝对精度", "≤8Pa", "Pa"),
+        ("电池有多少毫安时", "130mAh", "mAh"),
+    ]:
+        row = ask(db, [a], "Scout7 的" + key)["results"][0]
+        assert (row["value"], row["unit"]) == (value, unit)
+
+
+def test_distinguish_current_and_keyboard_roles(db):
+    a = add(
+        db,
+        SPEC + "| 按键 | 1 x 复位按键 |\n| 键盘 | 35 按键 (5 x 7) |\n"
+        "| 工作电流 | 100mA |\n| 待机工作电流 | 10mA |",
+    )
+    for question, attr, value in [
+        ("工作时吃多少电流", "工作电流", "100mA"),
+        ("待机工作电流多大", "待机工作电流", "10mA"),
+        ("键盘有多少个按键", "键盘", "35 按键 (5 x 7)"),
+    ]:
+        results = ask(db, [a], "Scout7 " + question)["results"]
+        assert [(x["attribute"], x["value"]) for x in results] == [(attr, value)]
+    b = add(db, SPEC + "| 按键 | GPIO23, 1 个按键 |\n| 工作电流 | 100mA |", "b", "Scout8")
+    for q in ("键盘有几个键", "待机电流"):
+        assert not ask(db, [a, b], "Scout8 " + q)["results"]
+    c = add(
+        db,
+        "## 规格参数\n|项目|参数|条件|\n|---|---|---|\n|工作电流|22mA|待机|\n|工作电流|60mA|正常|",
+        "c",
+        "Scout9",
+    )
+    assert [r["value"] for r in ask(db, [c], "Scout9 待机电流")["results"]] == ["22mA"]
+
+
+@pytest.mark.parametrize("question", ["板载的 PSRAM", "工作时吃多少电流", "充满电后能连续工作几个小时"])
+def test_no_pin_or_temperature_fallback_for_missing_attributes(db, question):
+    a = add(db, SPEC + "| SRAM | 512KB |\n| 工作温度 | -10°C |\n\n板载的排针可以充电后使用。")
+    result = ask(db, [a], "Scout7 " + question)
+    assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
 def test_literal_quantities_do_not_match_decimal_suffixes(db):
     a = add(
         db,
