@@ -29,6 +29,8 @@
 | `uv run python -m benchmarks.check_uiflow` | 验证 API 声明行、未知方法和缺证。加 `--mcp` 用另一入口重跑，不执行设备 API |
 | `uv run python -m benchmarks.check_handoff` | 回环临时库中模拟只写方与协作者，竞争同一版本后合并和回读 |
 | `uv run python -m benchmarks.check_history DOCS` | 两次 Git 快照、元数据更新、回滚、删除、重建与恢复的临时库回放 |
+| `uv run python -m benchmarks.check_product_sync DOCS` | 以十个历史提交演练[产品页增量更新](../docs/PRODUCT-SYNC.md)、两来源原子发布、旧引用和公开范围缩减 |
+| `uv run python -m benchmarks.check_semantic --suite reserve --live` | 独立保留的[24 道新题](products-reserve-blind.json)，每次使用同一冻结快照、问题、证据与首位完整性规则 |
 
 ### 原件逐件核对与恢复对照
 

@@ -86,7 +86,7 @@ def _placeholder(text: str) -> bool:
     return True
 
 
-def select(products: list[dict], *, paths=(), series=(), all_products=False):
+def select(products: list[dict], *, paths=(), series=(), all_products=False, include_pilot=False):
     """Return only unique catalog paths with consistent public metadata."""
     if all_products and (paths or series):
         raise ValueError("Use --all alone")
@@ -115,7 +115,9 @@ def select(products: list[dict], *, paths=(), series=(), all_products=False):
     for path, versions in sorted(groups.items()):
         short = path.removeprefix("static/zh_CN/").removesuffix(".md")
         p = versions[0]
-        if any(x["series"] == "Core" or x["name"] in PILOT_NAMES for x in versions):
+        if not include_pilot and any(
+            x["series"] == "Core" or x["name"] in PILOT_NAMES for x in versions
+        ):
             reason = "in_pilot"
         elif len({(x["name"], x["sku"], x["series"]) for x in versions}) > 1:
             reason = "metadata_conflict"

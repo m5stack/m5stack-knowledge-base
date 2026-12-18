@@ -20,6 +20,7 @@ MECH = "1f54026e3fa736d183f0f625e8ee3f4015b672d3"
 COMMITS = ["db7268821ed1fc29512575f12d735dfde2b1eff0", "e2cfcb78d66fdd7b544680776780dbde1d56badf"]
 LIMIT = 64 * 1024**2
 PAGE = "static/zh_CN/core/CoreS3.md"
+PRODUCT_SOURCE = "M5Stack product documentation"
 
 
 def prepare(out: Path, docs: Path, originals: Path, unified: Path):
@@ -52,7 +53,7 @@ def prepare(out: Path, docs: Path, originals: Path, unified: Path):
             item["sha256"] = sha
         group["entries"].append(item)
 
-    pages = source("products-docs", "M5Stack product documentation", DOCS)
+    pages = source("products-docs", PRODUCT_SOURCE, DOCS)
     catalog = json.loads(read_git(docs, DOCS, "static/json/product_collection_cn.json", LIMIT))[
         "Products"
     ]

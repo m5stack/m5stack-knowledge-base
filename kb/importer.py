@@ -70,7 +70,10 @@ def read_git(root, commit, path, max_bytes):
 
     def git(*args):
         return subprocess.check_output(
-            ["git", "--literal-pathspecs", "-C", str(root), *args], timeout=60
+            ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root), *args],
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"},
+            stdin=subprocess.DEVNULL,
+            timeout=60,
         )
 
     check(

@@ -103,6 +103,8 @@ uv run kb verify
 
 扩容脚本只读与产品目录同提交的普通 Git 文件。已收录的 33 页、未发布条目、整篇占位与目录外路径不进追加清单，核对 `MORE/report.json` 查看跳过原因。追加产品页不会自动保存链接指向的文件。用 `benchmarks/check_originals.py MORE/plan.json` 单独验收。规则发布和查询见[规则说明](RULES.md)。
 
+后续产品目录换版使用[产品页增量更新](PRODUCT-SYNC.md)。先在开发环境从完整 Git 提交生成受控同步包，服务端先预览两组来源的差异，再用预览摘要有条件地发布。每个未修改页面保持原修订和来源行。其他集合继续单独管理。
+
 ## UIFlow2 文档和手册出处
 
 基础清单含 IMU。先建好 `licenses` 同步集合，指定本机的产品文档和 UIFlow MicroPython 检出目录。导入后等待 worker 处理完，授予相应的 `search` 与 `files.read` 权限，再分协议验证。

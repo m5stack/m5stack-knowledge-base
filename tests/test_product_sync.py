@@ -1,0 +1,305 @@
+"""Publication is checked as a whole, including when the public list shrinks."""
+
+import json
+import subprocess
+
+import pytest
+from fastapi import HTTPException
+
+from kb import worker
+from kb.db import transaction
+from kb.importer import Source, sync
+from kb.originals import publish
+from ops import product_sync as ps
+
+
+def item(name="Point", sku="T1", series="Core", *, public=True):
+    return {"link": "/zh_CN/core/" + name, "name": name, "sku": sku, "series": series, "public": public}
+
+
+def path(row):
+    return "static" + row["link"] + ".md"
+
+
+BASE = [item(), item("Tool", "U1", "Unit")]
+
+
+def make(tmp_path, monkeypatch, rows=BASE, *, rev="1", parents=(), extra=None):
+    data = {ps.CATALOG: json.dumps({"Products": rows}).encode()}
+    for r in rows:
+        if r.get("public") is True:
+            data[path(r)] = ("# " + r["name"] + "\nThis is a bench document.").encode()
+    data.update(extra or {})
+    with monkeypatch.context() as m:
+
+        def read(root, revision, file, _limit):
+            assert revision == rev * 40
+            return data[file]
+
+        m.setattr(ps, "read_git", read)
+        m.setattr(ps.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 0))
+        out = tmp_path / rev
+        ps.prepare(out, tmp_path, rev * 40, [r * 40 for r in parents])
+    return out
+
+
+def apply(store, folder):
+    change = ps.refresh(store, folder)
+    assert not change["blocked"]
+    return ps.refresh(store, folder, expected=change["preview_sha256"])
+
+
+def rows(store):
+    with store.connect() as db:
+        return {
+            p["path"]: dict(p)
+            for p in db.execute("""SELECT d.path,d.doc_id,d.current_revision,a.asset_id,a.metadata,a.sha256
+                FROM documents d JOIN assets a USING(doc_id)
+                WHERE a.revision=d.current_revision AND d.deleted_at IS NULL AND d.collection='products-docs'""")
+        }
+
+
+def counts(store):
+    with store.connect() as db:
+        return tuple(
+            db.execute("select count(*) from " + t).fetchone()[0]
+            for t in ("documents", "assets", "jobs", "snapshots", "audit")
+        )
+
+
+def test_dry_run_two_sources_repeat_and_content_update(store, admin, tmp_path, monkeypatch):
+    a = make(tmp_path, monkeypatch)
+    before = counts(store)
+    planned = ps.refresh(store, a)
+    assert planned["counts"] == {"added": 2}
+    assert before == counts(store)
+    assert not list((store.root / "sources").glob("*/*"))
+    assert apply(store, a)["published"] == 2
+    assert worker.run(store, once=True) == {"ready": 2}
+    first = rows(store)
+    after = counts(store)
+    assert apply(store, a)["published"] == 0
+    assert after == counts(store)
+    with pytest.raises(HTTPException) as stale:
+        ps.refresh(store, a, expected=planned["preview_sha256"])
+    assert stale.value.status_code == 409
+    b = make(tmp_path, monkeypatch, rev="2", parents=["1"])
+    assert apply(store, b)["published"] == 0
+    assert rows(store) == first
+    assert counts(store)[3] == after[3] + 2
+    assert worker.run(store, once=True) == {}
+    c = make(
+        tmp_path,
+        monkeypatch,
+        BASE + [item("New", "N1")],
+        rev="3",
+        parents=["2"],
+        extra={path(BASE[1]): b"Another edition\n"},
+    )
+    updated = apply(store, c)
+    assert updated["counts"] == {"added": 1, "content": 1} and updated["unchanged"] == 1
+    new = rows(store)
+    assert new[path(BASE[0])] == first[path(BASE[0])]
+    change = new[path(BASE[1])]
+    assert change["doc_id"] == first[path(BASE[1])]["doc_id"] and change["current_revision"] == 2
+    assert worker.run(store, once=True) == {"ready": 2}
+    assert ps.refresh(store, a)["blocked"][0]["reason"] == "unexpected_snapshot"
+
+
+def test_metadata_only_preserves_original_owner_and_warns_dependent_lines(
+    store, admin, tmp_path, monkeypatch
+):
+    a = make(tmp_path, monkeypatch)
+    apply(store, a)
+    prior = rows(store)[path(BASE[0])]
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "datasheets",
+            "chip",
+            {
+                "path": "chip.pdf",
+                "kind": "datasheet",
+                "evidence_path": prior["path"],
+                "evidence_line": 5,
+                "source_rev": "1" * 40,
+            },
+            None,
+        )
+    b = make(tmp_path, monkeypatch, [item(series="Module"), BASE[1]], rev="2", parents=["1"])
+    report = apply(store, b)
+    assert report["counts"] == {"metadata": 1}
+    assert report["changes"][0]["citations_to_review"] == 1
+    assert report["changes"][0]["fields"] == {"series": ["Core", "Module"]}
+    new = rows(store)[prior["path"]]
+    assert json.loads(new["metadata"])["source"] == ps.PRODUCT_SOURCE
+    assert prior["sha256"] == new["sha256"] and prior["doc_id"] == new["doc_id"]
+    assert prior["asset_id"] != new["asset_id"]
+
+
+@pytest.mark.parametrize("reason", ["missing", "hidden", "placeholder", "renamed"])
+def test_source_shrink_and_placeholder_never_publish_the_other_group(
+    store, admin, tmp_path, monkeypatch, reason
+):
+    apply(store, make(tmp_path, monkeypatch))
+    contents = {path(BASE[1]): b"an updated text\n"}
+    first = []
+    if reason == "hidden":
+        first = [item(public=False)]
+    if reason == "placeholder":
+        first = [item()]
+        contents[path(BASE[0])] = b"# Point\nComing Soon!\n"
+    if reason == "renamed":
+        first = [item(name="Moved")]
+    b = make(tmp_path, monkeypatch, first + [BASE[1]], rev="2", parents=["1"], extra=contents)
+    before = counts(store)
+    report = ps.refresh(store, b)
+    assert report["blocked"] == [{"path": path(BASE[0]), "reason": "absent_from_public_snapshot"}]
+    assert report["preview_sha256"] is None and report["counts"]["content"] == 1
+    with pytest.raises(HTTPException):
+        ps.refresh(store, b, expected="1" * 64)
+    assert counts(store) == before
+
+
+def test_withdrawn_or_other_source_cannot_be_overwritten(store, admin, client, tmp_path, monkeypatch):
+    a = make(tmp_path, monkeypatch)
+    sync(
+        store,
+        Source(
+            source="separate",
+            collection="products-docs",
+            source_rev="test",
+            root="pages",
+            entries=[{"path": path(BASE[1])}],
+        ),
+        a,
+    )
+    assert ps.refresh(store, a)["blocked"][0]["reason"] == "other_owner"
+    row = rows(store)[path(BASE[1])]
+    client.delete(
+        "/api/v1/admin/docs/" + row["doc_id"], headers={**admin, "If-Match": '"1"'}
+    ).raise_for_status()
+    assert ps.refresh(store, a)["blocked"][0]["reason"] == "withdrawn"
+
+
+def test_failure_after_first_publication_rolls_back_both_groups(store, admin, tmp_path, monkeypatch):
+    a = make(tmp_path, monkeypatch)
+    initial = counts(store)
+    real = ps.publish
+
+    def failing(db, collection, key, values, *args, **kwargs):
+        if values["product"] == "Tool":
+            raise RuntimeError("second source interrupted")
+        return real(db, collection, key, values, *args, **kwargs)
+
+    monkeypatch.setattr(ps, "publish", failing)
+    with pytest.raises(RuntimeError):
+        apply(store, a)
+    assert counts(store) == initial and not rows(store)
+
+
+def test_recheck_after_staging_rejects_concurrent_change(store, admin, tmp_path, monkeypatch):
+    a = make(tmp_path, monkeypatch)
+    apply(store, a)
+    b = make(tmp_path, monkeypatch, rev="2", parents=["1"], extra={path(BASE[0]): b"change"})
+    real = ps.stage
+
+    def stage_then_withdraw(*args):
+        obj = real(*args)
+        with store.connect() as db, transaction(db):
+            db.execute("UPDATE documents SET deleted_at='withdrawn' WHERE path=?", (path(BASE[1]),))
+        return obj
+
+    monkeypatch.setattr(ps, "stage", stage_then_withdraw)
+    with pytest.raises(HTTPException) as denied:
+        apply(store, b)
+    assert denied.value.status_code == 409
+    assert rows(store)[path(BASE[0])]["current_revision"] == 1
+
+
+@pytest.mark.parametrize(
+    "issue", ["digest", "symlink", "duplicate", "outside", "missing", "changed_title"]
+)
+def test_changed_inputs_require_new_preview(store, admin, tmp_path, monkeypatch, issue):
+    a = make(tmp_path, monkeypatch)
+    approved = ps.refresh(store, a)["preview_sha256"]
+    manifest = a / "products.json"
+    target = a / "pages" / path(BASE[0])
+    bundle = json.loads(manifest.read_text())
+    if issue == "digest":
+        target.write_text("Oops")
+    elif issue == "missing":
+        target.unlink()
+    elif issue == "symlink":
+        target.unlink()
+        target.symlink_to(a / "pages" / path(BASE[1]))
+    elif issue == "duplicate":
+        bundle["pages"].append(bundle["pages"][0])
+    elif issue == "outside":
+        bundle["pages"][0]["path"] = "static/zh_CN/github/Point.md"
+    else:
+        bundle["pages"][0]["product"] = "Changed"
+    manifest.write_text(json.dumps(bundle))
+    with pytest.raises((OSError, ValueError, HTTPException)):
+        ps.refresh(store, a, expected=approved)
+    assert not rows(store)
+
+
+def test_conflicting_flags_bad_public_metadata_and_empty_inputs(tmp_path, monkeypatch):
+    for n, pairs in enumerate(
+        ([item(), item(public=False)], [item(), item(sku="different")], [item(public=False)])
+    ):
+        with pytest.raises((ValueError, HTTPException)):
+            make(tmp_path, monkeypatch, pairs, rev=str(n))
+        assert not (tmp_path / str(n) / "products.json").exists()
+
+
+def test_checkout_dirty_data_and_git_replacements_not_used(tmp_path, store, admin):
+    repo = tmp_path / "git"
+    repo.mkdir()
+
+    def git(*cmd):
+        return subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=Tester",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *cmd,
+            ],
+            text=True,
+        ).strip()
+
+    git("init", "-q")
+    file = repo / path(BASE[0])
+    catalog = repo / ps.CATALOG
+    for p in (file, catalog):
+        p.parent.mkdir(parents=True)
+    catalog.write_text(json.dumps({"Products": [BASE[0]]}))
+
+    def commit(version):
+        file.write_text(version)
+        git("add", "static")
+        git("commit", "-qm", version)
+        return git("rev-parse", "HEAD")
+
+    first, second = commit("one"), commit("two")
+    file.write_text("dirty")
+    git("replace", first, second)
+    folder = tmp_path / "first"
+    ps.prepare(folder, repo, first)
+    assert (folder / "pages" / path(BASE[0])).read_text() == "one"
+    assert apply(store, folder)["published"] == 1
+    follow = tmp_path / "follow"
+    ps.prepare(follow, repo, second, [first])
+    assert apply(store, follow)["published"] == 1
+    assert (follow / "pages" / path(BASE[0])).read_text() == "two"
+    with pytest.raises(HTTPException):
+        ps.prepare(tmp_path / "reverse", repo, first, [second])
+    with pytest.raises(HTTPException):
+        ps.prepare(tmp_path / "branch", repo, "HEAD")
