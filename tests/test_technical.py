@@ -370,3 +370,45 @@ def test_connector_gender_disambiguation_requires_the_requested_interface(sandbo
         r = ask(q, [asset], filters={"product": asset["product"]})
         assert r["outcome"] == "found" and r["results"][0]["value"] == expected
         absent(ask(q.replace("DB25", "DB15"), [asset], filters={"product": asset["product"]}))
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_different_types_of_range_are_not_interchangeable(sandbox, mode):
+    add, ask = sandbox
+    stable = add(SPEC + "| 稳定通信距离 | 18M |")
+    farthest = add(SPEC + "| 最远通讯距离 | 41m（正对） |")
+    for doc, result in ((stable, "18M"), (farthest, "41m（正对）")):
+        assert ask("Probe7 通讯距离", [doc], mode)["results"][0]["value"] == result
+    for q, expected in (("稳定通信距离", "18M"), ("最大传输距离", "41m（正对）")):
+        rows = ask("Probe7 " + q, mode=mode)["results"]
+        assert [r["value"] for r in rows] == [expected]
+    absent(ask("Probe7 室内通信距离", mode=mode))
+    power = add(SPEC + "| 通信距离 | 120mW |")
+    absent(ask("Probe7 通信距离", [power], mode))
+
+
+def test_range_conditions_stay_on_the_same_link(sandbox):
+    add, ask = sandbox
+    add(SPEC + "|通讯距离 (P2P)|230m (100Kbps)，90m (800Kbps)|")
+    for q, match in (("100Kbps", "230m (100Kbps)"), ("800 Kbps", "90m (800Kbps)")):
+        result = ask(f"Probe7 P2P {q} 通信距离")
+        assert result["outcome"] == "found"
+        assert result["results"][0]["matched_condition"] == match
+    for other in ("700 Kbps", "800 MHz", "FSK", "红外"):
+        absent(ask("Probe7 " + other + " 通信距离"))
+
+
+@pytest.mark.parametrize("symbol", ["uA", "μA", "µA"])
+def test_sleep_current_in_microamps_preserves_port_and_voltage(sandbox, symbol):
+    add, ask = sandbox
+    one = "GPIO 供电 DC 5V@11.8" + symbol
+    two = "Grove 供电 DC 3.3V@9.4" + symbol
+    add(SPEC + f"| 休眠电流 | {one} / {two} |")
+    for mode in ("facts", "search"):
+        assert ask("Probe7 休眠电流", mode=mode)["outcome"] == "ambiguous"
+        for condition, expected in (("GPIO 5V", one), ("Grove 3.3V", two)):
+            answer = ask(f"Probe7 {condition} 供电的休眠电流", mode=mode)
+            assert answer["outcome"] == "found"
+            assert answer["results"][0]["matched_condition"] == expected
+        for context in ["USB 5V", "Grove 5V", "GPIO 3.3V", "3.4V"]:
+            absent(ask(f"Probe7 {context} 休眠电流", mode=mode))

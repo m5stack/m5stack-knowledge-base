@@ -679,3 +679,58 @@ def test_unknown_part_never_expands_to_other_boards_or_sources(db, mode, q):
         assert restricted["doc_id"] not in str(response)
     visible = ask(db, [known, adjacent, other, restricted], "ALPHA987 闪存大小", mode=mode)
     assert [x["value"] for x in visible["results"]] == ["20MB"]
+
+
+def test_named_fields_can_have_text_values_and_incidental_component_names(db):
+    a = add(
+        db,
+        SPEC
+        + "| 外壳材质 | PC+ABS |\n| 功率检测芯片 | AX719 |\n| 电池接口 | P2.0 |\n| 电池 | 120mAh |",
+    )
+    for q, expected in [
+        ("请问 Scout7 的外壳材质是多少？", "PC+ABS"),
+        ("Scout7 外壳的材质是什么", "PC+ABS"),
+        ("Scout7 的功率检测芯片的参数值是多少", "AX719"),
+        ("Scout7 的电池接口是多少", "P2.0"),
+    ]:
+        result = ask(db, [a], q)
+        assert result["outcome"] == "found" and result["total"] == 1
+        assert result["results"][0]["value"] == expected
+        assert result["results"][0]["citation"]["column"] == 2
+    assert ask(db, [a], "Scout7 电池容量")["results"][0]["value"] == "120mAh"
+
+
+def test_literal_field_does_not_relax_extra_constraints_or_use_neighbors(db):
+    a = add(db, SPEC + "| 最大功率 | 5W |\n| 发射频率 | 44mA |\n| SPI 通信速率 | 22Mbps |")
+    b = add(db, SPEC + "| 发射频率 | 9MHz |\n| USB 模式 | 连接设备 |", "b", "Scout8")
+    for q in (
+        "额定功率是多少",
+        "Scout7 发射频率是多少",
+        "Scout7 最大功率多少毫瓦",
+        "Scout7 接收频率是多少",
+    ):
+        r = ask(db, [a, b], q if "Scout7" in q else "Scout7 " + q)
+        assert r["outcome"] == "insufficient_evidence" and not r["results"]
+    assert not ask(db, [a, b], "Scout7 和 ZP9901 最大功率")["results"]
+    assert not ask(db, [a], "Scout7 的 USB 模式是什么")["results"]
+
+
+@pytest.mark.parametrize("symbol", ["uA", "µA", "μA"])
+def test_current_resolution_is_not_operating_current(db, symbol):
+    value = f"1.4{symbol}/340{symbol}"
+    a = add(db, SPEC + f"| 工作电流 | 53mA |\n| 电流检测分辨率 | {value} |\n| 电流测量误差 | 3% |")
+    for q, expected in (
+        ("电流检测分辨率是多少", value),
+        ("电流测量误差是什么", "3%"),
+        ("工作电流是多少", "53mA"),
+    ):
+        result = ask(db, [a], f"Scout7 的{q}")
+        assert result["outcome"] == "found"
+        assert [x["value"] for x in result["results"]] == [expected]
+    for mode in ("search", "facts"):
+        answer = ask(db, [a], "Scout7 电流检测分辨率是多少 μA", mode=mode)
+        assert [x["value"] for x in answer["results"]] == [value]
+        for q in ("电流检测分辨率是多少 mA", "工作电流多少微安", "电流最大多少"):
+            reject = ask(db, [a], f"Scout7 {q}", mode=mode)
+            assert reject["outcome"] == "insufficient_evidence"
+            assert reject["results"] == []

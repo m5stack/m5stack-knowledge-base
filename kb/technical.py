@@ -126,7 +126,7 @@ _TERMS = {
     ),
     "radio_distance": (
         r"通[信讯]距离|传输距离|传[输送]?.{0,5}多远|传输范围",
-        r"(?:无线)?(?:通[信讯]|传输|收发)(?:有效)?(?:距离|范围)",
+        r"(?:无线|红外)?(?:稳定|最远|最大|有效)?(?:通[信讯]|传输|收发)(?:有效)?(?:距离|范围)(?:\s*\([^)]{1,64}\))?",
     ),
     "startup_time": (
         r"(?:启动|重捕捉|首次定位).{0,12}(?:时间|时长|多久|几秒|多少秒|多少毫秒)",
@@ -189,6 +189,51 @@ _MEASURED = {
 def has_capacity(item):
     value = item["value"] + " " + (item.get("unit") or "")
     return re.search(r"\d\s*(?:m?A[·⋅ ]?h\b|毫?安时)", value, FLAGS) is not None
+
+
+_LINK_CONDITIONS = tuple(
+    re.compile(pattern, FLAGS)
+    for pattern in (
+        r"最大|最远|上限",
+        r"稳定",
+        r"有效",
+        r"红外",
+        r"室内",
+        r"室外",
+        r"空旷|开阔",
+        r"发射|发送",
+        r"接收",
+        r"\bAP\b",
+        r"\bBLE\b|低功耗蓝牙",
+        r"经典蓝牙",
+        r"\bP2P\b",
+        r"\bFSK\b",
+    )
+)
+_RADIO_SETTING = re.compile(r"(?<![a-z0-9_.])\d+(?:\.\d+)?\s*(?:[kmg]?hz|[kmg]?bps|°)(?![a-z])", FLAGS)
+
+
+def _distance(row, q):
+    """A qualified distance belongs to the stated link, direction and test."""
+    conditions = [pattern for pattern in _LINK_CONDITIONS if pattern.search(q)]
+    settings = {v.replace(" ", "") for v in _RADIO_SETTING.findall(fold(q))}
+    context = row["attribute"] + " " + (row.get("condition") or "")
+    parts = re.split(r"[,，;；]|\s+/\s+", row["value"])
+    matches = []
+    for part in parts:
+        evidence = context + " " + part
+        if not re.search(
+            r"\d\s*(?:[cmk]?m(?![a-z])|公里|千米|米)", part + (row.get("unit") or ""), FLAGS
+        ):
+            continue
+        if not all(pattern.search(evidence) for pattern in conditions):
+            continue
+        actual = {v.replace(" ", "") for v in _RADIO_SETTING.findall(fold(evidence))}
+        if settings <= actual:
+            matches.append(part.strip())
+    if len(parts) > 1 and len(matches) == 1 and (conditions or settings):
+        row["matched_condition"] = matches[0]
+    return bool(matches)
 
 
 def _address(q, item):
@@ -350,6 +395,10 @@ def properties(q, keys):
         remove.discard("microphone_count")
     if "payload" in keys and re.search("自重|自身重量|产品重量|整机重量|机身重量", text):
         remove.discard("product_weight")
+    if "radio_distance" in keys and not re.search(r"wi-?fi|无线网络", text):
+        # The word 无线通信 in 无线通信距离 does not require a second
+        # specification about the Wi-Fi standard.
+        remove.add("wifi")
     return [k for k in dict.fromkeys(keys) if k not in remove]
 
 
@@ -373,13 +422,15 @@ def label_key(item, keys, q):
         ):
             continue
         if key in {"mode_current", "sleep_current", "read_current"}:
-            if not _CURRENT.search(item["value"]) and item.get("unit") not in {"A", "mA", "µA", "μA"}:
+            if not _CURRENT.search(item["value"]) and item.get("unit") not in _CURRENT_UNITS:
                 continue
             if "实测" in q and "实测" not in item["value"] + (item["condition"] or ""):
                 continue
         if key == "bus_type" and not _BUS.search(item["value"]):
             continue
         if key == "distance_error" and not protocol_matches(q, item):
+            continue
+        if key == "radio_distance" and not _distance(item, q):
             continue
         if key == "bus_address" and not _address(q, item):
             continue
@@ -458,8 +509,9 @@ def rated_family(catalog, q, *, selected=False):
 
 _NUMBER = r"(?<![0-9a-z.+-])([+-]?\d+(?:\.\d+)?)"
 _POINT = re.compile(_NUMBER + r"\s*(千克|公斤|克|毫伏|伏特?|kg|g|mV|V)(?![a-z0-9])", FLAGS)
-_PORT = re.compile(r"(?<![a-z0-9])(?:Grove|RS[- ]?485|CAN|USB(?:-C)?|PoE)(?![a-z0-9])", FLAGS)
-_CURRENT = re.compile(r"\d\s*(?:mA|μA|µA|A)(?![a-z])", FLAGS)
+_PORT = re.compile(r"(?<![a-z0-9])(?:Grove|GPIO|RS[- ]?485|CAN|USB(?:-C)?|PoE)(?![a-z0-9])", FLAGS)
+_CURRENT_UNITS = {"A", "mA", "µA", "μA", "uA"}
+_CURRENT = re.compile(r"\d\s*[mμµu]?A(?![a-z])", FLAGS)
 _BUS = re.compile(r"\b(?:RS[- ]?(?:232|485)|CAN|I[2I]C|UART|SPI|I2S|USB|LIN|Modbus)\b", FLAGS)
 _INTERFACE = re.compile(r"(?:USB[- ]?[ABC]|Type[- ]?C|PoE|HDMI|RJ45|DP|Ethernet|NFC)", FLAGS)
 
@@ -520,7 +572,7 @@ def _segments(value):
         if (
             "/" in separator[0]
             and re.search(r"\d\s*m?V$", before, FLAGS)
-            and re.match(r"\d+(?:\.\d+)?\s*(?:mA|μA|µA|A)\b", value[separator.end() :], FLAGS)
+            and re.match(r"\d+(?:\.\d+)?\s*[mμµu]?A\b", value[separator.end() :], FLAGS)
         ):
             continue
         yield before
@@ -596,7 +648,7 @@ def conditioned(row, q):
         if not requested.issubset(points(text)) or not port.issubset(ports(text)):
             continue
         if any(
-            term in q and term not in text
+            term in q and term not in text + row["attribute"]
             for term in ("空载", "接收", "发送", "发射", "按键模式", "休眠", "关闭模式", "电池供电")
         ):
             continue
@@ -609,7 +661,7 @@ def conditioned(row, q):
         if (
             re.search("电流|毫安|微安", q)
             and not _CURRENT.search(text)
-            and row.get("unit") not in {"A", "mA", "µA", "μA"}
+            and row.get("unit") not in _CURRENT_UNITS
         ):
             continue
         eligible.append(part.strip())
@@ -636,17 +688,21 @@ def scoped_identifiers(unknown, keys):
         accepted.add("co2")
     if "distance_error" in keys:
         accepted.update(("ss-twr", "ds-twr"))
-    if set(keys).intersection({"load_point", "standby_current", "current"}):
-        accepted.update(("rs485", "rs-485", "grove", "usb", "usb-c", "poe", "can"))
+    regulated = set(keys).intersection(
+        {"load_point", "standby_current", "current", "sleep_current", "read_current"}
+    )
+    if regulated:
+        accepted.update(("rs485", "rs-485", "grove", "gpio", "usb", "usb-c", "poe", "can"))
+    if "radio_distance" in keys:
+        accepted.update(("p2p", "fsk", "ap", "ble"))
+        accepted.update(fold(w) for w in unknown if _RADIO_SETTING.fullmatch(w))
     result = []
     for word in unknown:
         if fold(word) in accepted:
             continue
         if "gas_accuracy" in keys and re.fullmatch(r"\d+(?:\.\d+)?ppm", word, FLAGS):
             continue
-        if set(keys).intersection({"load_point", "standby_current", "current"}) and re.fullmatch(
-            r"dc\d+(?:\.\d+)?m?v", word, FLAGS
-        ):
+        if regulated and re.fullmatch(r"dc\d+(?:\.\d+)?m?v", word, FLAGS):
             continue
         result.append(word)
     return result

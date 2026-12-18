@@ -59,6 +59,32 @@ _SYMBOL = re.compile(
     r"[kmg]?hz|fps|[kmg]?bps|baud|[kμmn]?v|[μmn]?a|[kmμ]?w|db[mv]?|[μmcnk]?m|[mμn]?s|"
     r"[km]?ohms?|[km]?g|[kmh]?pa|m?ah|m?wh|rpm"
 )
+_LITERAL = re.compile(r"(?<![a-z0-9_-])(?:[kmg]?bit/s|" + _SYMBOL.pattern + r")(?![a-z0-9_-])")
+_NAMED_MODE = re.compile(r"(?:^|[,，\s])(?:在|处于|使用)?([\u3400-\u9fff]{2,6})模式(?:下|时)")
+_SPOKEN_UNITS = {
+    "伏": "v",
+    "千伏": "kv",
+    "毫伏": "mv",
+    "微伏": "μv",
+    "安": "a",
+    "毫安": "ma",
+    "微安": "μa",
+    "瓦": "w",
+    "千瓦": "kw",
+    "毫瓦": "mw",
+    "微瓦": "μw",
+    "秒": "s",
+    "毫秒": "ms",
+    "微秒": "μs",
+    "米": "m",
+    "毫米": "mm",
+    "厘米": "cm",
+    "赫兹": "hz",
+    "千赫兹": "khz",
+    "兆赫兹": "mhz",
+    "吉赫兹": "ghz",
+}
+_SPOKEN = re.compile(r"(?:多少|几|单位[是为]?)\s*(" + "|".join(_SPOKEN_UNITS) + r")(?!时)")
 _PAIR = re.compile(r"(?<![a-z0-9.])(\d{2,5})\s*[x×*]\s*(\d{2,5})(?![a-z0-9.])")
 _MULTIPLE = re.compile(r"(?<![a-z0-9.])\d+\s*[x×](?![a-z0-9])")
 _CJK = re.compile(r"[\u3400-\u9fff]+")
@@ -92,26 +118,31 @@ _BASIC = {
 _UNITS = [
     (re.compile(question), re.compile(_NUMBER + r"\s*(?:" + unit + r")(?![a-z])"))
     for question, unit in (
-        (r"频率|主频|刷新率|赫兹", r"[kmg]?hz|赫兹"),
+        (r"频率|主频|刷新率|赫兹", r"[kmg]?hz|[千兆吉]?赫兹"),
         (r"帧率", r"fps|帧|hz"),
         (r"每秒.{0,5}帧|帧每秒", r"fps|帧"),
-        (r"电压|几伏|多少伏", r"[kmμ]?v|毫伏|伏特?"),
+        (r"电压|几伏|多少伏", r"[kmμ]?v(?:rms)?|[微毫千]?伏特?"),
         (r"电流|微安|毫安(?!时)|几安", r"[mμn]?a|毫安(?!时)|微安|安培"),
-        (r"功率|几瓦|多少瓦(?!时)", r"[kmμ]?w|dbm|毫瓦|瓦(?!时)"),
+        (r"功率|几瓦|多少瓦(?!时)", r"[kmμ]?w|dbm|[微毫千]?瓦(?!时)"),
         (r"阻值|阻抗|欧姆", r"[km]?ω|[km]?ohms?|千欧|欧姆|k"),
         (r"距离|间距|长度|直径|多长|多宽|厘米|毫米|几米", r"(?:k|c|m|μ)?m|[厘毫千]?米"),
         (r"脉宽|延迟时间|响应时间|时延|计时周期|毫秒|微秒", r"[mμn]?s|[毫微纳]?秒"),
         (r"温度|摄氏度|°c", r"°[cf]|度"),
         (r"湿度", r"%(?:\s*rh)?"),
-        (r"波特率|比特率|(?:传输|上行|下行)速率", r"[kmg]?b(?:ps|/s)|baud"),
+        (r"波特率|比特率|(?:传输|上行|下行)速率", r"[kmg]?b(?:it)?(?:ps|\s*/\s*s)|baud"),
         (r"视场角|角度|几度", r"°|度"),
-        (r"分辨率", r"[x×*]\s*\d+|mp|像素|bits?|位|°c|[mμ]?v|[mμ]?a|%|[mhk]?pa"),
+        (
+            r"分辨率",
+            r"[x×*]\s*\d+|mp|megapixels?|dpi|像素|bits?|位|°c|[mμ]?[vatm]|%|[mhk]?pa|μg/m3",
+        ),
     )
 ]
 
 
 def _normalize(text):
     text = fold(text)
+    # NFKC folds µ to μ. Accept the ASCII micro prefix only on unit tokens.
+    text = re.sub(r"(?<![a-z_])u(?=[avsm](?![a-z0-9_]))", "μ", text)
     for expr, replacement in _SAME:
         text = re.sub(expr, replacement, text)
     return text
@@ -121,17 +152,39 @@ def _requirements(text):
     # A quantity used only to describe a component (e.g. a temperature sensor)
     # is not necessarily the measurement asked for.
     trimmed = text.rstrip(" ?!？。！")
+    # “多长” after an explicit time noun doesn't request a length.
+    trimmed = re.sub(r"(时间|时长|周期|持续|时延|延迟|间隔)[有是为]?多长", r"\1多久", trimmed)
     requested = bool(_ASK.search(trimmed))
-    units = [
-        unit
+    units = []
+    metrics = [
+        (match, unit)
         for term, unit in _UNITS
         if (match := term.search(trimmed)) and (requested or match.end() == len(trimmed))
     ]
+    for metric, unit in metrics:
+        # A compound such as 温度探头响应时间 asks for a time. A conjunction
+        # or a new clause starts a separate demand and must not suppress it.
+        if any(
+            metric.end() <= later.start() <= metric.end() + 6
+            and re.fullmatch(r"[^\s,，。?、和与及/;；]*", trimmed[metric.end() : later.start()].strip())
+            for later, _ in metrics
+        ):
+            # Keep the subject even though its physical unit isn't requested.
+            units.append(re.compile(re.escape(metric[0])))
+            continue
+        # An error may be specified in the measured unit or as a ratio.
+        if re.match(r"[\u3400-\u9fff]{0,4}(?:误差|精度|偏差)", trimmed[metric.end() :]):
+            units.append(re.compile(re.escape(metric[0])))
+            unit = re.compile(unit.pattern + "|" + _NUMBER + r"\s*(?:%|ppm\b)")
+        units.append(unit)
     # A literal unit is a constraint on the number in the source. It is
     # neither a part number nor a request to convert between SI prefixes.
-    for word in _PROTOCOL.findall(trimmed):
-        if len(word) >= 2 and _SYMBOL.fullmatch(word):
-            units.append(re.compile(_NUMBER + r"\s*" + re.escape(word) + r"(?![a-z])"))
+    for match in _LITERAL.finditer(trimmed):
+        # A bare port letter such as A is not necessarily an ampere.
+        if len(match[0]) > 1 or re.search(r"(?:多少|几|单位[是为]?)\s*$", trimmed[: match.start()]):
+            units.append(re.compile(_NUMBER + r"\s*" + re.escape(match[0]) + r"(?![a-z])"))
+    for name in _SPOKEN.findall(trimmed):
+        units.append(re.compile(_NUMBER + r"\s*(?:" + name + "|" + _SPOKEN_UNITS[name] + r")(?![a-z])"))
     return units, requested or bool(units)
 
 
@@ -151,7 +204,7 @@ def _words(text):
 def _parts(text):
     return {
         w
-        for w in _PROTOCOL.findall(text)
+        for w in _PROTOCOL.findall(_LITERAL.sub(" ", text))
         if len(w) >= 2 and w not in {"is", "of", "the", "and"} and not _SYMBOL.fullmatch(w)
     }
 
@@ -178,6 +231,8 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
         return False
     if not set(_MODE.findall(text.replace("上下行", ""))) <= set(_MODE.findall(evidence)):
         return False
+    if any(mode not in evidence for mode in _NAMED_MODE.findall(text)):
+        return False
     if not _parts(text) <= _parts(evidence):
         return False
     if not all(pattern.search(evidence) for pattern in units):
@@ -197,8 +252,9 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
         for classifier, noun in counts
     ):
         return False
+    question = re.sub(r"分别|各自|的数值(?=[是为]?多少)", "", text)
     if not (exact_label or counts or units or capacity) and any(
-        focus not in evidence for focus in _FOCUS.findall(re.sub("分别|各自", "", text))
+        focus not in evidence for focus in _FOCUS.findall(question)
     ):
         return False
     if any(term in text and term not in evidence for term in ("阈值", "误差", "精度", "上限", "下限")):
@@ -233,6 +289,15 @@ def _measurements(value):
             yield from pieces
         else:
             yield part
+
+
+def _reading(text):
+    # DC and AC often touch the first digit. Keep model numbers indivisible.
+    return re.sub(
+        r"(?<![a-z0-9])(?:dc|ac)(?=[+-]?\d+(?:\.\d+)?\s*[kμm]?[vaw](?![a-z]))",
+        r"\g<0> ",
+        _normalize(text),
+    )
 
 
 _SWITCH = re.compile(
@@ -286,7 +351,7 @@ def _fact_support(row, text, units, quantitative, *, exact_label=False):
     for pos, segment in enumerate(parts):
         if choices and pos not in choices:
             continue
-        value = _normalize(segment + " " + (row.get("unit") or ""))
+        value = _reading(segment + " " + (row.get("unit") or ""))
         if quantitative and not _VALUE.search(value):
             continue
         evidence = context + " " + value
@@ -423,6 +488,16 @@ def _labels(db, scope, text, keys):
     groups = _label_groups(text, table)
     for clause, labels in groups:
         units, quantitative = _requirements(clause)
+        if not labels and not keys and quantitative:
+            # A qualified suffix (e.g. "接收频率" within a longer label)
+            # must identify just one column with no additional mode. The
+            # original clause still controls literal units, bounds and scope.
+            focus = _compact(re.split(r"(?:[是为有]?多少|有?多大|有?多长)", clause, 1)[0])
+            focus = focus.strip("?!？。！").removesuffix("范围")
+            if len(focus) >= 3:
+                longer = [label for label in table if label.endswith(focus) and _contains(label, focus)]
+                if len(longer) == 1 and not set(_MODE.findall(longer[0])) - set(_MODE.findall(clause)):
+                    labels = set(longer)
         fuzzy = not labels and not keys
         supported = []
         compact = _compact(clause).rstrip("?!？。！")
@@ -463,6 +538,44 @@ def _labels(db, scope, text, keys):
     )
 
 
+_CONTINUATION = re.compile(r"^\s*(?:约为?|大约|为|相当于|达到|低至|高达|约等于|典型值为|≈)\s*[+-]?\d")
+
+
+def _statements(snippet, quantitative):
+    for sentence in re.split(r"[。！？；;\n]", snippet):
+        if not sentence or "|" in sentence or sentence.startswith("#"):
+            continue
+        # Don't borrow a measurement from the next interface or operating
+        # point. A single value may still rely on an introductory clause.
+        points = (
+            [clause for point in technical._segments(sentence) for clause in re.split("[,，]", point)]
+            if quantitative
+            else []
+        )
+        interfaces = {
+            word
+            for part in points
+            for word in _parts(_normalize(part))
+            if technical.interface_word(word)
+        }
+        if len(interfaces) > 1 or sum(bool(_VALUE.search(_reading(p))) for p in points) > 1:
+            for i, part in enumerate(points):
+                yield part
+                # A value-led continuation can quantify the preceding noun,
+                # even if its clause mentions an angle or model number.
+                # Never join a new port, subject, or operating mode.
+                if (
+                    i
+                    and _CONTINUATION.match(part)
+                    and not _parts(_normalize(part))
+                    and not _MODE.search(part)
+                    and not re.search("另一|其他|其它|对应的?是.{0,8}(?:设备|型号|接口)", part)
+                ):
+                    yield points[i - 1] + "，" + part
+        else:
+            yield sentence
+
+
 def _passage_score(query, rows, units, quantitative, keys):
     """Rank by distinct, locally rare phrases in one affirmative source sentence."""
     words = _words(_FILL.sub(" ", _normalize(technical.hints(query))))
@@ -473,12 +586,10 @@ def _passage_score(query, rows, units, quantitative, keys):
         if row["type"] != "passage" or _SKIP.search(fold(row.get("heading"))):
             continue
         seen = set()
-        for sentence in re.split(r"[。！？；;\n]", row["snippet"]):
-            if not sentence or "|" in sentence or sentence.startswith("#"):
-                continue
+        for sentence in _statements(row["snippet"], quantitative):
             if keys and not QUESTIONS[keys[0]].search(sentence):
                 continue
-            text = _normalize(sentence)
+            text = _reading(sentence)
             hits = words & _words(text)
             seen |= hits
             if hits <= subjects or not _technical(query, text, units):

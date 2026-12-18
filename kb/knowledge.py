@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import lexical, prose, technical, variants
+from . import lexical, literal, prose, technical, variants
 from .catalog import _BRAND, _skus, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
@@ -238,6 +238,7 @@ def _fact_results(db, assets, keys, q):
             lookup.append("mcu")
         values.append(json.dumps(lookup))
     items = []
+    supports = literal.reading_filter(q, keys)
     for row in db.execute(sql, values):
         asset = assets[row["asset_id"]]
         owner = _owner(asset)
@@ -288,7 +289,7 @@ def _fact_results(db, assets, keys, q):
         if match == "runtime" and not technical.supports_runtime(q, item["value"]):
             continue
         if (
-            match in {"standby_current", "current", "load_point"}
+            match in {"standby_current", "current", "load_point", "sleep_current", "read_current"}
             and keys
             and (
                 match == "load_point"
@@ -302,6 +303,8 @@ def _fact_results(db, assets, keys, q):
                 continue
             if ambiguous:
                 item["_ask_condition"] = True
+        if supports and not supports(item):
+            continue
         items.append(item)
     if not keys and q and items:
         # "输入电压" is more specific than "电压".
@@ -653,9 +656,18 @@ def query(
             "results": [],
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
+    literal_key = None
     if scoped and not attribute and not api_question and not resolved.get("series"):
         keys = technical.properties(rest, keys)
         unknown = technical.scoped_identifiers(unknown, keys)
+        if not family and not resolved.get("products"):
+            literal_key = literal.key(db, scope, rest, keys)
+            if literal_key:
+                # The entire request, including any acronyms, was a single
+                # printed label on this exact product. Keep the normal checks
+                # for alternative observations of the same attribute.
+                keys = [literal_key]
+                unknown = []
     items = []
     passage_count = None
     conflict = False
@@ -688,6 +700,7 @@ def query(
             items = list({item["product"]: item for item in reversed(items)}.values())[::-1]
     elif wants_fact and (
         mode == "facts"
+        or literal_key
         or unknown
         or attribute
         or set(keys).intersection(technical.TERMS)
@@ -770,7 +783,9 @@ def query(
     ):
         required = [w for w in unknown if not re.fullmatch(r"\d{2,5}x\d{2,5}", w)]
     unresolved = any(not technical.interface_word(word) for word in required)
-    if scoped and not (unresolved or api_question or attribute or family or ask_condition or conflict):
+    if scoped and not (
+        unresolved or api_question or attribute or family or ask_condition or conflict or literal_key
+    ):
         # Evaluate a complete product-local pool before limiting the displayed rows.
         # The coverage calculation below must see the evidence that actually won.
         initial = dict(
@@ -784,7 +799,9 @@ def query(
             if refined.get("clarification"):
                 response["clarification"] = refined["clarification"]
             conflict = response["outcome"] == "conflict"
-    if scoped and not (unresolved or api_scope or attribute or family or ask_condition or conflict):
+    if scoped and not (
+        unresolved or api_scope or attribute or family or ask_condition or conflict or literal_key
+    ):
         initial = dict(
             response, total=len(items) if passage_count is None else passage_count, results=items
         )

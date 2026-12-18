@@ -302,3 +302,112 @@ def test_strict_guards_never_reopen_a_restricted_search(page, monkeypatch):
     assert not ask("UIFlow2 Sensor.readRateX", visible=[api])["results"]
     assert ask("Gauge9 和 Gauge9-Plus 振荡器频率")["total"] == 2
     assert not ask("Gauge9 振荡器的频率", visible=[])["results"]
+
+
+def test_compound_quantity_keeps_the_subject_not_its_measurement_unit(page):
+    add, ask = page
+    add(SPEC + "|温度探头响应时间|28 ms|\n|电压采样误差|±1.2 %|\n|频率分辨率|21 bit|")
+    for label, value in (
+        ("温度探头的响应时间", "28 ms"),
+        ("电压的采样误差", "±1.2 %"),
+        ("频率的分辨率", "21 bit"),
+    ):
+        result = ask(f"Gauge9 {label}是多少")
+        assert result["outcome"] == "found" and result["results"][0]["value"] == value
+    assert not ask("Gauge9 温度探头的响应时间是多少秒")["results"]
+    assert not ask("Gauge9 电压采样误差是多少 V")["results"]
+    assert ask("Gauge9 温度探头响应时间和湿度范围各多少")["outcome"] != "found"
+    other = add(SPEC + "|分辨率|0.04 °C|\n|采样误差|0.1%|")
+    assert not ask("Gauge9 距离分辨率是多少", visible=[other])["results"]
+    assert not ask("Gauge9 电压采样误差是多少", visible=[other])["results"]
+
+
+def test_partial_suffix_needs_an_unambiguous_label_and_compatible_range(page):
+    add, ask = page
+    add(
+        SPEC
+        + "|电源隔离电压|DC500V|\n|天线接收频率|510 ~ 590 MHz|\n|线圈释放时间|4ms|\n"
+        + "|通道发射频率|730 MHz|\n|内部接口阻抗|1 kΩ|\n|外部接口阻抗|2 kΩ|"
+    )
+    for q, expected in (
+        ("隔离电压是多少", "DC500V"),
+        ("接收频率的范围是多少", "510 ~ 590 MHz"),
+        ("释放时间有多长", "4ms"),
+    ):
+        answer = ask("Gauge9 " + q, limit=1)
+        assert answer["outcome"] == "found" and answer["total"] == 1
+        assert answer["results"][0]["value"] == expected
+    for q in ("隔离电压是多少 mV", "发射频率范围是多少", "接口阻抗是多少"):
+        assert ask("Gauge9 " + q)["outcome"] != "found"
+
+
+@pytest.mark.parametrize("unit", ["uA", "µA", "μA"])
+def test_micro_spellings_preserve_original_cell_and_si_prefix(page, unit):
+    add, ask = page
+    value = "3.8" + unit + "/460" + unit
+    add(SPEC + "|传感器电流检测分辨率|" + value + "|\n|额定功率|400mW|")
+    for spelling in ("uA", "µA", "μA"):
+        answer = ask("Gauge9 传感器电流检测分辨率是多少 " + spelling)
+        assert answer["outcome"] == "found" and answer["results"][0]["value"] == value
+    for symbol in ("A", "mA"):
+        assert not ask("Gauge9 传感器电流检测分辨率是多少 " + symbol)["results"]
+    assert not ask("Gauge9 额定功率是多少 W")["results"]
+
+
+def test_value_led_prose_continuation_can_have_a_number_in_the_subject(page):
+    add, ask = page
+    add("该 120° 执行器通过调整 PWM 信号脉宽控制动作，约 2.4 ms 对应停止，个体差异需微调。")
+    answer = ask("Gauge9 执行器的信号脉宽先给多少？")
+    assert answer["outcome"] == "found"
+    assert "2.4 ms" in answer["results"][0]["snippet"]
+
+
+def test_second_protocol_cannot_supply_the_only_value_in_the_sentence(page):
+    add, ask = page
+    add("UART 仅用于调试，SPI 工作功率约为 24mW。")
+    assert ask("Gauge9 UART 工作功率多少")["outcome"] == "insufficient_evidence"
+    assert ask("Gauge9 SPI 工作功率多少")["outcome"] == "found"
+
+
+def test_named_mode_and_prose_measurement_cannot_be_borrowed(page):
+    add, ask = page
+    add(
+        SPEC + "|信号时延|35ms (普通模式) / 18ms (快速模式)|\n\n"
+        "UART 待机电流 12mA，SPI 供电功率 32mW，详见接线说明。\n\n"
+        "外部接口功率为 2W，内部接口电压为 3V。\n\n温度探头响应时间为 120ms。"
+    )
+    fast = ask("Gauge9 快速模式下信号时延是多少")
+    assert fast["results"][0]["matched_condition"] == "18ms (快速模式)"
+    for q in (
+        "慢速模式下信号时延是多少",
+        "UART 供电功率是多少",
+        "内部接口功率多大",
+        "外部接口电压多少",
+    ):
+        assert ask("Gauge9 " + q)["outcome"] == "insufficient_evidence"
+    for q, value in (("SPI 供电功率是多少", "32mW"), ("温度探头的响应时间是多少", "120ms")):
+        proof = ask("Gauge9 " + q)["results"][0]
+        assert proof["type"] == "passage" and value in proof["snippet"]
+
+
+@pytest.mark.parametrize(
+    ("label", "unit", "name", "mismatch"),
+    [
+        ("峰值功率", "W", "瓦", "毫瓦"),
+        ("额定功率", "mW", "毫瓦", "千瓦"),
+        ("额定功率", "kW", "千瓦", "瓦"),
+        ("隔离电压", "mV", "毫伏", "伏"),
+        ("发射电流", "mA", "毫安", "微安"),
+        ("接收电流", "µA", "微安", "毫安"),
+        ("工作频率", "Hz", "赫兹", "千赫兹"),
+        ("工作频率", "kHz", "千赫兹", "赫兹"),
+    ],
+)
+def test_spoken_prefix_is_literal_only_when_asked(page, label, unit, name, mismatch):
+    add, ask = page
+    add(SPEC + f"|{label}|24{unit}|")
+    for suffix in ("", name, " " + unit):
+        answer = ask(f"Gauge9 {label}是多少{suffix}")
+        assert answer["outcome"] == "found" and answer["results"][0]["value"] == "24" + unit
+    missing = ask(f"Gauge9 {label}多少{mismatch}")
+    assert missing["outcome"] == "insufficient_evidence" and not missing["results"]
