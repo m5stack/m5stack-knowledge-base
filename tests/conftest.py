@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -8,6 +11,12 @@ from kb.db import Store
 
 def bearer(token):
     return {"Authorization": "Bearer " + token}
+
+
+@pytest.fixture(scope="session")
+def docs_repository():
+    adjacent = Path(__file__).resolve().parents[2] / "nuxt-m5-docs"
+    return Path(os.environ.get("KB_TEST_DOCS") or adjacent).resolve()
 
 
 @pytest.fixture

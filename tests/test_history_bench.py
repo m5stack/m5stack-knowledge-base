@@ -56,12 +56,12 @@ def check_report(report):
         assert private not in encoded
 
 
-def test_real_history_when_pinned_git_objects_present(isolated):
-    if not history.DOCS.is_dir():
-        pytest.skip("No adjacent nuxt-m5-docs Git repository")
-    report = history.run(history.DOCS)
+def test_real_history_when_pinned_git_objects_present(isolated, docs_repository):
+    if not docs_repository.is_dir():
+        pytest.skip("Local nuxt-m5-docs Git repository unavailable")
+    report = history.run(docs_repository)
     if report.get("failure") == "local_history_unavailable":
-        pytest.skip("Adjacent checkout lacks the pinned Git objects")
+        pytest.skip("Local checkout lacks the pinned Git objects")
     check_report(report)
     assert report["connector"] == "git"
     assert report["after"]["commit"] == "e830c604d4ee559671055d51969cf223fb280722"

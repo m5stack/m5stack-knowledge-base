@@ -187,10 +187,11 @@ def test_check_rejects_wrong_line_or_revision_and_does_not_echo():
 
 
 def test_local_public_sources_both_protocols_when_available(
-    tmp_path, monkeypatch, store, admin, client, key
+    tmp_path, monkeypatch, store, admin, client, key, docs_repository
 ):
-    base = Path(__file__).resolve().parents[2]
-    docs, repo = base / "nuxt-m5-docs", base / "uiflow_micropython"
+    docs = docs_repository
+    adjacent = Path(__file__).resolve().parents[2] / "uiflow_micropython"
+    repo = Path(os.environ.get("KB_TEST_UIFLOW") or adjacent).resolve()
     imu = f"{expand.BASE}/imu.md"
     if (
         not (docs / imu).is_file()

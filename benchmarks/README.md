@@ -11,6 +11,25 @@
 3. `expect.status` 是 HTTP 状态。成功时比较 `outcome`、`results` 中的修订 ID 集合（`asset_ids`）和含原件链接的 ID 集合（`original_link_asset_ids`），同时逐条比对 `kind`、`availability`、路径和版本。候选不得重复。对有链接的条目实际下载，校验字节数和 SHA-256。歧义只列可见候选，缺原件时可找到目录记录但不能给原件链接。
 4. 显式请求未授权集合或缺少文件权限时，HTTP 应拒绝请求且不返回文件信息。MCP 应隐藏无权限工具或返回相同权限拒绝。省略集合时只在可见范围内找，不能通过候选、总数、目录或下载暴露其他文件。记录协议、用例 ID、实际结果和差异，不留凭据与签名链接。
 
+## 在任意检出目录复现测试
+
+`uv sync --frozen` 后运行 `uv run --frozen pytest -q -rs`。默认套件使用临时库和合成样本。部分测试还会检查相邻的 `nuxt-m5-docs`、`uiflow_micropython` 和 `m5stack-firmware-archive`。若已备好全部受控样本，可以从任意目录检出的项目根目录执行以下命令。`DOCS`、`UIFLOW`、`ARCHIVE`、`HARDWARE` 指向本地源仓库，`MANUALS` 指向有权测试的三份 PDF 所在目录。
+
+```sh
+(
+  set -eu
+  export KB_TEST_DOCS="$DOCS" KB_TEST_UIFLOW="$UIFLOW" KB_TEST_FIRMWARE="$ARCHIVE"
+  export KB_MANUALS_DIR="$MANUALS" KB_DRAWING_DOCS="$DOCS"
+  export KB_STRUCTURE_DOCS="$DOCS" KB_STRUCTURE_HARDWARE="$HARDWARE"
+  export KB_FOOTPRINT_DOCS="$DOCS" KB_FOOTPRINT_HARDWARE="$HARDWARE"
+  uv run --frozen pytest -q -rs
+)
+```
+
+- 检查产品库及历史提交对象、[两份 UIFlow2 页面](../ops/expand_uiflow.py)和对应源码快照。固件测试需要[固定归档](../ops/prepare_firmware.py)的 16 MiB Git LFS 原件，只有指针时报告跳过。
+- [三份手册](../ops/prepare_manuals.py)按文件名和摘要核验，仅在隔离库内处理。准备结构与扩展件使用同一固定硬件提交，详情见[导入说明](../docs/OPERATIONS.md#登记结构设计扩展模板和封装)。
+- 请在完整报告中列出跳过项和缺少的来源。`pytest` 通过且存在跳过项时，不能推断相应真实文件已完成验收。网页、已部署服务与虚拟设备分别复测。
+
 ## 服务试点复验
 
 从项目根目录执行。按[运行说明](../docs/OPERATIONS.md)准备试点清单。图纸、手册、结构与封装检查需要各自的扩展批次。以下命令访问 `BASE_URL`，使用 `KB_TOKEN_FILE` 中的个人身份与可选的 `KB_CA_FILE`。将运行结果存到仓库之外。合成测试和真实资料分别计分。
@@ -27,7 +46,7 @@
 | `uv run python -m benchmarks.file_hops` | 在合成库对比文件初查与两轮扩展，核对每步权限、选版、下载和停止条件。默认不用模型 |
 | `uv run python -m benchmarks.check_identity OUT/plan.json MORE/plan.json` | 按可见产品名称和 SKU 验证范围、歧义与协议一致性，不能代替每个重量值的人工核准 |
 | `uv run python -m benchmarks.check_cells BUNDLE` | 从[冻结的产品页目录](../docs/PRODUCT-SYNC.md)独立读取 656 页的 2,580 个规格单元格，核对重量、毛重、产品及包装尺寸和精确原文行。仅统计 661 页中有指定双列字段的页面，分别通过 HTTP、MCP 查询和回读 |
-| `uv run python -m benchmarks.check_labels BUNDLE` | 按“产品名的字段名是什么”机械生成 7,469 个问题，覆盖 660 页、1,466 种纯文本标签。固定以首条结构化单元格和双协议一致为通过条件，另列段落、迟到、歧义、缺证与冲突。每秒最多 30 对请求，可用 `--pairs-per-second` 调低或升至 40。需要独立的只读测试身份 |
+| `uv run python -m benchmarks.check_labels BUNDLE` | 按“产品名的字段名是什么”机械生成 7,469 个问题，覆盖 660 页、1,466 种纯文本标签。固定以首条结构化单元格和双协议一致为通过条件，另列段落、迟到、歧义、缺证与冲突。默认每秒最多 30 对请求，可用 `--pairs-per-second` 在 1 到 40 之间调整。需要独立的只读测试身份 |
 | `uv run python -m benchmarks.check_counts BUNDLE --live` | 20 条有原文行的正例和 35 条数量、料号与工况反例。`BUNDLE` 是冻结的产品同步目录，控制组还要实际回读原文 |
 | `uv run python -m benchmarks.check_counts BUNDLE --interfaces search --live` | 16 个引脚、接口和传感器字段对照及 49 个数量反例。另用 `--interfaces facts` 复验结构化入口 |
 | `uv run python -m benchmarks.check_power BUNDLE --live` | 从冻结产品页独立抽取 42 处具名电流，核对 163 个正向问法和 336 个约束反例。每处正例需要同一行、状态、单位和完整读数，另经 HTTP 与 MCP 回读来源 |

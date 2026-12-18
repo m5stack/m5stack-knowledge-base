@@ -99,19 +99,21 @@ def test_no_output_on_changed_license_or_missing_object(tmp_path, monkeypatch):
 
 
 def require_local_archive():
-    if not (fw.ARCHIVE / ".git").exists():
-        pytest.skip("No adjacent public firmware archive")
+    archive = Path(os.environ.get("KB_TEST_FIRMWARE") or fw.ARCHIVE).resolve()
+    if not (archive / ".git").exists():
+        pytest.skip("Local public firmware archive unavailable")
     try:
-        fw.git(fw.ARCHIVE, "cat-file", "-e", fw.REV + "^{commit}")
+        fw.git(archive, "cat-file", "-e", fw.REV + "^{commit}")
     except subprocess.CalledProcessError:
         pytest.skip("Local firmware archive lacks the pinned commit")
-    common = fw.git(fw.ARCHIVE, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = fw.git(archive, "rev-parse", "--path-format=absolute", "--git-common-dir")
     cached = Path(os.fsdecode(common.rstrip(b"\n"))) / "lfs/objects/44/c7" / fw.SHA256
-    checkout = fw.ARCHIVE / fw.IMAGE
+    checkout = archive / fw.IMAGE
     if not cached.exists() and (
         not checkout.exists() or (checkout.stat().st_size < 512 and checkout.read_bytes() == pointer())
     ):
         pytest.skip("No hydrated copy of the published LFS image")
+    return archive
 
 
 def import_into(store, plan):
@@ -176,15 +178,15 @@ def check_evidence(svc, store, asset_id, limited):
 
 
 def test_only_reviewed_image_and_notices_round_trip():
-    require_local_archive()
+    archive = require_local_archive()
     # Clean up the image and transient credentials immediately, including on failure.
     with tempfile.TemporaryDirectory() as workspace:
         root = Path(workspace)
         out = root / "bundle"
-        fw.prepare(out)
+        fw.prepare(out, archive)
         plan = out / "plan.json"
         text = plan.read_text()
-        assert all(value not in text for value in (str(root), str(fw.ARCHIVE), "://", ".local/"))
+        assert all(value not in text for value in (str(root), str(archive), "://", ".local/"))
         records, image = json.loads(text)["sources"]
         assert [s["collection"] for s in (records, image)] == ["licenses", "firmware"]
         assert all(s["source"] == fw.SOURCE and s["source_rev"] == fw.REV for s in (records, image))
@@ -196,7 +198,7 @@ def test_only_reviewed_image_and_notices_round_trip():
             original = "NOTICE" if path == "NOTICE.txt" else path
             assert original in fw.RECORDS
             assert (out / records["root"] / item["path"]).read_bytes() == fw.git(
-                fw.ARCHIVE, "cat-file", "blob", fw.REV + ":" + original
+                archive, "cat-file", "blob", fw.REV + ":" + original
             )
         entry = image["entries"][0]
         assert entry["path"] == fw.IMAGE

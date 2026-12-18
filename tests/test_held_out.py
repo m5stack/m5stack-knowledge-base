@@ -31,9 +31,9 @@ def test_freeze_and_coverage(gold, tmp_path):
         bench.load(changed)
 
 
-def test_original_public_cells_when_local_git_objects_exist(gold):
-    if not (bench.DOCS / ".git").exists():
-        pytest.skip("No adjacent product documentation repository")
+def test_original_public_cells_when_local_git_objects_exist(gold, docs_repository):
+    if not (docs_repository / ".git").exists():
+        pytest.skip("Local product documentation repository unavailable")
 
     def read(path):
         proc = subprocess.run(
@@ -41,7 +41,7 @@ def test_original_public_cells_when_local_git_objects_exist(gold):
                 "git",
                 "--no-replace-objects",
                 "-C",
-                str(bench.DOCS),
+                str(docs_repository),
                 "cat-file",
                 "blob",
                 gold["source_rev"] + ":" + path,

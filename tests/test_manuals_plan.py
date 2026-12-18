@@ -23,8 +23,8 @@ from ops.fetch_original import Failure, metadata
 
 
 @pytest.fixture(scope="module")
-def docs():
-    root = Path(__file__).resolve().parents[2] / "nuxt-m5-docs"
+def docs(docs_repository):
+    root = docs_repository
     if not (root / ".git").exists():
         pytest.skip("Local public docs repository unavailable")
     try:
