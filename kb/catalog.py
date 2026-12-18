@@ -1,0 +1,666 @@
+"""Deterministic discovery over the caller's *already authorized* manifest.
+
+The caller is responsible for authorization, snapshot selection, pagination and
+projecting links. This module never follows a path or interprets file contents.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date
+
+_FIELDS = {
+    "asset_id",
+    "product",
+    "sku",
+    "series",
+    "hardware_version",
+    "version",
+    "kind",
+    "role",
+    "subject",
+    "locale",
+    "ext",
+    "repo",
+    "commit",
+    "path",
+    "path_in_repo",
+    "filename",
+    "author",
+    "doc_date",
+    "family",
+    "source",
+}
+
+
+def _visible(assets: list[dict]) -> list[dict]:
+    # Historical releases still refer to their own current document revision.
+    # Withdrawn rows must not supply aliases, SKU mappings or author hints.
+    return [
+        a
+        for a in assets
+        if a.get("lifecycle") != "deleted"
+        and not a.get("deleted")
+        and not a.get("deleted_at")
+        and a.get("current_revision", a.get("revision")) == a.get("revision")
+    ]
+
+
+def _fold(text: str | None) -> str:
+    return unicodedata.normalize("NFC", text).casefold() if text else ""
+
+
+def _value(asset: dict, key: str) -> str:
+    if key == "filename":
+        return asset.get(key) or (asset.get("path") or "").rsplit("/", 1)[-1]
+    if key == "ext":
+        return asset.get(key) or _value(asset, "filename").rpartition(".")[2]
+    if key == "family":
+        return asset.get(key) or asset.get("doc_family") or ""
+    if key == "author":
+        return asset.get("author_id") or asset.get(key) or ""
+    if key == "doc_date":
+        return asset.get(key) or asset.get("report_date") or ""
+    return asset.get(key) or ""
+
+
+def _skus(asset: dict) -> list[str]:
+    # A catalog entry may list multiple accepted SKUs, e.g. C145/K145.
+    sku = _value(asset, "sku")
+    if not sku:
+        return []
+    return [sku, *(s.strip() for s in sku.split("/"))] if "/" in sku else [sku]
+
+
+def _product_labels(asset: dict) -> list[str]:
+    return [asset.get("product"), *(asset.get("aliases") or []), *_skus(asset)]
+
+
+def _labels(assets: list[dict]) -> dict[str, set[str]]:
+    """Build a query-local dictionary. Never borrow identity hints across scopes."""
+    names: dict[str, set[str]] = defaultdict(set)
+    canonical: dict[str, set[str]] = defaultdict(set)
+    for asset in assets:
+        product = asset.get("product")
+        if product:
+            canonical[_fold(product)].add(product)
+            for label in _product_labels(asset):
+                if label:
+                    names[_fold(label)].add(product)
+        for related in asset.get("related_products") or []:
+            canonical[_fold(related)].add(related)
+    # An alias must never shadow an exact model in the same visible catalog.
+    names.update(canonical)
+    return names
+
+
+def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
+    """Longest non-overlapping names, with punctuation inside identifiers preserved."""
+    spans = []
+    for label in labels:
+        if not label:
+            continue
+        start = text.find(label)
+        while start >= 0:
+            end = start + len(label)
+            at_end = (
+                end == len(text)
+                or text[end] not in _ID_CHARS
+                or (text[end] == "." and (end + 1 == len(text) or text[end + 1] not in _ID_CHARS))
+            )
+            if (not start or text[start - 1] not in _ID_CHARS) and at_end:
+                spans.append((start, end, label))
+            start = text.find(label, end)
+    result = []
+    for start, end, label in sorted(spans, key=lambda item: (item[0], -item[1])):
+        if not result or start >= result[-1][1]:
+            result.append((start, end, label))
+    return result
+
+
+_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/")
+
+
+def _query_text(q: str) -> str:
+    if not isinstance(q, str) or len(q) > 2048:
+        raise ValueError("q must be a string of at most 2048 characters")
+    return " ".join(_fold(q).split())
+
+
+def names_in_query(assets: list[dict], q: str) -> list[str]:
+    """Return canonical products in mention order; conflicting aliases stay plural."""
+    labels = _labels(_visible(assets))
+    spans = _word_spans(_query_text(q), labels)
+    return list(dict.fromkeys(name for _, _, hit in spans for name in sorted(labels[hit])))
+
+
+def _version_number(value: str) -> tuple[int, ...] | None:
+    if re.fullmatch(r"[vV]?[0-9]+(?:\.[0-9]+)*", value) and len(value) <= 128:
+        return tuple(int(part) for part in value.lstrip("vV").split("."))
+    return None
+
+
+def _equal(key: str, actual: str, expected: str) -> bool:
+    if key in ("version", "hardware_version") and (number := _version_number(expected)):
+        return _version_number(actual) == number
+    if key in ("asset_id", "author", "doc_date"):
+        return actual == expected
+    return _fold(actual) == _fold(expected)
+
+
+def _date(value: str) -> str:
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("expected YYYY-MM-DD")
+    return value
+
+
+def _validate(filters: dict) -> dict:
+    if not isinstance(filters, dict) or filters.keys() - _FIELDS:
+        raise ValueError("unsupported file filter")
+    checked = dict(filters)
+    for key, value in checked.items():
+        if key == "doc_date" and isinstance(value, dict):
+            if set(value) != {"from", "to"} or _date(value["from"]) > _date(value["to"]):
+                raise ValueError("expected an ordered date range")
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{key} requires a non-empty string")
+        if key == "doc_date":
+            _date(value)
+        if key == "ext":
+            value = value.removeprefix(".")
+            if not value or "." in value or "/" in value:
+                raise ValueError("expected a single extension")
+            checked[key] = _fold(value)
+    return checked
+
+
+def _latest(records: list[dict]) -> list[dict]:
+    """Do not guess when a series lacks a reliable ordering or has ties."""
+    marked = [r for r in records if r.get("is_current") is True]
+    if marked:
+        return marked
+    if len(records) < 2:
+        return records
+    numbers = [_version_number(_value(r, "version")) for r in records]
+    if None in numbers:
+        return records
+    last = max(numbers)
+    return [r for r, v in zip(records, numbers) if v == last]
+
+
+def _versions(records: list[dict], include_history: bool) -> list[dict]:
+    if include_history:
+        return records
+    chosen = []
+    groups = defaultdict(list)
+    for row in records:
+        if row.get("lifecycle") == "superseded" or row.get("is_current") is False:
+            continue
+        family = _value(row, "family")
+        if not family:  # Without a declared family every logical document stands alone.
+            chosen.append(row)
+            continue
+        group = (
+            row.get("collection"),
+            row.get("kind"),
+            family,
+            row.get("subject") or row.get("product"),
+            row.get("role"),
+            row.get("locale"),
+            _version_number(_value(row, "hardware_version")) or row.get("hardware_version"),
+            row.get("repo"),
+        )
+        groups[group].append(row)
+    for rows in groups.values():
+        chosen.extend(_latest(rows))
+    return chosen
+
+
+def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list[dict]:
+    """Apply all constraints before comparing releases within a family."""
+    criteria = dict(filters)
+    product = _fold(criteria.pop("product", None))
+    sku = _fold(criteria.pop("sku", None))
+    names = set()
+    by_sku = set()
+    if product or sku:
+        direct = False
+        for row in assets:
+            canonical = _fold(row.get("product"))
+            direct |= canonical == product
+            if canonical and product and any(_fold(a) == product for a in row.get("aliases") or []):
+                names.add(canonical)
+            if canonical and sku and any(_fold(s) == sku for s in _skus(row)):
+                by_sku.add(canonical)
+        if product:
+            names = {product} if direct else names | {product}
+    when = criteria.pop("doc_date", None)
+    path = _fold(criteria.pop("path", None))
+    author = criteria.get("author")
+    if author:
+        ids = {_value(row, "author") for row in assets if row.get("author") == author}
+        if not any(_value(row, "author") == author for row in assets):
+            if len(ids) > 1:
+                raise ValueError("ambiguous author, specify author_id")
+            if ids:
+                criteria["author"] = next(iter(ids))
+    records = []
+    for row in assets:
+        if path and path not in {_fold(row.get("path")), _fold(row.get("path_in_repo"))}:
+            continue
+        if product or sku:
+            subjects = {_fold(row.get("product"))}
+            if related or row.get("kind") == "datasheet":
+                subjects.update(_fold(p) for p in row.get("related_products") or [])
+            if product and not names.intersection(subjects):
+                continue
+            # Never override a declared SKU with a looser product match.
+            if (
+                sku
+                and not any(_fold(s) == sku for s in _skus(row))
+                and (row.get("sku") or len(by_sku) != 1 or not by_sku.intersection(subjects))
+            ):
+                continue
+        if when:
+            actual = _value(row, "doc_date")
+            if isinstance(when, dict):
+                if not when["from"] <= actual <= when["to"]:
+                    continue
+            elif when != actual:
+                continue
+        if all(_equal(k, _value(row, k), v) for k, v in criteria.items()):
+            records.append(row)
+    return records
+
+
+def _pinned(filters: dict) -> bool:
+    return bool(
+        {"version", "asset_id", "commit"}.intersection(filters)
+        or re.match(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})/", filters.get("path", ""))
+    )
+
+
+def filter_assets(assets: list[dict], filters: dict, include_history: bool = False) -> list[dict]:
+    """Exact filters shared by file discovery and knowledge lookup."""
+    if include_history is not True and include_history is not False:
+        raise ValueError("include_history must be boolean")
+    checked = _validate(filters)
+    records = _filter(_visible(assets), checked)
+    return _versions(records, include_history or _pinned(checked))
+
+
+# Parsing is deliberately local. A model guess is never used as a product,
+# relationship, hardware revision, filename or repository identifier.
+@dataclass
+class _Intent:
+    filters: dict = field(default_factory=dict)
+    products: set[str] = field(default_factory=set)
+    versions: list[str] = field(default_factory=list)
+    terms: list[str] = field(default_factory=list)
+    purpose: str = ""
+    source: bool = False
+    many: bool = False
+    inconsistent: bool = False
+
+    def add(self, key: str, value: str) -> None:
+        if not _equal(key, self.filters.setdefault(key, value), value):
+            self.inconsistent = True
+
+
+def _without(text: str, spans: list[tuple[int, int, str]]) -> str:
+    pieces = []
+    cursor = 0
+    for start, end, _ in spans:
+        pieces.append(text[cursor:start])
+        cursor = end
+    return " ".join([*pieces, text[cursor:]])
+
+
+# Put specific intents before more general forms ("firmware source" vs firmware).
+_KIND_WORDS = (
+    ("document", r"原理图(?:说明|描述)|(?a:\bschematic (?:description|notes)\b)"),
+    (
+        "design_source",
+        (
+            r"硬件(?:设计|工程|源文件)|电路设计|原理图(?:源文件|工程)|结构|机械|封装|设计源文件|"
+            r"(?a:\b(?:pcb|hardware (?:design|source|project)|mechanical|cad)\b)"
+        ),
+    ),
+    (
+        "source_code",
+        r"源码|源代码|代码|示例工程|(?a:\b(?:source code|code|firmware source|examples?)\b)",
+    ),
+    ("schematic_pdf", r"原理图|(?a:\bschematics?\b)"),
+    ("datasheet", r"手册|规格书|(?a:\b(?:data[ -]?sheets?|manuals?)\b)"),
+    ("firmware", r"固件|(?a:\bfirmware\b)"),
+    ("document", r"说明书|说明文档|产品页|文档|(?a:\b(?:documents?|guides?)\b)"),
+)
+
+_PURPOSE_WORDS = (
+    ("description", _KIND_WORDS[0][1]),
+    ("base", r"底座|(?a:\bbase\b)"),
+    ("adapter", r"转接板|适配板|模板|封装|(?a:\b(?:adapter|template|footprint)\b)"),
+    ("mechanical", r"结构|机械|(?a:\b(?:mechanical|cad)\b)"),
+    ("pcb", r"(?a:\bpcb\b)"),
+    ("schematic_source", r"原理图(?:源文件|工程)"),
+    ("electronics", r"硬件(?:设计|工程|源文件)|电路设计|(?a:\bhardware (?:design|source|project)\b)"),
+    ("mainboard", r"主板|主机|(?a:\b(?:main ?board|motherboard)\b)"),
+    ("module", r"模块|(?a:\bmodule\b)"),
+    ("example", r"示例|(?a:\bexamples?\b)"),
+)
+
+_LIST_WORDS = r"全部|所有|都给|列出|列表|列一下|\ball\b|\blist\b"
+_FILLERS = re.compile(
+    r"帮我|给我|找一找|发一下|查一下|找一下|搜一下|看一下|一下|请|把|给|需要|"
+    r"有没有|帮忙|我要|想要|下载|领取|取回|拿到|查找|查询|搜索|发我|发来|"
+    r"看下|看看|获取|找|查|搜|拿|发|的|和|或|与|及|都|一份|一个|一张|那份|这个|这款|"
+    r"当前|最新|版本|版次|资料|所有|全部|列出|列表|列一下|硬件|源文件|源工程|工程|项目|"
+    r"芯片|数据|设计|软件|仓库|提交|后缀|扩展名|产品|型号|原件|文件|图|"
+    r"(?a:\b(?:a|an|and|all|are|board|can|current|data|download|example[s]?|extension|"
+    r"files?|find|for|from|get|give|i|in|latest|list|me|of|or|originals?|please|"
+    r"project|repo(?:sitory)?|search|send|show|sources?|the|to|version|want|with|you|"
+    r"software|firmware|hardware|design|commit|sku|chip|model|product)\b)"
+)
+_FILE_WORD = re.compile(
+    r"(?<![a-z0-9_./+-])(?:[a-z0-9_@+.-]+/)*(?:[a-z0-9_@+-][a-z0-9_@+.-]*\.[a-z][a-z0-9_]{0,15}"
+    r"|license|makefile|readme)"
+    r"(?![a-z0-9_./+-])"
+)
+_COMMIT = re.compile(r"(?<![a-z0-9])(?:[a-f0-9]{40}|[a-f0-9]{64})(?![a-z0-9])")
+_COMMIT_CUE = re.compile(r"(?:\bcommit|\bsha|提交)\s*[:：=]?\s*([a-f0-9]{4,64})(?![a-z0-9])", re.ASCII)
+_VERSION = r"v?\d+(?:\.\d+)*"
+_TYPED_VERSION = re.compile(
+    rf"(硬件|hardware|hw|资料|图纸|document|release)(?:版次?|版本|\s*version)?\s*[:：]?\s*({_VERSION})"
+    rf"|(?<![a-z0-9_])({_VERSION})\s*(硬件|hardware|资料|图纸)"
+)
+
+
+def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
+    """Resolve identifiers from the visible catalog before parsing ordinary words."""
+    labels = _labels(assets)
+    skus, subjects, repos = {}, {}, {}
+    for row in assets:
+        for sku in _skus(row):
+            skus[_fold(sku)] = sku
+        for key, index in (("subject", subjects), ("repo", repos)):
+            if row.get(key):
+                index[_fold(row[key])] = row[key]
+    spans = _word_spans(text, labels.keys() | subjects.keys() | repos.keys() | skus.keys())
+    for _, _, label in spans:
+        if label in labels:
+            intent.products.update(labels[label])
+        elif label in repos:
+            intent.add("repo", repos[label])
+        elif label in subjects:
+            intent.add("subject", subjects[label])
+        if label in skus:
+            intent.add("sku", skus[label])
+    if len(intent.products) == 1:
+        intent.add("product", next(iter(intent.products)))
+    return _without(text, spans)
+
+
+def _interpret(assets: list[dict], q: str) -> _Intent:
+    text = _query_text(q)
+    intent = _Intent()
+    if not text:
+        return intent
+
+    def file_hint(name: str) -> None:
+        intent.add("path" if "/" in name else "filename", name)
+        if "/" in name and _COMMIT.fullmatch(_fold(name.split("/", 1)[0])):
+            intent.add("commit", name.split("/", 1)[0])
+
+    # Recognize literal paths, including names with spaces, before splitting words.
+    for row in assets:
+        key = "path" if "/" in text else "filename"
+        if text == _fold(_value(row, key)):
+            file_hint(_value(row, key))
+            return intent
+        if text == _fold(row.get("path_in_repo")) and "/" in text:
+            file_hint(row["path_in_repo"])
+            return intent
+
+    def file_word(match: re.Match) -> str:
+        file_hint(match[0])
+        return " "
+
+    def commit_word(match: re.Match) -> str:
+        intent.add("commit", match[1] if match.lastindex else match[0])
+        return " "
+
+    def version_word(match: re.Match) -> str:
+        label = match[1] or match[4]
+        key = "hardware_version" if label in {"硬件", "hardware", "hw"} else "version"
+        intent.add(key, match[2] or match[3])
+        return " "
+
+    text = _FILE_WORD.sub(file_word, text)
+    text = _COMMIT.sub(commit_word, _COMMIT_CUE.sub(commit_word, text))
+    text = _identify(assets, text, intent)
+    text = _TYPED_VERSION.sub(version_word, text)
+    text = re.sub(
+        r"(?<![a-z0-9_])v\d+(?:\.\d+)*(?![a-z0-9_.])",
+        lambda m: intent.versions.append(m[0]) or " ",
+        text,
+    )
+    intent.many = bool(re.search(_LIST_WORDS, text, re.ASCII))
+    for kind, pattern in _KIND_WORDS:
+        if re.search(pattern, text):
+            intent.add("kind", kind)
+            break
+    for purpose, pattern in _PURPOSE_WORDS:
+        if re.search(pattern, text):
+            intent.purpose = purpose
+            break
+    if "kind" not in intent.filters and re.search(r"源文件|源工程|(?a:\bsources?\b)", text):
+        intent.source = True
+    for ext in re.findall(r"(?<![a-z0-9_])\.([a-z][a-z0-9_]*)|(?a:\b(pdf|stl|step|dxf)\b)", text):
+        intent.add("ext", ext[0] or ext[1])
+    text = re.sub(r"(?<![a-z0-9_])\.[a-z][a-z0-9_]*|(?a:\b(?:pdf|stl|step|dxf)\b)", " ", text)
+    for _, pattern in (*_KIND_WORDS, *_PURPOSE_WORDS):
+        text = re.sub(pattern, " ", text)
+    intent.terms = re.findall(r"[a-z0-9_+.-]+|[\u3400-\u9fff]+", _FILLERS.sub(" ", text).strip(".?!"))
+    return intent
+
+
+def resolve_query(assets: list[dict], q: str) -> dict:
+    """Single-valued hints for an authorized evidence lookup, not a selection."""
+    intent = _interpret(_visible(assets), q)
+    return {} if intent.inconsistent else intent.filters
+
+
+_AUXILIARY = {"accessory", "base", "adapter", "template", "footprint", "expansion"}
+_CAD_EXT = {"dxf", "dwg", "step", "stp", "stl", "sldprt", "sldasm", "iges", "fcstd"}
+_PCB_EXT = {"pcb", "brd", "kicad_pcb", "kicad_pro", "pcbdoc", "prjpcb"}
+_SCH_EXT = {"kicad_sch", "sch", "schdoc"}
+
+
+def _purpose_match(row: dict, purpose: str, product: str, related: bool) -> bool:
+    role = _fold(row.get("role"))
+    ext = _fold(_value(row, "ext"))
+    if purpose == "description":
+        return row.get("collection") == "schematic-desc" or role in {"schematic_desc", "schematic-desc"}
+    if purpose == "mechanical":
+        return role in {"mechanical", "structure", "cad"} or ext in _CAD_EXT
+    if purpose == "adapter":
+        return role in {"template", "adapter", "footprint"}
+    if purpose == "base":
+        return role in {"base", "dock"}
+    if purpose == "example":
+        return role == "example" or "examples" in _fold(row.get("path")).split("/")
+    if (
+        role in _AUXILIARY
+        and product
+        and not related
+        and (role in {"adapter", "template", "footprint"} or _fold(row.get("subject")) != product)
+    ):
+        return False
+    if purpose == "mainboard":
+        return role in {"mainboard", "main", "board", "pcb", "host", "motherboard"} or not role
+    if purpose == "pcb":
+        return role not in _AUXILIARY and (role == "pcb" or ext in _PCB_EXT)
+    if purpose == "schematic_source":
+        return role not in _AUXILIARY and ext in _SCH_EXT
+    if purpose == "electronics":
+        return (
+            role not in _AUXILIARY
+            and ext not in _CAD_EXT
+            and (
+                ext in _PCB_EXT
+                or ext in _SCH_EXT
+                or role in {"pcb", "mainboard", "schematic", "circuit"}
+            )
+        )
+    if purpose == "module":
+        return not role or role == "module"
+    return True
+
+
+def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
+    if intent.source and row.get("kind") not in {"design_source", "source_code"}:
+        return False
+    # A repository includes supporting files. License documents and guides
+    # are discoverable by filename or listing but do not constitute source.
+    if (
+        (intent.source or intent.filters.get("kind") == "source_code")
+        and row.get("role") in {"license", "guide", "readme"}
+        and not {"filename", "path", "path_in_repo", "role", "asset_id"}.intersection(filters)
+    ):
+        return False
+    if len(intent.products) > 1:
+        products = {row.get("product")}
+        if related or row.get("kind") == "datasheet":
+            products.update(row.get("related_products") or [])
+        if not intent.products.intersection(products):
+            return False
+    if not _purpose_match(row, intent.purpose, _fold(filters.get("product")), related):
+        return False
+    for version in intent.versions:
+        if not any(_equal(k, _value(row, k), version) for k in ("version", "hardware_version")):
+            return False
+    if intent.terms:
+        haystack = " ".join(_fold(row.get(k)) for k in ("path", "filename", "subject", "title", "role"))
+        for term in intent.terms:
+            if term not in haystack:
+                return False
+            # With a recognized intent, an unknown model is not a filename prefix.
+            if "kind" in filters and term.isascii() and not _word_spans(haystack, [term]):
+                return False
+    return True
+
+
+def _clarify(rows: list[dict]) -> str:
+    if {r.get("kind") for r in rows} == {"source_code", "design_source"}:
+        return "需要设计文件，还是程序源码？"
+    for key, question in (
+        ("kind", "需要哪一类文件？"),
+        ("subject", "需要哪个对象的资料？"),
+        ("hardware_version", "请指定适用的硬件版次。"),
+        ("role", "请选择文件用途。"),
+        ("version", "请指定资料版次。"),
+        ("locale", "请指定语言。"),
+        ("repo", "请指定代码仓库。"),
+        ("path", "请按路径选择文件。"),
+    ):
+        if len({row.get(key) for row in rows}) > 1:
+            return question
+    return "请按文件标识选择一份原件。"
+
+
+def _merge_hints(assets: list[dict], filters: dict, intent: _Intent) -> None:
+    """Preserve explicit constraints when adding visible catalog hints."""
+    for key, value in intent.filters.items():
+        if key == "product" and key in filters:
+            canonical = _labels(assets).get(_fold(filters[key]), set())
+            if value in canonical:
+                filters[key] = value
+        if key == "path" and key in filters and _fold(filters[key]) != _fold(value):
+            # A caller may give a full snapshot path and its inner Git path.
+            paths = sorted((value, filters[key]), key=len)
+            commit, _, inner = paths[1].partition("/")
+            if _COMMIT.fullmatch(_fold(commit)) and _fold(inner) == _fold(paths[0]):
+                filters[key] = paths[1]
+                if _equal("path_in_repo", filters.setdefault("path_in_repo", paths[0]), paths[0]):
+                    continue
+        if not _equal(key, filters.setdefault(key, value), value):
+            intent.inconsistent = True
+
+
+def select_files(assets: list[dict], request: dict) -> dict:
+    """Resolve all visible candidates; callers paginate *after* deciding ambiguity."""
+    q = request.get("q") or ""
+    filters = _validate(request.get("filters", {}))
+    if not _query_text(q) and not filters:
+        raise ValueError("provide a query or at least one filter")
+    history = request.get("include_history", False)
+    if history is not True and history is not False:
+        raise ValueError("include_history must be boolean")
+    assets = _visible(assets)
+    collections = request.get("collections")
+    if collections is not None:
+        if not isinstance(collections, list) or not all(isinstance(c, str) for c in collections):
+            raise ValueError("expected a collection list")
+        assets = [row for row in assets if row.get("collection") in collections]
+    else:
+        assets = [row for row in assets if row.get("collection") != "daily-reports"]
+    if (
+        collections
+        and "daily-reports" in collections
+        and (not filters.get("author") or not isinstance(filters.get("doc_date"), str))
+    ):
+        raise ValueError("daily reports require author and a single doc_date")
+    intent = _interpret(assets, q)
+    selection = request.get("selection", "list" if intent.many else "one")
+    if selection not in ("one", "list"):
+        raise ValueError("selection must be one or list")
+    _merge_hints(assets, filters, intent)
+    related = (
+        intent.purpose in {"base", "adapter"}
+        or _fold(filters.get("role")) in _AUXILIARY
+        or (selection == "list" and "kind" not in filters)
+    )
+    rows = []
+    if not intent.inconsistent and (
+        filters
+        or intent.products
+        or intent.terms
+        or intent.versions
+        or intent.source
+        or intent.many
+        or intent.purpose
+    ):
+        candidates = _filter(assets, filters, related=related)
+        rows = [a for a in candidates if _matches(a, intent, filters, related)]
+        if not (history or _pinned(filters)):
+            # Bare vN can be ambiguous. Preserve matching document releases
+            # without reviving every obsolete file for matching hardware.
+            explicit_releases = [
+                r
+                for r in rows
+                if any(
+                    _equal("version", _value(r, "version"), v)
+                    and not _equal("hardware_version", filters.get("hardware_version", ""), v)
+                    for v in intent.versions
+                )
+            ]
+            rows = _versions(rows, False) + explicit_releases
+        rows = list({r["asset_id"]: r for r in rows}.values())
+        rows.sort(
+            key=lambda row: (
+                _fold(row.get("product")) != _fold(filters.get("product")),
+                _fold(row.get("path")),
+                row.get("asset_id", ""),
+            )
+        )
+    outcome = (
+        "not_found" if not rows else "found" if selection == "list" or len(rows) == 1 else "ambiguous"
+    )
+    response = {"outcome": outcome, "resolved_filters": filters, "results": rows}
+    if outcome == "ambiguous":
+        response["clarification"] = _clarify(rows)
+    return response

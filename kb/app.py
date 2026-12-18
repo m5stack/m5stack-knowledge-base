@@ -190,6 +190,9 @@ def create_app(store: Store | None = None):
         with store.connect() as db:
             return profile(db, req.state.identity)
 
+    from .files import register_files
+
+    register_files(app, store)
     register_admin(app, store)
     if STATIC.is_dir() and (STATIC / "index.html").exists():
 

@@ -1,6 +1,6 @@
 # 中央文件库 · 找到并取得原件
 
-> v1.3 设计稿，首版 M0–M2。本文约定文件发现与选择。授权和写入见[权限与文件](ACCESS-AND-FILES.md)，文档身份见[元数据与版本](METADATA-VERSIONS-RULES.md)。示例为接口约定，尚未提供可调用的服务。
+> v1.3 设计稿，首版 M0–M2。本文约定文件发现与选择。授权和写入见[权限与文件](ACCESS-AND-FILES.md)，文档身份见[元数据与版本](METADATA-VERSIONS-RULES.md)。文件接口已实现，运行方式见[运维说明](OPERATIONS.md)。
 
 ## 1. 从同事的请求出发
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=M5Stack file library
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/m5kb/current
+Environment=KB_HOME=%h/.local/share/m5kb/state
+EnvironmentFile=%h/.local/share/m5kb/config/service.env
+ExecStart=%h/.local/share/m5kb/env/bin/python -m kb.cli serve --host ${KB_HOST} --port ${KB_PORT} --cert %h/.local/share/m5kb/config/tls.crt --key %h/.local/share/m5kb/config/tls.key
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

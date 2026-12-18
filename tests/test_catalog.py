@@ -1,0 +1,446 @@
+"""File-selection tests. HTTP and MCP exercise the independent auth/link layers."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kb.catalog import filter_assets, names_in_query, resolve_query, select_files
+
+FIXTURE = json.loads((Path(__file__).parents[1] / "benchmarks/file-queries.json").read_text())
+
+
+def ids(records):
+    return {a["asset_id"] for a in records}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [case for case in FIXTURE["cases"] if case["expect"]["status"] == 200],
+    ids=lambda case: case["id"],
+)
+def test_file_cases_after_authorization(case):
+    scope = FIXTURE["principals"][case["principal"]]["files_collections"]
+    visible = [a for a in FIXTURE["assets"] if a["collection"] in scope]
+    result = select_files(visible, case["request"])
+    assert result["outcome"] == case["expect"]["outcome"]
+    assert ids(result["results"]) == set(case["expect"]["asset_ids"])
+    assert len(result["results"]) == len(ids(result["results"]))
+    assert all("links" not in a for a in result["results"])
+
+
+def test_ambiguity_before_pagination_and_selection_by_identifier():
+    assets = FIXTURE["assets"]
+    q = {"q": "main.cpp", "limit": 1}
+    result = select_files(assets, q)
+    assert q == {"q": "main.cpp", "limit": 1}
+    assert result["outcome"] == "ambiguous"
+    assert result["clarification"]
+    assert ids(result["results"]) == {"a04", "a05"}
+    chosen = select_files(assets, dict(q, filters={"asset_id": "a05"}))
+    assert chosen["outcome"] == "found"
+    assert ids(chosen["results"]) == {"a05"}
+    assert not filter_assets(assets, {"asset_id": "A05"})
+
+
+def record(id_, **attrs):
+    row = {
+        "asset_id": id_,
+        "collection": "schematics",
+        "product": "PanelX",
+        "sku": "T042",
+        "subject": "PanelX",
+        "kind": "schematic_pdf",
+        "role": "mainboard",
+        "path": f"board/{id_}.pdf",
+        "availability": "available",
+        "family": "drawing",
+        "version": "v1.0",
+    }
+    return dict(row, **attrs)
+
+
+@pytest.fixture
+def catalog():
+    return [
+        record("board", aliases=["Panel X", "面板X"]),
+        record("lite", sku="T042-Lite", product="PanelX-Lite", subject="PanelX-Lite"),
+        record(
+            "base",
+            sku="T012",
+            product="Base DIN",
+            subject="Base DIN",
+            role="base",
+            related_products=["PanelX"],
+            version="v9",
+        ),
+        record(
+            "template",
+            collection="design-sources",
+            role="template",
+            subject="Adapter",
+            kind="design_source",
+            path="Type_A.PcbDoc",
+        ),
+        record(
+            "case",
+            collection="design-sources",
+            kind="design_source",
+            role="mechanical",
+            path="design/case.stl",
+        ),
+        record(
+            "code",
+            collection="code:firmware",
+            kind="source_code",
+            role="firmware",
+            repo="uiflow2",
+            commit="c" * 40,
+            path="drivers/imu.c",
+        ),
+        record("bin", collection="firmware", kind="firmware", role="firmware", path="firmware.bin"),
+        record(
+            "power",
+            collection="datasheets",
+            kind="datasheet",
+            role="component",
+            subject="PMIC-123",
+            product=None,
+            sku=None,
+            related_products=["PanelX", "Widget"],
+        ),
+        record(
+            "camera",
+            collection="datasheets",
+            kind="datasheet",
+            role="component",
+            subject="CAM123",
+            product=None,
+            sku=None,
+            related_products=["PanelX"],
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("q", "expect"),
+    [
+        ("找一下 T042 主机的原理图", {"board"}),
+        ("请发我 Panel X 的原理图 PDF", {"board"}),
+        ("面板X原理图", {"board"}),
+        ("Get the schematic for PanelX.", {"board"}),
+        ("PanelX-Lite schematic", {"lite"}),
+        ("T042-Lite 原理图", {"lite"}),
+        ("发我 Base DIN 的图", {"base"}),
+        ("PanelX 底座原理图", {"base"}),
+        ("帮我找一下 PanelX 主板的 PCB 工程", set()),
+        ("PanelX 硬件设计工程", set()),
+        ("PanelX 适配板 PCB 模板", {"template"}),
+        ("把 PanelX 的源文件找给我", {"case", "code"}),
+        ("PanelX 结构文件", {"case"}),
+        ("PanelX 固件源码", {"code"}),
+        ("PanelX firmware source code", {"code"}),
+        ("PanelX 固件", {"bin"}),
+        ("请帮我找 UIFlow2 的 imu.c", {"code"}),
+        ("drivers/imu.c", {"code"}),
+        ("Widget PMIC-123 数据手册", {"power"}),
+        ("T042 datasheets", {"power", "camera"}),
+        ("PanelX 数据手册", {"power", "camera"}),
+        ("找 PanelX 管供电的芯片手册", set()),
+        ("PanelX-Special 原理图", set()),
+        ("T04 原理图", set()),
+        ("PanelX 原理图 硬件版本 v3.0", set()),
+        ("PanelX 资料 v3.2 原理图", set()),
+        ("Panel X data sheet CAM12", set()),
+        ("missing/imu.c", set()),
+        ("CAM12 manual", set()),
+        ("drivers/imu.c " + "a" * 40, set()),
+        ("drivers/imu.c " + "c" * 40, {"code"}),
+    ],
+)
+def test_colloquial_queries(catalog, q, expect):
+    result = select_files(catalog, {"q": q})
+    assert ids(result["results"]) == expect
+    assert result["outcome"] == (
+        "not_found" if not expect else "ambiguous" if len(expect) > 1 else "found"
+    )
+
+
+def test_list_browses_related_material_without_guessing_one(catalog):
+    result = select_files(catalog, {"q": "列出 PanelX 的所有资料"})
+    assert result["outcome"] == "found"
+    assert ids(result["results"]) == ids(catalog) - {"lite"}
+    assert result["results"][0]["product"] == "PanelX"
+    listed = select_files(catalog, {"q": "PanelX 源文件", "selection": "list"})
+    assert listed["outcome"] == "found"
+    assert ids(listed["results"]) == {"code", "case", "template"}
+
+
+def test_hard_filters_cannot_be_replaced_by_intent(catalog):
+    for filters in [
+        {"sku": "T042-Lite"},
+        {"product": "PanelX-Lite"},
+        {"kind": "document"},
+        {"repo": "unknown"},
+        {"path": "other/board.pdf"},
+        {"hardware_version": "v1.0"},
+    ]:
+        assert (
+            select_files(catalog, {"q": "PanelX 原理图", "filters": filters})["outcome"] == "not_found"
+        )
+    filters = {"product": "Panel X", "ext": ".PDF"}
+    response = select_files(catalog, {"q": "PanelX 原理图", "filters": filters})
+    assert response["resolved_filters"] == {"kind": "schematic_pdf", "product": "PanelX", "ext": "pdf"}
+    assert filters == {"product": "Panel X", "ext": ".PDF"}
+    assert resolve_query(catalog, "找 T042 管供电的芯片手册") == {
+        "sku": "T042",
+        "product": "PanelX",
+        "kind": "datasheet",
+    }
+
+
+def test_longest_visible_name_only():
+    assets = [
+        {"product": "Core2", "sku": "K010"},
+        {"product": "Core2 v1.3", "sku": "K010-V13"},
+        {"product": "CoreS3", "sku": "K128", "aliases": ["Core S3"]},
+        {"product": "CoreS3 Thread BR", "sku": "K149"},
+        {"product": "Tab5", "sku": "C145/K145"},
+        {"product": "Unit CamS3"},
+    ]
+    q = "比较 Core2 v1.3 和 CoreS3 Thread BR、Core S3、Unit CamS3、K010、K128 和 K145"
+    assert names_in_query(assets, q) == [
+        "Core2 v1.3",
+        "CoreS3 Thread BR",
+        "CoreS3",
+        "Unit CamS3",
+        "Core2",
+        "Tab5",
+    ]
+    assert names_in_query(assets, "CoreS3-SE Core2Plus MyCore2 X-K128 K128-X") == []
+    assert filter_assets(assets, {"sku": "K145"}) == [assets[4]]
+
+
+def test_versions_current_marker_and_independent_dimensions():
+    versions = [
+        record("old", version="v0.2"),
+        record("new", version="v0.10"),
+        record("other", version="v0.1", family="wiring"),
+        record("en", version="v0.1", locale="en"),
+        record("board", version="v0.1", hardware_version="v2.0"),
+        record("no-family", version="v0.1", family=None),
+        record("deleted", version="v0.11", lifecycle="deleted"),
+    ]
+    assert ids(filter_assets(versions, {})) == {"new", "other", "en", "board", "no-family"}
+    assert ids(filter_assets(versions, {}, include_history=True)) == ids(versions) - {"deleted"}
+    assert ids(filter_assets(versions, {"version": "0.2"})) == {"old"}
+    assert not filter_assets(versions, {"hardware_version": "0.1"})
+    assert ids(filter_assets(versions, {"hardware_version": "2.0", "version": "v0.1"})) == {"board"}
+    versions[0]["is_current"] = True
+    assert ids(filter_assets(versions, {})) == {"old", "other", "en", "board", "no-family"}
+    assert not filter_assets(versions, {"version": "v0.11"})
+
+
+def test_unknown_or_tied_version_cannot_choose_single_by_recency_or_availability():
+    newer = record("unavailable", version="v2", availability="unavailable")
+    older = record("available")
+    assert ids(filter_assets([newer, older], {})) == {"unavailable"}
+    for other in ("v2", None, "pilot"):
+        rows = [newer, dict(older, version=other)]
+        assert select_files(rows, {"q": "PanelX 原理图", "limit": 1})["outcome"] == "ambiguous"
+
+
+def test_filename_and_path_preserve_case_collision():
+    rows = [
+        record("a", path="src/main.cpp", kind="source_code"),
+        record("b", path="src/MAIN.cpp", kind="source_code"),
+        record("c", path="src/newmain.cpp", kind="source_code"),
+    ]
+    for key, value in (("filename", "main.cpp"), ("path", "src/main.cpp")):
+        assert ids(filter_assets(rows, {key: value})) == {"a", "b"}
+        assert ids(select_files(rows, {"q": value})["results"]) == {"a", "b"}
+    assert ids(select_files(rows, {"q": "main"})["results"]) == {"a", "b", "c"}
+
+
+def test_daily_reports_require_a_single_identity_and_date():
+    rows = [
+        record("a", collection="daily-reports", author_id="a1", author="Lee", doc_date="2026-12-17"),
+        record("b", collection="daily-reports", author_id="a2", author="Lee", doc_date="2026-12-18"),
+    ]
+    personal = {"filters": {"author": "a1", "doc_date": "2026-12-17"}}
+    assert not select_files(rows, personal)["results"]
+    request = dict(personal, collections=["daily-reports"])
+    assert ids(select_files(rows, request)["results"]) == {"a"}
+    for changes in (
+        {"author": "Lee"},
+        {"author": ""},
+        {"doc_date": {"from": "2026-12-17", "to": "2026-12-18"}},
+    ):
+        with pytest.raises(ValueError):
+            select_files(rows, dict(request, filters=personal["filters"] | changes))
+    assert ids(filter_assets(rows, {"doc_date": {"from": "2026-12-18", "to": "2026-12-18"}})) == {"b"}
+
+
+@pytest.mark.parametrize(
+    "request_body",
+    [
+        {},
+        {"q": " "},
+        {"q": "a", "selection": "any"},
+        {"filters": {"version": 1}},
+        {"filters": {"product": []}},
+        {"filters": {"comit": "aaa"}},
+        {"filters": {"ext": "."}},
+        {"filters": {"doc_date": "2026-02-29"}},
+        {"filters": {"doc_date": "20260101"}},
+        {"filters": {"doc_date": {"from": "2026-01-02", "to": "2026-01-01"}}},
+        {"q": "a", "include_history": "false"},
+    ],
+)
+def test_invalid_hard_conditions_are_errors(request_body):
+    with pytest.raises(ValueError):
+        select_files([], request_body)
+
+
+def test_git_snapshots_accept_either_path_but_never_fall_back():
+    old, new = "a" * 40, "b" * 40
+    path = "src/Main.cpp"
+    rows = [
+        record(
+            commit,
+            collection="code:fixture",
+            repo="fixture",
+            kind="source_code",
+            commit=commit,
+            path=f"{commit}/{path}",
+            path_in_repo=path,
+            is_current=commit == new,
+        )
+        for commit in (old, new)
+    ]
+    assert ids(filter_assets(rows, {"path": path})) == {new}
+    assert ids(filter_assets(rows, {"path_in_repo": path, "commit": old})) == {old}
+    assert ids(filter_assets(rows, {"path": f"{old}/{path}"})) == {old}
+    assert ids(filter_assets(rows, {"commit": old, "path": path})) == {old}
+    assert not filter_assets(rows, {"commit": "d" * 40, "path": path})
+    assert not filter_assets(rows, {"commit": new, "path": f"{old}/{path}"})
+    assert not filter_assets(rows, {"commit": old, "path_in_repo": f"{old}/{path}"})
+    assert not filter_assets(rows, {"commit": old, "path": "Main.cpp"})
+    for q in (f"{old} {path}", f"请发我 {old}/{path}", f"{old}/{path}"):
+        result = select_files(rows, {"q": q})
+        assert ids(result["results"]) == {old}
+        assert result["resolved_filters"]["commit"] == old
+    assert ids(select_files(rows, {"q": path})["results"]) == {new}
+    assert select_files(rows, {"q": path, "include_history": True})["outcome"] == "ambiguous"
+
+
+def test_deleted_aliases_and_false_aliases_do_not_change_identity():
+    rows = [
+        record("deleted", product="Other", aliases=["Secret"], lifecycle="deleted"),
+        record("actual"),
+        record("spurious", product="PanelXL", aliases=["PanelX"]),
+    ]
+    assert names_in_query(rows, "Secret") == []
+    assert not filter_assets(rows, {"product": "Secret"}, include_history=True)
+    assert names_in_query(rows, "PanelX") == ["PanelX"]
+    assert ids(filter_assets(rows, {"product": "PanelX"})) == {"actual"}
+
+
+def test_snapshot_path_and_query_must_agree_and_only_complete_commits_match():
+    commit = "a" * 40
+    row = record(
+        "r",
+        path=f"{commit}/src/a.c",
+        path_in_repo="src/a.c",
+        commit=commit,
+        is_current=False,
+        kind="source_code",
+        revision=3,
+        current_revision=3,
+    )
+    rows = [row, dict(row, asset_id="stale", revision=2)]
+    response = select_files(rows, {"q": "src/a.c", "filters": {"path": row["path"]}})
+    assert ids(response["results"]) == {"r"}
+    assert not select_files(rows, {"q": "src/a.c commit aaaaaaa", "include_history": True})["results"]
+    assert not select_files(rows, {"q": "src/b.c", "filters": {"path": row["path"]}})["results"]
+    assert ids(filter_assets(rows, {"commit": commit}, True)) == {"r"}
+
+
+def test_bare_hardware_version_does_not_revive_every_release():
+    rows = [
+        record("current", hardware_version="v1.0", version="v1.3"),
+        record("old", hardware_version="v1.0", version="v1.2", is_current=False),
+        record("different", hardware_version="v0.9", version="v1.0", is_current=False),
+    ]
+    assert ids(select_files(rows, {"q": "PanelX v1.0 原理图"})["results"]) == {"current", "different"}
+    assert ids(
+        select_files(rows, {"q": "PanelX v1.0 原理图", "filters": {"hardware_version": "1.0"}})[
+            "results"
+        ]
+    ) == {"current"}
+    assert ids(select_files(rows, {"q": "PanelX 资料 v1.0 原理图"})["results"]) == {"different"}
+
+
+def test_electronic_projects_distinguish_pcb_schematic_and_case(catalog):
+    rows = catalog + [
+        record("pcb", kind="design_source", role="pcb", path="Panel.kicad_pcb"),
+        record("circuit", kind="design_source", role="schematic", path="Panel.kicad_sch"),
+    ]
+    for q, expected in [
+        ("PanelX 硬件设计工程", {"pcb", "circuit"}),
+        ("PanelX hardware project", {"pcb", "circuit"}),
+        ("PanelX 主板 PCB 工程", {"pcb"}),
+        ("PanelX 原理图工程", {"circuit"}),
+        ("PanelX 原理图源文件", {"circuit"}),
+        ("PanelX 原理图 PDF", {"board"}),
+        ("PanelX 结构文件", {"case"}),
+    ]:
+        assert ids(select_files(rows, {"q": q})["results"]) == expected
+
+
+def test_repo_sources_do_not_substitute_a_license():
+    def source(name, role):
+        return record(
+            name,
+            subject="SensorLib",
+            repo="SensorLib",
+            product=None,
+            sku=None,
+            collection="code:lib",
+            kind="source_code",
+            role=role,
+            path=name,
+        )
+
+    rows = [source("LICENSE", "license"), source("src/sensor.cpp", "library")]
+    for q in ("SensorLib 的源代码", "SensorLib 源文件", "SensorLib source code"):
+        result = select_files(rows, {"q": q})
+        assert ids(result["results"]) == {"src/sensor.cpp"}
+        assert result["resolved_filters"]["repo"] == "SensorLib"
+        assert not select_files(rows[:1], {"q": q})["results"]
+    assert ids(select_files(rows, {"q": "SensorLib 文件列表"})["results"]) == ids(rows)
+    for q in ("LICENSE", "SensorLib LICENSE", "查找 SensorLib 的 license"):
+        assert ids(select_files(rows, {"q": q})["results"]) == {"LICENSE"}
+
+
+def test_component_function_needs_evidence_even_if_only_one_manual_is_visible():
+    rows = [
+        record(
+            f"chip-{i}",
+            kind="datasheet",
+            collection="datasheets",
+            subject=f"PART{i:03d}",
+            role="component",
+            availability="reference_only",
+        )
+        for i in range(11)
+    ]
+    for visible in (rows, rows[:1]):
+        result = select_files(visible, {"q": "找 PanelX 管供电的芯片手册"})
+        assert result == {
+            "outcome": "not_found",
+            "resolved_filters": {"product": "PanelX", "kind": "datasheet"},
+            "results": [],
+        }
+    assert ids(select_files(rows, {"q": "PanelX PART008 手册"})["results"]) == {"chip-8"}
+    assert len(select_files(rows, {"q": "PanelX 芯片手册"})["results"]) == 11

@@ -1,0 +1,412 @@
+"""Publish an immutable original before advancing its manifest pointer."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, TypeAdapter
+
+from .access import Identity, Model, Short, relative
+from .db import Store, advance, audit, canonical, check, now, uid
+
+Kind = Literal["document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet"]
+TEXT_TYPES = frozenset(
+    [
+        "md",
+        "mdx",
+        "txt",
+        "csv",
+        "rst",
+        "json",
+        "yaml",
+        "yml",
+        "c",
+        "cc",
+        "cpp",
+        "cxx",
+        "h",
+        "hpp",
+        "py",
+        "js",
+        "ts",
+        "rs",
+        "ino",
+        "go",
+        "java",
+        "sh",
+        "xml",
+        "dxf",
+        "kicad_pcb",
+        "kicad_sch",
+    ]
+)
+BINARY_TYPES = frozenset(
+    [
+        "pdf",
+        "zip",
+        "tar",
+        "gz",
+        "tgz",
+        "7z",
+        "bin",
+        "uf2",
+        "hex",
+        "stl",
+        "obj",
+        "step",
+        "stp",
+        "iges",
+        "x_t",
+        "dwg",
+        "brd",
+        "sch",
+        "pcbdoc",
+        "schdoc",
+        "prjpcb",
+        "png",
+        "jpg",
+        "jpeg",
+        "webp",
+        "docx",
+        "xlsx",
+        "pptx",
+    ]
+)
+PARSED = {"md", "txt", "rst", "pdf"}
+
+
+class Metadata(Model):
+    path: str
+    kind: Kind = "document"
+    role: Short | None = None
+    subject: Short | None = None
+    product: Short | None = None
+    sku: Short | None = None
+    series: Short | None = None
+    family: Short | None = None
+    is_current: bool | None = None
+    aliases: list[Short] = Field(default_factory=list, max_length=50)
+    related_products: list[Short] = Field(default_factory=list, max_length=100)
+    hardware_version: Short | None = None
+    version: Short | None = None
+    locale: Short | None = None
+    author_id: Short | None = None
+    doc_date: date | None = None
+    report_date: date | None = None
+    repo: Short | None = None
+    commit: str | None = Field(default=None, pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+    path_in_repo: str | None = None
+    source: Short = "upload"
+    source_rev: Short | None = None
+    evidence_line: int | None = Field(default=None, ge=1)
+    evidence_path: str | None = None
+
+
+def metadata(collection, key, values):
+    m = Metadata.model_validate(values)
+    m.path = relative(m.path)
+    if m.path_in_repo:
+        m.path_in_repo = relative(m.path_in_repo)
+    if m.evidence_path:
+        m.evidence_path = relative(m.evidence_path)
+    if collection == "daily-reports":
+        check(
+            m.report_date and m.author_id and key == f"report:{m.author_id}:{m.report_date}",
+            400,
+            "Use report:<author_id>:<report_date> and matching fields",
+        )
+        m.doc_date = m.report_date
+    expected = {
+        "schematics": "schematic_pdf",
+        "schematic-desc": "document",
+        "design-sources": "design_source",
+        "firmware": "firmware",
+        "datasheets": "datasheet",
+        "products-docs": "document",
+    }
+    if collection.startswith("code:"):
+        check(
+            m.kind == "source_code" and m.repo == collection[5:] and m.commit and m.path_in_repo,
+            400,
+            "A code snapshot requires its repository, commit and path",
+        )
+    check(m.kind == expected.get(collection, m.kind), 400, "Incorrect collection for file type")
+    ext = extension(m.path)
+    if m.kind == "schematic_pdf":
+        check(ext == "pdf", 415, "Expected PDF")
+    if m.kind == "source_code":
+        check(
+            ext in TEXT_TYPES or ext in {"zip", "gz", "tar", "tgz", "7z"},
+            415,
+            "Expected source or archive",
+        )
+    if m.kind == "firmware":
+        check(ext in {"bin", "uf2", "hex", "zip"}, 415, "Expected firmware")
+    if m.kind == "design_source":
+        check(ext not in {"bin", "pdf", "txt", "md"}, 415, "Expected design file")
+    return m.model_dump(mode="json", exclude_none=True)
+
+
+def extension(path):
+    name = path.rsplit("/", 1)[-1]
+    if name.lower() in ("license", "readme", "makefile", "cmakelists.txt"):
+        return "txt"
+    return Path(name).suffix.lstrip(".").lower()
+
+
+def validate_file(path, data, max_bytes):
+    check(len(data) <= max_bytes, 413, "File too large")
+    ext = extension(path)
+    check(ext in TEXT_TYPES | BINARY_TYPES, 415, "Unsupported format")
+    if ext in TEXT_TYPES:
+        try:
+            check(b"\0" not in data, 415, "Expected text")
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            check(False, 415, "Expected UTF-8")
+    else:
+        check(bool(data), 415, "Empty binary")
+    if ext == "pdf":
+        check(data.startswith(b"%PDF-") and b"%%EOF" in data[-4096:], 415, "Invalid PDF")
+    if ext in {"docx", "pptx", "xlsx", "zip"}:
+        check(data[:4] in (b"PK\x03\x04", b"PK\x05\x06"), 415, "Invalid archive header")
+    if ext in {"gz", "tgz"}:
+        check(data.startswith(b"\x1f\x8b"), 415, "Invalid gzip header")
+
+
+@dataclass(frozen=True)
+class Blob:
+    sha256: str
+    size: int
+
+
+def blob_path(store, sha256):
+    if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+        raise ValueError("Invalid digest")
+    return store.root / "sources" / sha256[:2] / sha256
+
+
+def sync_dir(directory):
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def stage(store: Store, path: str, data: bytes) -> Blob:
+    validate_file(path, data, store.max_bytes)
+    sha = hashlib.sha256(data).hexdigest()
+    target = blob_path(store, sha)
+    target.parent.mkdir(mode=0o700, exist_ok=True)
+    sync_dir(target.parent.parent)
+    with tempfile.NamedTemporaryFile(dir=store.root / "staging") as out:
+        out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+        os.fchmod(out.fileno(), 0o400)
+        try:
+            os.link(out.name, target)
+        except FileExistsError:
+            pass
+        sync_dir(target.parent)
+    check(valid_blob(target, sha, len(data)), 503, "Original failed verification")
+    return Blob(sha, len(data))
+
+
+def valid_blob(path, sha, size):
+    try:
+        if path.is_symlink() or path.stat().st_size != size:
+            return False
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == sha
+    except OSError:
+        return False
+
+
+def unavailable(db, sha):
+    db.execute(
+        """INSERT INTO incidents VALUES(?,?,NULL) ON CONFLICT(sha256)
+               DO UPDATE SET detected_at=excluded.detected_at,resolved_at=NULL""",
+        (sha, now()),
+    )
+    if db.execute(
+        "UPDATE assets SET availability='unavailable' WHERE sha256=? AND availability='available'",
+        (sha,),
+    ).rowcount:
+        advance(db)
+
+
+def verified_bytes(store, db, asset):
+    check(asset["availability"] == "available", 410, "Original not available")
+    sha = asset["sha256"]
+    path = blob_path(store, sha)
+    data = None
+    try:
+        if not path.is_symlink() and path.stat().st_size == asset["size_bytes"]:
+            data = path.read_bytes()
+    except OSError:
+        pass
+    if data is None or hashlib.sha256(data).hexdigest() != sha:
+        unavailable(db, sha)
+        check(False, 503, "Original verification failed")
+    return data
+
+
+ASSET = """SELECT a.*,d.doc_key,d.collection,d.current_revision
+           FROM assets a JOIN documents d USING(doc_id) WHERE d.deleted_at IS NULL """
+
+
+def as_asset(row):
+    if not row:
+        return None
+    item = dict(row)
+    item.update(json.loads(item.pop("metadata")))
+    item["filename"] = item["path"].rsplit("/", 1)[-1]
+    item["ext"] = extension(item["path"])
+    item["mime"] = mimetypes.guess_type(item["filename"])[0] or "application/octet-stream"
+    return item
+
+
+def lookup(db, asset_id):
+    return as_asset(db.execute(ASSET + "AND asset_id=?", (asset_id,)).fetchone())
+
+
+def current(db, collection, key):
+    return db.execute(
+        ASSET + "AND collection=? AND doc_key=? AND revision=current_revision", (collection, key)
+    ).fetchone()
+
+
+def queue(db, asset_id, actor, status):
+    job_id = uid("j")
+    timestamp = now()
+    db.execute(
+        "INSERT INTO jobs VALUES(?,?,?,?,?,?,NULL,NULL)",
+        (job_id, asset_id, actor, status, timestamp, timestamp),
+    )
+    return job_id
+
+
+def publish(
+    db,
+    collection,
+    key,
+    values,
+    blob: Blob | None,
+    *,
+    identity: Identity | None = None,
+    expected=None,
+    create=False,
+    rollback=False,
+    force=False,
+):
+    """Must run under BEGIN IMMEDIATE. A missing blob denotes an explicit offline reference."""
+    assert db.in_transaction
+    key = TypeAdapter(Short).validate_python(key)
+    check(
+        key.strip() == key and key not in {".", ".."} and "/" not in key and "\\" not in key,
+        400,
+        "Invalid business key",
+    )
+    policy = db.execute("SELECT channel FROM collections WHERE id=?", (collection,)).fetchone()
+    check(policy, 403, "Unknown or forbidden collection")
+    before = current(db, collection, key)
+    old = json.loads(before["metadata"]) if before else {}
+    actor = identity.id if identity else "local"
+    if identity:
+        identity.recheck(db)
+        if rollback:
+            identity.require("admin.write")
+        else:
+            check(policy["channel"] == "upload", 403, "Read-only source")
+            if before:
+                check(identity.can_write(collection, key, old["path"]), 403, "Outside write grant")
+            check(
+                identity.can_write(collection, key, relative(values.get("path", old.get("path", "")))),
+                403,
+                "Outside write grant",
+            )
+    elif not rollback:
+        check(policy["channel"] == "sync", 403, "Wrong source channel")
+    if before:
+        check(not create, 409, "Existing document")
+        check(expected is not None, 428, "Expected revision required")
+        check(expected == before["revision"], 409, "Revision conflict")
+    else:
+        check(expected in (None, 0), 409, "Revision conflict")
+    values = metadata(collection, key, values)
+    meta = canonical(values)
+    sha = blob.sha256 if blob else None
+    if before and not force and before["sha256"] == sha and before["metadata"] == meta:
+        return {
+            "status": "unchanged",
+            "doc_id": before["doc_id"],
+            "asset_id": before["asset_id"],
+            "revision": before["revision"],
+        }
+    occupied = db.execute(
+        "SELECT doc_id FROM documents WHERE collection=? AND (path=? OR doc_key=?)",
+        (collection, values["path"], key),
+    ).fetchall()
+    check(
+        not occupied or (before and all(x[0] == before["doc_id"] for x in occupied)),
+        409,
+        "Path or key reserved",
+    )
+    doc_id = before["doc_id"] if before else uid("d")
+    revision = before["revision"] + 1 if before else 1
+    if before:
+        db.execute(
+            "UPDATE documents SET path=?,current_revision=? WHERE doc_id=?",
+            (values["path"], revision, doc_id),
+        )
+    else:
+        db.execute(
+            "INSERT INTO documents VALUES(?,?,?,?,?,NULL)",
+            (doc_id, collection, key, values["path"], revision),
+        )
+    asset_id = uid("a")
+    status = "pending" if blob and extension(values["path"]) in PARSED else "skipped"
+    db.execute(
+        "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?,NULL)",
+        (
+            asset_id,
+            doc_id,
+            revision,
+            meta,
+            sha,
+            blob.size if blob else None,
+            "available" if blob else "reference_only",
+            status,
+            now(),
+        ),
+    )
+    job = queue(db, asset_id, actor, status)
+    advance(db)
+    receipt = {
+        "status": "published",
+        "doc_id": doc_id,
+        "asset_id": asset_id,
+        "revision": revision,
+        "job_id": job,
+    }
+    audit(
+        db,
+        actor,
+        "rollback" if rollback else "publish",
+        200,
+        collection=collection,
+        size_bytes=blob.size if blob else None,
+        **receipt,
+    )
+    return receipt

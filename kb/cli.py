@@ -18,6 +18,8 @@ def main():
     init = commands.add_parser("init")
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
+    ingest = commands.add_parser("import")
+    ingest.add_argument("plan", type=Path)
     serve = commands.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
@@ -38,6 +40,12 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
+        elif args.action == "import":
+            from .db import canonical
+            from .importer import import_plan
+
+            for report in import_plan(store, args.plan):
+                print(canonical(report), flush=True)
         elif args.action == "serve":
             if args.host not in ("localhost", "127.0.0.1", "::1") and not (args.cert and args.key):
                 parser.error("Provide a TLS certificate and private key for non-loopback listeners")

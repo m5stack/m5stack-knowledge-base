@@ -1,0 +1,403 @@
+"""Shared catalog operations for HTTP, Web and MCP."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import re
+from typing import Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
+from pydantic import Field
+
+from .access import Collection, Identity, Model, Short, relative
+from .catalog import filter_assets, select_files
+from .db import advance, audit, canonical, check, digest, now, setting, transaction
+from .originals import (
+    ASSET,
+    Blob,
+    as_asset,
+    blob_path,
+    current,
+    lookup,
+    publish,
+    stage,
+    unavailable,
+    verified_bytes,
+)
+
+
+class Query(Model):
+    q: str = Field(default="", max_length=2048)
+    collections: list[Collection] | None = Field(default=None, min_length=1, max_length=128)
+    filters: dict = Field(default_factory=dict, max_length=32)
+    include_history: bool = False
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class FileQuery(Query):
+    selection: Literal["one", "list"] | None = None
+    cursor: Short | None = None
+    evidence_collections: list[Collection] | None = Field(default=None, min_length=1, max_length=128)
+
+
+class Directory(Model):
+    collection: Collection
+    path: str = ""
+    commit: Short | None = None
+    author: Short | None = None
+    doc_date: Short | None = None
+    cursor: Short | None = None
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class DocumentUpdate(Model):
+    markdown: str
+    metadata: dict = Field(default_factory=dict)
+    expected_revision: int | None = Field(default=None, ge=0, strict=True)
+
+
+class Rollback(Model):
+    revision: int = Field(ge=1)
+    expected_revision: int = Field(ge=1)
+
+
+def by_collection(db, allowed):
+    if not allowed:
+        return []
+    sql = (
+        ASSET
+        + """ AND revision=current_revision
+                      AND collection IN (SELECT value FROM json_each(?))
+                      ORDER BY collection,d.path,asset_id"""
+    )
+    heads = {r[0][5:]: r[1] for r in db.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'")}
+    assets = [as_asset(r) for r in db.execute(sql, (canonical(allowed),))]
+    for row in assets:
+        if row["collection"] in heads:
+            row["is_current"] = row.get("commit") == heads[row["collection"]]
+    return assets
+
+
+def link(asset_id):
+    return {"original": f"/api/v1/files/{asset_id}/original"}
+
+
+def project(store, db, asset, *, links=True):
+    item = {k: v for k, v in asset.items() if k != "indexed_version"}
+    if item["availability"] == "available":
+        p = blob_path(store, item["sha256"])
+        try:
+            present = not p.is_symlink() and p.stat().st_size == item["size_bytes"]
+        except OSError:
+            present = False
+        if not present:
+            unavailable(db, item["sha256"])
+            item["availability"] = "unavailable"
+        elif links:
+            item["links"] = link(item["asset_id"])
+    return item
+
+
+def page(db, user, query, generation, rows):
+    request = query.model_dump(exclude={"cursor"}, mode="json")
+    prefix = canonical([user.id, user.version, generation, request])
+    secret = setting(db, "cursor_secret").encode()
+
+    def sign(start):
+        return (
+            str(start) + "." + hmac.digest(secret, (prefix + ":" + str(start)).encode(), "sha256").hex()
+        )
+
+    offset = 0
+    if query.cursor:
+        value = query.cursor.partition(".")[0]
+        check(value.isascii() and value.isdecimal() and query.cursor.isascii(), 400, "Invalid cursor")
+        offset = int(value)
+        check(hmac.compare_digest(query.cursor, sign(offset)), 409, "Cursor expired, repeat the query")
+    end = offset + query.limit
+    return rows[offset:end], sign(end) if end < len(rows) else None
+
+
+def find_files(store, db, user: Identity, query: FileQuery):
+    allowed = user.restrict("files.read", query.collections, query.filters)
+    check(query.q.strip() or query.filters, 400, "Provide q or filters")
+    generation = int(setting(db, "catalog_generation"))
+    assets = by_collection(db, allowed)
+    raw = query.model_dump(exclude_none=True)
+    result = select_files(assets, raw)
+    rows = result["results"]
+    result["total"] = len(rows)
+    rows, result["next_cursor"] = page(db, user, query, generation, rows)
+    result["results"] = [project(store, db, a, links=result["outcome"] == "found") for a in rows]
+    result["catalog_generation"] = generation
+    return result
+
+
+def directory(store, db, user: Identity, query: Directory):
+    filters = {k: v for k, v in {"author": query.author, "doc_date": query.doc_date}.items() if v}
+    allowed = user.restrict("files.read", [query.collection], filters)
+    generation = int(setting(db, "catalog_generation"))
+    path = relative(query.path.removesuffix("/"), root=True)
+    prefix = path + "/" if path else ""
+    if query.commit:
+        filters["commit"] = query.commit
+    rows = filter_assets(by_collection(db, allowed), filters)
+    folders = set()
+    files = []
+    for row in rows:
+        display = row.get("path_in_repo") or row["path"]
+        if display.startswith(prefix):
+            name, slash, _ = display[len(prefix) :].partition("/")
+            if slash:
+                folders.add(name)
+            else:
+                files.append(row)
+    items = [{"name": n, "path": prefix + n} for n in sorted(folders)] + files
+    results, cursor = page(db, user, query, generation, items)
+    return {
+        "catalog_generation": generation,
+        "path": path,
+        "collection": query.collection,
+        "total": len(items),
+        "directories": [r for r in results if "asset_id" not in r],
+        "results": [project(store, db, r) for r in results if "asset_id" in r],
+        "next_cursor": cursor,
+    }
+
+
+def authorize_asset(db, user, asset_id):
+    user.require("files.read")
+    item = lookup(db, asset_id)
+    check(item and item["collection"] in user.allowed("files.read"), 404, "Original not found")
+    return item
+
+
+def revision_header(value, expected=None):
+    if value is not None:
+        check(re.fullmatch(r'"[0-9]{1,16}"|[0-9]{1,16}', value), 400, "Invalid If-Match")
+        number = int(value.strip('"'))
+        check(expected is None or number == expected, 400, "Inconsistent revision conditions")
+        return number
+    return expected
+
+
+def write(store, user, collection, key, values, data, *, expected=None, create=False):
+    user.require("write")
+    with store.connect() as db:
+        if not isinstance(key, str) or ("path" in values and not isinstance(values["path"], str)):
+            raise ValueError("Invalid key or path")
+        before = current(db, collection, key)
+        old = json.loads(before["metadata"]) if before else {}
+        path = relative(values.get("path") or old.get("path") or (key.replace(":", "_") + ".md"))
+        check(
+            user.can_write(collection, key, path)
+            and (not before or user.can_write(collection, key, old["path"])),
+            403,
+            "Outside write grant",
+        )
+        check(
+            not set(values)
+            & {
+                "source",
+                "source_rev",
+                "repo",
+                "commit",
+                "path_in_repo",
+                "evidence_path",
+                "evidence_line",
+            },
+            400,
+            "Source fields reserved for connectors",
+        )
+        if not create:
+            check(path.lower().endswith((".md", ".txt")), 415, "Markdown requires a text file")
+        merged = {**old, **values, "path": path}
+        blob = stage(store, path, data)
+        with transaction(db):
+            return publish(
+                db, collection, key, merged, blob, identity=user, expected=expected, create=create
+            )
+
+
+def register_files(app, store):
+    router = APIRouter(prefix="/api/v1")
+
+    @router.post("/files/search")
+    def search(req: Request, query: FileQuery):
+        req.state.audit["query_hash"] = digest(canonical(query.model_dump()))
+        with store.connect() as db:
+            return find_files(store, db, req.state.identity, query)
+
+    @router.get("/files")
+    def browse(
+        req: Request,
+        collection: Collection,
+        path: str = "",
+        commit: str | None = None,
+        author: str | None = None,
+        doc_date: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ):
+        query = Directory(
+            collection=collection,
+            path=path,
+            commit=commit,
+            author=author,
+            doc_date=doc_date,
+            limit=limit,
+            cursor=cursor,
+        )
+        req.state.audit.update(collection=collection, query_hash=digest(canonical(query.model_dump())))
+        with store.connect() as db:
+            return directory(store, db, req.state.identity, query)
+
+    @router.get("/files/{asset_id}")
+    def detail(req: Request, asset_id: str):
+        with store.connect() as db:
+            asset = authorize_asset(db, req.state.identity, asset_id)
+            req.state.audit.update(asset)
+            return project(store, db, asset)
+
+    @router.get("/files/{asset_id}/original")
+    def original(req: Request, asset_id: str):
+        with store.connect() as db:
+            user = req.state.identity
+            asset = authorize_asset(db, user, asset_id)
+            data = verified_bytes(store, db, asset)
+            user.recheck(db)
+            authorize_asset(db, user, asset_id)
+            req.state.audit.update(asset)
+            return Response(
+                data,
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Disposition": "attachment; filename*=UTF-8''"
+                    + quote(asset["filename"], safe=""),
+                    "ETag": '"' + asset["sha256"] + '"',
+                    "X-Content-SHA256": asset["sha256"],
+                },
+            )
+
+    @router.post("/collections/{collection}/files", status_code=202)
+    def upload(req: Request, collection: Collection, file: UploadFile, metadata: str = Form("{}")):
+        user = req.state.identity
+        user.require("write")
+        values = json.loads(metadata)
+        check(isinstance(values, dict), 400, "Expected metadata object")
+        filename = relative(file.filename or "")
+        check("/" not in filename, 400, "Expected a filename")
+        path = values.setdefault("path", filename)
+        check(
+            isinstance(path, str) and path.rsplit("/", 1)[-1] == filename,
+            400,
+            "Filename does not match path",
+        )
+        key = values.pop("doc_key", None) or (filename if path == filename else "path-" + digest(path))
+        return write(
+            store, user, collection, key, values, file.file.read(store.max_bytes + 1), create=True
+        )
+
+    @router.put("/collections/{collection}/docs/{doc_key}")
+    def update(
+        req: Request,
+        collection: Collection,
+        doc_key: Short,
+        body: DocumentUpdate,
+        if_match: str | None = Header(None),
+    ):
+        expected = revision_header(if_match, body.expected_revision)
+        return write(
+            store,
+            req.state.identity,
+            collection,
+            doc_key,
+            body.metadata,
+            body.markdown.encode(),
+            expected=expected,
+        )
+
+    @router.get("/jobs/{job_id}")
+    def job(req: Request, job_id: str):
+        user = req.state.identity
+        with store.connect() as db:
+            j = db.execute(
+                """SELECT j.job_id,j.status,j.error,j.actor,j.created_at,j.updated_at,a.asset_id,
+                a.revision,a.doc_id,a.parse_status,d.collection,d.doc_key,d.path FROM jobs j JOIN assets a
+                USING(asset_id) JOIN documents d USING(doc_id) WHERE job_id=? AND d.deleted_at IS NULL""",
+                (job_id,),
+            ).fetchone()
+            check(
+                j
+                and (
+                    ("admin.read" in user.policy.scopes)
+                    or (
+                        j["actor"] == user.id
+                        and user.can_write(j["collection"], j["doc_key"], j["path"])
+                    )
+                ),
+                404,
+                "Unknown job",
+            )
+            return {k: j[k] for k in dict(j) if k not in {"actor", "doc_key", "path"}}
+
+    @router.delete("/admin/docs/{doc_id}")
+    def delete(
+        req: Request,
+        doc_id: str,
+        expected_revision: int | None = None,
+        if_match: str | None = Header(None),
+    ):
+        user = req.state.identity
+        user.require("admin.write")
+        expected = revision_header(if_match, expected_revision)
+        check(expected is not None, 428, "Expected revision required")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            row = db.execute(
+                "SELECT * FROM documents WHERE doc_id=? AND deleted_at IS NULL", (doc_id,)
+            ).fetchone()
+            check(row, 404, "Unknown document")
+            check(row["current_revision"] == expected, 409, "Revision conflict")
+            db.execute("UPDATE documents SET deleted_at=? WHERE doc_id=?", (now(), doc_id))
+            advance(db)
+            audit(
+                db,
+                user.id,
+                "withdraw",
+                200,
+                collection=row["collection"],
+                doc_id=doc_id,
+                revision=expected,
+            )
+        return {"status": "deleted"}
+
+    @router.post("/admin/docs/{doc_id}/rollback")
+    def rollback(req: Request, doc_id: str, body: Rollback):
+        user = req.state.identity
+        user.require("admin.write")
+        with store.connect() as db:
+            row = db.execute(
+                ASSET + "AND a.doc_id=? AND revision=?", (doc_id, body.revision)
+            ).fetchone()
+            check(row, 404, "Unknown revision")
+            blob = None
+            if row["sha256"]:
+                verified_bytes(store, db, as_asset(row))
+                blob = Blob(row["sha256"], row["size_bytes"])
+            with transaction(db):
+                return publish(
+                    db,
+                    row["collection"],
+                    row["doc_key"],
+                    json.loads(row["metadata"]),
+                    blob,
+                    identity=user,
+                    expected=body.expected_revision,
+                    rollback=True,
+                    force=True,
+                )
+
+    app.include_router(router)
