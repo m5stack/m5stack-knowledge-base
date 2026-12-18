@@ -87,6 +87,9 @@ def main():
                 create_app(store),
                 host=args.host,
                 port=args.port,
+                # Give the HTTP and MCP clients' five-second idle pools time
+                # to retire a connection before the server closes its side.
+                timeout_keep_alive=15,
                 access_log=False,
                 proxy_headers=False,
                 ssl_certfile=args.cert,

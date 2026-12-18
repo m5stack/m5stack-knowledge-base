@@ -65,7 +65,7 @@ uv run python benchmarks/check_originals.py OUT/plan.json --mcp
 uv run python benchmarks/check_facts.py
 uv run python benchmarks/check_questions.py
 uv run python benchmarks/check_mcp.py
-uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --plan OUT/plan.json
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview --plan OUT/plan.json
 ```
 
 浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。模型、外部 OCR 和向量服务默认无调用。
@@ -81,6 +81,44 @@ uv run kb verify
 ```
 
 扩容脚本只读与产品目录同提交的普通 Git 文件。已收录的 33 页、未发布条目、整篇占位与目录外路径不进追加清单，核对 `MORE/report.json` 查看跳过原因。追加产品页不会自动保存链接指向的文件。用 `benchmarks/check_originals.py MORE/plan.json` 单独验收。规则发布和查询见[规则说明](RULES.md)。
+
+## UIFlow2 文档和手册出处
+
+基础清单含 IMU。先建好 `licenses` 同步集合，指定本机的产品文档和 UIFlow MicroPython 检出目录。导入后等待 worker 处理完，授予相应的 `search` 与 `files.read` 权限，再分协议验证。
+
+```sh
+uv run python ops/expand_uiflow.py API_DOCS DOCS UIFLOW
+uv run kb import API_DOCS/plan.json
+uv run python -m benchmarks.check_uiflow
+uv run python -m benchmarks.check_uiflow --mcp
+uv run python benchmarks/check_originals.py API_DOCS/plan.json
+uv run python benchmarks/check_originals.py API_DOCS/plan.json --mcp
+```
+
+清单先登记版权声明和许可，随后是 24 篇 Git 文档与一份由 SHA-256 固定的 USB Host 文档。脚本同时核对这份生成件对应的 RST 源文件。文档提交不表示固件发行版。API 查询如 `UIFlow2 Speaker.setVolume`，命中须回到原始声明行。测试包含不存在的方法与缺少无线协议规格的反例。
+
+文件详情中的“定位来源行”需要来源集合的 `text.read`。来源文档必须仍然有效、来源修订一致且解析就绪。手册状态为 `reference_only` 时只说明产品页引用过这份资料。可用[命令行客户端](FETCH.md)按摘要领取已归档文件。
+
+## 隔离固件样本
+
+`uv run python -m ops.prepare_firmware FW ARCHIVE` 校验 CoreS3 Arduino 显示例程的 Git LFS 指针、原始字节、构建清单、构建说明及许可文件。只读取本机已准备好的受控归档。用独立的 `KB_HOME`、`licenses` 和 `firmware` 集合运行 `kb import FW/plan.json`，以仅能读取这两个集合的临时身份复验 `check_originals.py` 两种协议。未确认整包分发范围前不要向普通读者开放。该文件只适用于固定构建的显示例程，不能标成出厂或 UIFlow2 镜像。
+
+## 回放历史与性能
+
+```sh
+uv run python -m benchmarks.check_history DOCS
+uv run python -m benchmarks.check_updates OUT/plan.json MORE/plan.json API_DOCS/plan.json \
+  --seconds 60 --qps 50 --updates-per-second 7
+uv run python -m benchmarks.check_idle
+uv run python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8 --warmup 5 \
+  > results.json 2> intervals.jsonl
+```
+
+前两项使用临时库，分别测试 Git 版本切换和私有进度写入期间的并发查询。后两项访问 `BASE_URL`，需有独立且限时的试验身份，结束后撤销并核验身份失效。服务可临时设置 `KB_SERVER_TIMING=1`，在已认证的成功响应中分别报告应用与审计用时。结果文件应放在仓库外。
+
+`check_idle` 运行 72 对身份读取请求，每对间隔接近 HTTPX 默认的 5 秒连接闲置上限。客户端可以复用或重连，传输异常计为失败。服务端允许每条连接空闲 15 秒，避免与客户端同时关闭。
+
+负载发生器按固定时刻派发请求，排队计入端到端耗时。未发出、超时、降级和选错文件都计失败，另报 `fast` 分组 p99。压测不传原件。逐件下载的首块延迟、总耗时和字节校验由 `check_originals.py` 独立记录。
 
 ## 原件缺失或损坏
 

@@ -4,6 +4,18 @@ from benchmarks.replay_files import service
 from benchmarks.service_load import Sample, summary, timing
 
 
+def test_cli_keeps_connections_past_default_client_pool_expiry(store, admin, monkeypatch):
+    from kb import cli
+
+    settings = {}
+    monkeypatch.setenv("KB_HOME", str(store.root))
+    monkeypatch.setattr("sys.argv", ["kb", "serve"])
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kwargs: settings.update(kwargs))
+    monkeypatch.setattr(cli.os, "umask", lambda mode: None)
+    cli.main()
+    assert 5 < settings["timeout_keep_alive"] <= 30
+
+
 def test_timing_phase_boundaries_are_opt_in_and_sanitized(store, key, monkeypatch):
     user = key(scopes=["files.read"], files_collections=["products-docs"])
     uri = "/api/v1/files"
