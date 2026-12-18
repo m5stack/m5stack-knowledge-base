@@ -20,6 +20,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import ssl
 import sys
 from collections import Counter
@@ -258,6 +259,19 @@ class Sample(NamedTuple):
     sent: float
     received: float
     error: str | None
+    app: float | None = None
+    audit: float | None = None
+
+
+def timing(response):
+    """Optional aggregate server spans. Never copy response headers to the report."""
+    match = re.fullmatch(
+        r"app;dur=(\d{1,8}\.\d{3}), audit;dur=(\d{1,8}\.\d{3})",
+        response.headers.get("server-timing", ""),
+    )
+    if match:
+        return float(match[1]) / 1000, float(match[2]) / 1000
+    return None, None
 
 
 def percentiles(seconds):
@@ -294,6 +308,9 @@ def summary(samples, dropped, elapsed):
         "dispatch_ms": percentiles(s.sent - s.due for s in samples),
         "service_ms": percentiles(s.received - s.sent for s in samples),
         "end_to_end_ms": percentiles(s.received - s.due for s in samples),
+        "server_timed": sum(s.app is not None for s in samples),
+        "server_app_ms": percentiles(s.app for s in samples if s.app is not None),
+        "server_audit_ms": percentiles(s.audit for s in samples if s.audit is not None),
     }
 
 
@@ -321,16 +338,18 @@ async def phase(client, seconds, qps, concurrency, name):
             inflight += 1
             peak = max(peak, inflight)
             before = perf_counter()
+            app = audit = None
             try:
                 async with asyncio.timeout(10):
                     response = await request(client, case, seq)
                 after = perf_counter()
                 error = check(case, seq, response)
+                app, audit = timing(response)
             except (httpx.TimeoutException, TimeoutError):
                 after, error = perf_counter(), "timeout"
             except (httpx.HTTPError, OSError):
                 after, error = perf_counter(), "transport"
-            samples.append(Sample(case.name, due, enqueued, before, after, error))
+            samples.append(Sample(case.name, due, enqueued, before, after, error, app, audit))
             inflight -= 1
 
     marker = 60
@@ -360,6 +379,9 @@ async def phase(client, seconds, qps, concurrency, name):
                         s.error in {"wrong_file", "wrong_file_version"} for s in recent
                     ),
                     interval_end_to_end_ms=percentiles(s.received - s.due for s in recent),
+                    interval_service_ms=percentiles(s.received - s.sent for s in recent),
+                    interval_app_ms=percentiles(s.app for s in recent if s.app is not None),
+                    interval_audit_ms=percentiles(s.audit for s in recent if s.audit is not None),
                 )
                 offset = len(samples)
                 previous_dropped = dropped.total()

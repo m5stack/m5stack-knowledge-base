@@ -122,9 +122,13 @@ def process(store, db, job):
 
 
 def run(store: Store, *, once=False):
-    ensure_index(store)
     counts = {}
-    with store.connect() as db:
+    # Keep the derived database open while idle, without holding a transaction.
+    # The last SQLite connection otherwise removes and recreates WAL sidecars
+    # between independent reads. Writers still use their own short transactions.
+    with store.connect() as db, store.connect(index=True, create=True) as keeper:
+        with transaction(keeper):
+            knowledge.init_index(keeper)
         while True:
             job = claim(db)
             if not job:

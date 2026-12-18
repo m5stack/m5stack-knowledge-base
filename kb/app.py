@@ -65,6 +65,7 @@ def create_app(store: Store | None = None):
     app.state.store = store
     buckets = {}
     quota = int(os.environ.get("KB_REQUESTS_PER_MINUTE", "6000"))
+    timings = os.environ.get("KB_SERVER_TIMING") == "1"
 
     @app.exception_handler(RequestValidationError)
     @app.exception_handler(ValidationError)
@@ -78,6 +79,7 @@ def create_app(store: Store | None = None):
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        started = time.perf_counter()
         path = request.url.path
         protected = path.startswith("/api/") or path.rstrip("/") == "/mcp"
         actor = "anonymous"
@@ -130,6 +132,7 @@ def create_app(store: Store | None = None):
         if protected:
             route = getattr(request.scope.get("route"), "path", "auth")
             action = getattr(request.state, "operation", request.method + " " + route)
+            awaiting_audit = time.perf_counter()
             await run_in_threadpool(
                 record,
                 store,
@@ -138,6 +141,11 @@ def create_app(store: Store | None = None):
                 getattr(request.state, "result", response.status_code),
                 request.state.audit,
             )
+            if timings and actor != "anonymous" and response.status_code == 200:
+                response.headers["Server-Timing"] = (
+                    f"app;dur={(awaiting_audit - started) * 1000:.3f}, "
+                    f"audit;dur={(time.perf_counter() - awaiting_audit) * 1000:.3f}"
+                )
         response.headers.update(
             {
                 "Cache-Control": "private, no-store",
