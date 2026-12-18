@@ -214,6 +214,16 @@ uv run python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8
 
 前两项使用临时库，分别测试 Git 版本切换和私有进度写入期间的并发查询。后两项访问 `BASE_URL`，需有独立且限时的试验身份，结束后撤销并核验身份失效。服务可临时设置 `KB_SERVER_TIMING=1`，在已认证的成功响应中分别报告应用与审计用时。结果文件应放在仓库外。
 
+复现[完整试点](PILOT.md)的并发写入检查，先按[八批清单](../benchmarks/README.md#原件逐件核对与恢复对照)设置变量，使用已带 CoreS3 来源的新版基础清单。以下命令在本机临时库中重建目录。核对 `registered=949`、`progress_revisions=420`、`writer_readbacks=420`、`denied_unrelated=403` 以及各组错误数。此处的写入速率是设定值。
+
+```sh
+uv run python -m benchmarks.check_updates \
+  "$OUT/plan.json" "$MORE/plan.json" "$API_DOCS/plan.json" "$DRAWINGS/plan.json" \
+  "$MANUAL_SINGLE/plan.json" "$MANUAL_SHARED/plan.json" \
+  "$STRUCTURES/plan.json" "$FOOTPRINTS/plan.json" \
+  --seconds 60 --qps 50 --updates-per-second 7
+```
+
 `check_idle` 运行 72 对身份读取请求，每对间隔接近 HTTPX 默认的 5 秒连接闲置上限。客户端可以复用或重连，传输异常计为失败。服务端允许每条连接空闲 15 秒，避免与客户端同时关闭。
 
 负载发生器按固定时刻派发请求，排队计入端到端耗时。未发出、超时、降级和选错文件都计失败，另报 `fast` 分组 p99。压测不传原件。逐件下载的首块延迟、总耗时和字节校验由 `check_originals.py` 独立记录。
