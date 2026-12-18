@@ -55,6 +55,42 @@ CASES = {
 }
 
 
+def connector(line, label, marker, *, counted=False):
+    unsupported = [label + "每路有几个"]
+    if not counted:
+        unsupported.extend(label + suffix for suffix in ("数量是什么", "个数是多少", "有几个"))
+    prompt = label + ("数量是什么" if counted else "是什么")
+    return line, prompt, marker, unsupported, "search"
+
+
+# A connector type, number inside a part identifier or bus width cannot
+# establish a total. Four controls name actual multiplicities in the cell.
+INTERFACES = {
+    "CardputerZero": connector(110, "音频接口", "3.5mm"),
+    "Atomic QRCode2 Base": connector(52, "通讯接口", "UART@115200"),
+    "Base DMX": connector(55, "485 接口", "HT3.96"),
+    "PaperS3": connector(89, "电池接口", "MX1.25-2P"),
+    "CoreMP135": connector(81, "高清视频接口芯片", "LT8618SXB"),
+    "Stamp-AddOn Cam0308": connector(59, "图像输出接口", "8 位"),
+    "Stamp-AddOn Cam3660": connector(62, "图像输出接口", "8 位"),
+    "Unit DoF10": connector(55, "加速度计", "16 位"),
+    "StickC-Plus2 Watch Kit": connector(56, "外接引脚", "G25/G26"),
+    "StickC-Plus Watch Kit": connector(55, "外接引脚", "G25/G26"),
+    "Unit UHF-RFID": connector(46, "空中接口协议", "EPCglobal"),
+    "CM4Stack": (
+        86,
+        "高分辨率多媒体信号接口是什么",
+        "传输高清视频",
+        ("高分辨率多媒体信号接口每路有几个",),
+        "search",
+    ),
+    "StackChan": connector(145, "扩展接口", r"Grove 接口 \* 3", counted=True),
+    "Chain Encoder": connector(54, "接口规格", "2x HY2.0", counted=True),
+    "Chain RGB": connector(61, "接口规格", "2 x HY2.0", counted=True),
+    "Basic": connector(68, "主机接口", "Type-C x 1", counted=True),
+}
+
+
 def paired(http, mode, product, query):
     request = {"q": f"{product} {query}", "collections": [COLLECTION]}
     if mode == "facts":
@@ -66,14 +102,14 @@ def paired(http, mode, product, query):
     return direct
 
 
-def replay(http, folder):
+def replay(http, folder, cases=CASES):
     plan = Bundle.model_validate_json((folder / "products.json").read_bytes())
     if plan.target != REVISION or fingerprint(plan.pages) != SNAPSHOT:
         raise ValueError("Expected the reviewed product snapshot")
     pages = {p.product: p for p in plan.pages}
     failures = []
     absent, positive = 0, 0
-    for index, (product, (line, query, marker, negatives, mode)) in enumerate(CASES.items(), 1):
+    for index, (product, (line, query, marker, negatives, mode)) in enumerate(cases.items(), 1):
         page = pages[product]
         expected = _bytes(folder, page, LIMIT).decode("utf-8-sig").splitlines()[line - 1]
         if marker not in expected:
@@ -110,11 +146,11 @@ def replay(http, folder):
         "status": "FAIL" if failures else "PASS",
         "source_rev": REVISION,
         "snapshot_sha256": SNAPSHOT,
-        "fixture_sha256": hashlib.sha256(json.dumps(CASES, separators=(",", ":")).encode()).hexdigest(),
+        "fixture_sha256": hashlib.sha256(json.dumps(cases, separators=(",", ":")).encode()).hexdigest(),
         "protocols": ["http", "mcp"],
-        "controls": len(CASES),
+        "controls": len(cases),
         "controls_verified": positive,
-        "unsupported": sum(len(case[3]) for case in CASES.values()),
+        "unsupported": sum(len(case[3]) for case in cases.values()),
         "correctly_absent": absent,
         "failures": failures,
     }
@@ -124,10 +160,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--live", action="store_true", required=True)
+    parser.add_argument("--interfaces", choices=("search", "facts"), help="Use the connector controls")
     options = parser.parse_args()
     try:
         with client() as service:
-            report = replay(service, options.bundle)
+            cases = CASES
+            if options.interfaces:
+                cases = {name: (*case[:4], options.interfaces) for name, case in INTERFACES.items()}
+            report = replay(service, options.bundle, cases)
     except (ValueError, LookupError, TypeError, Failure, HTTPException, httpx.HTTPError, OSError):
         report = {"status": "ERROR", "error": "service_or_input"}
     print(json.dumps(report, indent=2))
