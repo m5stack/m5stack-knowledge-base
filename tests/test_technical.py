@@ -85,6 +85,119 @@ def test_port_voltage_and_current_have_to_agree(sandbox):
         absent(ask("Probe7 " + spec + " 待机电流"))
 
 
+def test_current_from_a_power_cell_needs_one_matching_operating_point(sandbox):
+    add, ask = sandbox
+    idle = "待机状态：DC 4.80V / 640uA"
+    active = "工作模式：DC 9V@13mA"
+    value = f"{idle} / {active}"
+    a = add(SPEC + f"| 功耗 | {value} |", sku="R484")
+    for q, point, unit, key in (
+        ("工作时用多少毫安", active, "mA", "current"),
+        ("在 9 V 供电时的工作电流是多少", active, "mA", "current"),
+        ("4.8伏下的待机电流是多少μA", idle, "uA", "standby_current"),
+        ("待机模式下电流有多大", idle, "uA", "standby_current"),
+    ):
+        result = ask("R484 " + q, limit=1)
+        assert result["outcome"] == "found" and result["total"] == 1
+        assert not result["coverage"].get("missing_attributes")
+        (hit,) = result["results"]
+        assert hit["attribute"] == hit["key"] == "功耗" and hit["value"] == value
+        assert hit["matched_key"] == key and hit["unit"] == unit
+        assert hit["matched_condition"] == point and point in hit["snippet"]
+        assert hit["citation"]["asset_id"] == a["asset_id"]
+        assert hit["citation"]["line_start"] == hit["citation"]["line_end"] == 4
+    for q in (
+        "9V待机电流",
+        "4.8伏工作电流",
+        "待机电流多少毫安",
+        "工作电流多少微安",
+        "工作电流多少安",
+        "最大工作电流多少",
+        "从USB-C供电时待机电流",
+        "工作电流多少毫安时",
+        "每路工作电流",
+        "待机电流和工作电流",
+        "5 9V下工作电流是多少",
+    ):
+        absent(ask("Probe7 " + q))
+
+
+@pytest.mark.parametrize("column, value", [("单位", "V"), ("测试条件", "空载")])
+def test_current_from_power_must_not_supersede_a_condition_or_unit_column(sandbox, column, value):
+    add, ask = sandbox
+    add(f"## 规格参数\n|项目|参数|{column}|\n|---|---|---|\n|工作功耗|6V@13mA|{value}|")
+    assert ask("Probe7 工作功耗")["results"][0]["value"] == "6V@13mA"
+    absent(ask("Probe7 工作电流"))
+
+
+def test_current_from_power_does_not_widen_the_selected_product(sandbox):
+    add, ask = sandbox
+    a = add(SPEC + "| 工作功耗 | 81mA |", name="Unit Meter87", sku="R484")
+    b = add(SPEC + "| 工作功耗 | 520uA |", name="Unit Meter87-Pro", sku="R485")
+    for product in (a, b):
+        selected = ask("工作电流是多少", [product], filters={"sku": product["sku"]})
+        assert selected["results"][0]["citation"]["asset_id"] == product["asset_id"]
+        assert selected["results"] == ask(product["product"] + " 工作电流")["results"]
+    absent(ask("Unit Meter87 和 Unit Meter87-Pro 工作电流"))
+    absent(ask("R484 工作电流是多少微安"))
+    absent(ask("R485 工作电流是多少毫安"))
+
+
+def test_current_from_power_requires_a_complete_product_specification_table(sandbox):
+    add, ask = sandbox
+    row = SPEC + "| 工作功耗 | 18mA |\n"
+    for doc in (
+        add(row, collection="schematics"),
+        add("## 产品比较\n|项目|Probe7|Probe7-Pro|\n|---|---|---|\n|工作功耗|18mA|90mA|"),
+        add(row + "".join(f"| 字段{i} | {i} |\n" for i in range(64))),
+        add(row + "| 供电 | 工作时 21mA |"),
+    ):
+        absent(ask("Probe7 工作电流", [doc]))
+
+
+def test_power_readings_are_search_only_and_cannot_replace_a_direct_field(sandbox):
+    add, ask = sandbox
+    a = add(SPEC + "| 工作功耗 | 3.7V@0.22A |\n| 待机功耗 | 88µA |")
+    assert ask("Probe7 工作电流")["results"][0]["unit"] == "A"
+    assert ask("Probe7 待机时耗多少微安")["results"][0]["unit"] == "µA"
+    assert ask("Probe7 工作功耗是多少")["results"][0]["unit"] == "V"
+    for options in ({"attribute": "current"}, {"mode": "facts"}, {"include_history": True}):
+        absent(ask("Probe7 工作电流", **options))
+    absent(ask("Probe7 3.7V待机电流"))
+    absent(ask("Probe7 工作电流多少毫安"))
+    direct = add(SPEC + "| 工作电流 | 8mA |\n| 工作功耗 | 9V@0.2A |")
+    assert ask("Probe7 工作电流", [direct])["results"][0]["value"] == "8mA"
+    absent(ask("Probe7 工作电流多少安", [direct]))
+    pending = dict(direct, availability="pending")
+    absent(ask("Probe7 工作电流", [a, pending]))
+    absent(ask("Probe7 工作电流", [dict(a, sku="R484/R485")]))
+    absent(ask("Probe7 工作电流", [dict(a, lifecycle="superseded")]))
+    assert not ask("Probe7-Pro 工作电流", [a])["results"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "| 工作功耗 | 9V@40mW |",
+        "| 工作功耗 | 40mAh |",
+        "| 工作功耗 | 9V@40mA (瞬时) |",
+        "| 工作功耗 | 9V@40mA / 5V@55mA |",
+        "| 功耗 | 9V@40mA |",
+        "| 功耗 | 非工作状态：9V@40mA |",
+        "| 功耗 | 工作：9V@40mA / 低温：16mA |",
+        "| 功耗 | 工作状态：9V@40mA / 5V：11mA |",
+        "| 功耗 | 工作电流：9V@40mA / 5V@11mA |",
+        "| 功耗 | 工作：9V@40mA / 工作：5V@11mA |",
+        "| 工作功耗 | 40mA |\n| 工作功耗 | 25mA |",
+        "| 工作功耗 | 40mA |\n| 工作时电流 | 25mA |",
+    ],
+)
+def test_incomplete_or_competing_power_evidence_does_not_supply_a_current(sandbox, source):
+    add, ask = sandbox
+    add(SPEC + source)
+    absent(ask("Probe7 工作电流是多少"))
+
+
 def test_selecting_a_rated_variant_requires_a_visible_model(sandbox):
     add, ask = sandbox
     first = add(SPEC + "| 电流量程 | ±2A |", GROUP + "-2A", sku="P162")
@@ -527,3 +640,39 @@ def test_multi_component_measurements_never_borrow_a_value_from_another_clause(
     result = query("Probe7 " + question, mode=mode)
     assert result["outcome"] == ("found" if len(supported) == 2 else "insufficient_evidence")
     assert sorted(r["attribute"] for r in result["results"]) == supported
+
+
+def test_named_state_ends_before_a_sibling_group_with_subheadings(sandbox):
+    add, ask = sandbox
+    header = "待机状态：DC 5V@13.2uA"
+    other = "工作状态：<br>低音量：5V@28mA<br>高音量：5V@94mA"
+    add(SPEC + f"| 功耗 | {header}<br>{other} |")
+    answer = ask("Probe7 在 5 V 供电时的待机电流是多少微安？")
+    assert answer["outcome"] == "found"
+    (row,) = answer["results"]
+    assert row["matched_condition"] == header and row["unit"] == "uA"
+    absent(ask("Probe7 工作电流是多少？"))
+    absent(ask("Probe7 最大待机电流是多少？"))
+    absent(ask("Probe7 在 3.3 V 供电时的待机电流是多少微安？"))
+
+
+def test_nested_conditions_before_an_independent_state(sandbox):
+    add, ask = sandbox
+    header = "工作模式：DC 9.3V@0.12A"
+    other = "待机模式：蓝灯亮：DC 5V@17uA；蓝灯灭 DC 5V@9uA"
+    add(SPEC + f"| 功耗 | {other}<br>{header}<br>外设发射：3.3V@32mA |")
+    answer = ask("Probe7 用 9.30 伏供电时的工作电流是多少安？")
+    assert answer["outcome"] == "found" and answer["results"][0]["matched_condition"] == header
+    absent(ask("Probe7 待机电流是多少？"))
+    absent(ask("Probe7 工作电流多少毫安？"))
+
+
+@pytest.mark.parametrize("mode", ["facts", "search"])
+def test_current_in_ampere_hours_cannot_take_a_nearby_battery_value(sandbox, mode):
+    add, ask = sandbox
+    add(SPEC + "| 电池容量 | 800mAh |\n| 工作电流 | 32mA |\n| 功耗 | 待机状态：34uA |")
+    for question in ("待机电流有多少毫安时？", "工作电流是多少 mAh?", "工作电流多少安时？"):
+        absent(ask("Probe7 " + question, mode=mode))
+    both = ask("Probe7 的工作电流和电池容量分别是多少", mode=mode)
+    assert both["outcome"] == "found"
+    assert {v["value"] for v in both["results"]} == {"32mA", "800mAh"}

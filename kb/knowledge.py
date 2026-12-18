@@ -636,6 +636,23 @@ _REVIEW_SKIP = re.compile(
 )
 
 
+def _single_product_page(scope, members, resolved):
+    # Count pending, unavailable and failed siblings before choosing a page.
+    # A ready page alone cannot establish that a product is unambiguous.
+    pages = filter_assets([r for r in members if r["collection"] == "products-docs"], resolved)
+    if len(pages) != 1:
+        return None
+    page = pages[0]
+    if (
+        page["asset_id"] not in scope
+        or not page.get("product")
+        or page.get("lifecycle") == "superseded"
+        or page.get("is_current") is False
+    ):
+        return None
+    return page
+
+
 def _related(db, scope, members, resolved, rest, unknown, limit):
     """Return review leads only. No second scope resolution, inference or fact extraction."""
     response = {
@@ -651,22 +668,10 @@ def _related(db, scope, members, resolved, rest, unknown, limit):
         or resolved.get("series")
         or has_spoken_label(rest)
         or technical.incomplete_name(rest)
+        or not (page := _single_product_page(scope, members, resolved))
     ):
         return response
-    # Count pending, unavailable and failed siblings before choosing a page.
-    # A ready page alone cannot establish that a product is unambiguous.
-    pages = filter_assets([r for r in members if r["collection"] == "products-docs"], resolved)
-    if len(pages) != 1:
-        return response
-    page = pages[0]
     sid = page["asset_id"]
-    if (
-        sid not in scope
-        or not page.get("product")
-        or page.get("lifecycle") == "superseded"
-        or page.get("is_current") is False
-    ):
-        return response
     terms = _terms(rest)
     words = set(_tokens(re.sub("是多少|多少|支持|可以|哪些|多大", " ", terms)))
     if not words:
@@ -752,7 +757,11 @@ def query(
     # labels. Retain the procedural path unless the question is a count
     # or a complete, unambiguous label on this product page.
     api_question = procedure or (re.search("引脚|加速度", intent) and not lexical.asks_count(intent))
-    if not api_scope and (has_spoken_label(rest) or technical.incomplete_name(rest)):
+    if not api_scope and (
+        has_spoken_label(rest)
+        or technical.incomplete_name(rest)
+        or (not attribute and literal.incompatible_current(rest))
+    ):
         return {
             "resolved_filters": resolved,
             "outcome": "insufficient_evidence",
@@ -784,6 +793,25 @@ def query(
         and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
     ):
         items, conflict = _fact_results(db, scope, keys, rest.strip() or q)
+    if (
+        mode == "search"
+        and scoped
+        and len(scope) == 1
+        and not (items or conflict or literal_key or unknown or attribute or family or api_question)
+        and not request.get("include_history")
+        and not {"series", "products", "attribute"}.intersection(resolved)
+        and (current := literal.current_request(rest, keys))
+        and (page := _single_product_page(scope, assets if members is None else members, resolved))
+        and len(_skus(page)) <= 1
+        and not db.execute(
+            "SELECT 1 FROM facts WHERE asset_id=? LIMIT 1 OFFSET ?",
+            (page["asset_id"], lexical._MAX_FACTS),
+        ).fetchone()
+    ):
+        # Look for explicitly labelled amperes only after the direct field fails.
+        rows, competing = _fact_results(db, scope, [], "")
+        if not competing and (reading := literal.power_reading(db, rows, *current)):
+            items, keys = [reading], [reading["matched_key"]]
     response = {"resolved_filters": resolved}
     wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
     # For an untyped count the lexical resolver must confirm a quantity.

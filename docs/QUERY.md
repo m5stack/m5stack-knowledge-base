@@ -63,6 +63,17 @@ uv run kb query 'AI Pyramid-Pro 有几个麦克风' --facts --collection product
 
 CardKB 原文写有 50 个键位，未提供每通道的键位数量。AI Pyramid-Pro 的 `ES7210` 一行能定位音频输入信息，料号里的数字不能用来推算麦克风数量。相同原则适用于待机、低温、供电电压、负载和量程等限制。只采用明确支持所问条件的原文，未写出的逐通道值不能用总数填充。
 
+### 读功耗栏中的电流
+
+```sh
+uv run kb query 'Module ASR 在 5 V 供电时的待机电流是多少毫安' --collection products-docs
+uv run kb query 'Module ASR 在 9.71 V 供电时的待机电流是多少' --collection products-docs
+```
+
+当前产品页第 63 行分开列出待机和各工作档位。第一问可引用待机时的 `DC 5V@52.14mA`，第二问没有对应电压的证据。查看 `attribute` 和 `value` 了解原表，`matched_key`、`matched_condition` 和 `unit` 说明哪一段读数适用。保留原文单位，不从瓦数推算，不把电池容量当作电流。
+
+只有普通检索已定位到一篇当前产品页且查不到直接字段时，才检查功耗栏中的具名工作或待机读数。指定 `--facts`、显式属性或历史范围时，不使用这一补充路径。状态不明、有同条件的多条读数或另设工况列时，应核对原表。
+
 ## 补充条件后重查
 
 如果标签只露出型号的一部分，可以把这个情况一并写明。例如下面的第一条查询按可见产品目录列出 `Unit EXT.IO` 和 `Unit EXT.IO2`。第二条通过已确认的 SKU 选定目标。即使当前页只出现一个规格值，也要先查看 `candidate_products`。遇到跨产品线重名、未知后缀或多个无法对应的型号，建议直接补充完整名称。

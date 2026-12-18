@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from . import lexical, technical
-from .parsers import PARSER_VERSION
+from .parsers import PARSER_VERSION, _cells
 from .parsers import _unit as _value_unit
 from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS, fold
 
@@ -71,6 +72,125 @@ def _unit(token):
     if unit in lexical._SPOKEN_UNITS:
         return lexical._SPOKEN_UNITS[unit]
     return unit if lexical._LITERAL.fullmatch(unit) else None
+
+
+_CURRENT_REQUEST = re.compile(
+    r"(?:(?:在|用)?(?P<dc>DC\s*)?(?P<volts>\d+(?:\.\d+)?)\s*(?:[vV]|伏特?)"
+    r"(?:供电)?[时下]?[，,]?的?)?"
+    r"(?P<state>工作|待机)(?:状态|模式)?(?:时(?:候)?|下)?的?"
+    r"(?P<current>电流)?(?:是|有|为|需要|要|消耗|吃|用|耗)?"
+    r"(?:(?:多少|多大|几)(?P<unit>电流|毫安|微安|安|[mμµu]?[aA])?)?"
+)
+_CURRENT_POINT = re.compile(
+    r"(?:(?P<dc>DC\s*)?(?P<volts>\d+(?:\.\d+)?)\s*V\s*[@/]\s*)?"
+    r"\d+(?:\.\d+)?\s*(?P<unit>[mμµu]?A)"
+)
+_STATE_READING = re.compile(r"(工作|待机)(?:状态|模式|电流|功耗)?\s*[:：]\s*(.+)")
+_OTHER_STATE = re.compile(
+    r"(?:工作|待机|满载|空载|(?:联网|入网|唤醒|启动|上电|收发)峰值|"
+    r"[^:：/；;]{1,24}(?:状态|模式|电流|功耗|断电|休眠|发射|播放))"
+    r"\s*(?:[（(][^()（）:：]{1,36}[）)])?\s*[:：]"
+)
+
+
+def incompatible_current(text):
+    """An ampere-hour request attached to current is not a second battery question."""
+    if "电流" not in text:
+        return False
+    return re.fullmatch(
+        r"(?:工作|待机|休眠|额定|最大|峰值)?(?:模式|状态)?(?:下|时)?的?电流"
+        r"(?:是|有|为|用|需要)?(?:多少|几)?\s*(?:毫安时|安时|m?ah)",
+        _PREFIX.sub("", _SPACE.sub("", fold(text).strip(" 。,?!"))),
+    )
+
+
+def _state_segment(value, state):
+    """Keep a complete reading up to the next separately named operating state."""
+    if value.count(state) != 1:
+        return None
+    segments = iter(technical._segments(value))
+    in_other_state = False
+    for raw in segments:
+        part = raw.strip()
+        if state not in part:
+            if not in_other_state and not _OTHER_STATE.match(part):
+                return None
+            in_other_state = True
+            continue
+        point = _STATE_READING.fullmatch(part)
+        if not point or point[1] != state:
+            return None
+        # A voltage, temperature or other bare continuation may refine
+        # the requested state. An explicit sibling starts its own group.
+        following = next(segments, None)
+        if following is not None and not _OTHER_STATE.match(following.strip()):
+            return None
+        return point
+    return None
+
+
+def current_request(rest, keys):
+    """Allow only a named state, optionally with one voltage and an output unit."""
+    if len(rest) > 160 or not ("工作" in rest or "待机" in rest):
+        return None
+    text = _PREFIX.sub("", _SPACE.sub("", rest.strip(" 。，,?？!！")))
+    ask = _CURRENT_REQUEST.fullmatch(text)
+    if not ask or not (ask["current"] or ask["unit"]):
+        return None
+    key = "current" if ask["state"] == "工作" else "standby_current"
+    if not keys or keys == [key]:
+        return key, ask
+    return None
+
+
+def power_reading(db, rows, key, ask):
+    """Find an explicit ampere reading under a power label. Never derive it from watts."""
+    state = ask["state"]
+    options = []
+    for row in rows:
+        label = row["attribute"]
+        if label == state + "功耗" or label in {"功耗", "功耗测试"} and state in row["value"]:
+            options.append(row)
+        elif (
+            row["key"] == key
+            or label == "电流"
+            or (
+                state in label + (row["condition"] or "") + row["value"]
+                and ("电流" in label or technical._CURRENT.search(row["value"]))
+            )
+        ):
+            return None
+    if len(options) != 1:
+        return None
+    (row,) = options
+    if row["origin"] != "spec" or row["condition"]:
+        return None
+    # The parser can infer V from the leading voltage of a pair. Only
+    # reinterpret that inferred unit, never a separate declared units column.
+    cite = row["citation"]
+    header = db.execute(
+        "SELECT snippet FROM chunks WHERE asset_id=? AND line_start=? AND line_end=line_start",
+        (cite["asset_id"], cite["header_line"]),
+    ).fetchone()
+    if not header or len(_cells(header[0])) != 2:
+        return None
+    value = segment = row["value"]
+    if row["attribute"] != state + "功耗":
+        part = _state_segment(value, state)
+        if not part:
+            return None
+        segment, value = part[0], part[2]
+    point = _CURRENT_POINT.fullmatch(value)
+    if not point or (ask["dc"] and not point["dc"]):
+        return None
+    if ask["volts"] and (not point["volts"] or Decimal(ask["volts"]) != Decimal(point["volts"])):
+        return None
+    if ask["unit"] not in (None, "电流") and _unit(ask["unit"]) != _unit(point["unit"]):
+        return None
+    row.update(matched_key=key, unit=point["unit"])
+    if segment != row["value"]:
+        row["matched_condition"] = segment
+    return row
 
 
 def component_measures(q, keys):

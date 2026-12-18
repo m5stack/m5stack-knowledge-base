@@ -29,6 +29,8 @@
 | `uv run python -m benchmarks.check_cells BUNDLE` | 从[冻结的产品页目录](../docs/PRODUCT-SYNC.md)独立读取 656 页的 2,580 个规格单元格，核对重量、毛重、产品及包装尺寸和精确原文行。仅统计 661 页中有指定双列字段的页面，分别通过 HTTP、MCP 查询和回读 |
 | `uv run python -m benchmarks.check_labels BUNDLE` | 按“产品名的字段名是什么”机械生成 7,469 个问题，覆盖 660 页、1,466 种纯文本标签。固定以首条结构化单元格和双协议一致为通过条件，另列段落、迟到、歧义、缺证与冲突。每秒最多 30 对请求，可用 `--pairs-per-second` 调低或升至 40。需要独立的只读测试身份 |
 | `uv run python -m benchmarks.check_counts BUNDLE --live` | 20 条有原文行的正例和 35 条数量、料号与工况反例。`BUNDLE` 是冻结的产品同步目录，控制组还要实际回读原文 |
+| `uv run python -m benchmarks.check_counts BUNDLE --interfaces search --live` | 16 个引脚、接口和传感器字段对照及 49 个数量反例。另用 `--interfaces facts` 复验结构化入口 |
+| `uv run python -m benchmarks.check_power BUNDLE --live` | 从冻结产品页独立抽取 42 处具名电流，核对 163 个正向问法和 336 个约束反例。每处正例需要同一行、状态、单位和完整读数，另经 HTTP 与 MCP 回读来源 |
 | `uv run python -m benchmarks.check_drawing_refs DRAWINGS/plan.json --docs DOCS --live` | 110 份图纸线索，核对文件版、硬件版、来源与无原件链接 |
 | `uv run python -m benchmarks.check_manual_refs MANUAL_SINGLE/plan.json MANUAL_SHARED/plan.json --docs DOCS --live` | 46 份手册、83 组引用。两组线索测试也可用 `--loopback` 建隔离库 |
 | `uv run python -m benchmarks.check_structures STRUCTURES/plan.json CORE_MODEL/plan.json --docs DOCS --hardware HARDWARE --live` | 按 92 个实际文件的字节、许可与产品行验收。省略 `--live` 使用回环服务 |
