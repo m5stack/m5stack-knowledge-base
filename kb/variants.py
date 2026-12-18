@@ -34,9 +34,69 @@ _COMPARE = re.compile(
 )
 _VERSION = re.compile(
     r"(?<![a-z0-9])(?:v|rev\.?)\s*\d|(?:版[次本]|修订)\s*[:：]?\s*[a-z0-9]"
-    r"|[一二三四五六七八九十0-9]+\s*版|[\u2160-\u217f]",
+    r"|[一二三四五六七八九十0-9]+\s*版(?!本|次)|[\u2160-\u217f]",
     _FLAGS,
 )
+_PART = r"(?:后缀|尾号|尾码|末尾|后面(?:的)?(?:数字|字母|几位)|型号|版本(?:号)?|版次)"
+_LOST = (
+    r"(?:看不清|没看清|看不到|看不全|看不出|没拍到|没拍全|不完整|不全|模糊|糊了|磨掉|磨损|缺失|残缺|"
+    r"分不清|分辨不出|辨认不出|无法(?:分辨|辨认|确定|确认)|不确定|不清|不详|记不清|不记得|忘了|不知道)"
+)
+_PARTIAL = re.compile(
+    rf"{_PART}[\u3400-\u9fff]{{0,6}}{_LOST}|{_LOST}[\u3400-\u9fff]{{0,6}}{_PART}"
+    r"|(?:只能|仅能|只)(?:辨认|认出|认得|看得清|看清)(?:出|了)?\s*(?=[a-zA-Z])|只记得(?:型号)?(?:前面|开头|前半)"
+)
+_OTHER_PART = re.compile(
+    r"(?:蓝牙|固件|软件|驱动|协议|主控|芯片|传感器|SDK)的?\s*(?:型号|版本)", _FLAGS
+)
+_MAYBE = re.compile(
+    r"(?:可能|好像|也许|不确定|不清楚|记不清|不知道|分不清)"
+    r"(?:是不是|是否|有没有|有无|带不带|是|有|带有?|后缀|版本|(?=\s*(?:-|v\d)))\s*(?:后缀|版本)?\s*"
+    r"(?P<suffix>-[a-z0-9][a-z0-9.-]*|v\d+(?:\.\d+)*|[a-z]{2,12})"
+    r"(?![a-z0-9_.+/-]|\s+[a-z0-9])",
+    _FLAGS,
+)
+_MIXED = re.compile(
+    r"混在|混放|混到|弄混|混装|混了|没分出|没法分|分不出|分不清|无法区分|(?:随手|随便|随机)(?:抽|拿|取)"
+)
+_ALTERNATIVE = re.compile(
+    r"(?:(?:旧|老|原|基础|标准|普通)版\s*(?:和|与|或)\s*|(?:和|与|或)带\s*)"
+    r"(?P<suffix>v\d+(?:\.\d+)*|-?[a-z]{2,12}(?=\s*后缀))(?![a-z0-9_.+/-])",
+    _FLAGS,
+)
+
+
+def _normalized(q):
+    # Preserve string positions for slicing quantities and punctuation verbatim.
+    text = re.sub(r"[\uff01-\uff5e\u3000²]", lambda m: unicodedata.normalize("NFKC", m[0]), q)
+    return re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+
+
+def _stem(label, titles):
+    # A protocol may be part of a real model. Stop peeling off conditions
+    # as soon as the longest attested title prefix is found.
+    stem = _spelling(_BRAND.sub("", label))
+    while (condition := _CONDITION.search(label)) and not any(
+        t.casefold().startswith(stem) for t in titles
+    ):
+        label = label[: condition.start()]
+        stem = _spelling(_BRAND.sub("", label))
+    return label, stem
+
+
+def _forms(rows):
+    """Keep full names and series-relative names in distinct namespaces."""
+    for row in rows:
+        if row.get("collection") != "products-docs" or not (name := row.get("product")):
+            continue
+        title = " ".join(unicodedata.normalize("NFKC", name).replace("‐", "-").split())
+        series = _spelling(row.get("series") or "")
+        short = _SERIES_PREFIX.sub("", title)
+        if series and title.casefold().startswith(series + " "):
+            short = title[len(series) + 1 :]
+        for form in {title, short}:
+            prefix = title[: len(title) - len(form)].casefold()
+            yield (series, prefix), name, form
 
 
 def _branch(title: str, stem: str) -> str:
@@ -67,16 +127,141 @@ def _sku_groups(rows):
     return groups
 
 
+def _options(forms, stem):
+    # Full names take precedence over shorthand. Never union a Hat with a
+    # Unit, or variants from different categories with the same prefix.
+    groups = defaultdict(set)
+    for group, name, form in forms:
+        branch = _branch(form, stem)
+        if form.casefold() == stem or branch:
+            groups[group].add((name, branch.casefold()))
+    if len(groups) <= 1:
+        return next(iter(groups.values()), None)
+    prefixes = {prefix for _, prefix in groups}
+    bases = [
+        opts
+        for (_, prefix), opts in groups.items()
+        if (not prefix or len(prefixes) == 1) and any(not branch for _, branch in opts)
+    ]
+    return bases[0] if len(bases) == 1 else set()
+
+
+def _suffix_hint(text, titles):
+    """A tentative protocol or model name is not itself a suffix."""
+    if _MIXED.search(text) and (pair := _ALTERNATIVE.search(text)):
+        return pair
+    if not (maybe := _MAYBE.search(text)):
+        return None
+    word = _spelling(maybe["suffix"])
+    if word.startswith("-") or re.match(r"v\d", word) or _EXTRA_VARIANT.fullmatch(" " + word):
+        return maybe
+    if word in titles or _BUS.fullmatch(word) or _PORT.fullmatch(word):
+        return None
+    if re.search(r"尾号|后缀|尾码", text) or any(t.endswith("-" + word) for t in titles):
+        return maybe
+    return None
+
+
+def partial_family(assets, q, *, selected=False, series=None):
+    """An explicitly unreadable suffix can make even a real base title ambiguous.
+
+    Return None for normal resolution, including fully identified alternatives.
+    An empty list means an incomplete hint cannot safely identify any visible row.
+    """
+    if (
+        not (_PARTIAL.search(q) or _MAYBE.search(q) or _MIXED.search(q))
+        or _COMPARE.search(q)
+        or has_spoken_label(q)
+    ):
+        return None
+    rows = _visible(assets)
+    # "X 系列" can mean a partial product name, but a real catalog series wins.
+    if series and any(_spelling(a.get("series") or "") == _spelling(series) for a in rows):
+        return None
+    text = _normalized(q)
+    forms = list(_forms(rows))
+    titles = {form.casefold() for _, _, form in forms}
+    maybe = _suffix_hint(text, titles)
+    partial = _PARTIAL.search(_OTHER_PART.sub(" ", text))
+    if not partial and (not maybe or _OTHER_PART.search(text)):
+        return None
+    suffix = ""
+    if maybe:
+        start, stop = maybe.span("suffix")
+        suffix = _spelling(maybe["suffix"]).lstrip("-")
+        text = text[:start] + " " * (stop - start) + text[stop:]
+        q = q[:start] + " " * (stop - start) + q[stop:]
+    if _VERSION.search(text):
+        return None
+    exact = names_in_query(rows, text)
+    hit = None
+    for phrase in _PHRASE.finditer(text):
+        label, stem = _stem(phrase[0], titles)
+        if (
+            len(stem) < 2
+            or re.fullmatch(_SERIES_WORD, stem)
+            or not re.search("[a-z]", stem)
+            or _BUS.fullmatch(stem)
+            or _PORT.fullmatch(stem)
+            or _EXTRA_VARIANT.fullmatch(" " + stem)
+        ):
+            continue
+        options = _options(forms, stem)
+        if options is None:
+            if _SERIES_PREFIX.match(stem) and not names_in_query(rows, label):
+                return [], q
+            continue
+        if hit or not options:
+            return [], q
+        tail = text[phrase.start() + len(label) :].lstrip(" (").casefold()
+        if _EXTRA_VARIANT.match(" " + tail) or re.match(
+            r"[-+/_.]\s*(?:[a-z]|\d+(?![\d.°℃%a-z]))", tail
+        ):
+            return [], q
+        base = {name for name, branch in options if not branch}
+        if suffix:
+            branches = {name for name, branch in options if branch == suffix}
+            # A user choosing the exact base model after clarification
+            # has intentionally ruled out the tentative suffix.
+            if not branches and not (selected and base):
+                return [], q
+            names = base | branches
+        else:
+            names = {name for name, _ in options}
+        left, right = q[: phrase.start()], q[phrase.start() + len(label) :]
+        if "系列" in text and not re.match(r"^\s*系列", right):
+            return None
+        rest = left + " " + re.sub(r"^\s*系列", "", right)
+        if re.search(r"(?<![a-z0-9])-\s*[a-z]", _normalized(rest), _FLAGS):
+            return [], q
+        extra = names_in_query(rows, rest)
+        if extra:
+            if not set(extra) <= names:
+                return [], q
+            names = set(extra)
+        elif exact and set(exact) != base:
+            return None
+        elif not selected and not base and len({branch for _, branch in options}) < 2:
+            return [], q
+        if selected and len(names) != 1:
+            return None
+        hit = sorted(names, key=_spelling), rest.strip()
+    if hit:
+        return hit
+    # Preserve the ordinary exact-title and abbreviated SKU routes.
+    products = [a for a in rows if a.get("collection") == "products-docs"]
+    if exact or (not suffix and variant_candidates(products, q, selected=selected)[0]):
+        return None
+    return [], q
+
+
 def variant_candidates(assets: list[dict], q: str, *, selected: bool = False) -> tuple[list[str], str]:
     """Return exact visible titles and the remaining question, or ([], q).
 
     Use selected only after an explicit product or SKU filter has narrowed
     the supplied rows to one model. No other catalog is consulted on retry.
     """
-    # Only one-to-one substitutions here. Slice the original query below
-    # so that Unicode units, signs and punctuation in the evidence request survive.
-    text = re.sub(r"[\uff01-\uff5e\u3000²]", lambda m: unicodedata.normalize("NFKC", m[0]), q)
-    text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+    text = _normalized(q)
     if (
         not re.search("[A-Za-z]", text)
         or _COMPARE.search(text)
@@ -96,15 +281,7 @@ def variant_candidates(assets: list[dict], q: str, *, selected: bool = False) ->
     sku_groups = _sku_groups(rows)
     hits = []
     for phrase in _PHRASE.finditer(text):
-        label = phrase[0]
-        # A protocol can itself be part of the model. Peel off one verified
-        # condition at a time and stop at the longest attested title prefix.
-        stem = _spelling(_BRAND.sub("", label))
-        while (condition := _CONDITION.search(label)) and not any(
-            t.casefold().startswith(stem) for t in titles.values()
-        ):
-            label = label[: condition.start()]
-            stem = _spelling(_BRAND.sub("", label))
+        label, stem = _stem(phrase[0], titles.values())
         end = phrase.start() + len(label)
         tail = text[end:].lstrip(" (").casefold()
         if _EXTRA_VARIANT.match(" " + tail) or re.match(r"[-+/_.]\s*[a-z0-9]", tail):

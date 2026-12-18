@@ -512,7 +512,16 @@ def _scope(assets, q, resolved, members):
     series_name = series_in_query(catalog, q)
     names = []
     family = False
-    if series_name:
+    partial = variants.partial_family(
+        catalog, q, selected=bool(resolved.get("product") or resolved.get("sku")), series=series_name
+    )
+    if partial is not None:
+        names, q = partial
+        if not names:
+            return {}, [], q, [], False, q, False
+        series_name = None
+        family = len(names) > 1
+    elif series_name:
         # A series such as "摄像头" must not introduce an extra requested fact.
         pattern = r"\s+".join(re.escape(word) for word in series_name.split())
         q = re.sub(pattern + r"\s*系列", " ", q, count=1, flags=re.IGNORECASE).strip()
@@ -833,9 +842,13 @@ def query(
             response["coverage"]["missing_attributes"] = missing_attributes
         if (missing or missing_attributes) and not conflict:
             response["outcome"] = "insufficient_evidence"
-    if family and not (unknown or conflict):
+    if family and not (unresolved or conflict):
         # Even a model with no answer is an option. The first page may contain
         # evidence for one model only; never infer a selection from that page.
+        # Show only substantiated observations until the user selects a model.
+        # An unscoped keyword match in e.g. a comparison table is not one.
+        items = [item for item in items if item["type"] == "fact" or item.get("matched_keys")]
+        passage_count = None
         response["outcome"] = "ambiguous"
         response["candidate_products"] = names
         response["clarification"] = "有多款型号符合描述，请确认完整型号或 SKU。"

@@ -9,7 +9,7 @@ from collections import Counter
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import knowledge
+from . import knowledge, variants
 from .access import Collection, Model, Short
 from .catalog import filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -65,7 +65,16 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     index_generation = snapshot.index
     rows = filter_assets(by_collection(store, db, allowed), body.filters, body.include_history)
     series = knowledge.series_in_query(rows, body.q)
-    if series:
+    # Do not discard suffix variants before the model clarification step.
+    partial = variants.partial_family(
+        rows,
+        body.q,
+        selected=bool(body.filters.get("product") or body.filters.get("sku")),
+        series=series,
+    )
+    if partial is not None:
+        rows = [a for a in rows if knowledge._owner(a) in partial[0]]
+    elif series:
         rows = filter_assets(rows, {"series": series}, body.include_history)
     elif names := names_in_query(rows, body.q):
         rows = [
