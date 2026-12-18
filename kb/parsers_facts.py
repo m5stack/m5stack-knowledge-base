@@ -53,7 +53,7 @@ _QUESTIONS = {
     "gross_weight": r"毛重|(?:带|连|含|加|算上|包装).{0,4}(?:包装|多重|多沉|重量)|gross weight|packag(?:e|ing) weight",
     "product_weight": r"多重|多沉|重多少|重不重|重量|净重|几克|多少克|weigh(?:s|t)?\b|how heavy",
     "package_size": r"包装尺寸|package (?:size|dimensions?)",
-    "dimensions": r"整机尺寸|产品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)",
+    "dimensions": r"整机尺寸|产品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)|(?:^\s*的?|[、，,和及与])\s*尺寸",
     "runtime": r"续航|(?:用|顶|撑|坚持|工作|运行|待机)(?:多久|多长时间|(?:多少|几)个?小时|(?:多少|几)分钟)|使用时长|battery life|run ?time|how long.*(?:battery|charge)",
     "battery_capacity": r"电池(?:容量|多大|有多大)?|多少毫安时|battery(?: capacity)?",
     "pmic": r"电源管理|管供电|负责供电|供电管理|电源芯片|\bpmic\b|\bpmu\b|power management",
@@ -78,7 +78,7 @@ _QUESTIONS = {
     "sensitivity": r"灵敏度|sensitivity",
     "voltage": r"输入电压|input voltage",
     "temperature": r"工作温度|operating temperature",
-    "current": r"工作(?:时|中)?(?:吃|用|需要|消耗)?(?:多少|多大)?电流|operating current",
+    "current": r"工作(?:时|中)?(?:吃|用|需要|消耗)?(?:多少|多大)?电流|operating current|(?:^\s*的?|[、，,和及与])\s*电流",
     "standby_current": r"待机(?:时|工作)?(?:吃|用|需要|消耗)?(?:多少|多大)?电流|(?:standby|idle) current",
 }
 QUESTIONS = {key: re.compile(rule, re.IGNORECASE | re.ASCII) for key, rule in _QUESTIONS.items()}
@@ -105,7 +105,13 @@ def requested_keys(q: str, attribute: str) -> list[str]:
         ("psram", "ram"),
         ("sram", "ram"),
     ]:
-        if specific in keys and generic in keys:
+        if specific not in keys or generic not in keys:
+            continue
+        # Suppress a generic word only when it describes the more specific
+        # request. "电池能用多久" asks for runtime alone, whereas "电池容量和续航"
+        # explicitly asks for two independently supported values.
+        parts = re.split(r"[、，,；;和及与&/]|(?a:\band\b)", q, flags=re.IGNORECASE)
+        if not any(QUESTIONS[generic].search(p) and not QUESTIONS[specific].search(p) for p in parts):
             keys.remove(generic)
     if "microphone" in keys and re.search(
         r"几个|多少个?|数量|几颗|how many|number of", q, re.IGNORECASE
@@ -215,6 +221,10 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
             )
         ):
             continue
+        if key != item["key"]:
+            item["matched_key"] = key
+        elif key == "mcu" and "soc" in keys and "mcu" not in keys:
+            item["matched_key"] = "soc"
         candidates.append(item)
     if "soc" in keys and "mcu" not in keys:
         # A separate MCU on a board with a declared main SoC is not its main controller.

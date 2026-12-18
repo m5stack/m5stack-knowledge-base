@@ -86,6 +86,14 @@ def record(id_, **attrs):
     return dict(row, **attrs)
 
 
+def test_standalone_brand_before_an_exact_model_only():
+    rows = [record("board")]
+    for q in ("找一下 M5Stack PanelX 的原理图", "找 m5stack T042 原理图"):
+        assert ids(select_files(rows, {"q": q})["results"]) == {"board"}
+    for q in ("M5Stack-X1 PanelX 原理图", "M5Stack UnknownBoard 原理图", "M5Stack PanelX Pro 原理图"):
+        assert select_files(rows, {"q": q})["outcome"] == "not_found"
+
+
 @pytest.fixture
 def catalog():
     return [

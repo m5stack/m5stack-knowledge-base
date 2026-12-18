@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from .catalog import _skus, names_in_query
+from .catalog import _BRAND, _skus, names_in_query
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
@@ -456,6 +456,8 @@ def _scope(assets, q, resolved, members):
     # Only an entire label can establish a product. A bare part number
     # occurring inside an unrelated board's name cannot erase the constraint.
     rest = _without_models(q, (a for a in catalog if _owner(a) in names)) if names else q
+    if names:
+        rest = _BRAND.sub(" ", rest)
     unknown = [
         w
         for w in _WORD.findall(fold(rest))
@@ -463,6 +465,7 @@ def _scope(assets, q, resolved, members):
         and re.search("[a-z]", w)
         and (re.search("[0-9]", w) or w in {"se", "lite", "mini", "pro", "ultra", "plus"})
         and not _QUANTITY.fullmatch(w)
+        and not (names and re.fullmatch(r"wi-?fi\d+[a-z]?", w))
     ]
     # Do not drop an unknown product simply because its name has no digits.
     for name in re.findall(
@@ -478,6 +481,28 @@ def _scope(assets, q, resolved, members):
     # UIFlow2 hardware pages document callable APIs. The word "display" in
     # "UIFlow2 display fillRect" is not a request for a board's LCD dimensions.
     return {a["asset_id"]: a for a in assets}, names, q, unknown, api_scope, rest
+
+
+def _missing_attributes(items, names, keys, rest):
+    """Measure coverage across all authorized evidence, before applying the result limit."""
+    answered = {name: set() for name in names}
+    for item in items:
+        if item["type"] == "fact" and item["product"] in answered:
+            answered[item["product"]].add(item.get("matched_key", item["key"]))
+    # "无线连接" asks for documented wireless options. It does not independently
+    # demand a Bluetooth and a Wi-Fi specification.
+    alternatives = {"wifi", "bluetooth"}
+    one_radio = "无线连接" in rest and not alternatives.intersection(
+        requested_keys(rest.replace("无线连接", ""), "")
+    )
+    absent = {}
+    for name, present in answered.items():
+        missing = [k for k in keys if k not in present]
+        if one_radio and present.intersection(alternatives):
+            missing = [k for k in missing if k not in alternatives]
+        if missing:
+            absent[name] = missing
+    return absent
 
 
 def query(
@@ -581,16 +606,22 @@ def query(
             response["outcome"] = "insufficient_evidence"
         else:
             response["outcome"] = "found" if items else "not_found"
-    if names and wants_fact:
+    targets = names
+    if not names and wants_fact and (resolved.get("product") or resolved.get("sku")):
+        targets = sorted({a["product"] for a in scope.values() if a.get("product")}, key=fold)
+    if targets and wants_fact:
         answered = {x["product"] for x in items if x["type"] == "fact"}
         indexed = {_owner(a) for a in scope.values()}
-        missing = [name for name in names if name not in answered]
+        missing = [name for name in targets if name not in answered]
+        missing_attributes = _missing_attributes(items, targets, keys, rest)
         response["coverage"] = {
-            "members": names,
+            "members": targets,
             "missing_products": missing,
-            "unindexed_products": [name for name in names if name not in indexed],
+            "unindexed_products": [name for name in targets if name not in indexed],
         }
-        if missing and not conflict:
+        if missing_attributes:
+            response["coverage"]["missing_attributes"] = missing_attributes
+        if (missing or missing_attributes) and not conflict:
             response["outcome"] = "insufficient_evidence"
     response.update(total=len(items) if passage_count is None else passage_count, results=items[:limit])
     return response

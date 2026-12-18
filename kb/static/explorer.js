@@ -7,6 +7,15 @@ import { evidence } from './evidence.js';
 
 const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
 const paths = { files: '/files/search', search: '/search', facts: '/facts' };
+const attributes = new Map(Object.entries({
+  gross_weight: '毛重', product_weight: '产品重量', package_size: '包装尺寸', dimensions: '产品尺寸',
+  runtime: '续航时间', battery_capacity: '电池容量', pmic: '电源管理芯片', camera: '摄像头',
+  microphone: '麦克风', microphone_count: '麦克风数量', audio_codec: '音频编解码器', imu: 'IMU',
+  soc: '主控', mcu: 'MCU', flash: 'Flash', psram: 'PSRAM', sram: 'SRAM', ram: 'RAM',
+  display: '显示屏', wifi: 'Wi-Fi', bluetooth: '蓝牙', keyboard: '键盘', key_count: '按键数量',
+  speaker: '扬声器', rtc: '实时时钟', magnetometer: '磁力计', sensitivity: '灵敏度', voltage: '输入电压',
+  temperature: '工作温度', current: '工作电流', standby_current: '待机电流',
+}));
 const instructions = {
   files: '按产品和版本查找原件，或从集合目录逐级浏览。',
   search: '查找原文片段，按修订和行号回查出处。',
@@ -230,7 +239,13 @@ export function explorer(mode, navigate) {
         note.push('证据不足，当前资料无法确认结论。');
       }
       const missing = data.missing_products || data.coverage?.missing_products;
-      if (missing?.length) note.push('缺少资料的型号　' + missing.join('、'));
+      const gaps = Object.entries(data.coverage?.missing_attributes || {});
+      if (gaps.length) {
+        const details = gaps.slice(0, 8).map(([product, keys]) =>
+          product + ' 缺少' + keys.map(k => attributes.get(k) || k).join('、') + '的证据');
+        if (gaps.length > 8) details.push('另有 ' + (gaps.length - 8) + ' 款型号未列出');
+        note.push(details.join('。') + '。');
+      } else if (missing?.length) note.push('缺少资料的型号　' + missing.join('、'));
       const state = data.index_status || {};
       const pending = (state.pending || 0) + (state.processing || 0);
       if (pending) note.push(`检索范围内有 ${pending} 份内容待解析。`);

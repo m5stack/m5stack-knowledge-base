@@ -192,6 +192,16 @@ def sample(page, args, stage):
         report["read"] = "verified"
     else:
         report["read"] = "not_granted"
+    stage[0] = "partial"
+    partial = ask("规格", "M5Stack CoreS3 的 Flash、PSRAM 和续航时间？")
+    assert partial["outcome"] == "insufficient_evidence"
+    assert partial["coverage"]["missing_attributes"] == {"CoreS3": ["runtime"]}
+    lines = {item["key"]: item["citation"]["line_start"] for item in partial["results"]}
+    assert lines == {"flash": 69, "psram": 70}
+    expect(page.locator("#work")).to_contain_text("CoreS3 缺少续航时间的证据")
+    expect(page.locator(".results:visible .evidence")).to_have_count(2)
+    report["partial"] = {"lines": lines, "missing": ["runtime"]}
+    shot("partial")
     stage[0] = "manual"
     manual = ask("文件", "找 CoreS3 管供电的芯片手册")
     assert manual["outcome"] == "found"

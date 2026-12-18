@@ -137,6 +137,7 @@ def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
 
 
 _ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/")
+_BRAND = re.compile(r"(?<![a-z0-9_.+/-])m5stack(?![a-z0-9_.+/-])", re.IGNORECASE | re.ASCII)
 
 
 def _query_text(q: str) -> str:
@@ -511,6 +512,8 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
     # A dotted product name can look like an extension. Resolve the full
     # label first. Literal paths and exact basenames have already won above.
     text = _identify(assets, text, intent)
+    if intent.products:
+        text = _BRAND.sub(" ", text)
     text = _FILE_WORD.sub(file_word, text)
     text = _COMMIT.sub(commit_word, _COMMIT_CUE.sub(commit_word, text))
     text = _TYPED_VERSION.sub(version_word, text)

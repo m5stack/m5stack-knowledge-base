@@ -48,6 +48,64 @@ def ask(db, assets, q="", *, mode="search", **kwargs):
 SPEC = "## 规格参数\n| 规格 | 参数 |\n| --- | --- |\n"
 
 
+def test_missing_attributes_keep_cited_values_and_do_not_depend_on_limit(db):
+    first = add(db, SPEC + "| 闪存 | 12MB |\n| PSRAM | 2MB |\n| 锂电池 | 140mAh |")
+    second = add(db, SPEC + "| Flash | 6MB |\n| 续航 | 4小时 |", "b", "Scout8")
+    for limit in (1, 20):
+        result = ask(db, [first, second], "Scout7 和 Scout8 的闪存、PSRAM 和续航", limit=limit)
+        assert result["outcome"] == "insufficient_evidence"
+        assert result["total"] == 4
+        assert result["coverage"]["missing_products"] == []
+        assert result["coverage"]["missing_attributes"] == {"Scout7": ["runtime"], "Scout8": ["psram"]}
+        assert result["results"][0]["value"] == "12MB"
+    scoped = ask(db, [first], "电池容量和续航", filters={"product": "Scout7"})
+    assert scoped["outcome"] == "insufficient_evidence"
+    assert scoped["coverage"]["missing_attributes"] == {"Scout7": ["runtime"]}
+    assert [row["value"] for row in scoped["results"]] == ["140mAh"]
+    assert not ask(db, [first], "Scout7 电池能用多久")["results"]
+    complete = ask(db, [first], "M5Stack Scout7 的 Flash、PSRAM", limit=1)
+    assert complete["outcome"] == "found" and complete["total"] == 2
+    assert "missing_attributes" not in complete["coverage"]
+    assert not ask(db, [first], "M5Stack Scout7 Pro 闪存")["results"]
+    assert not ask(db, [first], "M5Stack-X2 Scout7 闪存")["results"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "产品重量和毛重",
+        "机身重量、含包装的重量",
+        "净重及毛重",
+        "net weight and gross weight",
+        "毛重/净重",
+    ],
+)
+def test_nested_terms_are_separate_in_coordinated_questions(db, query):
+    a = add(db, SPEC + "| 产品重量 | 18g |\n| 毛重 | 25g |")
+    r = ask(db, [a], "Scout7 " + query)
+    assert r["outcome"] == "found"
+    assert [item["key"] for item in r["results"]] == ["product_weight", "gross_weight"]
+    for simple in ("连包装多重", "gross weight", "package weight"):
+        assert [item["value"] for item in ask(db, [a], "Scout7 " + simple)["results"]] == ["25g"]
+
+
+def test_explicit_and_alternative_requirements_and_conflicts(db):
+    a = add(db, SPEC + "| Wi-Fi | 2.4 GHz Wi-Fi |\n| Flash | 3MB |\n| 键盘 | 40 按键 |")
+    b = add(db, SPEC + "| Flash | 2MB |", "b")
+    assert ask(db, [a], "Scout7 的无线连接")["outcome"] == "found"
+    one = ask(db, [a], "Scout7 的 Wi-Fi 和蓝牙")
+    assert one["coverage"]["missing_attributes"] == {"Scout7": ["bluetooth"]}
+    two = ask(db, [a], "Scout7 的 WiFi6、键盘有多少个键和 Flash")
+    assert two["coverage"]["missing_attributes"] == {"Scout7": ["wifi"]}
+    assert [(r["key"], r.get("matched_key")) for r in two["results"]] == [
+        ("flash", None),
+        ("keyboard", "key_count"),
+    ]
+    conflict = ask(db, [a, b], "Scout7 的 Flash 和续航")
+    assert conflict["outcome"] == "conflict" and len(conflict["results"]) == 2
+    assert conflict["coverage"]["missing_attributes"] == {"Scout7": ["runtime"]}
+
+
 def test_only_unbound_words_determine_the_requested_property(db):
     info = SPEC + "| 摄像头 | OV123 |\n| 锂电池 | 200mAh |\n| 产品重量 | 9g |"
     a = add(db, info, model="MicroCamera-Battery Lite", sku="X012/X012-Plus")
