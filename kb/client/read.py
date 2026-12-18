@@ -1,21 +1,22 @@
-"""Read the exact version and line returned by 'kb query' without fetching a whole document."""
+"""Read cited lines from 'kb query' or a file's source from 'kb find'."""
 
 import json
 import sys
 
 import httpx
 
-from .fetch_original import ID, Failure, Parser, checked, client, metadata
+from .fetch_original import ID, Failure, Parser, checked, citation_source, client, metadata
 
 
-def from_query(index):
-    """Read only an explicitly selected, unambiguous citation from 'kb query'."""
+def from_query(index, *, file=False):
+    """Read an explicitly selected result from an unambiguous branch."""
     if index < 1 or index > 100 or sys.stdin.isatty():
         raise ValueError
     payload = sys.stdin.buffer.read(4 * 1024 * 1024 + 1)
     if len(payload) > 4 * 1024 * 1024:
         raise ValueError
-    data = json.loads(payload)["content"]
+    raw = json.loads(payload)
+    data = raw.get("files", raw) if file else raw["content"]
     if (
         data["outcome"] != "found"
         or data.get("degraded")
@@ -24,21 +25,36 @@ def from_query(index):
         or not index <= len(data["results"]) <= data["total"]
     ):
         raise ValueError
-    cite = data["results"][index - 1]["citation"]
+    row = data["results"][index - 1]
+    target = None
+    if file:
+        target = row["asset_id"]
+        if not ID.fullmatch(target):
+            raise ValueError
+        cite = citation_source(row["source_citation"])
+    else:
+        cite = row["citation"]
     if type(cite["line_start"]) is not int or type(cite["revision"]) is not int:
         raise ValueError
     if not ID.fullmatch(cite["asset_id"]) or not ID.fullmatch(cite["doc_id"]):
         raise ValueError
-    return cite["doc_id"], cite["revision"], cite["asset_id"], cite["line_start"]
+    return cite, target
 
 
 def parse(argv):
     parser = Parser(description=__doc__, allow_abbrev=False, prog="kb read")
-    parser.add_argument(
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument(
         "--from-query",
         type=int,
         metavar="N",
         help="Read citation N (1-based) from a successful kb query on stdin",
+    )
+    inputs.add_argument(
+        "--from-file",
+        type=int,
+        metavar="N",
+        help="Read the source line behind file N from kb find or kb query --files on stdin",
     )
     parser.add_argument("--doc-id")
     parser.add_argument("--revision", type=int)
@@ -51,14 +67,21 @@ def parse(argv):
     parser.add_argument("--mcp", action="store_true", help="Use the read tool")
     args = parser.parse_args(argv)
     index = vars(args).pop("from_query")
+    file_index = vars(args).pop("from_file")
+    if file_index is not None:
+        index = file_index
     if index is not None:
         if any(
             x is not None for x in (args.doc_id, args.revision, args.asset_id, args.line, args.offset)
         ):
             parser.error("Do not override a citation")
         try:
-            args.doc_id, args.revision, args.asset_id, args.line = from_query(index)
-        except (TypeError, ValueError, LookupError, OSError, AttributeError, RecursionError):
+            cite, target = from_query(index, file=file_index is not None)
+            args.doc_id, args.asset_id = cite["doc_id"], cite["asset_id"]
+            args.revision, args.line = cite["revision"], cite["line_start"]
+            if target:
+                args.source = (target, cite)
+        except (TypeError, ValueError, LookupError, OSError, AttributeError, RecursionError, Failure):
             parser.error("Expected an unambiguous query result")
     if args.offset is None:
         args.offset = 0
@@ -79,7 +102,19 @@ def parse(argv):
 
 
 def request(http, args):
-    body = {k: v for k, v in vars(args).items() if v is not None and k != "mcp"}
+    body = {k: v for k, v in vars(args).items() if v is not None and k not in ("mcp", "source")}
+    source = getattr(args, "source", None)
+    if source:
+        # The file and the product page have independent permissions and
+        # lifetimes. A newer source must not inherit a stale line number.
+        target, pinned = source
+        record = metadata(http, args.mcp, "get_original_file", {"asset_id": target})
+        if (
+            record.get("asset_id") != target
+            or not record.get("source_citation")
+            or citation_source(record["source_citation"]) != pinned
+        ):
+            raise Failure("source_changed_or_unavailable")
     if args.mcp:
         data = metadata(http, True, "read", body)
     else:
@@ -102,6 +137,7 @@ def request(http, args):
         or cite["revision"] != args.revision
         or not ID.fullmatch(cite["asset_id"])
         or (args.asset_id and args.asset_id != cite["asset_id"])
+        or (source and cite.get("sha256") != pinned["sha256"])
         or (args.line is not None and not max(1, args.line - args.before) <= start <= args.line <= end)
         or (args.line is None and offset != args.offset)
         or following != (offset + len(text) if offset + len(text) < total else None)
@@ -125,6 +161,8 @@ def request(http, args):
         "next_offset": following,
         "total": total,
     }
+    if source:
+        result["source_for"] = target
     token = http.headers["Authorization"].removeprefix("Bearer ")
     if json.dumps(token)[1:-1] in json.dumps(result, ensure_ascii=False):
         raise Failure("invalid_response")

@@ -101,6 +101,21 @@ def metadata(http, mcp, tool, arguments):
     return body
 
 
+def citation_source(cite):
+    """Keep only the fields needed to confirm and read this one source line."""
+    if (
+        not isinstance(cite, dict)
+        or not ID.fullmatch(cite["asset_id"])
+        or not ID.fullmatch(cite["doc_id"])
+        or not SHA.fullmatch(cite["sha256"])
+        or not all(type(cite[k]) is int for k in ("revision", "line_start", "line_end"))
+        or not 1 <= cite["revision"] <= 2**63 - 1
+        or not 1 <= cite["line_start"] == cite["line_end"]
+    ):
+        raise Failure("invalid_response")
+    return {k: cite[k] for k in ("doc_id", "asset_id", "revision", "sha256", "line_start", "line_end")}
+
+
 def find(http, args):
     query = {k: v for k, v in vars(args).items() if k not in {"command", "mcp"} and v is not None}
     body = metadata(http, args.mcp, "find_files", query)
@@ -128,6 +143,8 @@ def find(http, args):
             or (item["availability"] == "available" and not SHA.fullmatch(item["sha256"]))
         ):
             raise Failure("invalid_response")
+        if "source_citation" in row:
+            item["source_citation"] = citation_source(row["source_citation"])
         result["results"].append(item)
     return result
 

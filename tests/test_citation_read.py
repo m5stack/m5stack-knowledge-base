@@ -166,3 +166,82 @@ def test_read_at_cited_line(tmp_path, mcp):
         for params in [{"line": 2, "offset": 1}, {"before": 2}, {"line": 1, "before": 21}]:
             r = svc.get(url, params=params, headers={"Authorization": "Bearer " + keys[0]})
             assert r.status_code in (400, 422)
+
+
+@pytest.mark.parametrize("mcp", [False, True], ids=["http", "mcp"])
+def test_read_the_product_source_from_file_search_rechecks_each_grant_and_revision(
+    store, key, monkeypatch, mcp
+):
+    from kb.client.fetch_original import Failure, find, parse
+
+    reader = key(
+        scopes=["files.read", "text.read"],
+        files_collections=["datasheets"],
+        text_collections=["products-docs"],
+    )
+    limited = key(scopes=["files.read"], files_collections=["datasheets"])
+    page = {"path": "private/doc.md", "source_rev": "snapshot"}
+    with store.connect() as db, transaction(db):
+        product = publish(
+            db, "products-docs", "product", page, stage(store, page["path"], b"Title\nChip link\n")
+        )
+        chip = publish(
+            db,
+            "datasheets",
+            "chip",
+            {
+                "path": "chip.pdf",
+                "kind": "datasheet",
+                "source_rev": "snapshot",
+                "evidence_path": page["path"],
+                "evidence_line": 2,
+            },
+            None,
+        )
+    run(store, once=True)
+    query = parse(["find", "--q", "chip.pdf", *(["--mcp"] if mcp else [])])
+
+    def choose(data, *params):
+        stream = io.BytesIO(json.dumps(data).encode())
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(stream))
+        return read.parse(["--from-file", "1", *params, *(["--mcp"] if mcp else [])])
+
+    with service(store, live=True) as http:
+        http.headers.update(reader)
+        result = find(http, query)
+        (item,) = result["results"]
+        assert item["availability"] == "reference_only" and not item.get("sha256")
+        assert item["source_citation"]["asset_id"] == product["asset_id"]
+        assert "private" not in json.dumps(result)
+        for payload in (result, {"content": {"outcome": "denied"}, "files": result}):
+            args = choose(payload)
+            actual = read.request(http, args)
+            assert actual["source_for"] == chip["asset_id"]
+            assert actual["text"] == "Chip link\n"
+            assert actual["citation"]["asset_id"] == product["asset_id"]
+        for changes in ({"outcome": "ambiguous"}, {"degraded": True}, {"total": 0}):
+            with pytest.raises(SystemExit, match="2"):
+                choose({**result, **changes})
+        for params in (("--from-query", "1"), ("--line", "1"), ("--asset-id", "a_override")):
+            with pytest.raises(SystemExit, match="2"):
+                choose(result, *params)
+        changed = {**item["source_citation"], "line_start": 1, "line_end": 1}
+        with pytest.raises(Failure, match="source_changed"):
+            read.request(http, choose({**result, "results": [{**item, "source_citation": changed}]}))
+        http.headers.update(limited)
+        assert "source_citation" not in find(http, query)["results"][0]
+        with pytest.raises(Failure, match="source_changed"):
+            read.request(http, args)
+        http.headers.update(reader)
+        with store.connect() as db, transaction(db):
+            publish(
+                db,
+                "products-docs",
+                "product",
+                dict(page, source_rev="new"),
+                stage(store, page["path"], b"Title\nMoved\nChip link\n"),
+                expected=1,
+            )
+        run(store, once=True)
+        with pytest.raises(Failure, match="source_changed"):
+            read.request(http, args)

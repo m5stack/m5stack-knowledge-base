@@ -27,7 +27,20 @@ uv run kb find --mcp \
 - 只有 `available` 的原件可领取。`reference_only` 表示已登记线索，`unavailable` 表示原件目前不可取。`not_found` 表示授权范围内没有匹配项。出现 `degraded` 时辅助查询可能不完整。
 - 结果省略路径、下载链接、来源地址、作者和证据正文。区分同名代码文件可指定 `--filters '{"path_in_repo":"src/main.cpp"}'`。候选信息限授权范围内使用。
 
-## 2. 领取指定修订
+## 2. 直接读文件出处
+
+有来源集合正文权限且产品页仍与登记版本一致时，候选会附上 `source_citation`。可以通过管道查看选中记录对应的产品页原文。下例直接定位到手册链接所在的那一行。
+
+```sh
+uv run kb find --q '找 CoreS3 管供电的芯片手册' --collection datasheets \
+  --evidence-collection products-docs --mcp | uv run kb read --from-file 1 --limit 300 --mcp
+```
+
+`--from-file N` 按本页从 1 开始的序号选择，也接受 `kb query --files` 输出中的文件结果。若要读内容检索的引用，用 [`--from-query N`](QUERY.md)。两种引用不能混用。读文件出处前会重新确认文件及来源修订、资产、行号与摘要，原文读取单独检查正文权限。若遇到歧义、链接缺失、来源已换版或授权变更，请重新查询。
+
+输出的 `source_for` 指向文件记录，`citation` 指向来源页。即使读到了手册链接，`reference_only` 仍表示手册本身尚未归档。客户端不会访问外部链接。
+
+## 3. 领取指定修订
 
 从同一条已确认记录中复制 `asset_id` 和完整的 64 位 `sha256`。以下示例在终端中分两行读取这两个值，文件名由领取人指定。
 
@@ -44,6 +57,6 @@ uv run kb get \
 
 成功执行查询或取得 `outcome=verified` 的下载回执时退出码为 0。查询结果仍需检查 `outcome` 和 `availability`。请求、写入或核验失败时退出码为 1，参数或环境配置错误时为 2。诊断写入标准错误，避免把服务地址、响应正文或令牌带入日志。
 
-## 3. 验证
+## 4. 验证
 
-运行 `uv run pytest -q tests/test_fetch_original.py`。测试用合成文件和临时身份启动回环服务，实际通过 HTTP 和 MCP 查找、选择、下载并逐字节比对。另验撤权、原件损坏、同名竞争及传输异常。测试不需要配置现有服务。
+运行 `uv run pytest -q tests/test_fetch_original.py tests/test_citation_read.py`。测试用合成文件和临时身份启动回环服务，实际通过 HTTP 和 MCP 查找、选择、查出处、下载并逐字节比对。另验换版、撤权、原件损坏、同名竞争及传输异常。测试不需要配置现有服务。
