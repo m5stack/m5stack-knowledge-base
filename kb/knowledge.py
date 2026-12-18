@@ -1,0 +1,523 @@
+"""Local retrieval over an explicit, caller-authorized set of immutable revisions.
+
+The manifest owns permissions and current pointers. This separate, rebuildable
+database never expands the allowed IDs and keeps historical extracted text.
+"""
+
+from __future__ import annotations
+
+import heapq
+import json
+import math
+import re
+import sqlite3
+from bisect import bisect_right
+from collections import Counter
+
+from .catalog import names_in_query
+from .parsers import PARSER_VERSION, Parsed, parse
+from .parsers_facts import choose_facts, fold, key_for, requested_keys
+
+__all__ = ["PARSER_VERSION", "init_index", "parse", "publish", "query", "read_text"]
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS extracted(
+    asset_id TEXT PRIMARY KEY, parser TEXT NOT NULL, text TEXT NOT NULL,
+    page_starts TEXT NOT NULL, num_chunks INTEGER NOT NULL, token_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunks(
+    id INTEGER PRIMARY KEY, asset_id TEXT NOT NULL, line_start INTEGER NOT NULL,
+    line_end INTEGER NOT NULL, page INTEGER, heading TEXT NOT NULL, snippet TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
+CREATE TABLE IF NOT EXISTS facts(
+    asset_id TEXT NOT NULL, product TEXT NOT NULL, key TEXT NOT NULL,
+    attribute TEXT NOT NULL, value TEXT NOT NULL, unit TEXT, condition TEXT,
+    line INTEGER NOT NULL, cell_column INTEGER NOT NULL, header_line INTEGER NOT NULL,
+    origin TEXT NOT NULL, refdes TEXT
+);
+CREATE INDEX IF NOT EXISTS facts_asset ON facts(asset_id, key)
+"""
+
+
+def init_index(db: sqlite3.Connection) -> None:
+    for statement in _SCHEMA.split(";"):
+        db.execute(statement)
+
+
+_WORD = re.compile(
+    r"[a-z0-9]+(?:[-._+][a-z0-9]+)*|[\u3400-\u9fff\u3040-\u30ff]+", re.IGNORECASE | re.ASCII
+)
+
+
+def _tokens(text: str) -> list[str]:
+    """CJK bigrams and ASCII identifiers. Encode punctuation inside model numbers."""
+    tokens = []
+    for word in _WORD.findall(fold(text)):
+        if word.isascii():
+            if not word.isalnum():
+                # Preserve both the entire identifier and individual method/path tokens.
+                tokens.append("id" + word.encode().hex())
+                tokens.extend(re.split(r"[-._+]", word))
+            else:
+                tokens.append(word)
+        elif len(word) == 1:
+            tokens.append(word)
+        else:
+            tokens.extend(word[i : i + 2] for i in range(len(word) - 1))
+    return tokens
+
+
+def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
+    """Replace only one immutable ID. The caller owns the transaction and freshness check."""
+    sid = asset["asset_id"]
+    db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
+    db.execute("DELETE FROM chunks WHERE asset_id=?", (sid,))
+    db.execute("DELETE FROM facts WHERE asset_id=?", (sid,))
+    title = _tokens(
+        " ".join(asset.get(k) or "" for k in ("title", "path", "product", "sku", "subject"))
+    )
+    length = 0
+    for passage in parsed.passages:
+        cursor = db.execute(
+            "INSERT INTO chunks(asset_id,line_start,line_end,page,heading,snippet) VALUES(?,?,?,?,?,?)",
+            (sid, passage.line_start, passage.line_end, passage.page, passage.heading, passage.snippet),
+        )
+        heading, body = _tokens(passage.heading), _tokens(passage.snippet)
+        length += len(title) + len(heading) + len(body)
+        db.execute(
+            "INSERT INTO chunks_fts(rowid,title,heading,body) VALUES(?,?,?,?)",
+            (cursor.lastrowid, " ".join(title), " ".join(heading), " ".join(body)),
+        )
+    db.executemany(
+        "INSERT INTO facts VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            (
+                sid,
+                f.product,
+                key_for(f.attribute),
+                f.attribute,
+                f.value,
+                f.unit,
+                f.condition,
+                f.line,
+                f.column,
+                f.header_line,
+                f.origin,
+                f.refdes,
+            )
+            for f in parsed.facts
+        ),
+    )
+    db.execute(
+        "INSERT OR REPLACE INTO extracted VALUES(?,?,?,?,?,?)",
+        (
+            sid,
+            PARSER_VERSION,
+            parsed.text,
+            json.dumps(parsed.page_starts),
+            len(parsed.passages),
+            length,
+        ),
+    )
+
+
+def _citation(asset: dict, first: int, last: int, page: int | None = None) -> dict:
+    cite = {key: asset[key] for key in ("asset_id", "collection", "doc_id", "revision")}
+    cite.update(line_start=first, line_end=last, parser_version=PARSER_VERSION)
+    if page is not None:
+        cite.update(page=page)
+    return cite
+
+
+def read_text(db: sqlite3.Connection, asset: dict, offset: int, limit: int) -> dict | None:
+    """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
+    if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
+        raise ValueError("Invalid text range")
+    row = db.execute(
+        "SELECT text,page_starts FROM extracted WHERE asset_id=? AND parser=?",
+        (asset["asset_id"], PARSER_VERSION),
+    ).fetchone()
+    if row is None:
+        return None
+    text = row["text"]
+    segment = text[offset : offset + limit]
+    first = text.count("\n", 0, offset) + 1
+    last = first + segment[:-1].count("\n")
+    cite = _citation(asset, first, last)
+    pages = json.loads(row["page_starts"])
+    if pages:
+        cite.update(page=bisect_right(pages, first), page_end=bisect_right(pages, last))
+    end = offset + len(segment)
+    return {
+        "text": segment,
+        "offset": offset,
+        "limit": limit,
+        "total": len(text),
+        "next_offset": end if end < len(text) else None,
+        "citation": cite,
+    }
+
+
+def _ids(assets: dict[str, dict]) -> str:
+    # A single parameter also works on SQLite builds with a low host parameter limit.
+    return json.dumps(list(assets), separators=(",", ":"))
+
+
+def _fact_results(db, assets, keys, q):
+    values = [_ids(assets), PARSER_VERSION]
+    sql = """
+        SELECT f.* FROM facts f JOIN extracted e USING(asset_id)
+        WHERE f.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
+    """
+    if keys:
+        sql += " AND f.key IN (SELECT value FROM json_each(?))"
+        lookup = list(keys)
+        if "microphone_count" in keys:
+            lookup.extend(("microphone", "audio_codec"))
+        if "soc" in keys:
+            lookup.append("mcu")
+        values.append(json.dumps(lookup))
+    items = []
+    for row in db.execute(sql, values):
+        asset = assets[row["asset_id"]]
+        owner = _owner(asset)
+        if row["origin"] == "comparison":
+            # A column is evidence for the named model only. Never inherit columns
+            # for accessories or other hardware revisions into the page owner.
+            labels = [owner, *(asset.get("aliases") or [])]
+            if not owner or fold(row["product"]) not in map(fold, labels):
+                continue
+        if not keys and q and fold(row["attribute"]) not in fold(q):
+            continue
+        item = {k: row[k] for k in ("key", "attribute", "value", "unit", "condition", "origin")}
+        citation = _citation(asset, row["line"], row["line"])
+        citation.update(column=row["cell_column"], header_line=row["header_line"])
+        if row["refdes"]:
+            citation["refdes"] = row["refdes"]
+        item.update(
+            type="fact",
+            product=owner,
+            sku=asset.get("sku"),
+            version=asset.get("version"),
+            hardware_version=asset.get("hardware_version"),
+            citation=citation,
+            snippet=f"{row['attribute']} | {row['value']}",
+        )
+        items.append(item)
+    if not keys and q and items:
+        # "输入电压" is more specific than "电压".
+        longest = max(len(x["attribute"]) for x in items)
+        items = [x for x in items if len(x["attribute"]) == longest]
+    return choose_facts(items, keys, q)
+
+
+# SQLite's built-in bm25() uses global document frequencies, even after a SQL
+# permissions filter. Recompute statistics on the visible snapshot to avoid
+# changing ranking when invisible or superseded documents are added.
+def _passages(db, assets, q, limit, *, only_first=False, required=()):
+    ids = _ids(assets)
+    bindings = [ids, PARSER_VERSION]
+    if only_first:
+        rows = db.execute(
+            """
+            SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
+            WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
+            AND c.id=(SELECT min(id) FROM chunks WHERE asset_id=c.asset_id)
+            ORDER BY c.asset_id
+        """,
+            bindings,
+        )
+        ranked = [(0, row) for row in rows]
+        total = len(ranked)
+    else:
+        terms = list(dict.fromkeys(_tokens(q)))[:48]
+        if not terms:
+            return [], 0
+        # All FTS syntax comes from tokenization, never from the request.
+        expr = "(" + " OR ".join(f'"{term}"' for term in terms) + ")"
+        identifiers = []
+        for identifier in required:
+            expr += f' AND {{heading body}} : "{_tokens(identifier)[0]}"'
+            identifiers.append(
+                re.compile(
+                    r"(?<![a-z0-9_.+-])" + re.escape(fold(identifier)) + r"(?![a-z0-9_+-]|\.[a-z0-9_])"
+                )
+            )
+        rows = db.execute(
+            """
+            SELECT c.*, chunks_fts.title, chunks_fts.heading AS h_tokens, chunks_fts.body
+            FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e USING(asset_id)
+            WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
+            AND chunks_fts MATCH ?
+        """,
+            [*bindings, expr],
+        )
+        n, length = db.execute(
+            """
+            SELECT sum(num_chunks),sum(token_count) FROM extracted
+            WHERE asset_id IN (SELECT value FROM json_each(?)) AND parser=?
+        """,
+            bindings,
+        ).fetchone()
+        average = (length or 1) / (n or 1)
+        df = Counter()
+        stats = []
+        wanted = set(terms)
+        for row in rows:
+            if identifiers:
+                # Decomposed compound tokens improve recall, but an explicit
+                # part number still needs a literal, whole identifier in evidence.
+                content = fold(row["heading"] + " " + row["snippet"])
+                if not all(pattern.search(content) for pattern in identifiers):
+                    continue
+            tf = Counter()
+            size = 0
+            for field, weight in (("title", 1), ("h_tokens", 2), ("body", 2)):
+                words = row[field].split()
+                size += len(words)
+                for word in words:
+                    if word in wanted:
+                        tf[word] += weight
+            if tf:
+                df.update(tf.keys())
+                stats.append((tf, size, row))
+        idf = {term: math.log(1 + (n - count + 0.5) / (count + 0.5)) for term, count in df.items()}
+
+        def rank_candidate(entry):
+            tf, size, row = entry
+            norm = 1.2 * (0.25 + 0.75 * size / average)
+            score = sum(idf[t] * f * 2.2 / (f + norm) for t, f in tf.items())
+            return score, row
+
+        total = len(stats)
+        ranked = heapq.nsmallest(
+            limit, map(rank_candidate, stats), key=lambda x: (-x[0], x[1]["asset_id"], x[1]["id"])
+        )
+    results = []
+    for score, row in ranked[:limit]:
+        asset = assets[row["asset_id"]]
+        results.append(
+            {
+                "type": "passage",
+                "product": _owner(asset),
+                "sku": asset.get("sku"),
+                "version": asset.get("version"),
+                "heading": row["heading"],
+                "snippet": row["snippet"],
+                "score": round(score, 6),
+                "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
+            }
+        )
+    return results, total
+
+
+def _owner(asset):
+    if asset["collection"] == "datasheets" and asset.get("subject"):
+        return asset["subject"]
+    return asset.get("product") or asset.get("subject")
+
+
+def _labels(asset):
+    return [_owner(asset), *(asset.get("aliases") or []), *(asset.get("sku") or "").split("/")]
+
+
+def _terms(q, scope, names):
+    """After scoping, the product name must not make every paragraph match."""
+    text = fold(q)
+    if names:
+        labels = {fold(label) for asset in scope.values() for label in _labels(asset) if label}
+        for label in sorted(labels, key=len, reverse=True):
+            if label in text:
+                text = re.sub(r"(?<![a-z0-9._+-])" + re.escape(label) + r"(?![a-z0-9_+-])", " ", text)
+    text = re.sub(
+        r"请问|帮我|告诉我|查询|如何|怎么|是否|什么|有哪[些几]|的|(?a:\b(?:how|does|what|the|of|is|can|i)\b)",
+        " ",
+        text,
+    )
+    if "加速度" in q:
+        text += " acceleration accelerometer getAccel"
+    if "灵敏度" in q:
+        text += " sensitivity"
+    return text.strip()
+
+
+def _scope(assets, q, resolved, members):
+    # Only visible identifiers participate. A new lookup must never widen a
+    # caller-supplied scope, even when that scope produced zero candidates.
+    catalog = [
+        a
+        for a in (assets if members is None else members)
+        if a.get("lifecycle") != "deleted" and not a.get("deleted_at") and not a.get("deleted")
+    ]
+    visible = {a["asset_id"] for a in catalog}
+    assets = [
+        a
+        for a in assets
+        if a["asset_id"] in visible
+        and a.get("availability", "available") == "available"
+        and a.get("indexed_revision", a["revision"]) == a["revision"]
+    ]
+    names = names_in_query(
+        [a if _owner(a) == a.get("product") else {**a, "product": _owner(a)} for a in catalog], q
+    )
+    series = re.search(r"([A-Za-z][\w-]*)\s*系列", q, flags=re.ASCII)
+    series_name = series[1] if series else (resolved.get("series") if not names else None)
+    if not series_name and "系列" in q:
+        series_name = max(
+            (s for s in {a.get("series") for a in catalog} if s and s + "系列" in q.replace(" ", "")),
+            key=len,
+            default=None,
+        )
+    if series_name:
+        catalog = [a for a in catalog if fold(a.get("series")) == fold(series_name)]
+        assets = [a for a in assets if fold(a.get("series")) == fold(series_name)]
+        resolved["series"] = series_name
+        names = sorted({a["product"] for a in catalog if a.get("product")}, key=fold)
+    if names:
+        assets = [a for a in assets if _owner(a) in names]
+        if len(names) == 1:
+            resolved["product"] = names[0]
+        else:
+            resolved["products"] = names
+    if re.search(r"\buiflow2\b", q, re.IGNORECASE | re.ASCII) and re.search(
+        r"读取|调用|API|方法|怎么|如何", q, re.IGNORECASE
+    ):
+        assets = [a for a in assets if a["collection"] == "uiflow2-docs"]
+        q = re.sub(r"\buiflow2\b", "", q, flags=re.IGNORECASE | re.ASCII)
+    # Remove resolved model names before detecting other, unknown model tokens.
+    # A request about a near model must not become an all-product fact query.
+    # Only an entire label can establish a product. A bare part number
+    # occurring inside an unrelated board's name cannot erase the constraint.
+    identifiers = set(_WORD.findall(fold(series_name)))
+    query_text = fold(q)
+    for a in catalog:
+        if _owner(a) not in names:
+            continue
+        for label in _labels(a):
+            if label and fold(label) in query_text:
+                identifiers.update(_WORD.findall(fold(label)))
+    unknown = [
+        w
+        for w in _WORD.findall(fold(q))
+        if w.isascii()
+        and re.search("[a-z]", w)
+        and (re.search("[0-9]", w) or w in {"se", "lite", "mini", "pro", "ultra", "plus"})
+        and w not in identifiers
+        and not re.fullmatch(r"\d+(?:\.\d+)?(?:mb|gb|kb|g|kg|v|ghz|mhz|mah)", w)
+    ]
+    # Do not drop an unknown product simply because its name has no digits.
+    for name in re.findall(
+        r"(?<![a-zA-Z0-9])([A-Z][a-z]+[A-Z][a-zA-Z-]*(?![a-zA-Z0-9])|[A-Z][a-zA-Z]+(?=\s*的))", q
+    ):
+        if fold(name) not in identifiers and not requested_keys(name, ""):
+            unknown.append(name)
+    if len(unknown) > 32:
+        raise ValueError("Too many identifiers")
+    return {a["asset_id"]: a for a in assets}, names, q, unknown
+
+
+def query(
+    db: sqlite3.Connection,
+    assets: list[dict],
+    request: dict,
+    mode: str,
+    *,
+    members: list[dict] | None = None,
+) -> dict:
+    """Use ready assets for evidence and all visible members for coverage.
+
+    Both lists must have passed the same permission and hard filters. A pending
+    or failed member remains visible in a comparison or enumeration but can
+    never be used to score a passage or supply a fact.
+    """
+    if mode not in {"facts", "search"}:
+        raise ValueError("Invalid retrieval mode")
+    q = request.get("q") or ""
+    attribute = request.get("attribute") or ""
+    limit = request.get("limit", 20)
+    if (
+        not isinstance(q, str)
+        or len(q) > 2048
+        or not isinstance(attribute, str)
+        or len(attribute) > 128
+    ):
+        raise ValueError("Invalid question or attribute")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    attribute = attribute.strip()
+    resolved = dict(request.get("filters") or {})
+    scope, names, q, unknown = _scope(assets, q.strip(), resolved, members)
+    keys = requested_keys(q, attribute)
+    if attribute:
+        resolved["attribute"] = keys[0]
+    api_question = re.search(r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", q, re.IGNORECASE)
+    items = []
+    passage_count = None
+    conflict = False
+    if (
+        scope
+        and not unknown
+        and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
+    ):
+        items, conflict = _fact_results(db, scope, keys, q)
+    response = {"resolved_filters": resolved}
+    wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
+    if items:
+        order = {name: i for i, name in enumerate(names)}
+        items.sort(
+            key=lambda x: (
+                order.get(x["product"], len(names)),
+                {"spec": 0, "component": 1, "comparison": 2}[x["origin"]],
+                x["citation"]["line_start"],
+                x["citation"]["asset_id"],
+            )
+        )
+        response["outcome"] = "conflict" if conflict else "found"
+        if "series" in resolved and len(keys) == 1 and not conflict:
+            # For enumeration, count members once, not every copy in comparison tables.
+            items = list({item["product"]: item for item in reversed(items)}.values())[::-1]
+    elif wants_fact and (
+        mode == "facts"
+        or unknown
+        or attribute
+        or set(keys)
+        & {
+            "product_weight",
+            "gross_weight",
+            "runtime",
+            "battery_capacity",
+            "microphone_count",
+        }
+    ):
+        response["outcome"] = "insufficient_evidence"
+    else:
+        if scope:
+            terms = _terms(q, scope, names)
+            items, passage_count = _passages(
+                db,
+                scope,
+                terms,
+                limit,
+                only_first=not q.strip() or (not terms and names),
+                required=unknown,
+            )
+        if wants_fact:
+            # Lexical mentions are useful leads but not proof of a specification.
+            response["outcome"] = "insufficient_evidence"
+        else:
+            response["outcome"] = "found" if items else "not_found"
+    if names and wants_fact:
+        answered = {x["product"] for x in items if x["type"] == "fact"}
+        indexed = {_owner(a) for a in scope.values()}
+        missing = [name for name in names if name not in answered]
+        response["coverage"] = {
+            "members": names,
+            "missing_products": missing,
+            "unindexed_products": [name for name in names if name not in indexed],
+        }
+        if missing and not conflict:
+            response["outcome"] = "insufficient_evidence"
+    response.update(total=len(items) if passage_count is None else passage_count, results=items[:limit])
+    return response

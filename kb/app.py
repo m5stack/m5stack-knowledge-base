@@ -191,8 +191,14 @@ def create_app(store: Store | None = None):
             return profile(db, req.state.identity)
 
     from .files import register_files
+    from .mcp import register_mcp
+    from .retrieval import register_retrieval
+    from .rules import register_rules
 
+    register_rules(app, store)
+    register_mcp(app, store)
     register_files(app, store)
+    register_retrieval(app, store)
     register_admin(app, store)
     if STATIC.is_dir() and (STATIC / "index.html").exists():
 

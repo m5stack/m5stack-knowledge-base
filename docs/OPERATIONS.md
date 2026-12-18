@@ -48,3 +48,24 @@ uv run kb serve
 - `POST /api/v1/collections/{collection}/files` 使用 multipart 的 `file` 和 JSON 字符串 `metadata`，默认上限 64 MiB，可通过 `KB_MAX_BYTES` 设置。202 回执表示已完成持久化登记，解析独立排队。原件只按附件交付，不解压或执行上传内容。
 - `PUT /api/v1/collections/{collection}/docs/{doc_key}` 写 Markdown，支持 `If-Match` 或 JSON 中的 `expected_revision`。回滚使用 `POST /api/v1/admin/docs/{doc_id}/rollback` 和 `{"revision":1,"expected_revision":3}`，成功产生新修订。软删后业务键与路径继续保留，防止同步误恢复。
 - `uv run python -m benchmarks.replay_files --live --http-only` 启动独立临时服务，不读取现有数据。对实际服务设置 `BASE_URL`、`KB_TOKEN_FILE` 和可选的 `KB_CA_FILE`，运行 `uv run python benchmarks/check_originals.py OUT/plan.json`。按原件逐字节验收，独立列出线索。
+
+## 知识检索、Web 与 MCP
+
+运行 `uv run kb worker`，与 API 共用同一个状态目录。也可以用 `uv run kb worker --once` 处理完队列后退出。部署使用[独立进程](../ops/m5kb-worker.service)。本地解析器读取 UTF-8 文本和有文字层的 PDF，保留原文行号、表格列与 PDF 页码。无文字层的扫描件需要另行处理。解析失败保留原件。修复来源或解析配置后，管理员可提交 `POST /api/v1/admin/reindex`，请求体为 `{"doc_id":"…"}`、`{"collection":"products-docs"}` 或 `{}`。处理期间受影响内容标记待解析。
+
+网页入口为服务根路径。文件、内容、规格、协作和管理按登录者的权限显示。历史文本使用 `GET /api/v1/docs/{doc_id}/revisions/{revision}/text`，字符偏移从 0 开始，行号与页码从 1 开始。原件与派生正文分别检查权限。问答返回证据和结构化判定，不自动编写推测性的答案。
+
+Agent 使用服务根路径下的 `/mcp`，选择 Streamable HTTP，绑定本人的 Bearer 身份。按授权公开 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read`、`applicable_rules`。工具返回的原件地址是站内相对地址，仍须用同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
+
+设置上一节的环境变量后，可分开复验以下路径。
+
+```sh
+uv run python -m benchmarks.replay_files --live
+uv run python benchmarks/check_originals.py OUT/plan.json --mcp
+uv run python benchmarks/check_facts.py
+uv run python benchmarks/check_questions.py
+uv run python benchmarks/check_mcp.py
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --plan OUT/plan.json
+```
+
+浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。模型、外部 OCR 和向量服务默认无调用。

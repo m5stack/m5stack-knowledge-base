@@ -1,0 +1,110 @@
+import { button, collectionName, el, field, icon, input, kinds, select } from './core.js';
+
+export const labels = {
+  sku: 'SKU', product: '产品型号', kind: '资料类型', version: '资料版本', hardware_version: '硬件版本',
+  ext: '扩展名', filename: '完整文件名', path: '相对路径', subject: '对象', role: '用途', locale: '语言',
+  repo: '仓库', commit: '提交号', author: '作者 ID', doc_date: '内容日期', series: '产品系列', attribute: '属性名称',
+};
+
+export function makeQuery(mode, collections, search, reset) {
+  const files = mode === 'files';
+  const facts = mode === 'facts';
+  const range = select('collection', collections.map(id => [id, collectionName(id)]), '全部集合');
+  range.setAttribute('aria-label', '查询集合');
+  const q = input('q', files ? '型号、文件名或一句话'
+    : facts ? '产品型号和规格问题' : '输入关键词或问题', 'search');
+  q.maxLength = 2048;
+  q.setAttribute('aria-label', files ? '查找文件' : facts ? '查询规格' : '搜索内容');
+  const submit = button(files ? '查找' : '查询', null, 'primary');
+  const form = el('form', 'query', el('div', 'search-box', el('div', 'query-line', range, icon('search'), q), submit));
+  const controls = {};
+  const compact = window.matchMedia('(max-width: 700px)');
+  const filters = el('div', 'filters');
+  const drawer = el('div', 'filter-drawer');
+  const advanced = el('div', 'form-grid');
+  const more = button('更多筛选', () => toggle(drawer.hidden), 'text', 'filter');
+  drawer.id = mode + '-filters';
+  more.setAttribute('aria-controls', drawer.id);
+  function toggle(open) {
+    drawer.hidden = !open;
+    more.setAttribute('aria-expanded', String(open));
+    filters.classList.toggle('folded', !open);
+  }
+  function countExtra() {
+    const area = compact.matches ? form : drawer;
+    const count = [...area.querySelectorAll('input:not([type=search]),select:not([name=collection])')].filter(control =>
+      control.type === 'checkbox' ? control.checked : control.value.trim()).length;
+    const title = compact.matches ? '筛选条件' : '更多筛选';
+    more.replaceChildren(icon('filter'), count ? `${title}（${count}）` : title);
+  }
+  function add(container, name, control = input(name)) {
+    controls[name] = control;
+    control.setAttribute('aria-label', labels[name]);
+    container.append(field(labels[name], control));
+  }
+  add(filters, 'product', input('product', '不限'));
+  if (files) add(filters, 'kind', select('kind', Object.entries(kinds), '全部'));
+  else add(filters, facts ? 'attribute' : 'sku', input(facts ? 'attribute' : 'sku', '不限'));
+  add(filters, 'hardware_version', input('hardware_version', '不限'));
+  add(filters, 'version', input('version', '不限'));
+
+  if (files || facts) add(advanced, 'sku');
+  if (!files) add(advanced, 'kind', select('kind', Object.entries(kinds), '全部'));
+  for (const key of ['series', 'subject', 'role', 'locale', 'filename', 'ext', 'path', 'repo', 'commit', 'author']) {
+    add(advanced, key);
+  }
+  add(advanced, 'doc_date', input('doc_date', '', 'date'));
+  const history = input('include_history', '', 'checkbox');
+  const list = input('selection', '', 'checkbox');
+  const flags = el('div', 'actions', field('包含历史资料版本', history), files && field('列出所有匹配文件', list));
+  drawer.append(advanced, flags);
+  form.addEventListener('input', countExtra);
+  compact.addEventListener('change', countExtra);
+  drawer.addEventListener('invalid', () => toggle(true), true);
+  function updateRange() {
+    const daily = range.value === 'daily-reports';
+    controls.author.required = controls.doc_date.required = daily;
+    if (daily) toggle(true);
+  }
+  range.addEventListener('change', updateRange);
+  const clear = button('重置', () => {
+    form.reset();
+    toggle(false);
+    updateRange();
+    countExtra();
+    reset();
+  }, 'quiet');
+  filters.append(el('div', 'actions', more, clear));
+  form.append(filters, drawer);
+  toggle(false);
+  countExtra();
+
+  function request() {
+    const filters = {};
+    for (const [key, control] of Object.entries(controls)) {
+      if (control.value.trim() && key !== 'attribute') filters[key] = control.value.trim();
+    }
+    const body = { q: q.value.trim(), filters, limit: 20, include_history: history.checked };
+    if (range.value) body.collections = [range.value];
+    // Omit the default so the catalog can also infer an explicit list request from q.
+    if (files && list.checked) body.selection = 'list';
+    if (facts && controls.attribute.value.trim()) body.attribute = controls.attribute.value.trim();
+    return body;
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    search(request());
+  });
+  return {
+    form, q, submit, list, request, countExtra,
+    scope(id) {
+      range.value = id;
+      updateRange();
+    },
+    daily() {
+      range.value = 'daily-reports';
+      updateRange();
+      controls.author.focus();
+    },
+  };
+}

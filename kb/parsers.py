@@ -1,0 +1,375 @@
+"""Offline extraction with positions in the immutable text, never in cleaned HTML."""
+
+from __future__ import annotations
+
+import html
+import io
+import re
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+PARSER_VERSION = "local-1"
+# A fact must fit in a search snippet. Longer cells remain searchable as passages.
+MAX_SNIPPET = 400
+MAX_TEXT = 16 * 1024 * 1024
+MAX_PAGES = 1000
+MAX_LINES = 250_000
+MAX_CHUNKS = 100_000
+
+
+@dataclass(frozen=True)
+class Passage:
+    line_start: int
+    line_end: int
+    page: int | None
+    heading: str
+    snippet: str
+
+
+@dataclass(frozen=True)
+class Fact:
+    product: str
+    attribute: str
+    value: str
+    line: int
+    column: int
+    header_line: int
+    origin: str
+    unit: str | None = None
+    condition: str | None = None
+    refdes: str | None = None
+
+
+@dataclass
+class Parsed:
+    text: str
+    passages: list[Passage] = field(default_factory=list)
+    facts: list[Fact] = field(default_factory=list)
+    page_starts: list[int] = field(default_factory=list)
+
+
+def _plain(s: str) -> str:
+    """Keep visible labels, omit link targets and images from search projections."""
+    s = re.sub(r"!\[[^]\n]*\]\([^)\n]*\)", "", s)
+    s = re.sub(r"\[([^]\n]*)\]\([^)\n]*\)", r"\1", s)
+    s = re.sub(r"<br\s*/?>", " / ", s, flags=re.IGNORECASE)
+    s = re.sub(r"</?[a-zA-Z][^>\n]*>", " ", s)
+    s = html.unescape(s.replace("**", "").replace("\x60", ""))
+    return " ".join(s.split())
+
+
+def _cells(line: str) -> list[str]:
+    line = line.strip().removeprefix("|").removesuffix("|")
+    return [_plain(x.replace(r"\|", "|")) for x in re.split(r"(?<!\\)\|", line)]
+
+
+def _unit(value: str) -> str | None:
+    # Do not call a clock rate the unit of an SoC, nor bits bytes.
+    match = re.match(
+        r"^[+−-]?\s*\d+(?:\.\d+)?(?:\s*[x×~～–-]\s*\d+(?:\.\d+)?)*\s*"
+        r"(Gbit|Mbit|[kKmM]bit|GHz|MHz|kHz|Hz|MiB|GiB|KiB|GB|MB|KB|kB|Gb|Mb|Kb|"
+        r"mAh|Ah|Wh|mA|μA|µA|mW|mV|mm|cm|kg|mg|g|MP|dB(?:FS|V)?|°C|℃|"
+        r"小时|分钟|天|英寸|寸|[hWVAm%\"])(?![a-zA-Z])",
+        value,
+    )
+    return match[1] if match else None
+
+
+_SPEC_HEADERS = {
+    "规格",
+    "规格参数",
+    "规格项",
+    "主控资源",
+    "项目",
+    "参数名",
+    "属性",
+    "名称",
+    "参数",
+    "spec",
+    "specs",
+    "specification",
+    "specifications",
+    "item",
+    "parameter",
+    "property",
+    "resources",
+    "hardware",
+    "hardware resources",
+    "仕様",
+}
+_VALUE_HEADERS = {
+    "参数",
+    "参数值",
+    "值",
+    "内容",
+    "value",
+    "parameter",
+    "parameters",
+    "specification",
+    "仕様",
+}
+_SPEC = re.compile(
+    r"(?:产品|技术|硬件)?(?:规格(?:参数)?|技术参数)|(?:technical )?spec(?:ification)?s?|仕様",
+    re.IGNORECASE,
+)
+_COMPARE = re.compile(
+    r"产品对比|规格对比|产品比较|型号对比|(?:product )?comparison|比較", re.IGNORECASE
+)
+_COMPARISON_FIRST = {
+    "",
+    "硬件外设",
+    "硬件",
+    "特性",
+    "产品",
+    "商品",
+    "型号",
+    "feature",
+    "peripherals",
+    "model",
+    "product",
+    "product compare",
+} | _SPEC_HEADERS
+_NULL = {"", "-", "—", "/", "n/a", "待确认", "未知"}
+
+
+def _component(function: str) -> str | None:
+    """Only unambiguous component functions, not connectors or incidental mentions."""
+    description = re.split(r"[,，。;；]", function)[0]
+    if re.search(
+        r"拓展|扩展|接口|排针|卡座|转接|编码器|连接器|connector|expander", description, re.IGNORECASE
+    ):
+        return None
+    for label, pattern in (
+        ("电源管理芯片", r"电源管理(?:芯片|IC|单元)|\bPM(?:IC|U)\b"),
+        ("主控", r"主控(?:模组|制器|芯片|核心)?$"),
+        ("麦克风", r"麦克风|microphone"),
+        ("IMU", r"\bIMU\b|惯性测量单元|六轴姿态传感器"),
+        ("摄像头", r"(?:摄像头|图像传感器)$"),
+    ):
+        if re.search(pattern, description, re.IGNORECASE):
+            return label
+    return None
+
+
+def _table(
+    parsed: Parsed,
+    asset: dict,
+    heading: str,
+    header: list[str],
+    header_line: int,
+    line: int,
+    row: list[str],
+) -> None:
+    if len(row) != len(header) or len(row) < 2:
+        return
+    owner = asset.get("product") or asset.get("subject") or ""
+    fields = [s.casefold() for s in header]
+
+    def add(
+        product: str,
+        attribute: str,
+        value: str,
+        column: int,
+        origin: str,
+        condition: str | None = None,
+        refdes: str | None = None,
+        unit: str | None = None,
+    ) -> None:
+        if (
+            not attribute
+            or value.lower() in _NULL
+            or len(attribute) + len(value) + len(condition or "") + len(unit or "") + len(refdes or "")
+            > MAX_SNIPPET - 12
+        ):
+            return
+        parsed.facts.append(
+            Fact(
+                product,
+                attribute,
+                value,
+                line,
+                column,
+                header_line,
+                origin,
+                unit or _unit(value),
+                condition or None,
+                refdes,
+            )
+        )
+
+    # Generic two-column tables under other headings (pinout, revision history)
+    # are not specifications. Also accept the explicit 规格|参数 form without a heading.
+    explicit = fields[0] in {"规格", "specification"} and fields[1] in _VALUE_HEADERS
+    is_spec = _SPEC.fullmatch(heading) or (
+        explicit and not re.search("引脚|历史|版本|pinout|changelog", heading, re.IGNORECASE)
+    )
+    owner_column = bool(owner) and owner.casefold() in fields[1:]
+    comparison = _COMPARE.fullmatch(heading) or (is_spec and owner_column)
+    if is_spec and fields[0] in _SPEC_HEADERS and fields[1] in _VALUE_HEADERS:
+        extras = {}
+        for name, cell in zip(fields[2:], row[2:]):
+            if name in {"单位", "unit", "units"} and "unit" not in extras:
+                extras["unit"] = cell
+            elif (
+                name in {"条件", "工作条件", "测试条件", "condition", "conditions"}
+                and "condition" not in extras
+            ):
+                extras["condition"] = cell
+            else:
+                return
+        add(owner, row[0], row[1], 2, "spec", **extras)
+    elif comparison and fields[0] in _COMPARISON_FIRST:
+        if fields[0] in {"产品", "商品", "型号", "model", "product", ""} and not owner_column:
+            # Rows are products only when the table declares this orientation
+            # or a blank corner is followed by a recognizable property name.
+            if not fields[0] and not set(fields[1:]) & {"soc", "mcu", "flash", "主控", "型号"}:
+                return
+            for col, label in enumerate(header[1:], 2):
+                if row[0]:
+                    add(row[0], label, row[col - 1], col, "comparison")
+        else:
+            for col, model in enumerate(header[1:], 2):
+                if model and model.casefold() not in _VALUE_HEADERS:
+                    add(model, row[0], row[col - 1], col, "comparison")
+    elif (
+        asset.get("collection") == "schematic-desc"
+        and heading == "主要器件"
+        and header[:3] == ["位号", "型号", "作用"]
+    ):
+        label = _component(row[2])
+        if label:
+            add(owner, label, row[1], 2, "component", refdes=row[0])
+
+
+def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start=1, markdown=False):
+    """Group short adjacent lines. Never cross page, heading or table row boundaries."""
+    heading = ""
+    fence = None
+    header = None
+    header_line = 0
+    buf: list[str] = []
+    first = last = 0
+
+    def flush():
+        if buf:
+            parsed.passages.append(Passage(first, last, page, heading, "\n".join(buf)))
+            buf.clear()
+
+    for i, raw in enumerate(lines):
+        if start + i > MAX_LINES or len(parsed.passages) + len(parsed.facts) > MAX_CHUNKS:
+            raise ValueError("Document contains too many text records")
+        n = start + i
+        stripped = raw.strip()
+        if not stripped:
+            flush()
+            header = None
+            continue
+        if markdown:
+            marker = re.match(r"^(\x60{3,}|~{3,})", stripped)
+            if marker and (not fence or marker[1].startswith(fence)):
+                flush()
+                header = None
+                fence = None if fence else marker[1]
+                continue
+            if not fence:
+                h = re.match(r"^#{1,6}\s+(.+)$", stripped)
+                if h:
+                    flush()
+                    header = None
+                    heading = _plain(h[1][:8192]).strip(" #")[:150]
+                if "|" in stripped and len(raw) < 8192:
+                    if header is None and i + 1 < len(lines):
+                        sep = lines[i + 1].strip().strip("|")
+                        if (
+                            "|" in sep
+                            and len(sep) < 8192
+                            and all(re.fullmatch(r"\s*:?-{2,}:?\s*", cell) for cell in sep.split("|"))
+                        ):
+                            header = _cells(raw)
+                            header_line = n
+                    if header:
+                        if n == header_line + 1:
+                            continue
+                        if n > header_line + 1:
+                            _table(parsed, asset, heading, header, header_line, n, _cells(raw))
+                else:
+                    header = None
+        s = _plain(raw) if markdown and not fence and len(raw) < 8192 else stripped
+        if not s:
+            continue
+        if header or len(s) + sum(map(len, buf)) + len(buf) > MAX_SNIPPET:
+            flush()
+        # Preserve the single original line number for long Markdown/PDF lines.
+        offset = 0
+        while len(s) - offset > MAX_SNIPPET:
+            parsed.passages.append(Passage(n, n, page, heading, s[offset : offset + MAX_SNIPPET]))
+            offset += MAX_SNIPPET - 32
+        s = s[offset:]
+        if not buf:
+            first = n
+        last = n
+        buf.append(s)
+        if header:
+            flush()
+    flush()
+
+
+def _pdf(asset: dict, data: bytes) -> Parsed:
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PyPdfError
+    except ImportError:
+        raise ValueError("PDF parser is not installed") from None
+    try:
+        pdf = PdfReader(io.BytesIO(data))
+        if pdf.is_encrypted or not 0 < len(pdf.pages) <= MAX_PAGES:
+            raise ValueError
+        pages = []
+        count = 0
+        for page in pdf.pages:
+            text = (page.extract_text() or "").replace("\r\n", "\n").replace("\r", "\n")
+            count += len(text)
+            if count > MAX_TEXT:
+                raise ValueError
+            pages.append(text)
+    except (
+        PyPdfError,
+        ValueError,
+        OSError,
+        IndexError,
+        KeyError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+    ):
+        # Do not put raw file contents or library exceptions into task receipts.
+        raise ValueError("Unreadable, encrypted or oversized PDF") from None
+    if not any(text.strip() for text in pages):
+        raise ValueError("No extractable PDF text; OCR required")
+    parsed = Parsed("\n".join(pages))
+    start = 1
+    for i, page_text in enumerate(pages, 1):
+        lines = page_text.split("\n")
+        parsed.page_starts.append(start)
+        _segments(parsed, lines, asset, page=i, start=start)
+        start += len(lines)
+    return parsed
+
+
+def parse(asset: dict, data: bytes) -> Parsed:
+    """Extract offline. The caller owns input limits, job isolation and publication."""
+    ext = (asset.get("ext") or PurePosixPath(asset.get("path", "")).suffix).lower().lstrip(".")
+    if ext == "pdf":
+        return _pdf(asset, data)
+    if len(data) > MAX_TEXT or b"\x00" in data:
+        raise ValueError("Not a supported text document")
+    try:
+        raw = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("Not a UTF-8 document") from None
+    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    parsed = Parsed(text)
+    if text.count("\n") >= MAX_LINES:
+        raise ValueError("Document contains too many lines")
+    _segments(parsed, text.split("\n"), asset, markdown=ext in {"md", "mdx", "markdown"})
+    return parsed

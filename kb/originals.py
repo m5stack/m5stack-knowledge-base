@@ -308,6 +308,7 @@ def publish(
     expected=None,
     create=False,
     rollback=False,
+    rule=False,
     force=False,
 ):
     """Must run under BEGIN IMMEDIATE. A missing blob denotes an explicit offline reference."""
@@ -320,12 +321,22 @@ def publish(
     )
     policy = db.execute("SELECT channel FROM collections WHERE id=?", (collection,)).fetchone()
     check(policy, 403, "Unknown or forbidden collection")
+    if collection == "rules" or rule:
+        check(
+            collection == "rules"
+            and policy["channel"] == "rules"
+            and (rule or rollback)
+            and identity
+            and blob,
+            403,
+            "Use the rule publication endpoint",
+        )
     before = current(db, collection, key)
     old = json.loads(before["metadata"]) if before else {}
     actor = identity.id if identity else "local"
     if identity:
         identity.recheck(db)
-        if rollback:
+        if rollback or rule:
             identity.require("admin.write")
         else:
             check(policy["channel"] == "upload", 403, "Read-only source")

@@ -1,0 +1,248 @@
+"""Authorize each evidence hop against the active manifest, including historical reads."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections import Counter
+
+from fastapi import APIRouter, Request
+from pydantic import Field
+
+from . import knowledge
+from .access import Collection, Model, Short
+from .catalog import filter_assets, names_in_query, select_files
+from .db import canonical, check, digest, setting, transaction
+from .files import Query, by_collection, link
+from .originals import ASSET, as_asset, verified_bytes
+from .parsers_facts import requested_keys
+from .worker import reindex
+
+
+class ContentQuery(Query):
+    attribute: str = Field(default="", max_length=128)
+
+
+class TextRequest(Model):
+    doc_id: Short
+    revision: int = Field(ge=1)
+    offset: int = Field(default=0, ge=0, le=16777216)
+    limit: int = Field(default=4000, ge=1, le=16000)
+
+
+class IndexRequest(Model):
+    collection: Collection | None = None
+    doc_id: Short | None = None
+
+
+def enrich(db, user, citation, asset):
+    for key in ("source_rev", "sha256", "version", "hardware_version", "repo", "commit", "sku"):
+        if asset.get(key):
+            citation[key] = asset[key]
+    if db.execute("SELECT show_path FROM collections WHERE id=?", (asset["collection"],)).fetchone()[0]:
+        citation["path"] = asset.get("path_in_repo") or asset["path"]
+    if asset["collection"] in user.allowed("files.read"):
+        citation["links"] = link(asset["asset_id"])
+
+
+def ready(asset):
+    return (
+        asset["availability"] == "available"
+        and asset["parse_status"] == "ready"
+        and asset["indexed_version"] == knowledge.PARSER_VERSION
+    )
+
+
+def search(store, db, user, body: ContentQuery, mode):
+    allowed = user.restrict("search", body.collections, body.filters)
+    check(
+        body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
+    )
+    generation = setting(db, "catalog_generation")
+    index_generation = setting(db, "index_generation")
+    rows = filter_assets(by_collection(db, allowed), body.filters, body.include_history)
+    names = names_in_query(rows, body.q)
+    if names:
+        rows = [
+            a
+            for a in rows
+            if a.get("product") in names
+            or a.get("subject") in names
+            or set(a.get("related_products", [])).intersection(names)
+        ]
+    candidates = {a["asset_id"]: a for a in rows if ready(a)}
+    state = Counter(
+        r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
+    )
+    if not candidates:
+        result = knowledge.query(None, [], body.model_dump(), mode, members=rows)
+        result.update(index_generation=int(index_generation), index_status=state)
+        return result
+    try:
+        with store.connect(index=True) as idx:
+            result = knowledge.query(
+                idx, list(candidates.values()), body.model_dump(), mode, members=rows
+            )
+    except sqlite3.DatabaseError:
+        return {
+            "results": [],
+            "total": 0,
+            "outcome": "insufficient_evidence",
+            "degraded": "index_unavailable",
+            "resolved_filters": body.filters,
+            "index_generation": int(index_generation),
+        }
+    checked = set()
+    for row in result["results"]:
+        cite = row["citation"]
+        asset = candidates[cite["asset_id"]]
+        if asset["asset_id"] not in checked:
+            verified_bytes(store, db, asset)
+            checked.add(asset["asset_id"])
+        enrich(db, user, cite, asset)
+    user.recheck(db)
+    check(
+        generation == setting(db, "catalog_generation")
+        and index_generation == setting(db, "index_generation"),
+        409,
+        "Results changed, repeat query",
+    )
+    result.update(index_generation=int(index_generation), index_status=state)
+    return result
+
+
+def read(store, db, user, body: TextRequest):
+    user.require("text.read")
+    item = as_asset(
+        db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
+    )
+    check(item and item["collection"] in user.allowed("text.read"), 404, "Unknown revision")
+    check(ready(item), 409, "Text unavailable for this revision")
+    verified_bytes(store, db, item)
+    try:
+        with store.connect(index=True) as idx:
+            result = knowledge.read_text(idx, item, body.offset, body.limit)
+    except sqlite3.DatabaseError:
+        check(False, 503, "Index unavailable")
+    check(result, 409, "Text unavailable for this revision")
+    enrich(db, user, result["citation"], item)
+    user.recheck(db)
+    check(
+        db.execute(
+            "SELECT 1 FROM documents WHERE doc_id=? AND deleted_at IS NULL", (body.doc_id,)
+        ).fetchone(),
+        404,
+        "Unknown revision",
+    )
+    return result
+
+
+def follow_component(store, db, user, body, assets, direct):
+    """A visible fact may identify a manual. A known component must still match all file constraints."""
+    filters = direct["resolved_filters"]
+    if (
+        direct["outcome"] != "not_found"
+        or filters.get("kind") != "datasheet"
+        or not filters.get("product")
+        or not user.allowed("search")
+        or set(filters) & {"filename", "path", "subject", "asset_id", "commit", "repo", "path_in_repo"}
+    ):
+        return direct
+    keys = requested_keys(body.q, "")
+    if len(keys) != 1 or keys[0] not in {
+        "pmic",
+        "imu",
+        "camera",
+        "microphone",
+        "soc",
+        "rtc",
+        "magnetometer",
+        "speaker",
+    }:
+        return direct
+    if re.search(r"(?i)(?:\bv|版次?\s*)\d+|[a-z0-9_-]+\.(?:pdf|zip)", body.q):
+        return direct
+    if len(names_in_query(assets, body.q)) > 1:
+        return direct
+    needed = {k: v for k, v in filters.items() if k in ("product", "sku", "hardware_version")}
+    evidence = search(
+        store,
+        db,
+        user,
+        ContentQuery(
+            q=body.q, collections=body.evidence_collections, filters=needed, attribute=keys[0], limit=20
+        ),
+        "facts",
+    )
+    direct["trace"] = [
+        {"step": "catalog", "outcome": "not_found"},
+        {"step": "facts", "outcome": evidence["outcome"]},
+    ]
+    if evidence.get("degraded"):
+        direct["degraded"] = evidence["degraded"]
+    if evidence["outcome"] not in {"found", "conflict"}:
+        return direct
+    facts = [row for row in evidence["results"] if row["type"] == "fact" and row["key"] == keys[0]]
+    direct["evidence"] = facts
+    if evidence["outcome"] == "conflict" or not facts:
+        return direct
+    # Intersect a complete part identifier with an explicitly reviewed applicability relation.
+    candidates = filter_assets(assets, filters, body.include_history)
+    subjects = set()
+    for item in candidates:
+        part = item.get("subject")
+        if part and any(
+            re.search(
+                r"(?<![a-z0-9_-])" + re.escape(part) + r"(?![a-z0-9_-])",
+                f["value"],
+                re.IGNORECASE | re.ASCII,
+            )
+            for f in facts
+        ):
+            subjects.add(part)
+    if not subjects:
+        return direct
+    user.recheck(db)
+    retained = [r for r in candidates if r.get("subject") in subjects]
+    chosen = select_files(
+        retained,
+        {
+            "filters": filters,
+            "include_history": body.include_history,
+            "selection": body.selection or "one",
+        },
+    )
+    direct["trace"].append({"step": "component", "outcome": chosen["outcome"]})
+    direct.update(chosen)
+    return direct
+
+
+def register_retrieval(app, store):
+    router = APIRouter(prefix="/api/v1")
+
+    @router.post("/search")
+    @router.post("/facts")
+    def ask(req: Request, body: ContentQuery):
+        mode = req.url.path.rsplit("/", 1)[1]
+        req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
+        with store.connect() as db:
+            return search(store, db, req.state.identity, body, mode)
+
+    @router.get("/docs/{doc_id}/revisions/{revision}/text")
+    def read_text(req: Request, doc_id: Short, revision: int, offset: int = 0, limit: int = 4000):
+        body = TextRequest(doc_id=doc_id, revision=revision, offset=offset, limit=limit)
+        with store.connect() as db:
+            result = read(store, db, req.state.identity, body)
+            req.state.audit.update(result["citation"])
+            return result
+
+    @router.post("/admin/reindex", status_code=202)
+    def rebuild(req: Request, body: IndexRequest):
+        user = req.state.identity
+        user.require("admin.write")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            count = reindex(db, user.id, body.collection, body.doc_id)
+            return {"queued": count}
+
+    app.include_router(router)

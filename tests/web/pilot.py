@@ -1,0 +1,262 @@
+"""Read-only browser acceptance of the approved CoreS3 pilot, with an ephemeral session.
+
+BASE_URL and KB_TOKEN_FILE are required. KB_CA_FILE optionally names an independently
+verified self-signed leaf certificate. Runtime URLs, cookies and secrets stay out of reports.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+from ops.prepare_pilot import COMMITS, DOCS, MECH
+
+
+def chromium_args():
+    """Trust just the known site public key for a private self-signed deployment."""
+    certificate = os.environ.get("KB_CA_FILE")
+    if not certificate:
+        return []
+    public = subprocess.run(
+        ["openssl", "x509", "-in", certificate, "-pubkey", "-noout"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    der = subprocess.run(
+        ["openssl", "pkey", "-pubin", "-outform", "der"],
+        input=public,
+        capture_output=True,
+        check=True,
+    ).stdout
+    pin = base64.b64encode(hashlib.sha256(der).digest()).decode()
+    return ["--ignore-certificate-errors-spki-list=" + pin]
+
+
+def button(scope, name):
+    return scope.get_by_role("button", name=name, exact=True)
+
+
+def sample(page, args, stage):
+    def shot(label):
+        if args.screenshots:
+            page.screenshot(
+                path=args.screenshots / (label + ".png"),
+                mask=[page.locator("#username")],
+                animations="disabled",
+            )
+
+    def ask(mode, q, extra=None):
+        endpoint = {"文件": "files/search", "内容": "search", "规格": "facts"}[mode]
+        button(page.locator("#sections"), mode).click()
+        query = page.locator(".query:visible")
+        drawer = query.locator(".filter-drawer")
+        for key in ("repo", "commit", "path"):
+            control = query.locator(f'[name="{key}"]')
+            value = (extra or {}).get(key, "")
+            if value != control.input_value():
+                if not drawer.is_visible():
+                    query.locator("button[aria-controls]").click()
+                control.fill(value)
+        if drawer.is_visible():
+            query.locator("button[aria-controls]").click()
+        query.get_by_role("searchbox").fill(q)
+        with page.expect_response(lambda r: r.url.endswith("/api/v1/" + endpoint)) as observed:
+            query.get_by_role("searchbox").press("Enter")
+        response = observed.value
+        assert response.status == 200
+        expect(page.locator(".results:visible")).to_have_attribute("aria-busy", "false")
+        return response.json()
+
+    report = {"browser": page.context.browser.version, "originals": []}
+    approved = {}
+    if args.plan:
+        for group in json.loads(args.plan.read_text())["sources"]:
+            for entry in group["entries"]:
+                if "sha256" in entry:
+                    approved[(group["collection"], group["source_rev"], entry["path"])] = entry[
+                        "sha256"
+                    ]
+    stage[0] = "login"
+    expect(page.locator("#access-key")).to_be_visible()
+    shot("login")
+    page.locator("#access-key").fill(Path(os.environ["KB_TOKEN_FILE"]).read_text().strip())
+    page.locator("#access-key").press("Enter")
+    expect(page.locator("#work")).to_be_visible()
+    expect(page.locator("#access-key")).to_have_value("")
+    assert "kb_session" not in page.evaluate("document.cookie")
+    cases = [
+        (
+            "schematics",
+            DOCS,
+            "K128/Sch_M5_CoreS3_v1.0.pdf",
+            "找一下 K128 的原理图",
+            "58a15454eccb11d2668e1a9a3ad85943b9a58b104c5f1ed137b790192ec27c04",
+        ),
+        (
+            "design-sources",
+            MECH,
+            "Products/K128_CoreS3/Structures/CoreS3.stl",
+            "CoreS3.stl",
+            "e113f76db8d829b8737cfcc79c1835fa98274a9fc828ef5df5173b1c9c58e585",
+        ),
+        *(
+            ("code:M5Unified", revision, "src/utility/IMU_Class.cpp", "IMU_Class.cpp", None)
+            for revision in COMMITS
+        ),
+    ]
+    for index, (collection, revision, path, q, known) in enumerate(cases):
+        stage[0] = "select-" + str(index + 1)
+        filters = (
+            {"repo": "M5Unified", "commit": revision, "path": path}
+            if collection.startswith("code:")
+            else {}
+        )
+        data = ask("文件", q, filters)
+        assert data["outcome"] == "found"
+        (asset,) = data["results"]
+        assert asset["collection"] == collection and asset["source_rev"] == revision
+        assert (asset.get("path_in_repo") or asset["path"]) == path
+        if filters:
+            assert asset["commit"] == revision
+        result = page.locator(".results:visible article.file-row")
+        expect(result).to_have_attribute("data-asset-id", asset["asset_id"])
+        expect(result).to_contain_text(Path(path).name)
+        shot("file-" + str(index + 1))
+        stage[0] = "download-" + str(index + 1)
+        with page.expect_download() as event:
+            button(result, "下载").click()
+        download = event.value
+        content = download.path().read_bytes()
+        assert download.suggested_filename == Path(path).name
+        sha = hashlib.sha256(content).hexdigest()
+        assert sha == asset["sha256"] and len(content) == asset["size_bytes"]
+        if known:
+            assert sha == known
+        if args.plan:
+            assert sha == approved[(collection, revision, path)]
+        report["originals"].append(
+            {
+                "collection": collection,
+                "revision": asset["revision"],
+                "source_rev": revision,
+                "size_bytes": len(content),
+                "sha256": sha,
+            }
+        )
+    stage[0] = "content"
+    answer = ask("内容", "CoreS3 的电源管理芯片是什么")
+    assert answer["outcome"] == "found" and "AXP2101" in answer["results"][0]["value"]
+    expect(page.locator(".results:visible")).to_contain_text("AXP2101")
+    shot("content")
+    stage[0] = "facts"
+    answer = ask("规格", "CoreS3 的 Flash 有多大")
+    item = answer["results"][0]
+    assert answer["outcome"] == "found" and "16MB" in item["value"].upper().replace(" ", "")
+    assert item["citation"]["line_start"] == 69 and item["citation"]["source_rev"] == DOCS
+    expect(page.locator(".results:visible")).to_contain_text(item["value"])
+    shot("facts")
+    report["flash_line"] = item["citation"]["line_start"]
+    if button(page, "读正文").count():
+        stage[0] = "read"
+        button(page, "读正文").first.click()
+        expect(page.locator(".marked")).to_contain_text("Flash")
+        shot("text")
+        page.keyboard.press("Escape")
+        report["read"] = "verified"
+    else:
+        report["read"] = "not_granted"
+    stage[0] = "manual"
+    manual = ask("文件", "找 CoreS3 管供电的芯片手册")
+    assert manual["outcome"] == "found"
+    (match,) = manual["results"]
+    assert match["availability"] == "reference_only" and "links" not in match
+    assert match["subject"] == "AXP2101"
+    fact = manual["evidence"][0]
+    assert "AXP2101" in fact["value"] and fact["citation"]["line_start"] == 75
+    expect(page.locator(".results:visible .cross-evidence")).to_contain_text("AXP2101")
+    expect(page.locator(".results:visible .state")).to_have_text("尚未归档")
+    expect(button(page, "下载")).to_have_count(0)
+    report["manual"] = {
+        "subject": match["subject"],
+        "availability": match["availability"],
+        "evidence_line": fact["citation"]["line_start"],
+    }
+    shot("manual")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    shot("manual-mobile")
+    return report
+
+
+def main(args, stage):
+    url = urlsplit(os.environ["BASE_URL"])
+    if url.scheme != "https" and not (
+        url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError("Use HTTPS")
+    if (
+        not url.hostname
+        or url.username
+        or url.password
+        or url.path not in ("", "/")
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError("Invalid origin")
+    if args.screenshots:
+        args.screenshots.mkdir(mode=0o700, parents=True, exist_ok=True)
+    origin = url.scheme + "://" + url.netloc
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=chromium_args())
+        context = browser.new_context(
+            locale="zh-CN",
+            viewport={"width": 1440, "height": 940},
+            accept_downloads=True,
+            service_workers="block",
+        )
+        context.route(
+            "**/*",
+            lambda route: (
+                route.continue_() if route.request.url.startswith(origin + "/") else route.abort()
+            ),
+        )
+        page = context.new_page()
+        page.set_default_timeout(15000)
+        try:
+            page.goto(origin + "/")
+            report = sample(page, args, stage)
+            stage[0] = "logout"
+            page.locator("#account").click()
+            button(page, "退出登录").click()
+            expect(page.locator("#login")).to_be_visible()
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        finally:
+            if page.url.startswith(origin + "/") and page.locator("#work").is_visible():
+                context.request.delete(
+                    origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
+                )
+            context.close()
+            browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--screenshots", type=Path)
+    parser.add_argument(
+        "--plan", type=Path, help="Approved local plan.json for independent code hashes"
+    )
+    stage = ["setup"]
+    try:
+        main(parser.parse_args(), stage)
+    except Exception as error:  # noqa: BLE001 - redact playwright credential diagnostics
+        # Browser diagnostics can contain DOM text, typed input, private hosts and session metadata.
+        sys.exit(f"FAILED {stage[0]} ({type(error).__name__})")

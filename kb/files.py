@@ -126,7 +126,15 @@ def find_files(store, db, user: Identity, query: FileQuery):
     generation = int(setting(db, "catalog_generation"))
     assets = by_collection(db, allowed)
     raw = query.model_dump(exclude_none=True)
+    if query.evidence_collections:
+        user.restrict("search", query.evidence_collections)
     result = select_files(assets, raw)
+    if result["outcome"] == "not_found" and user.allowed("search"):
+        from .retrieval import follow_component
+
+        result = follow_component(store, db, user, query, assets, result)
+    user.recheck(db)
+    check(generation == int(setting(db, "catalog_generation")), 409, "Catalog changed, repeat query")
     rows = result["results"]
     result["total"] = len(rows)
     rows, result["next_cursor"] = page(db, user, query, generation, rows)

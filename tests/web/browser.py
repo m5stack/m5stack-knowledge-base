@@ -1,0 +1,413 @@
+"""Opt-in browser checks against the real loopback service and disposable test data.
+
+Run from the repository root using the command in tests/web/README.md.
+No deployed instance, existing KB_HOME or operator credential is needed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from benchmarks.replay_files import FIXTURE, seed, service
+from kb.access import Policy, issue
+from kb.db import Store, transaction
+from kb.originals import publish, stage
+from kb.worker import run
+
+WIDTHS = (1440, 1024, 768, 390, 320)
+BODY = b"# Progress\r\n\r\nHardware team\r\n"
+PRODUCT = "# DemoChip\n\n## 规格参数\n\n| 规格 | 参数 |\n| --- | --- |\n| Flash | 24 MB |\n"
+NAME = "note-" + ("example-" * 12) + "测试.md"
+
+
+def provision(store):
+    auth, expected = seed(store, json.loads(FIXTURE.read_bytes()))
+    with store.connect() as db, transaction(db):
+        granted = [*auth["librarian"]["files_collections"], "progress", "daily-reports"]
+        policy = Policy(
+            name="test-editor",
+            scopes=["files.read", "search", "text.read", "write", "admin.read", "admin.write"],
+            files_collections=granted,
+            search_collections=["products-docs", "progress"],
+            text_collections=["products-docs", "progress"],
+            write_collections=["progress", "daily-reports"],
+        )
+        auth["editor"] = issue(db, policy, actor="local")
+        auth["writer"] = issue(
+            db,
+            Policy(
+                name="test-writer",
+                scopes=["write"],
+                write_docs=[{"collection": "progress", "doc_key": "only"}],
+            ),
+            actor="local",
+        )
+        for index in range(23):
+            filename = f"spec-{index:02}.md" if index else NAME
+            payload = PRODUCT.encode() if not index else f"# Example {index}".encode()
+            product = "DemoChip" if not index else f"Example-{index:02}"
+            publish(
+                db,
+                "products-docs",
+                f"sample-{index}",
+                {
+                    "path": filename,
+                    "product": product,
+                    "kind": "document",
+                    "version": "v2.1",
+                    "hardware_version": "v1.3",
+                    "subject": "<b>Test</b>" if not index else product,
+                },
+                stage(store, filename, payload),
+            )
+    run(store, once=True)
+    return auth, expected
+
+
+def btn(page, name):
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def login(page, principal):
+    page.locator("#access-key").fill(principal["token"])
+    page.locator("#access-key").press("Enter")
+    expect(page.locator("#work")).to_be_visible()
+    expect(page.locator("#access-key")).to_have_value("")
+    assert "kb_session" not in page.evaluate("document.cookie")
+
+
+def logout(page):
+    page.locator("#account").click()
+    btn(page, "退出登录").click()
+    expect(page.locator("#login")).to_be_visible()
+
+
+def search(page, text):
+    q = page.get_by_role("searchbox")
+    q.fill(text)
+    with page.expect_response(lambda r: r.url.endswith("/files/search")) as response:
+        q.press("Enter")
+    assert response.value.status == 200
+    expect(page.locator(".results:visible")).to_have_attribute("aria-busy", "false")
+    return response.value.json()
+
+
+def screenshot(page, output, tag):
+    width = page.viewport_size["width"]
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (tag, width)
+    if output:
+        page.screenshot(path=output / f"{width}-{tag}.png", caret="initial")
+
+
+def layout(page, auth, output):
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900 if width > 700 else 844})
+        screenshot(page, output, "login")
+    login(page, auth["editor"])
+    expect(page.locator(".folder-entry")).to_be_visible()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900 if width > 700 else 844})
+        screenshot(page, output, "library")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.locator(".matches article").first.evaluate("el => window.savedRow = el")
+    refresh = btn(page, "刷新结果")
+    refresh.focus()
+    with page.expect_response(lambda r: "/files?" in r.url):
+        refresh.press("Enter")
+    expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
+    expect(refresh).to_be_focused()
+    assert page.evaluate("window.savedRow.isConnected")
+    btn(page, "加载更多").click()
+    expect(page.locator(".matches article")).to_have_count(23)
+    assert page.locator(".target b").count() == 0
+    page.evaluate("scrollTo(0, 0)")
+    btn(page, "更多筛选").click()
+    screenshot(page, output, "filters")
+    btn(page, "更多筛选").click()
+    page.locator(".folder-entry").click()
+    expect(page.locator(".filename")).to_have_text("guide.pdf")
+    page.locator(".crumbs button").first.click()
+    expect(page.locator(".folder-entry")).to_be_visible()
+
+
+def files(page, expected, output):
+    question = "DemoBoard 原理图"
+    result = search(page, question)
+    assert result["outcome"] == "ambiguous"
+    expect(page.locator(".matches article")).to_have_count(2)
+    expect(btn(page, "下载")).to_have_count(0)
+    screenshot(page, output, "ambiguous")
+    chosen = btn(page, "选定").first
+    chosen.focus()
+    chosen.press("Enter")
+    details = page.locator("dialog")
+    expect(details).to_contain_text(expected["a01"][1]["asset_id"])
+    screenshot(page, output, "details")
+    with page.expect_download() as event:
+        btn(details, "下载").click()
+    file = event.value
+    assert file.suggested_filename == "schematic.pdf" and file.path().read_bytes() == expected["a01"][2]
+    page.keyboard.press("Escape")
+    expect(chosen).to_be_focused()
+    page.locator('input[name="hardware_version"]').fill("v1.0")
+    assert search(page, question)["outcome"] == "found"
+    with page.expect_download() as event:
+        btn(page, "下载").click()
+    assert event.value.path().read_bytes() == expected["a01"][2]
+    page.locator('input[name="hardware_version"]').clear()
+    assert search(page, "DemoBoard-Lite 原理图")["outcome"] == "not_found"
+    expect(page.locator(".matches")).to_contain_text("没有符合条件的结果")
+    for question, label in [("DemoSensor 数据手册", "尚未归档"), ("DemoBoard 固件", "暂不可用")]:
+        assert search(page, question)["outcome"] == "found"
+        expect(page.locator(".state")).to_have_text(label)
+        expect(btn(page, "下载")).to_have_count(0)
+    assert search(page, "找一下 DemoBoard 的源文件")["outcome"] == "ambiguous"
+    expect(page.locator(".matches article")).to_have_count(3)
+    btn(page, "列出全部").click()
+    expect(btn(page, "下载")).to_have_count(3)
+
+
+def knowledge(page, output, limited=False):
+    btn(page, "规格").click()
+    q = page.get_by_role("searchbox")
+    q.fill("DemoChip 的 Flash 有多大")
+    q.press("Enter")
+    row = page.locator(".results:visible .evidence")
+    expect(row).to_contain_text("24 MB")
+    expect(row).to_contain_text("第 7 行")
+    if limited:
+        expect(btn(row, "读正文")).to_have_count(0)
+        expect(btn(row, "查看原件")).to_have_count(0)
+        return
+    screenshot(page, output, "fact")
+    btn(row, "读正文").click()
+    expect(page.locator(".marked")).to_contain_text("24 MB")
+    page.keyboard.press("Escape")
+    btn(row, "查看原件").click()
+    expect(page.locator("dialog")).to_contain_text(NAME)
+    page.keyboard.press("Escape")
+    q.fill("DemoChip 一次充电能撑多久")
+    q.press("Enter")
+    expect(page.locator(".results:visible")).to_contain_text("证据不足")
+    btn(page, "内容").click()
+    page.get_by_role("searchbox").fill("DemoChip")
+    page.get_by_role("searchbox").press("Enter")
+    expect(page.locator(".results:visible .evidence").first).to_contain_text("DemoChip")
+
+
+def edit(page, client, auth, output):
+    btn(page, "协作").click()
+    form = page.locator("form.entry:visible")
+    form.locator("input[type=file]").set_input_files(
+        {"name": "progress.md", "mimeType": "text/markdown", "buffer": BODY}
+    )
+    form.locator('[name="doc_key"]').fill("team-progress")
+    screenshot(page, output, "upload")
+    with page.expect_response(lambda r: r.url.endswith("/progress/files")) as received:
+        btn(form, "上传原件").click()
+    assert received.value.status == 202
+    first = received.value.json()
+    expect(page.locator("#work")).to_contain_text(first["asset_id"])
+    btn(page, "查看原件").click()
+    btn(page.locator("dialog"), "编辑文档").click()
+    text = form.locator("textarea")
+    expect(text).to_have_value(BODY.decode().replace("\r\n", "\n"))
+    expect(form.locator('[name="expected_revision"]')).to_have_value("1")
+    text.fill("Updated\n")
+    screenshot(page, output, "edit")
+    with page.expect_response(lambda r: r.url.endswith("/docs/team-progress")) as saved:
+        btn(form, "保存修订").click()
+    second = saved.value.json()
+    assert second["revision"] == 2 and second["asset_id"] != first["asset_id"]
+    # The link stays fixed after replacing the current revision.
+    page.goto(str(client.base_url) + "/#file/" + first["asset_id"])
+    expect(page.locator("dialog")).to_contain_text(first["asset_id"])
+    with page.expect_download() as event:
+        btn(page.locator("dialog"), "下载").click()
+    assert event.value.path().read_bytes() == BODY
+    page.keyboard.press("Escape")
+    btn(page, "写入文档").click()
+    text.fill("browser draft")
+    competing = client.put(
+        "/api/v1/collections/progress/docs/team-progress",
+        headers={"Authorization": "Bearer " + auth["editor"]["token"], "If-Match": '"2"'},
+        json={"markdown": "Other editor"},
+    )
+    assert competing.status_code == 200
+    btn(form, "保存修订").click()
+    expect(form).to_contain_text("修订冲突")
+    expect(text).to_have_value("browser draft")
+    btn(form, "清空").click()
+    btn(page, "放弃草稿").click()
+    form.locator('[name="collection"]').select_option("daily-reports")
+    form.locator('[name="author_id"]').fill("editor")
+    form.locator('[name="report_date"]').fill("2026-12-17")
+    expect(form.locator('[name="doc_key"]')).to_have_value("report:editor:2026-12-17")
+    text.fill("Daily report")
+    with page.expect_response(lambda r: "/daily-reports/docs/" in r.url) as published:
+        btn(form, "保存修订").click()
+    assert published.value.status == 200
+    btn(page, "文件").click()
+    btn(page.locator(".tree"), "日报").click()
+    query = page.locator(".query:visible")
+    query.get_by_label("作者 ID").fill("editor")
+    query.get_by_label("内容日期").fill("2026-12-17")
+    query.get_by_role("searchbox").clear()
+    btn(query, "查找").click()
+    expect(page.locator(".results:visible article")).to_have_count(1)
+
+
+def admin(page, output):
+    btn(page, "管理").click()
+    expect(page.locator(".metrics")).to_be_visible()
+    screenshot(page, output, "admin")
+    btn(page, "新建集合").click()
+    panel = page.locator("dialog[open]")
+    panel.locator('input[name="id"]').fill("example-collection")
+    btn(panel, "新建集合").click()
+    expect(panel).to_have_count(0)
+    nav = page.get_by_label("管理栏目")
+    nav.select_option("collections")
+    expect(page.locator(".table-wrap")).to_contain_text("example-collection")
+    nav.select_option("keys")
+    btn(page, "创建密钥").click()
+    panel.locator('[name="name"]').fill("ephemeral")
+    panel.locator('[name="search_collections"]').fill("example-collection")
+    btn(panel, "创建密钥").click()
+    expect(panel.get_by_label("访问密钥")).to_have_attribute("type", "password")
+    page.keyboard.press("Escape")
+    row = page.locator("tr").filter(has_text="ephemeral")
+    btn(row, "查看").click()
+    expect(panel).to_contain_text("example-collection")
+    btn(panel, "撤销密钥").click()
+    btn(page, "撤销").click()
+    expect(panel).to_have_count(0)
+    expect(row.locator("td").last).not_to_have_text("—")
+    for code in ("audit", "usage", "jobs"):
+        nav.select_option(code)
+        expect(page.locator(".table-wrap")).to_be_visible()
+
+
+def mobile(browser, url, auth, expected, output):
+    context = browser.new_context(
+        locale="zh-CN",
+        accept_downloads=True,
+        reduced_motion="reduce",
+        viewport={"width": 390, "height": 844},
+        has_touch=True,
+    )
+    page = context.new_page()
+    page.set_default_timeout(5000)
+    page.goto(url)
+    login(page, auth["editor"])
+    page.locator(".tree summary").tap()
+    page.keyboard.press("Escape")
+    expect(page.locator(".tree summary")).to_be_focused()
+    page.locator(".tree summary").tap()
+    btn(page.locator(".tree"), "原理图").tap()
+    page.locator(".folder-entry").filter(has_text="DemoBoard").tap()
+    page.locator(".folder-entry").filter(has_text="v1.0").tap()
+    expect(page.locator(".filename")).to_have_text("schematic.pdf")
+    screenshot(page, output, "folder")
+    with page.expect_download() as download:
+        btn(page, "下载").tap()
+    assert download.value.path().read_bytes() == expected["a01"][2]
+    assert search(page, "DemoBoard 原理图")["outcome"] == "ambiguous"
+    btn(page, "选定").first.tap()
+    expect(page.locator("dialog")).to_contain_text("硬件版本")
+    screenshot(page, output, "selected")
+    btn(page, "关闭").tap()
+    btn(page, "筛选条件").tap()
+    screenshot(page, output, "all-filters")
+    btn(page, "协作").tap()
+    screenshot(page, output, "upload")
+    btn(page, "管理").tap()
+    expect(page.locator(".metrics")).to_be_visible()
+    screenshot(page, output, "admin")
+    logout(page)
+    context.close()
+
+
+def exercise(browser, output):
+    with tempfile.TemporaryDirectory(prefix="kb-web-") as tmp:
+        store = Store(Path(tmp) / "store")
+        auth, expected = provision(store)
+        with service(store, live=True) as client:
+            context = browser.new_context(locale="zh-CN", accept_downloads=True)
+            page = context.new_page()
+            page.set_default_timeout(5000)
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            # Playwright WebKit injects an empty "body {}" style for screenshots.
+            # Capture CSP violations from the page and allow only that known tool injection.
+            page.add_init_script("""
+                let injected = 0;
+                new MutationObserver(records => {
+                  for (const r of records) for (const node of r.addedNodes)
+                    if (node.nodeName === 'STYLE' && node.textContent === 'body {}') injected++;
+                }).observe(document, {childList: true, subtree: true});
+                document.addEventListener('securitypolicyviolation', e => {
+                  if (e.effectiveDirective === 'style-src-elem' && e.blockedURI === 'inline' &&
+                      e.lineNumber === 5 && !e.sourceFile && injected > 0) { injected--; return; }
+                  console.error('TEST_CSP:' + e.effectiveDirective);
+                });
+            """)
+            page.on(
+                "console", lambda m: errors.append(m.text) if m.text.startswith("TEST_CSP:") else None
+            )
+            page.goto(str(client.base_url))
+            expect(page.locator("#access-key")).to_be_visible()
+            assert page.locator(".brand img").evaluate("image => image.naturalWidth > 0")
+            try:
+                layout(page, auth, output)
+                files(page, expected, output)
+                knowledge(page, output)
+                edit(page, client, auth, output)
+                admin(page, output)
+                logout(page)
+                login(page, auth["text_reader"])
+                expect(btn(page, "文件")).to_have_count(0)
+                knowledge(page, output, limited=True)
+                logout(page)
+                login(page, auth["writer"])
+                expect(btn(page, "文件")).to_have_count(0)
+                expect(btn(page, "管理")).to_have_count(0)
+                btn(page, "写入文档").click()
+                form = page.locator("form.entry:visible")
+                expect(form.locator('[name="doc_key"]')).to_have_value("only")
+                form.locator("textarea").fill("Submitted")
+                btn(form, "保存修订").click()
+                expect(page.locator("dl.info:visible")).to_contain_text("内部修订")
+                expect(btn(page, "查看原件")).to_have_count(0)
+                logout(page)
+            finally:
+                if errors:
+                    print("Client errors", errors)
+                context.close()
+            assert not errors
+            mobile(browser, str(client.base_url), auth, expected, output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=["chromium", "firefox", "webkit"], default="chromium")
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = getattr(p, args.browser).launch()
+        try:
+            exercise(browser, args.screenshots)
+            print(f"{args.browser} {browser.version} passed")
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

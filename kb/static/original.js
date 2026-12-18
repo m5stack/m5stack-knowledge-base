@@ -1,0 +1,116 @@
+import { api, button, bytes, canReadFile, canReadText, collectionName, compact, copy, dateTime,
+  dialog, el, icon, idPart, info, kindName, notify, run, status } from './core.js';
+import { canEdit } from './access.js';
+import { readText } from './evidence.js';
+
+export const availability = {
+  available: '可下载', reference_only: '尚未归档', unavailable: '暂不可用',
+};
+const roles = {
+  mainboard: '主板', accessory: '配件', base: '底座', example: '示例',
+  pcb: 'PCB 工程', mechanical: '结构设计', template: '模板', firmware: '固件', guide: '使用指南',
+  library: '库文件', license: '许可证', component: '元器件', rule: '规则',
+};
+export const parseStates = {
+  pending: '待解析', queued: '排队中', running: '正在解析', processing: '正在解析',
+  indexed: '已索引', ready: '已就绪', skipped: '已跳过', failed: '解析失败', unsupported: '不支持解析',
+  complete: '已完成', completed: '已完成', unchanged: '没有变化', published: '已发布', stale: '已过期', superseded: '已被替代',
+};
+export function iconFor(asset) {
+  if (asset.kind === 'source_code') return 'code';
+  if (asset.kind === 'datasheet') return 'book';
+  if (['design_source', 'firmware', 'schematic_pdf'].includes(asset.kind)) return 'chip';
+  return 'file';
+}
+export const roleName = role => Object.hasOwn(roles, role) ? roles[role] : role;
+export const canDownload = asset => canReadFile(asset.collection) && asset.availability === 'available'
+  && asset.links?.original === `/api/v1/files/${asset.asset_id}/original`;
+
+export function stateLabel(asset) {
+  const state = asset.availability;
+  const style = state === 'available' ? 'ok' : state === 'reference_only' ? 'reference' : 'problem';
+  return el('span', 'state ' + style, icon(style === 'ok' ? 'check' : style === 'reference' ? 'link' : 'alert'),
+    availability[state] || '无法取得');
+}
+const downloadPath = asset => `/files/${idPart(asset.asset_id)}/original`;
+export async function getBytes(asset, signal) {
+  const data = await api(downloadPath(asset), { signal, binary: true });
+  if (asset.size_bytes != null && data.byteLength !== asset.size_bytes) throw new Error('原件长度不符，已停止取件。');
+  if (asset.sha256 && globalThis.crypto?.subtle) {
+    const hash = await crypto.subtle.digest('SHA-256', data);
+    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (hex !== asset.sha256.toLowerCase()) throw new Error('原件摘要不符，已停止取件。');
+  }
+  return data;
+}
+export function downloadButton(asset, message, css = 'text', signal) {
+  const btn = button('下载', () => run(btn, message, '正在取得原件…', async () => {
+    const data = await getBytes(asset, signal);
+    if (signal?.aborted) return;
+    const link = el('a');
+    // Uploaded content is always an attachment, never HTML in the application origin.
+    link.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
+    link.download = asset.filename || asset.asset_id;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    const verified = asset.sha256 && globalThis.crypto?.subtle ? '，SHA-256 一致' : '';
+    notify(message, `已发起下载 «${asset.filename || asset.asset_id}»（${bytes(data.byteLength)}）${verified}。`, 'success');
+  }), css, 'download');
+  return btn;
+}
+
+export function openAsset(id, navigate) {
+  const { panel, content, signal } = dialog('原件详情');
+  const message = status();
+  const actions = el('div', 'actions');
+  content.append(message);
+  async function load() {
+    notify(message, '正在核对原件与权限…');
+    try {
+      const asset = await api('/files/' + idPart(id), { signal });
+      if (asset.asset_id !== id) throw new Error('返回的原件与选择不一致。');
+      notify(message);
+      const meta = info([
+        ['所属集合', collectionName(asset.collection)], ['相对路径', asset.path],
+        ['资料类型', compact([kindName(asset.kind), roleName(asset.role)])],
+        ['适用对象', compact([asset.subject, asset.product !== asset.subject && asset.product || '', asset.sku])],
+        ['关联产品', asset.related_products?.join('、')],
+        ['硬件版本', asset.hardware_version || '未标明'], ['资料版本', asset.version || '未标明'],
+        ['内部修订', asset.revision], ['更新日期', dateTime(asset.created_at)], ['来源', asset.source === 'upload' ? '授权上传' : asset.source],
+        ['快照', asset.source_rev !== asset.commit && asset.source_rev || ''],
+        ['仓库', asset.repo], ['提交', asset.commit], ['仓库内路径', asset.path_in_repo],
+        ['内容日期', asset.doc_date || asset.report_date], ['作者', asset.author_id],
+        ['语言', asset.locale], ['文件大小', asset.size_bytes != null ? asset.size_bytes.toLocaleString() + ' 字节' : ''],
+        ['SHA-256', asset.sha256 && el('code', '', asset.sha256)],
+        ['正文', parseStates[asset.parse_status] || asset.parse_status],
+        ['文档标识', asset.doc_id], ['原件标识', asset.asset_id],
+      ]);
+      if (canDownload(asset)) {
+        actions.append(downloadButton(asset, message, 'primary', signal));
+        actions.append(button('复制站内链接', () => copy(`${location.origin}/#file/${idPart(id)}`, message,
+          '已复制固定修订链接。接收者需用自己的账户登录。'), 'outline', 'link'));
+      }
+      if (canReadText(asset.collection) && asset.availability === 'available') {
+        actions.append(button('读正文', () => readText(asset), 'outline', 'book'));
+      }
+      if (canEdit(asset) && canDownload(asset)) {
+        actions.append(button('编辑文档', () => {
+          panel.close();
+          navigate('write', { asset });
+        }, 'outline', 'edit'));
+      }
+      const note = asset.availability === 'reference_only' ? '仅登记来源线索，尚未归档原件。'
+        : asset.availability === 'unavailable' ? '原件暂不可用，请联系资料维护者。' : '';
+      content.replaceChildren(
+        el('div', 'object-heading', icon(iconFor(asset)), el('h3', '', asset.filename), stateLabel(asset)),
+        note && el('p', 'sub', note), actions, message, meta,
+      );
+    } catch (error) {
+      if (signal.aborted) return;
+      notify(message, error.message, 'error', button('重试', load));
+    }
+  }
+  load();
+}

@@ -1,0 +1,456 @@
+"""Synthetic, non-benchmark questions exercise the independent local retrieval layer."""
+
+import io
+import sqlite3
+
+import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+from kb import knowledge
+from kb.parsers import MAX_SNIPPET
+
+
+@pytest.fixture
+def db():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    knowledge.init_index(db)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def doc(sid="a", model="Scout7", **changes):
+    return {
+        "asset_id": sid,
+        "doc_id": "doc-" + sid,
+        "revision": 1,
+        "product": model,
+        "collection": "products-docs",
+        "path": sid + ".md",
+        **changes,
+    }
+
+
+def add(db, source, *args, **kwargs):
+    asset = doc(*args, **kwargs)
+    data = source if isinstance(source, bytes) else source.encode()
+    knowledge.publish(db, asset, knowledge.parse(asset, data))
+    return asset
+
+
+def ask(db, assets, q="", *, mode="search", **kwargs):
+    return knowledge.query(db, assets, {"q": q, **kwargs}, mode)
+
+
+SPEC = "## 规格参数\n| 规格 | 参数 |\n| --- | --- |\n"
+
+
+def test_exact_owner_qualifiers_and_citation(db):
+    a = add(
+        db,
+        SPEC + "| 产品重量 | 31.5g |\n| 毛重 | 99.8g |\n| Flash | 48MB |\n| PSRAM | 12MB |\n",
+        sku="F771",
+        aliases=["BlueBoard"],
+    )
+    b = add(db, SPEC + "| 产品重量 | 12.1g |", "b", "Scout7-SE", sku="F771-SE")
+    for q in ("Scout7 多重", "F771 产品重量", "BlueBoard 有多沉", "How heavy is Scout7?"):
+        response = ask(db, [a, b], q)
+        assert response["outcome"] == "found"
+        assert response["total"] == 1
+        item = response["results"][0]
+        assert item["product"] == "Scout7"
+        assert item["unit"] == "g"
+        assert item["value"] == "31.5g"
+        assert item["citation"] == {
+            "asset_id": "a",
+            "doc_id": "doc-a",
+            "revision": 1,
+            "collection": "products-docs",
+            "line_start": 4,
+            "line_end": 4,
+            "header_line": 2,
+            "column": 2,
+            "parser_version": knowledge.PARSER_VERSION,
+        }
+    for q in ("Scout7 连包装多重", "Scout7 gross weight"):
+        assert ask(db, [a, b], q)["results"][0]["value"] == "99.8g"
+    assert ask(db, [a, b], "Scout7-SE 多重")["results"][0]["value"] == "12.1g"
+    assert ask(db, [a, b], "F771 闪存")["results"][0]["value"] == "48MB"
+    assert ask(db, [a, b], "F771 PSRAM")["results"][0]["value"] == "12MB"
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Scout7 的机身重量",
+        "Scout7 电池可以用多久",
+        "Scout7 一次充电能工作多久",
+        "Scout7 的续航",
+        "Scout7 多少小时续航",
+        "Scout7 的麦克风有多少个",
+        "Scout7Pro 的毛重",
+        "Scout7 Pro 的毛重",
+        "F771X 毛重",
+        "UnknownBoard 的毛重",
+        "Scout7 v99.3 的毛重",
+        "Scout7-SL 毛重",
+    ],
+)
+def test_not_substituted(db, q):
+    a = add(db, SPEC + "| 毛重 | 300g |\n| 锂电池 | 50mAh |\n| 麦克风 | X810 |", sku="F771")
+    result = ask(db, [a], q)
+    assert result["outcome"] == "insufficient_evidence"
+    assert result["results"] == []
+
+
+def test_tables_and_pins(db):
+    a = add(
+        db,
+        """# Scout7
+## 引脚分配
+| 规格 | 参数 |
+| --- | --- |
+| Flash | GPIO13 |
+
+## 版本历史
+| 规格 | 参数 |
+| --- | --- |
+| Flash | 101MB |
+
+~~~
+## 规格参数
+| 规格 | 参数 |
+| --- | --- |
+| Flash | 202MB |
+~~~
+
+## 产品对比
+| 功能 | 小型 | 大型 |
+| --- | --- | --- |
+| 补光 | 红 | 紫 |
+
+| 硬件外设 | [Scout7-Lite](/preview) | [Scout7](/original) ![img](/pic) |
+| :----- | ---: | --- |
+| Flash | 8MB | 64MB |
+| 电池容量 | 160mAh | 710mAh |
+""",
+    )
+    page = ask(db, [a], "Scout7 闪存")
+    assert page["total"] == 1
+    item = page["results"][0]
+    assert item["origin"] == "comparison"
+    assert item["value"] == "64MB"
+    assert item["citation"]["column"] == 3
+    battery = ask(db, [a], "Scout7 电池容量")["results"][0]
+    assert battery["value"] == "710mAh"
+    assert "/pic" not in str(page)
+    assert ask(db, [a], "补光")["results"][0]["type"] == "passage"
+    assert ask(db, [a], mode="facts", attribute="补光")["results"] == []
+    assert ask(db, [a], "GPIO13")["results"][0]["type"] == "passage"
+
+
+def test_multiple_products_per_row_and_nonmetric_corpus(db):
+    a = add(
+        db,
+        """# Products
+## Comparison
+| Model | Flash | PSRAM |
+| --- | --- | --- |
+| Scout7 | 46MB | 3MB |
+| Scout8 | 8MB | 64MB |
+""",
+    )
+    assert ask(db, [a], "Scout7 Flash")["results"][0]["value"] == "46MB"
+    assert ask(db, [a], "Scout7 PSRAM")["results"][0]["value"] == "3MB"
+    assert ask(db, [a], "Scout8 PSRAM")["outcome"] == "insufficient_evidence"
+
+
+def test_conflict_across_tools_and_early_limit(db):
+    page = add(db, SPEC + "| MIC | PDM 数字麦克风 @PX3701 |")
+    sketch = add(
+        db,
+        """## 主要器件
+| 位号 | 型号 | 作用 | 证据 |
+| --- | --- | --- | --- |
+| U8 | PY1101 | PDM 麦克风 | 图 8 |
+| U9 | DX81 | 麦克风编码器 | 图 9 |
+| U5 | J20 | 主控模组，连接麦克风 | 图 5 |
+""",
+        "b",
+        collection="schematic-desc",
+    )
+    q = "Scout7 麦克风料号"
+    for mode in ("facts", "search"):
+        result = ask(db, [page, sketch], q, mode=mode)
+        assert result["outcome"] == "conflict"
+        assert result["total"] == 2
+        assert result["results"][1]["citation"]["refdes"] == "U8"
+        assert {row["citation"]["asset_id"] for row in result["results"]} == {"a", "b"}
+        assert ask(db, [page, sketch], q, mode=mode, limit=1)["outcome"] == "conflict"
+        assert ask(db, [page], q, mode=mode)["outcome"] == "found"
+        assert ask(db, [sketch], q, mode=mode)["outcome"] == "found"
+
+
+def test_same_value_different_units_and_conditions(db):
+    a = add(db, SPEC + "| 产品重量 | 25g |")
+    b = add(db, SPEC + "| 产品重量 | 0.025kg |", "b")
+    assert ask(db, [a, b], "Scout7 产品重量")["outcome"] == "found"
+    c = add(db, SPEC + "| 产品重量 | 26g |", "c")
+    assert ask(db, [a, b, c], "Scout7 产品重量")["outcome"] == "conflict"
+    assert ask(db, [a, {**c, "hardware_version": "v3"}], "Scout7 产品重量")["outcome"] == "found"
+    c = add(
+        db,
+        """## 规格参数
+规格 | 参数 | 工作条件
+--- | --- | ---
+工作电流 | 7.8mA | 待机
+工作电流 | 23mA | 发射
+""",
+        "c",
+    )
+    result = ask(db, [c], "Scout7 工作电流")
+    assert result["outcome"] == "found"
+    assert [x["condition"] for x in result["results"]] == ["待机", "发射"]
+    assert [x["unit"] for x in result["results"]] == ["mA", "mA"]
+
+
+def test_series_coverage_and_comparison(db):
+    first = add(db, SPEC + "| SoC | AL22 |\n| MCU | NZ500 |\n| 无线模块 SoC | LV1 |", series="Scout")
+    second = add(db, SPEC + "| MCU | B100 |\n| Flash | 7MB |", "b", "Scout7B", series="Scout")
+    third = add(db, SPEC + "| MCU | C900 |", "c", "Scout7X", series="Others")
+    docs = [first, second, third]
+    series = ask(db, docs, "Scout 系列的主控")
+    assert series["outcome"] == "found"
+    assert {x["value"] for x in series["results"]} == {"AL22", "B100"}
+    comparison = ask(db, docs, "Scout7B 与 Scout7 的主控有什么差异")
+    assert [x["product"] for x in comparison["results"]] == ["Scout7B", "Scout7"]
+    assert ask(db, docs, "Scout7 的 MCU")["results"][0]["value"] == "NZ500"
+    missing = ask(db, docs, "Scout 系列的闪存")
+    assert missing["outcome"] == "insufficient_evidence"
+    assert missing["coverage"]["missing_products"] == ["Scout7"]
+
+
+def test_historical_editions_and_rebuild(db):
+    first = add(db, SPEC + "| 闪存 | 1MB |\n\n.oldtok")
+    last = add(db, SPEC + "| 闪存 | 8MB |\n\n.newtok", "b", revision=4, doc_id=first["doc_id"])
+    parsed = knowledge.parse(first, (SPEC + "| 闪存 | 1MB |\n\n.oldtok").encode())
+    knowledge.publish(db, first, parsed)
+    knowledge.init_index(db)
+    stale = {**first, "indexed_revision": 4}
+    assert ask(db, [stale, last], "oldtok")["results"] == []
+    assert ask(db, [last], "newtok")["results"][0]["citation"]["revision"] == 4
+    assert ask(db, [last], "Scout7 闪存")["results"][0]["value"] == "8MB"
+    assert "1MB" in knowledge.read_text(db, first, 0, 1024)["text"]
+    assert ask(db, [first], "oldtok")["total"] == 1
+    for asset in ({**last, "availability": "unavailable"}, {**last, "deleted": True}):
+        assert ask(db, [asset], "Scout7 Flash")["results"] == []
+    db.execute("UPDATE extracted SET parser='stale' WHERE asset_id=?", (last["asset_id"],))
+    assert knowledge.read_text(db, last, 0, 40) is None
+    assert ask(db, [last], "newtok")["results"] == []
+
+
+def test_publish_rollback_and_fts_visibility(db):
+    a = add(db, "## Cover\n\n断电后重启观察状态\n\nstate_machine.start()\n\n第二次重启")
+    db.commit()
+    expected = ask(db, [a], "重启")
+    assert expected["total"] == 2
+    assert expected["results"][0]["heading"] == "Cover"
+    assert "state_machine" in ask(db, [a], "state_machine.start")["results"][0]["snippet"]
+    add(db, "## Hidden\n\n重启\n\n" + "重启 " * 100, "hidden")
+    assert ask(db, [a], "重启") == expected
+    db.rollback()
+    assert ask(db, [a], "重启") == expected
+    assert ask(db, [], "重启")["results"] == []
+    assert ask(db, [a], '"missing" NEAR(foo bar) *')["results"] == []
+
+
+def test_read_text_uses_characters_and_lines(db):
+    a = add(db, "\ufeff温度\r\n范围\r\n\r\n配置", path="readme.txt")
+    first = knowledge.read_text(db, a, 0, 7)
+    assert first["text"] == "温度\n范围\n\n"
+    assert first["citation"]["line_start"] == 1
+    assert first["citation"]["line_end"] == 3
+    second = knowledge.read_text(db, a, first["next_offset"], 20)
+    assert second["text"] == "配置"
+    assert second["citation"]["line_start"] == 4
+    assert second["next_offset"] is None
+    assert "offset" not in ask(db, [a], "温度")["results"][0]
+
+
+def test_long_lines_are_bounded_and_utf8_is_strict(db):
+    a = add(db, "左" * MAX_SNIPPET + "硬件校准" + "右" * MAX_SNIPPET)
+    matches = ask(db, [a], "校准")["results"]
+    assert matches and all(len(x["snippet"]) <= MAX_SNIPPET for x in matches)
+    assert all(x["citation"]["line_start"] == x["citation"]["line_end"] == 1 for x in matches)
+    for source in (b"\xff", b"invalid\x00text"):
+        with pytest.raises(ValueError):
+            knowledge.parse(a, source)
+
+
+def _pdf(pages):
+    writer = PdfWriter()
+    for text in pages:
+        page = writer.add_blank_page(width=300, height=300)
+        if not text:
+            continue
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        page[NameObject("/Resources")] = DictionaryObject(
+            {
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+            }
+        )
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 10 Tf 20 250 Td ({text}) Tj ET".encode())
+        page[NameObject("/Contents")] = stream
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_pdf_pages_do_not_shift_on_blank_pages(db):
+    a = add(
+        db, _pdf(["First", "", "calibration procedure"]), path="manual.pdf", collection="datasheets"
+    )
+    result = ask(db, [a], "calibration")
+    assert result["results"][0]["citation"]["page"] == 3
+    read = knowledge.read_text(db, a, 0, 100)
+    assert read["citation"]["page"] == 1 and read["citation"]["page_end"] == 3
+    with pytest.raises(ValueError, match="OCR"):
+        knowledge.parse(a, _pdf(["", ""]))
+    with pytest.raises(ValueError):
+        knowledge.parse(a, b"not a PDF")
+
+
+@pytest.mark.parametrize(
+    "options", [{"limit": 0}, {"limit": 101}, {"q": "a" * 2049}, {"attribute": 42}]
+)
+def test_invalid_arguments(db, options):
+    with pytest.raises(ValueError):
+        knowledge.query(db, [], options, "search")
+
+
+def test_frequency_does_not_establish_wifi_standard(db):
+    plain = add(db, SPEC + "| Wi-Fi | 2.4 GHz Wi-Fi |")
+    generation = add(db, SPEC + "| Wi-Fi | 2.4 GHz Wi-Fi 6 |", "b", "Scout8")
+    assert ask(db, [plain, generation], "Scout7 支持 Wi-Fi 6 吗")["outcome"] == "insufficient_evidence"
+    assert ask(db, [plain, generation], "Scout8 支持 Wi-Fi 6 吗")["outcome"] == "found"
+    assert ask(db, [plain, generation], "X330 支持 Wi-Fi 6 吗")["results"] == []
+
+
+def test_explicit_units_and_operating_conditions(db):
+    a = add(
+        db,
+        """## Specifications
+| Item | Value | Unit | Conditions |
+| ---- | ----- | ---- | ---------- |
+| Operating Current | 12 | mA | idle |
+| Operating Current | 500 | mA | load |
+""",
+    )
+    values = ask(db, [a], mode="facts", attribute="current")
+    assert values["outcome"] == "found"
+    assert [(r["value"], r["unit"], r["condition"]) for r in values["results"]] == [
+        ("12", "mA", "idle"),
+        ("500", "mA", "load"),
+    ]
+
+
+def test_no_all_doc_fallback_when_title_alone_matches(db):
+    a = add(db, "## Update\n\nstate machine\n\n换版操作\n\n重启后更新\n\n再次重启")
+    assert ask(db, [a], "Scout7 如何校准")["total"] == 0
+    response = ask(db, [a], "Scout7 如何重启", limit=1)
+    assert "重启" in response["results"][0]["snippet"]
+    assert len(response["results"]) == 1
+    assert response["total"] == 2
+    assert ask(db, [a], "Scout7")["total"] == 1
+
+
+def test_runtime_requires_duration_and_prompts_keep_conditions(db):
+    a = add(db, SPEC + "| 续航 | 1200mAh |\n| 电池 | 1200mAh |")
+    b = add(db, SPEC + "| 续航 | 约 3 小时（低亮度模式） |\n| 电池 | 1200mAh |", "b", "Scout8")
+    assert ask(db, [a, b], "How long does the Scout7 battery last?")["results"] == []
+    assert ask(db, [a, b], "Scout7 充电能用多少小时")["results"] == []
+    answer = ask(db, [a, b], "Scout8 续航")["results"][0]
+    assert answer["value"] == "约 3 小时（低亮度模式）"
+
+
+def test_enumeration_does_not_hide_unindexed_members(db):
+    a = add(db, SPEC + "| SoC | QX120 |", series="Atlas")
+    pending = doc("b", "Scout8", series="Atlas", parse_status="pending")
+    failed = doc("c", "Scout9", series="Atlas", parse_status="failed")
+    missing = add(db, SPEC + "| Flash | 8MB |", "d", "Scout10", series="Atlas")
+    hidden = add(db, SPEC + "| SoC | SA333 |", "e", "Scout11", series="Atlas", deleted_at="past")
+    references = [a, pending, failed, missing, hidden]
+    answer = knowledge.query(
+        db, [a, missing], {"q": "Atlas 系列有哪些主控"}, "search", members=references
+    )
+    assert answer["outcome"] == "insufficient_evidence"
+    coverage = answer["coverage"]
+    assert set(coverage["members"]) == {"Scout7", "Scout8", "Scout9", "Scout10"}
+    assert set(coverage["missing_products"]) == {"Scout8", "Scout9", "Scout10"}
+    assert set(coverage["unindexed_products"]) == {"Scout8", "Scout9"}
+    assert [r["value"] for r in answer["results"]] == ["QX120"]
+    comparison = knowledge.query(
+        db, [a], {"q": "Scout7 和 Scout8 的主控对比"}, "facts", members=[a, pending]
+    )
+    assert comparison["coverage"]["missing_products"] == ["Scout8"]
+    assert [r["value"] for r in comparison["results"]] == ["QX120"]
+    empty = knowledge.query(None, [], {"q": "Atlas 系列主控"}, "facts", members=[pending])
+    assert empty["coverage"]["unindexed_products"] == ["Scout8"]
+    assert empty["outcome"] == "insufficient_evidence"
+
+
+def test_non_latin_series_and_no_authorized_members(db):
+    a = add(db, SPEC + "| SoC | Z002 |", series="传感器")
+    b = add(db, SPEC + "| SoC | Z008 |", "b", "Scout9", series="音频")
+    found = knowledge.query(db, [a, b], {"q": "传感器系列的主控"}, "facts", members=[a, b])
+    assert found["coverage"]["members"] == ["Scout7"]
+    assert [x["value"] for x in found["results"]] == ["Z002"]
+    assert knowledge.query(db, [a, b], {"q": "主控"}, "facts", members=[])["results"] == []
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+@pytest.mark.parametrize(
+    "q",
+    [
+        "ALPHA987 的灵敏度",
+        "ALPHA987 闪存大小",
+        "Scout7 和 ALPHA987 的处理器",
+        "ALPHA987-Lite 主控",
+        "GhostBoard Flash",
+        "ALPHA987 供电芯片是什么",
+    ],
+)
+def test_unknown_part_never_expands_to_other_boards_or_sources(db, mode, q):
+    known = add(db, SPEC + "| SoC | B600 |\n| Flash | 12MB |\n| 灵敏度 | -12 dBV |")
+    adjacent = add(
+        db,
+        SPEC + "| SoC | B601 |\n| Flash | 24MB |\n| 灵敏度 | -16 dBV |",
+        "b",
+        "Unit ALPHA987",
+        collection="products-docs",
+    )
+    other = add(
+        db,
+        SPEC + "| SoC | B602 |\n| Flash | 32MB |\n| 灵敏度 | -20 dBV |",
+        "c",
+        "ALPHA987-Pro",
+        collection="datasheets",
+        subject="ALPHA987-Pro",
+    )
+    restricted = add(db, SPEC + "| Flash | 20MB |", "d", "ALPHA987", collection="progress")
+    for same_scope in ([known], [adjacent], [other], [known, adjacent, other]):
+        response = ask(db, same_scope, q, mode=mode)
+        assert response["results"] == []
+        assert restricted["doc_id"] not in str(response)
+    visible = ask(db, [known, adjacent, other, restricted], "ALPHA987 闪存大小", mode=mode)
+    assert [x["value"] for x in visible["results"]] == ["20MB"]

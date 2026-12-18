@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="查找 M5Stack 产品资料，按版本取得原件，核对规格与文档证据。">
+  <meta name="referrer" content="no-referrer">
+  <title>M5Stack 企业知识库</title>
+  <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="/" aria-label="M5Stack 企业知识库首页">
+        <img src="/static/logo.svg" width="142" height="28" alt="M5Stack">
+        <span>企业知识库</span>
+      </a>
+      <nav id="sections" aria-label="工作区" hidden></nav>
+      <button type="button" id="account" class="quiet" aria-label="账户和退出登录" hidden>
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#user"></use></svg>
+        <span id="username"></span>
+        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#down"></use></svg>
+      </button>
+    </div>
+  </header>
+  <main id="main" tabindex="-1" class="wrap">
+    <noscript>此工作区需要 JavaScript 才能登录与查询。请启用后刷新页面。</noscript>
+    <div id="boot" role="status">正在检查登录状态…</div>
+    <section id="auth" aria-labelledby="auth-title" hidden>
+      <div class="login-card">
+        <div class="illustration">
+          <img src="/static/archive.svg" alt="" width="440" height="332">
+          <h2>产品资料与原件</h2>
+          <p>从产品型号到原理图、设计文件与源码，<br>按版本取件，按原文核对规格。</p>
+        </div>
+        <form id="login" method="post" autocomplete="off">
+          <h1 id="auth-title">登录知识库</h1>
+          <p>使用管理员分配的个人访问密钥。</p>
+          <label for="access-key">访问密钥</label>
+          <div class="secret-input">
+            <input id="access-key" type="password" required maxlength="512" autocomplete="off"
+                   placeholder="粘贴访问密钥" spellcheck="false" autocapitalize="none">
+            <button type="button" id="reveal" class="quiet" aria-pressed="false">显示</button>
+          </div>
+          <button type="submit" class="primary" disabled>登录</button>
+          <div id="login-status" role="status"></div>
+        </form>
+      </div>
+    </section>
+    <div id="work" hidden></div>
+  </main>
+</body>
+</html>

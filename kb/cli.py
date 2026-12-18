@@ -18,6 +18,8 @@ def main():
     init = commands.add_parser("init")
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
+    worker = commands.add_parser("worker")
+    worker.add_argument("--once", action="store_true")
     ingest = commands.add_parser("import")
     ingest.add_argument("plan", type=Path)
     serve = commands.add_parser("serve")
@@ -40,6 +42,10 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
+        elif args.action == "worker":
+            from .worker import run
+
+            print(run(store, once=args.once))
         elif args.action == "import":
             from .db import canonical
             from .importer import import_plan

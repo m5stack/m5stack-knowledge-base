@@ -1,0 +1,330 @@
+import { api, button, bytes, collectionName, compact, el, empty, heading, icon, kindName,
+  notify, person, setBusy, status } from './core.js';
+import { writable } from './access.js';
+import { labels, makeQuery } from './query.js';
+import { canDownload, downloadButton, iconFor, openAsset, roleName, stateLabel } from './original.js';
+import { evidence } from './evidence.js';
+
+const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
+const paths = { files: '/files/search', search: '/search', facts: '/facts' };
+const instructions = {
+  files: '按产品和版本查找原件，或从集合目录逐级浏览。',
+  search: '查找原文片段，按修订和行号回查出处。',
+  facts: '核对产品参数与适用条件。输入多个型号可以对比同一项规格。',
+};
+const narrow = window.matchMedia('(max-width: 860px)');
+
+function directoryTree(collections, browse) {
+  const items = el('nav', 'tree-items');
+  items.setAttribute('aria-label', '集合目录');
+  const summary = el('summary', '', icon('library'), '集合目录', icon('down'));
+  const tree = el('details', 'tree', summary, items);
+  const links = new Map();
+  for (const id of collections) {
+    const glyph = id.startsWith('code:') ? 'code' : ['schematics', 'firmware', 'design-sources'].includes(id)
+      ? 'chip' : ['products-docs', 'datasheets', 'uiflow2-docs'].includes(id) ? 'book' : 'file';
+    const entry = button(collectionName(id), () => {
+      if (narrow.matches) {
+        tree.open = false;
+        summary.focus();
+      }
+      browse(id);
+    }, 'tree-link', glyph);
+    entry.title = id;
+    const branch = el('div', 'branch');
+    links.set(id, { branch, entry });
+    items.append(entry, branch);
+  }
+  function adapt() {
+    if (items.contains(document.activeElement) && narrow.matches) summary.focus();
+    tree.open = !narrow.matches;
+  }
+  adapt();
+  narrow.addEventListener('change', adapt);
+  tree.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && narrow.matches) {
+      tree.open = false;
+      summary.focus();
+    }
+  });
+  function highlight(target, directories = []) {
+    const id = target?.collection;
+    for (const [collection, { entry, branch }] of links) {
+      entry.removeAttribute('aria-current');
+      branch.replaceChildren();
+      if (id !== collection) continue;
+      entry.setAttribute('aria-current', 'location');
+      const parts = target.path.split('/').filter(Boolean);
+      const path = parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }));
+      for (const dir of [...path, ...directories.slice(0, 8)]) {
+        const link = button(dir.name, () => {
+          if (narrow.matches) {
+            tree.open = false;
+            summary.focus();
+          }
+          browse(id, dir.path);
+        }, 'tree-link', 'folder');
+        link.title = dir.path;
+        if (dir.path === target.path) link.setAttribute('aria-current', 'location');
+        branch.append(link);
+      }
+    }
+  }
+  return { tree, highlight };
+}
+
+function breadcrumbs(target, browse) {
+  const parts = target.path.split('/').filter(Boolean);
+  const nav = el('nav', 'crumbs');
+  nav.setAttribute('aria-label', '目录路径');
+  for (const [i, name] of [collectionName(target.collection), ...parts].entries()) {
+    if (i) nav.append(icon('right'));
+    if (i === parts.length) nav.append(el('strong', '', name));
+    else nav.append(button(name, () => browse(target.collection, parts.slice(0, i).join('/')), 'text'));
+  }
+  return nav;
+}
+
+function fileRow(asset, ambiguous, showDetail, message) {
+  const name = button(el('span', '', asset.filename), () => showDetail(asset.asset_id), 'filename', iconFor(asset));
+  const path = asset.path_in_repo || asset.path;
+  const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
+  const subject = compact([asset.subject || asset.product, asset.sku]);
+  const target = compact([kindName(asset.kind), roleName(asset.role)]);
+  const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
+  const version = asset.version ? '资料 ' + asset.version : '';
+  const source = asset.commit ? '提交 ' + asset.commit.slice(0, 9) : '';
+  const actions = el('div', 'actions');
+  if (!ambiguous && canDownload(asset)) actions.append(downloadButton(asset, message));
+  actions.append(button(ambiguous ? '选定' : '详情', () => showDetail(asset.asset_id), ambiguous ? 'outline' : 'quiet'));
+  const row = el('article', 'file-row',
+    el('div', 'identity', name, el('div', 'sub', location)),
+    el('div', 'target', el('strong', '', subject || '—'), el('div', 'sub', target)),
+    el('div', 'edition', compact([hardware, version]) || source || '—',
+      el('div', 'sub', compact([`修订 ${asset.revision}`, version && source || '']))),
+    el('div', 'availability', stateLabel(asset), el('div', 'sub', bytes(asset.size_bytes))), actions);
+  row.dataset.assetId = asset.asset_id;
+  return row;
+}
+
+function searchInfo(data) {
+  const filters = Object.entries(data.resolved_filters || {}).map(([name, value]) => {
+    if (name === 'kind') value = kindName(value);
+    if (Array.isArray(value)) value = value.join('、');
+    if (typeof value === 'object') return '';
+    return value ? `${labels[name] || name} ${value}` : '';
+  });
+  return compact(filters);
+}
+
+export function explorer(mode, navigate) {
+  const files = mode === 'files';
+  const allowed = [...(files ? person.files_collections : person.search_collections)];
+  const upload = files && writable().length > 0
+    && button('上传原件', () => navigate('write', { tab: 'upload' }), 'outline', 'upload');
+  const root = el('section', 'explorer', heading(titles[mode], instructions[mode], upload));
+  if (!allowed.length) {
+    root.append(el('div', 'panel', empty('暂无获准集合', '请联系管理员核对当前账户的授权。')));
+    return { root };
+  }
+  const defaultCollection = allowed.includes('products-docs') ? 'products-docs'
+    : allowed.find(c => c !== 'daily-reports') || allowed[0];
+  const message = status();
+  const outcome = status();
+  const breadcrumb = el('div', 'location');
+  const resultCount = el('span', 'sub');
+  const refresh = button('', () => load(current || lastDirectory), 'quiet icon-only', 'refresh');
+  refresh.setAttribute('aria-label', '刷新结果');
+  refresh.title = '刷新结果';
+  const directory = files && directoryTree(allowed, browse);
+  const form = makeQuery(mode, allowed, search, start);
+  const toolbar = el('div', 'toolbar', breadcrumb, resultCount, refresh);
+  const body = el('div', 'matches');
+  const more = button('加载更多', () => load(current, next));
+  const pager = el('div', 'pager', more);
+  const results = el('section', 'results', toolbar, message, outcome, body, pager);
+  const pane = el('div', files ? 'split' : '', files && directory.tree, results);
+  root.append(el('div', 'panel', form.form, pane));
+  let current, lastDirectory, next, loading, inFlight;
+  const rows = new Map();
+  const showDetail = id => openAsset(id, navigate);
+  function cancelPending() {
+    inFlight?.abort();
+    loading = null;
+    current = null;
+    results.setAttribute('aria-busy', 'false');
+    for (const btn of [refresh, form.submit, more]) setBusy(btn, false);
+  }
+
+  function start() {
+    if (files) return browse(defaultCollection);
+    cancelPending();
+    notify(message);
+    notify(outcome);
+    pager.hidden = toolbar.hidden = true;
+    const examples = mode === 'facts'
+      ? ['CoreS3 有多沉', 'CoreS3 和 Core2 的屏幕有什么不同']
+      : ['CoreS3 的电源管理芯片是什么', 'CoreS3 的 Flash 有多大'];
+    const queries = allowed.includes('products-docs') ? examples.map(example =>
+      button(example, () => { form.q.value = example; form.form.requestSubmit(); }, 'outline')) : [];
+    body.replaceChildren(empty(mode === 'facts' ? '查询产品规格' : '搜索文档内容',
+      queries.length ? '试试以下问题，或在上方输入要查的内容。' : '输入问题或选择筛选条件后查询。', ...queries));
+  }
+
+  function browse(collection, path = '') {
+    const { author, doc_date } = form.request().filters;
+    if (collection === 'daily-reports' && (!author || !doc_date)) {
+      form.daily();
+      directory.highlight({ collection, path: '' });
+      cancelPending();
+      pager.hidden = toolbar.hidden = true;
+      notify(message);
+      notify(outcome);
+      body.replaceChildren(empty('按人和日期查阅日报', '请填写作者 ID 与内容日期。'));
+      return;
+    }
+    const daily = collection === 'daily-reports' ? { author, doc_date } : {};
+    lastDirectory = { collection, path, ...daily };
+    load(lastDirectory);
+  }
+
+  function search(request) {
+    if (!request.q && !Object.keys(request.filters).length && !request.attribute) {
+      if (files && request.collections) return browse(request.collections[0]);
+      notify(message, '请输入关键词或填写至少一个筛选条件。', 'error');
+      form.q.focus();
+      return;
+    }
+    if (files && !request.q && request.collections?.[0] === 'daily-reports'
+      && Object.keys(request.filters).length === 2) return browse('daily-reports');
+    load({ request });
+  }
+
+  function showHeader(target, data, count) {
+    toolbar.hidden = false;
+    if (target.collection) {
+      breadcrumb.replaceChildren(breadcrumbs(target, browse));
+      directory.highlight(target, data.directories);
+    } else {
+      breadcrumb.replaceChildren(el('strong', '', '查询结果'));
+      if (files) {
+        directory.highlight();
+        breadcrumb.append(button('返回目录', () => load(lastDirectory || { collection: defaultCollection, path: '' }), 'text'));
+      }
+    }
+    const total = data.total == null || count === data.total ? '' : ` / ${data.total}`;
+    resultCount.textContent = `${count}${total} 项`;
+    const explanation = searchInfo(data);
+    const note = [];
+    if (files && data.outcome === 'ambiguous') {
+      const prompt = data.clarification || '有多份匹配。请核对对象和版次，选定其中一份。';
+      const all = button('列出全部', () => {
+        form.list.checked = true;
+        form.countExtra();
+        search({ ...target.request, selection: 'list' });
+      }, 'text');
+      notify(outcome, prompt, 'warn', all);
+    } else {
+      if (data.outcome === 'conflict') note.push('资料有冲突，请核对各条证据。');
+      if (data.outcome === 'insufficient_evidence') note.push('证据不足，当前资料无法确认结论。');
+      const missing = data.missing_products || data.coverage?.missing_products;
+      if (missing?.length) note.push('缺少资料的型号　' + missing.join('、'));
+      if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
+      notify(outcome, compact([...note, explanation]), note.length ? 'warn' : '');
+    }
+  }
+
+  async function load(target, cursor) {
+    if (!target) return;
+    const signature = JSON.stringify([target, cursor]);
+    if (loading === signature) return;
+    loading = signature;
+    inFlight?.abort();
+    inFlight = new AbortController();
+    const signal = inFlight.signal;
+    const changed = JSON.stringify(current) !== JSON.stringify(target);
+    current = target;
+    for (const btn of [refresh, form.submit, more]) setBusy(btn, true);
+    results.setAttribute('aria-busy', 'true');
+    if (changed) {
+      body.replaceChildren();
+      notify(outcome);
+      pager.hidden = toolbar.hidden = true;
+      rows.clear();
+    }
+    notify(message, '正在读取…');
+    try {
+      const options = { signal };
+      let path = paths[mode];
+      if (target.collection) {
+        const params = new URLSearchParams({ ...target, limit: 20 });
+        if (cursor) params.set('cursor', cursor);
+        path = '/files?' + params;
+      } else {
+        options.method = 'POST';
+        options.body = { ...target.request, cursor };
+      }
+      const data = await api(path, options);
+      if (signal.aborted) return;
+      if (!cursor) rows.clear();
+      const ambiguous = data.outcome === 'ambiguous';
+      for (const dir of data.directories || []) {
+        const entry = button(dir.name, () => browse(target.collection, dir.path), 'folder-entry', 'folder');
+        entry.append(icon('right'));
+        rows.set('dir:' + dir.path, entry);
+      }
+      for (const item of data.results || []) {
+        if (files) rows.set('file:' + item.asset_id, fileRow(item, ambiguous, showDetail, message));
+        else rows.set(rows.size, evidence(item, showDetail));
+      }
+      showHeader(target, data, rows.size);
+      notify(message);
+      next = data.next_cursor;
+      pager.hidden = !next;
+      const old = [...body.children];
+      const children = [];
+      if (files && data.evidence?.length) {
+        children.push(el('div', 'cross-evidence', el('h3', '', '查找依据'),
+          ...data.evidence.map(result => evidence(result, showDetail))));
+      }
+      if (!rows.size) {
+        children.push(target.collection ? empty('此目录为空', '可以切换其他集合，或使用上方的查找。')
+          : empty('没有符合条件的结果', '请核对型号、资料版本与查询范围。'));
+      } else if (files && data.results.length) {
+        children.push(el('div', 'file-row columns', ...['名称与位置', '对象与用途', '版本', '原件', '操作'].map(label => el('span', '', label))));
+      }
+      children.push(...rows.values());
+      // Keep an existing row if the service returned the same immutable asset and view.
+      const previous = new Map(old.filter(node => node.dataset.assetId).map(node => [node.dataset.assetId, node]));
+      children.forEach((node, index) => {
+        const existing = previous.get(node.dataset.assetId);
+        if (existing?.isEqualNode(node)) {
+          node = existing;
+          rows.set('file:' + node.dataset.assetId, node);
+        }
+        if (body.children[index] !== node) body.insertBefore(node, body.children[index] || null);
+      });
+      while (body.childElementCount > children.length) body.lastElementChild.remove();
+      if (cursor && pager.hidden && document.activeElement === more) refresh.focus({ preventScroll: true });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error.status === 403 || error.status === 409) {
+        body.replaceChildren();
+        rows.clear();
+        notify(outcome);
+        pager.hidden = toolbar.hidden = true;
+      }
+      const retryCursor = error.status === 409 ? null : cursor;
+      notify(message, error.message, 'error', button(error.status === 409 ? '重新查询' : '重试', () => load(target, retryCursor)));
+    } finally {
+      if (!signal.aborted) {
+        results.setAttribute('aria-busy', 'false');
+        loading = null;
+        for (const btn of [refresh, form.submit, more]) setBusy(btn, false);
+      }
+    }
+  }
+
+  start();
+  return { root };
+}

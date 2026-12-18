@@ -1,0 +1,148 @@
+import json
+
+from benchmarks.replay_files import run as replay
+from kb import knowledge
+from kb.importer import Source, sync
+from kb.originals import lookup
+from kb.worker import claim, ensure_index, finish, process, run
+
+UPDATE = "/api/v1/collections/progress/docs/spec"
+FACTS = "/api/v1/facts"
+FIND = "/api/v1/files/search"
+SPEC = "# Scout7\n## 规格参数\n|规格|参数|\n|--|--|\n|Flash|{} MB|\n|电源管理芯片|PX2238|\n"
+
+
+def edit(client, user, n, **metadata):
+    return (
+        client.put(
+            UPDATE,
+            headers=user,
+            json={
+                "markdown": SPEC.format(n * 8),
+                "expected_revision": n - 1,
+                "metadata": {"product": "Scout7", **metadata},
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+
+
+def facts(client, user):
+    return client.post(FACTS, headers=user, json={"q": "Scout7 Flash"}).raise_for_status().json()
+
+
+def text_url(row):
+    return f"/api/v1/docs/{row['doc_id']}/revisions/{row['revision']}/text"
+
+
+def test_out_of_order_and_separate_grants(store, client, key, admin):
+    writer = key(scopes=["write"], write_collections=["progress"])
+    reader = key(scopes=["search"], search_collections=["progress"])
+    text = key(scopes=["text.read"], text_collections=["progress"])
+    ensure_index(store)
+    one = edit(client, writer, 1)
+    assert not facts(client, reader)["results"]
+    assert run(store, once=True) == {"ready": 1}
+    row = facts(client, reader)["results"][0]
+    assert "8 MB" in row["value"] and row["citation"]["line_start"] == 5
+    assert "links" not in row["citation"] and "path" not in row["citation"]
+    assert client.get(text_url(one), headers=reader).status_code == 403
+    assert client.post(FACTS, headers=text, json={"q": "Scout7 Flash"}).status_code == 403
+    with store.connect() as db:
+        two = edit(client, writer, 2)
+        ticket = claim(db)
+        pending = knowledge.parse(lookup(db, two["asset_id"]), SPEC.format(16).encode())
+        assert not facts(client, reader)["results"]
+        three = edit(client, writer, 3)
+        assert process(store, db, claim(db)) == "ready"
+        assert finish(store, db, ticket, pending) == "superseded"
+        item = facts(client, reader)["results"][0]
+        assert item["value"] == "24 MB" and item["citation"]["asset_id"] == three["asset_id"]
+        assert client.get(text_url(one), headers=text).json()["text"] == SPEC.format(8)
+        assert client.get(text_url(two), headers=text).status_code == 409
+        assert client.get(text_url(three), headers=text).json()["text"] == SPEC.format(24)
+        reindex = "/api/v1/admin/reindex"
+        assert client.post(reindex, headers=admin, json={}).json() == {"queued": 1}
+        stale = claim(db)
+        client.post(reindex, headers=admin, json={}).raise_for_status()
+        assert process(store, db, stale) == "superseded"
+        assert run(store, once=True) == {"ready": 1}
+        assert facts(client, reader)["results"][0] == item
+        client.post(reindex, headers=admin, json={}).raise_for_status()
+        late = claim(db)
+        url = "/api/v1/admin/docs/" + one["doc_id"]
+        assert client.delete(url, headers={**admin, "If-Match": '"3"'}).status_code == 200
+        assert process(store, db, late) == "superseded"
+        assert client.get(text_url(one), headers=text).status_code == 404
+        assert not facts(client, reader)["results"]
+
+
+def test_hop_is_scoped_and_requires_verifiable_relationship(store, client, key, tmp_path):
+    editor = key(scopes=["write"], write_collections=["progress"])
+    both = key(
+        scopes=["files.read", "search"],
+        files_collections=["datasheets"],
+        search_collections=["progress"],
+    )
+    only = key(scopes=["files.read"], files_collections=["datasheets"])
+    edit(client, editor, 1)
+    source = Source(
+        collection="datasheets",
+        source="demo",
+        source_rev="1",
+        connector="references",
+        entries=[
+            {
+                "path": part + ".pdf",
+                "metadata": {"kind": "datasheet", "subject": part, "product": model},
+            }
+            for part, model in (("PX2238", "Scout7"), ("PX2238X", "Scout7"), ("PX2238-ALT", "Scout8"))
+        ],
+    )
+    sync(store, source, tmp_path)
+    run(store, once=True)
+    body = {"q": "找 Scout7 管供电的芯片手册", "collections": ["datasheets"]}
+
+    def search(user, **params):
+        return client.post(FIND, headers=user, json={**body, **params})
+
+    result = search(both).json()
+    assert result["outcome"] == "found" and result["results"][0]["subject"] == "PX2238"
+    assert result["results"][0]["availability"] == "reference_only"
+    assert result["evidence"][0]["citation"]["line_start"] == 6
+    assert "links" not in json.dumps(result)
+    assert search(only).json()["outcome"] == "not_found"
+    assert "evidence" not in search(only).json()
+    assert search(both, evidence_collections=["products-docs"]).status_code == 403
+    assert search(both, filters={"version": "v8.0"}).json()["outcome"] == "not_found"
+    assert search(both, filters={"filename": "missing.pdf"}).json()["outcome"] == "not_found"
+    assert search(both, filters={"product": "Scout8"}).json()["outcome"] == "not_found"
+    assert search(both, q="找 Scout7 管供电的芯片手册 v8.0").json()["outcome"] == "not_found"
+
+
+def test_bad_pdf_and_lost_index_leave_catalog_usable(store, client, key):
+    user = key(
+        scopes=["search", "write", "files.read"],
+        search_collections=["progress"],
+        write_collections=["progress"],
+        files_collections=["progress"],
+    )
+    edit(client, user, 1)
+    raw = b"%PDF-1.7\nbroken\n%%EOF"
+    uploaded = client.post(
+        "/api/v1/collections/progress/files", headers=user, files={"file": ("bad.pdf", raw)}
+    )
+    assert uploaded.status_code == 202
+    assert run(store, once=True) == {"failed": 1, "ready": 1}
+    (store.root / "index.sqlite").unlink()
+    assert facts(client, user)["degraded"] == "index_unavailable"
+    bad = client.post(FIND, headers=user, json={"q": "bad.pdf"}).json()["results"][0]
+    assert bad["parse_status"] == "failed"
+    assert client.get(bad["links"]["original"], headers=user).content == raw
+
+
+def test_both_protocols():
+    report = replay(live=True)
+    assert report["passed"]
+    assert report["protocols"]["mcp"]["cases_passed"] == 18

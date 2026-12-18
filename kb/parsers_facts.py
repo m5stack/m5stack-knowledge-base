@@ -1,0 +1,221 @@
+"""Deterministic labels and comparison rules. Only cited rows supply values."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import defaultdict
+from decimal import Decimal
+
+
+def fold(s: str | None) -> str:
+    return unicodedata.normalize("NFKC", s or "").casefold().strip()
+
+
+# A key is the meaning of a *cell*. A query can request more than one key.
+# Compound names before simpler ones. Neither synonyms nor the question can
+# populate a missing value.
+_LABELS = {
+    "gross_weight": r"毛重|(?:含)?包装重量|gross weight|package weight|shipping weight",
+    "product_weight": r"产品(?:重量|净重)|整机重量|裸机重量|净重|重量|(?:product |net )?weight",
+    "package_size": r"包装尺寸|package (?:size|dimensions?)",
+    "dimensions": r"产品尺寸|外形尺寸|整机尺寸|尺寸|(?:product )?(?:size|dimensions?)",
+    "runtime": r"续航(?:时间|时长|能力)?|电池续航(?:时间|时长)?|battery life|runtime",
+    "battery_capacity": r"(?:内置)?(?:锂)?电池(?:容量)?|(?:built.in )?battery(?: capacity)?",
+    "pmic": r"电源管理(?:芯片|单元|IC)?|PMIC|PMU|power management(?: IC| chip| unit)?",
+    "camera": r"(?:内置)?摄像头(?:模组|传感器)?|相机|图像传感器|camera(?: sensor)?|image sensor",
+    "microphone": r"(?:数字|模拟|内置|MEMS|PDM)?\s*(?:麦克风|咪头|MIC|microphones?)",
+    "audio_codec": r"音频(?:编码芯片|解码芯片|编解码器|芯片)|audio codec",
+    "imu": r"(?:[六九69][ -]?(?:轴|axis)\s*)?(?:IMU|姿态传感器|运动传感器|惯性测量单元|陀螺仪)",
+    "soc": r"主控(?:制器|芯片|模组)?(?:\s*SoC)?|处理器|SoC|CPU|main (?:controller|processor)(?: SoC)?|processor",
+    "mcu": r"MCU|微控制器",
+    "flash": r"(?:板载|内置|SPI )?(?:Flash|闪存)(?:容量| storage| memory)?",
+    "psram": r"PSRAM|伪静态随机存储器",
+    "sram": r"SRAM",
+    "ram": r"RAM|内存",
+    "display": r"(?:[\w .-]*?(?:LCD|OLED|TFT|E-Ink|屏幕|显示屏|display|screen)|显示|屏幕显示)",
+    "wifi": r"wi[ -]?fi(?: \d)?|无线网络|无线通信|WLAN",
+    "bluetooth": r"蓝牙|bluetooth|BLE",
+    "keyboard": r"键盘|keyboard",
+    "speaker": r"扬声器|喇叭|speaker",
+    "rtc": r"RTC|实时时钟",
+    "magnetometer": r"(?:三轴)?磁力计|磁罗盘|magnetometer",
+    "sensitivity": r"灵敏度|sensitivity",
+    "voltage": r"输入电压|input voltage",
+    "temperature": r"工作温度(?:范围)?|operating temperature(?: range)?",
+    "current": r"工作电流|operating current",
+}
+LABELS = {key: re.compile(rule, re.IGNORECASE) for key, rule in _LABELS.items()}
+_QUESTIONS = {
+    "gross_weight": r"毛重|(?:带|连|含|加|算上|包装).{0,4}(?:包装|多重|多沉|重量)|gross weight|packag(?:e|ing) weight",
+    "product_weight": r"多重|多沉|重多少|重不重|重量|净重|几克|多少克|weigh(?:s|t)?\b|how heavy",
+    "package_size": r"包装尺寸|package (?:size|dimensions?)",
+    "dimensions": r"整机尺寸|产品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)",
+    "runtime": r"续航|(?:用|撑|坚持|工作|运行|待机)(?:多久|多长时间|多少小时|几小时)|使用时长|battery life|run ?time|how long.*(?:battery|charge)",
+    "battery_capacity": r"电池(?:容量|多大|有多大)?|多少毫安时|battery(?: capacity)?",
+    "pmic": r"电源管理|管供电|负责供电|供电管理|电源芯片|\bpmic\b|\bpmu\b|power management",
+    "camera": r"摄像头|相机|拍照|图像传感器|camera|image sensor",
+    "microphone": r"麦克风|咪头|话筒|麦克|\bmic\b|microphones?",
+    "audio_codec": _LABELS["audio_codec"],
+    "imu": r"imu\b|姿态传感器|运动传感器|惯性测量单元|陀螺仪",
+    "soc": r"主控|处理器|(?<![a-z])(?:cpu|soc)\b|processor|main controller",
+    "mcu": r"(?<![a-z])mcu\b|微控制器",
+    "flash": r"闪存|flash",
+    "psram": r"psram",
+    "sram": r"(?<![a-z])sram",
+    "ram": r"(?<![a-z])ram\b|内存",
+    "display": r"显示屏|屏幕|显示器|显示尺寸|几寸屏|多大屏|lcd|oled|display|screen",
+    "wifi": r"wi[ -]?fi|无线(?:连接|网络|通信|通讯)|wlan",
+    "bluetooth": r"蓝牙|bluetooth|(?<![a-z])ble\b|无线连接",
+    "keyboard": r"键盘|keyboard",
+    "speaker": r"扬声器|喇叭|speaker",
+    "rtc": r"(?<![a-z])rtc\b|实时时钟",
+    "magnetometer": r"磁力计|磁罗盘|magnetometer",
+    "sensitivity": r"灵敏度|sensitivity",
+    "voltage": r"输入电压|input voltage",
+    "temperature": r"工作温度|operating temperature",
+    "current": r"工作电流|operating current",
+}
+QUESTIONS = {key: re.compile(rule, re.IGNORECASE | re.ASCII) for key, rule in _QUESTIONS.items()}
+
+
+def key_for(label: str) -> str:
+    label = fold(label)
+    for key, regex in LABELS.items():
+        if regex.fullmatch(label):
+            return key
+    return label
+
+
+def requested_keys(q: str, attribute: str) -> list[str]:
+    if attribute:
+        return [key_for(attribute)]
+    keys = [key for key, regex in QUESTIONS.items() if regex.search(q)]
+    for specific, generic in [
+        ("gross_weight", "product_weight"),
+        ("runtime", "battery_capacity"),
+        ("sensitivity", "microphone"),
+        ("psram", "ram"),
+        ("sram", "ram"),
+    ]:
+        if specific in keys and generic in keys:
+            keys.remove(generic)
+    if "microphone" in keys and re.search(
+        r"几个|多少个?|数量|几颗|how many|number of", q, re.IGNORECASE
+    ):
+        keys[keys.index("microphone")] = "microphone_count"
+    return keys
+
+
+_MIC_COUNT = re.compile(
+    r"(双|单|[一二三四五六七八九\d]+[个颗路]?|dual|single|two|(?:\d+)\s*[x×]?)"
+    r"[\s-]*(?:模拟|数字|MEMS|PDM|I2S)?\s*(?:麦克风|microphones?|MIC\b)",
+    re.IGNORECASE,
+)
+_MODEL = re.compile(
+    r"(?<![a-z0-9])(?=[a-z0-9-]*\d)[a-z]{1,12}[\w.-]*\d[\w.-]*", re.IGNORECASE | re.ASCII
+)
+_MEASUREMENT = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*(kg|mg|g|mAh|Ah|MB|KB|GB|mV|V|mA|A|h|小时|分钟)")
+
+
+def _identity(item: dict):
+    """Only normalize equivalent units or explicitly comparable device models."""
+    value = item["value"]
+    key = item["key"]
+    match = _MEASUREMENT.fullmatch(value)
+    if item["unit"] and not match and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+        match = _MEASUREMENT.fullmatch(value + item["unit"])
+    if match:
+        factor, unit = {
+            "kg": (1000, "g"),
+            "mg": (Decimal("0.001"), "g"),
+            "Ah": (1000, "mAh"),
+            "V": (1000, "mV"),
+            "A": (1000, "mA"),
+            "h": (60, "分钟"),
+            "小时": (60, "分钟"),
+        }.get(match[2], (1, match[2]))
+        return Decimal(match[1]) * factor, unit
+    if key in {"soc", "mcu", "imu", "camera", "pmic", "microphone", "rtc", "magnetometer"}:
+        model = _MODEL.search(value.split("@")[0]) or _MODEL.search(value)
+        return fold(model[0]) if model else None
+    if key == "microphone_count":
+        count = _MIC_COUNT.search(value)
+        if count:
+            return {"双": "2", "单": "1", "dual": "2", "single": "1", "two": "2"}.get(
+                fold(count[1]), fold(count[1]).strip("颗个路 x×")
+            )
+    # Free-form descriptions, tests and multilingual prose are not directly comparable.
+    return None
+
+
+def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict], bool]:
+    """Keep competing sources. A comparison table cannot overwrite a product spec."""
+    candidates = []
+    for item in items:
+        key = item["key"]
+        value = item["value"]
+        if item["origin"] == "comparison" and value in {"✅", "❌", "✓", "✗"} and keys:
+            continue
+        if (
+            key in {"microphone", "audio_codec"}
+            and "microphone_count" in keys
+            and _MIC_COUNT.search(value)
+        ):
+            item["key"] = key = "microphone_count"
+        if keys and key not in keys and not (key == "mcu" and "soc" in keys):
+            continue
+        if (
+            key == "microphone"
+            and re.search("型号|料号|model", q, re.IGNORECASE)
+            and not _MODEL.search(value)
+        ):
+            continue
+        if (
+            key == "display"
+            and re.search("分辨率|resolution", q, re.IGNORECASE)
+            and not re.search(r"\d\s*[×xX*]\s*\d", value)
+        ):
+            continue
+        if key == "runtime" and not re.search(
+            r"\d\s*(?:[hm](?![a-z])|hours?|minutes?|小时|分钟|天|日|秒)",
+            value + (item["unit"] or ""),
+            re.IGNORECASE,
+        ):
+            continue
+        if key == "product_weight" and "裸机" in q and "裸机" not in item["attribute"] + value:
+            continue
+        # A frequency band alone cannot establish a requested protocol generation.
+        if (
+            key == "wifi"
+            and (gen := re.search(r"wi[- ]?fi\s*(\d+[a-z]?)", q, re.IGNORECASE))
+            and not re.search(
+                r"wi[- ]?fi\s*" + re.escape(gen[1]) + r"(?![a-z0-9])", value, re.IGNORECASE
+            )
+        ):
+            continue
+        candidates.append(item)
+    if "soc" in keys and "mcu" not in keys:
+        # A separate MCU on a board with a declared main SoC is not its main controller.
+        has_soc = {x["citation"]["asset_id"] for x in candidates if x["key"] == "soc"}
+        candidates = [
+            x for x in candidates if x["key"] != "mcu" or x["citation"]["asset_id"] not in has_soc
+        ]
+    groups = defaultdict(set)
+    conflicts = set()
+    for x in candidates:
+        if not x["product"]:
+            continue
+        identity = _identity(x)
+        if identity is not None:
+            group = (
+                fold(x["product"]),
+                x["hardware_version"],
+                x["version"],
+                x["key"],
+                fold(x["condition"]),
+            )
+            groups[group].add(identity)
+            if len(groups[group]) > 1:
+                conflicts.add(group)
+    return candidates, bool(conflicts)

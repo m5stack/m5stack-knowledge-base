@@ -58,3 +58,11 @@ def test_wrong_digest_is_reported_and_untrusted_data_redacted(monkeypatch):
     assert result["cases_passed"] < 18
     assert result["cases"][0]["difference"] == "digest"
     assert "untrusted-test-data" not in json.dumps(report)
+
+
+def test_http_and_mcp_share_selection_and_downloads():
+    report = run()
+    check_report(report)
+    http, mcp = (report["protocols"][name] for name in ("http", "mcp"))
+    for metric in ("cases", "probes", "originals", "downloads", "download_bytes"):
+        assert http[metric] == mcp[metric]
