@@ -44,7 +44,7 @@ _SAME = (
     (r"([上下])行速度", r"\1行速率"),
 )
 _ASK = re.compile(
-    "多少|多大|多长|多高|多快|多远|多宽|多久|几[个路级档度位秒瓦安伏米种台次]|"
+    "多少|多大|多长|多高|多快|多远|多宽|多厚|多深|多久|几[个路级档度位秒瓦安伏米种台次]|"
     "上限|下限|阈值|数量|范围|量程|峰值|额定值|最大值|最小值|分辨率|频率|时延|阻值|精度|误差"
 )
 _CLAUSE = re.compile(r"(?<!饱)和|与|以及|还有(?!多少|几)|[、;；]")
@@ -56,6 +56,8 @@ _FEATURE = re.compile(
     r"时延|延迟|容量|错误率|灵敏度|截止频率"
 )
 _DIMENSION = re.compile(r"边长|厚度|中心距|宽度|直径|半径|周长|间距|孔径|长度")
+_LINEAR = re.compile(r"\d\s*(?:[kcmμ]?m|[厘毫微千]?米)(?![a-z])(\s*(?:/|每)\s*[a-zμ秒分时小])?")
+_SPEED = re.compile(r"速度|速率|每秒|每分|每小时")
 _VERSION = re.compile(r"哪(?:个|一|种)?版本|版本(?:号|是|为|多少|几|$|\?)|(?:多少|几)\s*(?:代|版)")
 _MODE = re.compile(
     "空载|满载|额定|峰值|平均|典型|连续|瞬时|待机|休眠|深睡|发射|接收|充电|放电|输入|输出|"
@@ -135,7 +137,10 @@ _UNITS = [
         (r"电流|微安|毫安(?!时)|几安", r"[mμn]?a|毫安(?!时)|微安|安培"),
         (r"功率|几瓦|多少瓦(?!时)", r"[kmμ]?w|dbm|[微毫千]?瓦(?!时)"),
         (r"阻值|阻抗|欧姆", r"[km]?ω|[km]?ohms?|千欧|欧姆|k"),
-        (rf"距离|{_DIMENSION.pattern}|多长|多宽|厘米|毫米|几米", r"(?:k|c|m|μ)?m|[厘毫千]?米"),
+        (
+            rf"距离|{_DIMENSION.pattern}|多长|多宽|多厚|多深|厘米|毫米|几米",
+            r"(?:k|c|m|μ)?m|[厘毫微千]?米",
+        ),
         (r"脉宽|延迟时间|响应时间|时延|计时周期|毫秒|微秒", r"[mμn]?s|[毫微纳]?秒"),
         (r"温度|摄氏度|°c", r"°[cf]|度"),
         (r"湿度", r"%(?:\s*rh)?"),
@@ -674,7 +679,50 @@ def _passage_score(query, rows, units, quantitative, keys):
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
-def _table_excerpts(query, pool, facts, units, quantitative):
+def _nominal(query, facts, quantitative):
+    """Resolve a grammatical head against an actual printed field, for review only."""
+    text = query.strip(" ?。!").removeprefix("的").strip()
+    if quantitative:
+        # A plain count can supply an implicit 个 only for its own counted noun.
+        # Neither another classifier nor any unbound operating condition is optional.
+        match = re.fullmatch(
+            r"(?:一共|总共)?(?:有)?(?:几个|多少个)([\u3400-\u9fff]{2,16})"
+            r"|([\u3400-\u9fff]{2,16}?)(?:一共|总共)?(?:有|能支持|支持)?(?:几个|多少个)",
+            text,
+        )
+        suffixes = ("数量", "个数", "数")
+    else:
+        # A setup phrase before 哪种 can share words with other rows (e.g. a
+        # power supply's voltage). Only the complete following noun names the type.
+        match = re.search(r"(?:哪一?种|什么类型的)([\u3400-\u9fff]{2,16})$", text)
+        suffixes = ("类型", "种类")
+    if not match or _parts(text) or _FEATURE.search(text) or _SWITCH.search(text):
+        return []
+    noun = next(s for s in match.groups() if s)
+    if noun in _BASIC or _MODE.fullmatch(noun):
+        return []
+    fields = {}
+    for row in facts:
+        if row["origin"] != "spec":
+            continue
+        label = _normalize(row["attribute"]).replace(" ", "").removeprefix("支持")
+        ending = next((noun + s for s in suffixes if label.endswith(noun + s)), None)
+        if not ending:
+            continue
+        prefix = label.removesuffix(ending)
+        if prefix and not (quantitative and _MODE.fullmatch(prefix)):
+            return []
+        if row["condition"] or prefix in fields or re.search("暂无|未知|待确认", row["value"]):
+            return []
+        if quantitative and (row["unit"] or not re.fullmatch(r"\d+\s*个?", row["value"])):
+            return []
+        fields[prefix] = row
+    # A lone qualified count must not answer a question about the total.
+    # Several qualified rows may be displayed together for clarification.
+    return list(fields.values()) if "" in fields or len(fields) > 1 else []
+
+
+def _table_excerpts(query, pool, facts, units, quantitative, *, nominal=None):
     """Preserve relevant FTS hits when the question paraphrases a field.
 
     A measurement in a two-column specification can be worth reading
@@ -688,6 +736,8 @@ def _table_excerpts(query, pool, facts, units, quantitative):
     }
     wanted = _words(_FILL.sub(" ", query)) - _subjects(query)
     parts = _parts(query)
+    axes = set(_FEATURE.findall(query)) | set(_DIMENSION.findall(query))
+    short = re.search(r"多([长宽高厚深])", query)
     if not wanted and len(parts) < 2 and not _VERSION.search(query):
         return []
     # If the request names a component documented by a different row,
@@ -700,6 +750,12 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         and _CJK.fullmatch(word)
         and not (_MODE.fullmatch(word) or _FEATURE.fullmatch(word))
     }
+    if nominal and not quantitative:
+        # Demote setup words only when they occur exclusively in labels
+        # about this noun. Another named component remains mandatory.
+        noun = _normalize(nominal[0]["attribute"])[:-2].removeprefix("支持").strip()
+        labels = [_normalize(row["attribute"]) for row in by_line.values()]
+        anchors = {w for w in anchors if any(w in label and noun not in label for label in labels)}
     candidates = []
     cues = []
     for hit in pool:
@@ -717,11 +773,21 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         shared = wanted & _words(label)
         # Generic fields may spell out a feature only in their values.
         value = _reading(row["value"])
+        if nominal and row not in nominal:
+            continue
         if not anchors <= _words(label + " " + value):
             continue
         phrases = wanted & _words(value)
-        if not all(axis in label + value for axis in _FEATURE.findall(query)):
+        if not all(axis in label + value for axis in axes):
             continue
+        # Linear units alone do not establish the requested axis. In
+        # particular, a rate in mm/s isn't evidence of a width in mm.
+        if short and (length := _LINEAR.search(value)):
+            if (length[1] or _SPEED.search(label)) and not (short[1] == "高" and _SPEED.search(query)):
+                continue
+            printed = _DIMENSION.findall(label) + re.findall("高度|深度", label)
+            if printed and not any(short[1] in axis for axis in printed):
+                continue
         # A mode alone ("输入", "空载", etc.) is not the requested property.
         distinct = any(not _MODE.fullmatch(w) for w in shared | {w for w in phrases if len(w) >= 3})
         if not distinct and not (
@@ -738,12 +804,16 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         focus = _contains(_compact(query), _compact(label)) or (
             distinct and (len(shared | phrases) > 1 or any(len(w) >= 3 for w in shared | phrases))
         )
-        if not _fact_support(check, query, units, quantitative, exact_label=focus) or check.get(
+        asked = label if nominal and quantitative else query
+        if not _fact_support(check, asked, units, quantitative, exact_label=focus) or check.get(
             "_ask_condition"
         ):
             continue
         candidates.append({**hit, "review_required": True})
         cues.append(shared | phrases)
+    if nominal:
+        # Do not turn a truncated evidence pool into a unique answer.
+        return candidates if len(candidates) == len(nominal) else []
     if quantitative and len(cues) > 1:
         # Show a single row only when it covers every phrase matched by
         # the others plus some additional words from this question. Two
@@ -873,10 +943,13 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     # Evaluate the leading table excerpt and the best sentence before
     # pagination. A row retrieved by FTS is not an inferred fact.
     nearby = []
+    nominal = None
     if not keys and (groups == 1 or len(_parts(text)) >= 2):
-        nearby = _table_excerpts(text, pool[:_POOL], source, units, quantitative)
+        if groups == 1 and not (required or units):
+            nominal = _nominal(text, source, quantitative)
+        nearby = _table_excerpts(text, pool[:_POOL], source, units, quantitative, nominal=nominal)
     matched = _passage_score(text, pool[:_POOL], units, quantitative, keys)
-    if nearby and (not matched or nearby[0]["citation"] == pool[0]["citation"]):
+    if nearby and (nominal or not matched or nearby[0]["citation"] == pool[0]["citation"]):
         result = {**response, "outcome": "found", "total": len(nearby), "results": nearby}
         if len(nearby) > 1 and quantitative:
             result.update(
@@ -896,7 +969,7 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
             "total": len(ordered) if quantitative else total,
             "results": ordered,
         }
-    if quantitative:
+    if quantitative or nominal:
         return {**response, "outcome": "insufficient_evidence", "total": 0, "results": []}
     if _subjects(text) or (
         _parts(text) and not any(_parts(text) <= _parts(fold(row["snippet"])) for row in pool[:_POOL])

@@ -522,3 +522,92 @@ def test_extra_words_must_distinguish_a_single_original_row_before_limiting(page
     both = ask("Gauge9 端子之间的间距是多少", limit=limit)
     assert both["outcome"] == "ambiguous" and both["total"] == 2
     assert all(r["review_required"] for r in both["results"])
+
+
+def test_only_a_printed_count_can_supply_an_implicit_classifier(page):
+    add, ask = page
+    first = add(SPEC + "|信道数量|11|\n|频带个数|6|\n|故障码|140|")
+    other = add(SPEC + "|信道数量|25|", "Gauge9-Mini", sku="T99M")
+    for q, line in [("有几个信道", 4), ("信道能支持多少个", 4), ("一共有几个频带", 5)]:
+        result = ask("Gauge9 " + q)
+        assert result["outcome"] == "found" and result["total"] == 1
+        (row,) = result["results"]
+        assert row["type"] == "passage" and row["review_required"] is True
+        assert not {"value", "attribute", "matched_keys", "matched_condition"} & row.keys()
+        assert row["citation"]["asset_id"] == first["asset_id"]
+        assert row["citation"]["line_start"] == row["citation"]["line_end"] == line
+    assert ask("Gauge9 信道数量", mode="facts")["results"][0]["value"] == "11"
+    assert not ask("Gauge9 有几个信道", mode="facts")["results"]
+    assert not ask("Gauge9 有几个信道", visible=[other])["results"]
+    for q in ("信道有几路", "有几个故障码", "每路有几个信道", "待机模式下有几个信道"):
+        result = ask("Gauge9 " + q)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
+@pytest.mark.parametrize("value", ["11 mA", "8.5", "未知", "4 (低温) / 8 (常温)"])
+def test_a_measurement_or_a_test_point_is_not_a_plain_count(page, value):
+    add, ask = page
+    add(SPEC + f"|信道数量|{value}|")
+    assert not ask("Gauge9 有几个信道")["results"]
+
+
+def test_distinct_qualified_counts_require_the_direction_before_pagination(page, monkeypatch):
+    add, ask = page
+    add(SPEC + "|发射信道数|11|\n|接收信道数|5|")
+    for limit in (1, 10):
+        result = ask("Gauge9 信道有几个", limit=limit)
+        assert result["outcome"] == "ambiguous" and result["clarification"]
+        assert result["total"] == 2 and len(result["results"]) == min(2, limit)
+        assert all(row["review_required"] for row in result["results"])
+    for q, line in (("一共有几个发射信道", 4), ("接收信道有多少个", 5)):
+        result = ask("Gauge9 " + q)
+        assert result["outcome"] == "found" and result["total"] == 1
+        assert result["results"][0]["citation"]["line_start"] == line
+    monkeypatch.setattr(lexical, "_POOL", 1)
+    assert ask("Gauge9 信道有几个", limit=1)["outcome"] == "insufficient_evidence"
+
+
+def test_type_question_prefers_the_named_subject_over_the_setup(page):
+    add, ask = page
+    add(SPEC + "|天线供电电压|5V|\n|天线供电电流|3mA|\n|天线类型|螺旋式|\n|外设额定电压|2V|")
+    for limit in (1, 10):
+        result = ask("Gauge9 供电板使用哪种天线", limit=limit)
+        assert result["outcome"] == "found" and result["total"] == 1
+        (row,) = result["results"]
+        assert row["review_required"] and row["citation"]["line_start"] == 6
+        assert "螺旋式" in row["snippet"] and "value" not in row
+    for q in ("低温模式下用哪种天线", "外部用哪种天线", "外设用哪种天线"):
+        assert ask("Gauge9 " + q)["outcome"] == "insufficient_evidence"
+
+
+def test_a_shared_length_unit_does_not_determine_the_axis(page):
+    add, ask = page
+    add(
+        SPEC
+        + "|导轨长度|18 cm|\n|导轨移动速度|50 mm/s|\n|导轨宽度|5 mm|\n|导轨直径|2 mm|\n|原装线缆|40 mm|"
+    )
+    for q, line in (("导轨有多长", 4), ("导轨有多宽", 6), ("线缆多长", 8)):
+        result = ask("Gauge9 " + q)
+        assert result["outcome"] == "found" and result["total"] == 1
+        assert result["results"][0]["citation"]["line_start"] == line
+    for q in ("导轨半径多少毫米", "导轨有多长多少毫米"):
+        assert not ask("Gauge9 " + q)["results"]
+
+
+@pytest.mark.parametrize("rate", ["50 mm/s", "500 毫米/秒", "3 mm/min", "4 米每秒"])
+def test_travel_speed_is_not_a_length_or_height(page, rate):
+    add, ask = page
+    add(SPEC + f"|导轨移动速度|{rate}|")
+    for axis in "长宽高厚深":
+        result = ask("Gauge9 导轨有多" + axis)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert ask("Gauge9 导轨速度多高")["results"][0]["citation"]["line_start"] == 4
+
+
+def test_height_and_depth_do_not_get_mixed_with_travel_speeds(page):
+    add, ask = page
+    add(SPEC + "|导轨移动速度|50 mm/s|\n|导轨高度|20 mm|\n|导轨深度|15 mm|\n|导轨厚度|3 mm|")
+    for axis, line in (("高", 5), ("深", 6), ("厚", 7)):
+        result = ask("Gauge9 导轨有多" + axis)
+        assert result["outcome"] == "found" and result["total"] == 1
+        assert result["results"][0]["citation"]["line_start"] == line
