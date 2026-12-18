@@ -1,303 +1,122 @@
-# 架构提案 v1.1
+# 总架构 v1.3 · 中央文件库与知识检索
 
-> 状态：**讨论稿**（2026-12-18）。配套：`ACCESS-AND-FILES.md`、`METADATA-VERSIONS-RULES.md`、`EVALUATION.md`、`OPEN-QUESTIONS.md`。
+> 2026-12-18 · 设计稿。首版同时提供文件发现、原件领取和带出处的内容检索。文件目录是独立的读路径。首版排期以[开发计划](ROADMAP.md)为准，变更依据见[决策记录](DECISION-LOG.md)。
 
-- 日期：2026-12-18
-- 约束：本地原件是唯一真源（以后放原理图等资产，做中央文件系统）；**不做全文 chunk embedding**；高并发；低成本；自己开发。
-- 修订记录：v1.1 补充「小向量层」、多源 collection、文件存储与 Web UI、增量更新、权限与文件布局、精确过滤/版本/时间/Rules/upsert 更新语义。旧版见 `archive/ARCHITECTURE-v0.md`。
+## 1. 目标与边界
 
----
+用户可能只知道产品型号，想拿到图纸、源码、工程包或数据手册，也可能想知道某个规格或 API 的用法。系统要能指出每项资料来自哪里、适用哪个对象、哪个版本可用，并在有权限时交付对应的原始字节。
 
-## 0. v1.1 修订要点
+- 原件由企业管理，中央文件库保留来源关系、历史与权限。公开开发仓库不承载真实内部资料。
+- 已登记文件的浏览、查找和下载不经过全文索引、OCR、向量或 LLM。内容检索只使用当前可见修订的派生数据。
+- 多源按集合独立维护。跨库查询必须按用途和授权显式组合，不能把不同产品、部件、语言或版本混为一条事实。
+- 先跑通可验证的词法与事实检索，不给全文分块、代码行和整张图纸做 embedding。语义候选和重排可以关闭。
 
-| 主题 | 结论 |
+## 2. 组件与读写路径
+
+```text
+受控目录 / 产品文档 Git / 补充资料 / 代码快照 / 受限上传
+                       ↓
+             暂存、校验、保存不可变原件
+                       ↓
+             目录事务发布修订、关系、任务
+                  ↙                  ↘
+    文件目录与版本清单                异步解析与校验
+    查找、浏览、按修订取件            文本、事实、页码、可选向量
+                  ↘                  ↙
+             共用服务层 · 身份、授权、过滤、引用、审计
+                       ↓
+                  HTTP / MCP / Web
+```
+
+首版采用 Python、FastAPI、SQLite，API 层与后台解析任务分离。原件可存于受控 NAS，本地开发用独立文件目录。数据库与索引使用服务机本地盘。单写者负责目录发布，解析可并行，多个只读进程服务检索。第一阶段不依赖专用向量库、独立消息系统或多机写入。
+
+### 2.1 哪些数据需要备份
+
+| 数据 | 责任与边界 |
 |---|---|
-| 同义词/语义 gap 怎么补 | **不手工造同义词。** 属性词表从规格表的**表头自动抽**（`产品重量/Flash/分辨率/…`）；查询时把 query **embedding** 去匹配这些标签——「有多沉」直接命中最像的 `重量`。已实测（见 §2） |
-| 标题 embedding | **能，而且应该。** 但只做**小集合**：文档标题（4.8k）、章节 heading（76k 去重）、属性标签（千级）。换模型全量重算 **分钟级、几块钱**，不是 213k chunk 的全文向量。见 §2 |
-| 文件存储、Web UI、多源组织 | 见 §3（资产层/collections）、§5（API + Web UI）。**products-docs / datasheets / schematic / uiflow2-docs / uiflow2-code 是不同 collection**，各有 root、解析器、分词器、刷新策略，默认不混 |
-| 增量更新 | 见 §6：`hash 变更检测 → job → 按文档事务替换 chunks/facts → 原子提交 → 缓存失效`；模型变只重建小向量。每文档独立失败/重试 |
+| `sources/` | 不可变原件、历史留存和固定 Git 快照。普通文件按原始字节保存。以内容摘要校验与物理去重 |
+| `manifest.sqlite` | 集合、文档、修订、原件记录、文件目录、来源快照、产品关联、当前指针及待处理事件。原件和清单须能一起恢复 |
+| 授权、审计及配置 | 单独保护和备份。恢复时核对最新撤权与删除状态，不可随旧索引回滚而恢复已撤销的访问 |
+| `derived/` 与 `index/` | 按原件和解析配置生成的 Markdown、页码、预览、FTS5、事实、可选向量与高级代码索引。可重建，不反向覆盖原件 |
 
----
+清单与原件是恢复依据。索引丢失时仍可取件。原件无法验证时显示不可用，不能用缓存片段、预览图或派生文档充当原件。
 
-## 1. 设计原则
+### 2.2 来源和集合
 
-1. **原件不可变、索引可丢弃**：`assets` 是唯一真源，一切（chunk、facts、符号、向量）可从原件重算。
-2. **全文不用向量**：正文字面匹配用 BM25；语义只投在**小而高杠杆**的集合（标题/heading/属性标签/别名）。
-3. **建库与查询解耦**：库里的东西不依赖查询时模型；查询时模型可换，零重建。
-4. **按源自治**：一个 collection 一套 root/parser/schema/refresh；跨 collection 搜索是显式的「互操作」，不是把东西混在一起。
-5. **更新按文档粒度**：每周新增/改文档 → 只重算那几篇，不重建全库。
-6. **模型调用有预算**：T0 零模型；T1/T2 配额 + 缓存 + 降级。
+每个连接器声明 `collection, source, connector, include, exclude, refresh, parser, default_filters, policy`。来源登记同时保存快照标识、路径范围、扫描是否完整和结果摘要。
 
----
-
-## 2. 小向量层（semantic router）—— 这是对 v0 的修正
-
-### 2.1 做法
-
-| 向量集 | 数量级 | 文本 | 用途 | 换模型重建 |
-|---|---:|---|---|---|
-| **文档标题** | ~4,837 | `title + SKU + category + 产品别名` | 口语 query → 找对文档 | 4.8k 条，**秒级** |
-| **章节 heading** | ~76k（去重） | `heading_path`（如 `CoreS3 原理图描述 / 参数与信号索引`） | 定位章节/块 | 76k 条，**分钟级**、¥1–2 |
-| **属性标签** | 千级（从表头自动抽） | `产品重量`、`Flash 闪存容量`、`屏幕尺寸`… | 口语 query → 属性槽位 | 千级，秒级 |
-| （可选）产品别名/实体 | 千级 | 产品名/别名/SKU | 实体链接兜底 | 秒级 |
-
-**实测**（内部 OpenViking 同一 embedding 模型 `doubao-embedding-vision-251215`，1024d）：
-
-「有多沉 / 充电能撑多久 / 闪存多大 / 拍照传感器」→ 14 个属性标签 embedding 的 top-1：
-
-| query | top-1（余弦） | top-2 |
+| 集合 | 入库方式 | 首期能力 |
 |---|---|---|
-| CoreS3 有多沉 | **重量** 0.452 | 产品重量 0.442 |
-| CoreS3 一次充电能撑多久 | **电池续航** 0.588 | 电池容量 0.480 |
-| CoreS3 的闪存有多大 | **Flash 闪存容量** 0.591 | 主控芯片 0.426 |
-| CoreS3 拍照用的什么传感器 | **摄像头** 0.434 | 主控芯片 0.402 |
+| `products-docs` | 产品页 Git 快照与同版产品目录，排除未发布整篇占位页和独立补充目录 | 型号、SKU、别名、规格区、关联文件 |
+| `schematics` / `schematic-desc` | 分别接收原始图纸与带出处的描述 | 前者按主机、模块、配件、版次取图，后者只提供描述与证据 |
+| `design-sources` | 受控目录或上传的电路、PCB、结构文件、工程包 | 文件名、用途、格式、适用对象、目录与取件 |
+| `code:<repo>` | 获准的 Git 仓库，按完整提交及准入路径生成清单 | 固定提交浏览与取件。代码语法分析单独排期 |
+| `datasheets` | 手册登记表、产品链接与授权取得的原始 PDF | 分开统计来源线索、已保存原件、解析成功、可按页引用 |
+| `firmware` | 发布清单与相应产物 | 目标型号、版本、格式、摘要。区分固件二进制与源码 |
+| `uiflow2-docs` / 其他文档 | 生成源独立快照，明确发布版本与链接映射 | 后续接入 API 文档与手册，和代码文件分开 |
+| `progress` / `daily-reports` / `rules` | 受限写入与审计 | 对象级写入、必填过滤、按范围查规则，后续试点 |
 
-同组 query → 12 个文档标题：top-5 全部落在 `CoreS3 描述 / 规格参数 / 产品特性`（文本标题能路由到产品），但**区分不出属性**（「有多沉」和「充电」都排 规格参数/描述 前两位）。
-→ 结论：**标题/heading embedding 负责“去哪个文档/章节”；属性标签 embedding 负责“找哪一行”**。二者配合，才能把「有多沉」变成可执行的查询。
+现有产品文档树中，原理图描述、UIFlow2 和 GitHub 补充资料可能由外部生成，单独检出产品文档 Git 无法保证完整。每个来源单独校验。不能用缺失目录覆盖上次清单，也不应把生成的链接清单当成原件已入库的证明。
 
-**不用手工词典**：属性标签来自解析表格时的表头（自动去重汇总），别名用 embedding 语义匹配 + 可选 LLM planner 兜底；词典只是缓存/纠错用，不是前置条件。
+## 3. 面向用户的两个入口
 
-### 2.2 为什么这不算「全文 embedding」
+| 用途 | 接口 | 返回 |
+|---|---|---|
+| 找原件 | `POST /api/v1/files/search` · `find_files` | 文件、适用对象、版本、可取状态、候选差异和授权链接 |
+| 逛目录 | `GET /api/v1/files` · `list_files` | 当前位置的获准子目录与文件，支持分页 |
+| 取原件 | `GET /api/v1/files/{asset_id}/original` · `get_original_file` | 固定修订的原始字节或可供当前身份领取的入口 |
+| 查知识 | `POST /api/v1/search` · `search` | 片段与带版本的引用，回显解析后的过滤条件 |
+| 查规格或对比 | `POST /api/v1/facts` · `facts` | 结构化值、单位、适用条件、证据与缺口 |
+| 回读正文 | `GET /api/v1/docs/{doc_id}/revisions/{revision}/text` · `read` | 经单独授权的指定修订派生文本，按范围分页 |
+| 查适用规则 | `GET /api/v1/rules` · `applicable_rules` | 按仓库、分支、路径、动作和日期确定的有效规则 |
 
-- 量级：**4.8k + 76k + 千级 ≈ 8 万条短文本**，不是 213k×512 字 chunk 全文。
-- 成本：全量重建几分钟，¥几块钱以内；增量只算改动的标题/heading。
-- 换模型：重建这 8 万条即可，**chunk 正文与 BM25 索引一律不动**。
-- 失败影响小：这一层只影响「路由」，最后的证据仍由 BM25/结构化/JEV 给出，可回退到纯词法。
+[文件查询契约](FILE-CATALOG.md)定义选择和澄清。网页首屏优先显示文件搜索框、产品及资料类型筛选、目录和版本。用户切换到内容检索可查看带出处的片段。Agent 遇到“先告诉我型号再把手册给我”时先查资料证据，再以确认的部件型号查文件。两次操作分别授权，找不到文件仍可返回有依据的知识结论。
 
-### 2.3 存储
+### 3.1 授权先于查询
 
-小向量放 `vectors.sqlite`（或 numpy `.npy` + meta）：`id, kind(doc|heading|attr|entity), ref_id, model, dim, text_hash, vector BLOB(float32)`。
-- 查询：4.8k 暴力余弦 <1ms；76k 用 numpy 矩阵乘 ~几十 ms，或 usearch/faiss 小索引。
-- `model` 列在做版本切换：新旧模型并存，后台重建完成后原子切换。
+- `files.read` 管理原件目录和下载，`search` 管理片段和事实，`text.read` 管理派生长文，分别限定集合。写入和管理另行授权，首版即执行。
+- 先限制有效范围再做候选筛选、聚合、联表、提示和模型调用。每个链接与历史回读请求都重新校验权限，不能只靠 UI 隐藏。
+- 首版不共享最终响应缓存。后续仅缓存候选标识，按有效授权版本、规范过滤、分页和目录或索引代次隔离。临时下载凭证不得跨请求复用。
+- 原件、片段及查询是否可交外部处理由集合策略决定。默认只在本地处理。接口、受限单篇写入、引导、审计与后台见[权限与文件](ACCESS-AND-FILES.md)。
 
-**查询 embedding 用本地小模型**（如 bge-m3 / 小尺寸中文 embedding）跑，不依赖外部 API：高并发下延迟、成本可控；只对 query 做 1 次短文本编码。
+## 4. 让原件先可用，再发布内容索引
 
----
+1. **接收。** 受控上传持久化后返回任务号。文件扫描与 Git 同步按来源快照计算增量，周期全量核对。原始 SHA-256 保留字节身份，另算规范化文本和元数据指纹，识别仅元数据、目录或解析配置的变化。
+2. **登记。** 在临时位置校验文件并保存不可变字节。目录事务内复核身份、预期修订和来源水位，统一发布原件指针、关系、目录代次、审计和任务。提交成功即可取件，失败仍用旧修订。Git 以仓库快照为发布单位。
+3. **解析。** 后台按修订生成派生物，独立记录成功、等待和失败。先验证原件、修订与配置仍有效，再在派生库事务内替换旧分块、FTS 行、事实、引用映射和内容代次。迟到任务不得覆盖新修订。
+4. **读取。** 文件查找只用清单。内容查询核对清单可见性以及 `indexed_revision == current_revision`，并核对适用的来源与配置版本。未追平时显示待解析或失败，不用旧正文冒充最新原件。授权历史引用始终按原修订读。
+5. **删除与恢复。** 明确删除事件或完整快照差异才可产生删除。来源断开、空挂载、部分扫描、异常骤减先隔离和报警。撤下后目录、原件、索引、缓存一并服从可见性。回滚用历史内容生成新修订。
+6. **重建。** 固定清单水位，生成候选索引，回放构建期间的增量。校验覆盖率、引用和代次后切换只读快照。保留旧快照供回退，旧索引也须服从当前权限与修订。
 
-## 3. 资产层与多源组织（collections）
+不可变 ID、重命名、去重、版本分族、同一文件并发更新及历史语义见[元数据与版本](METADATA-VERSIONS-RULES.md)。预览与解析失败不阻塞原件领取，原件存储故障必须单独报警。
 
-### 3.1 目录怎么放
+## 5. 内容检索和多跳证据
 
-```
-/srv/kb/
-  sources/
-    products-docs/            ← nuxt-m5-docs static/zh_CN（2,005 md）
-    datasheets/               ← 469 PDF（p0001_…）
-    schematic-desc/           ← references/docs/schematic/*.md
-    uiflow2-docs/             ← uiflow2 文档
-    guides/  faq/
-    code/
-      uiflow2/                ← git bare + checkout（按仓库分）
-      m5stack-firmware/…
-  manifest/                   ← manifest.sqlite（每资产一行）
-  index/
-    kb-<version>.sqlite       ← 文本 + 结构化事实（可多个库）
-    vectors-<model>.sqlite
-  jobs/                       ← 队列和任务日志
-```
+### 5.1 先确定检索对象
 
-**统一 manifest**（每个源都要写）：
+产品、部件和资料建立多对多关系。每条关联保存出处、适用范围、版本和确认状态。资料族区分对象、用途及语言，不能按同一产品下所有 PDF 只保留一份。硬件版、资料版和内部修订分别处理。
 
-```
-asset_id, collection, rel_path, sha256, size, mtime, mime,
-source_url, source_rev(git commit / etag), sku, category, locale,
-version, ingested_at, doc_status
-```
+| 路径 | 处理方法 | 常见误答的防护 |
+|---|---|---|
+| 文字 | FTS5/BM25 检索标题、路径、章节、正文。中文分词，型号、SKU 和标识符保留原形 | 先过滤后排序。显式产品和版本没有结果时不能回退全库 |
+| 规格 | 识别规格区的键值表，首列取属性。多产品表按列拆分，保留行、列、值、单位、适用条件与原文位置 | 分开记录产品重量与毛重、容量与续航。引脚表和更新记录另分类，不确定的表只提供原文 |
+| 枚举和对比 | 先冻结产品成员清单，再按事实表分组或两边分别取证 | 同时报告未解析项，对比结论附双方引用 |
+| 代码 | 首期查快照目录，后续用 tree-sitter、标识符、词法、grep 和提交历史 | 引用绑定仓库、提交、路径与行号，近似引用标为近似 |
+| 图纸 | 首期取得图纸文件，后续解析器件位号、料号、网络、页和定位框 | 描述与图纸分开引用，图片或 OCR 不能替代原始设计工程 |
 
-### 3.2 Collection 注册表（`collections.yaml`）
+### 5.2 多跳查询
 
-每个源一条：`id, root, connector, parser, tokenizer, refresh, schema, acl, default_filters`。
+以“这个产品的麦克风灵敏度是多少，给我手册”为例。先将产品与版本限定到正确 SKU，再取可见的产品规格和图纸描述核对麦克风料号，最后查对应资料族、手册版次及页码。每一步保留引证。存在冲突返回 `conflict` 及有权查看的依据。只有近似料号或缺少测试条件时返回 `insufficient_evidence`，不自动换成其他器件。
 
-| collection | 源 | parser | 刷新 | 备注 |
-|---|---|---|---|---|
-| `products-docs` | nuxt-m5-docs（git） | md | git pull + webhook / 5min | 中文产品页、规格表 |
-| `datasheets` | 469 PDF（URL 清单） | PDF→MinerU（已有 token） | 按 manifest 增删 | 手册/规格书 |
-| `schematic-desc` | 4,399 md 里的 schematic | md + 表格 | 同 products-docs | 已有结构化描述 |
-| `uiflow2-docs` | uiflow2 文档 | md | 同源 | |
-| `uiflow2-code` 等 | git 仓库 | ripgrep + tree-sitter | git pull | **不混入文档索引** |
-| `faq` | 客服 FAQ | md/json | 手动/API | |
+## 6. 可选的语义与重排
 
-**为什么这样就不“混”**
+- **T0**　基础文件查询、硬过滤、规格与词法检索采用本地确定性路径，不调用模型。文件取件永远有这条路径。
+- **T1**　对口语问题试验标题、属性标签，再按收益增加章节小向量或重排。语义仅定位候选，答案仍引用原文。对比自动抽取的真实标签，不能沿用手工标签命中率。
+- **T2**　复杂查询可用 planner 拆分步骤，再用 JEV 判断候选。记录每次调用与费用，限制并发、队列、轮数和预算。失败回到基础路径，标记 `degraded`。
+- **模型切换**　向量按 `kind, ref_id, revision, model, dim, preprocessing, text_hash` 管理。查询与索引必须使用兼容编码器。后台重建、离线对照、按版本切换，未追平则跳过向量。换模型无需重算全部正文。
 
-- 各自 **root 独立**、各自解析器/分词器（文档用中文分词；代码用标识符拆分）、各自 schema（代码没有 spec_facts）、各自刷新策略。
-- 检索 API 必须带 `collections`（默认按用途：chatbot 默认 `products-docs,datasheets,schematic-desc`；代码另走 code tool）；也可 `all` 显式跨库，但结果带 collection 标记。
-- Web UI 左侧按 collection 列；搜索时默认当前 collection，也有「全部」。
-- 一个 collection 的索引坏了/在重建，不影响其他。
+## 7. 验收与运维
 
-### 3.3 文件怎么存
+每个来源分别展示快照、扫描完整性、仅登记线索、可取原件数、摘要异常、待解析与索引失败数。监控目录延迟、成功取回、首字节、下载字节、错版、内容命中、引用有效性、更新滞后、任务积压、降级与模型成本。备份需定期抽样恢复。
 
-- **原件就是普通文件**，按 collection 放；不改写、不压缩；sha256 去重（重复的 MSM PDF 只留一份）。
-- 索引产物放 `index/`，不写回 sources。
-- 备份：`restic` 或 git（md 用 git；PDF 用 restic）；`index/` 可丢（可重建）。
-- 版本：文档改动保留旧版本（`doc_revisions` + 原文件快照或 git history），可回滚。
-
-### 3.4 放哪台机
-
-- 源文件：建议放 **NAS `/srv/kb/sources`**（容量大、便于备份与历史）；检索机本地留一份同步镜像（rsync）。
-- 索引/服务：**内部测试机**（16C/62G，读本地盘）。
-
----
-
-## 4. 索引层（4 类）
-
-| 索引 | 载体 | 字段 | 用途 |
-|---|---|---|---|
-| 文本 | SQLite FTS5 / BM25 | path、title、heading、body | 词面召回、引用定位 |
-| 事实 | SQLite | entities、spec_facts、attr_dict、documents | 属性查询、枚举、对比、过滤 |
-| 代码 | ripgrep + tree-sitter | repo、commit、path、symbol、line | 符号/正则/调用点 |
-| 图纸 | SQLite + OCR 文本 | refdes、part、net、page、bbox | 元件/网号/页级定位 |
-
-**文本索引**：中文分词 + 英文大小写折叠、连字符拆分；字段权重（title 2、heading 2、body 1 之类，实测调）。
-
-**事实索引**（自动抽取，不是手工录入）：
-
-- 所有 md 表格 → `(product, attr_label, value, unit, evidence_chunk)`；
-- `entities` 来自 `product_collection_cn.json`（655 产品、SKU、别名、release_date）+ 文档头；
-- `attr_dict` = 表头汇总（`产品重量`,`电池容量`,`分辨率`,`主控`,`Flash`…）；**别名靠 embedding 匹配**（§2），不是手工同义词表。
-- 例子：「Core 系列都用过哪些主控」→ `series=Core` 的 `spec_facts(attr=mcu)` 分组 → 完整枚举，不靠 BM25。
-
-**代码 / 图纸**：见 §7。
-
----
-
-## 5. API、Web UI、文件浏览
-
-> 细化设计（按 key 的权限、原始文件链接、上传写入、原件 vs 派生文件布局）见 **`ACCESS-AND-FILES.md`**；
-> 精确过滤/版本/时间/约束(Rules)/upsert 更新语义见 **`METADATA-VERSIONS-RULES.md`**。
-
-**一套服务，两条对外通道**：HTTP REST + MCP（同一个检索内核）。
-
-| API | 说明 |
-|---|---|
-| `POST /api/search` | `{q, collections?, limit, mode: fast|deep}` → hits + 引用（path/line/page）+ `collection` |
-| `GET /api/collections` | 列表 + 文档数 + 最近更新时间 + 状态 |
-| `GET /api/files?collection=&path=` | 目录列表（文件树） |
-| `GET /api/file?collection=&path=` | 下载/预览原件（md/pdf/png） |
-| `POST /api/files`（multipart）/ WebDAV | 上传 → 入 job 队列 |
-| `GET /api/doc/{id}` | 元数据 + 索引状态 + 版本 |
-| `GET /api/jobs` / `POST /api/reindex` | 队列/失败重试/重建 |
-| `GET /api/health` | 服务/索引版本/队列长度 |
-
-**Web UI（自己做的轻量前端，不是必须上框架）**：
-
-1. **Collections 首页**：每个源的文档数、最近同步、状态指示灯。
-2. **文件浏览器**：目录树/面包屑 → 预览 md（渲染）/ PDF（pdf.js 或浏览器内嵌）/ 图片；显示 sha256、来源 URL、版本、索引状态；下载原件。
-3. **搜索页**：query + collection 多选 → 片段、高亮、引用（文件名+行号/页码），点开原文。
-4. **任务页**：最近更新、失败、重试、重建进度。
-5. **上传/同步**：拖拽上传或触发 sync。
-6. 登录：单点（公司 SSO 或 简单账号）+ collection 级 ACL；对外 API 用 key。
-
-**文件在哪看**：除了 Web UI，`sources/` 目录可直接通过 NAS 的 **SMB / WebDAV / Filebrowser** 浏览和批量上传（无需另写文件管理）；Web UI 主要服务「看文档 + 查索引状态」。
-
-**MCP tools**（给 DSH / chatbot）：
-`search(query, collections?, limit)` / `read(path, line?)` / `list(collection, path)` / `grep(pattern, collection?)` / `facts(product, attr?)` / `code_search(symbol|regex, repo)`。
-
----
-
-## 6. 增量更新（重点）
-
-### 6.1 两条触发
-
-- **watch**：对 source 目录 inotify + 周期扫描（兜底）；
-- **repo 变更**：git fetch → `git diff --name-status old..new` → 改动文件列表（也可由 CI webhook 触发）。
-- 新增产品：docs 新 md + 新 PDF + product catalog 一行 → 同一套 job 流程。
-
-### 6.2 单个文档发生变化的处理
-
-```
-scan → 发现 (path, mtime/size) 变 → 算 sha256 → 与 manifest 比 → 相同则跳过
- → ingest job: parse 新内容 → chunk → 新的 facts/symbols
- → 在同一个 SQLite 事务里：
-      UPDATE documents SET content_hash=?, revision=revision+1, updated_at=?
-      DELETE 旧 chunks + 旧 FTS 行 + 旧 facts + 旧 symbols
-      INSERT 新 chunks / FTS / facts / symbols
-      （如果新 chunk hash 与旧相同 → 可以跳过重写这一块）
-   COMMIT
- → 更新该文档的标题/heading 向量（只算该文档的几条）
- → cache 失效：结果缓存 key 里带 index_generation；generation += 1 即可让旧缓存自然失效
- → 记 job 结果（耗时、chunks 数、error）
-```
-
-关键点：
-
-- **按文档原子**：读者要么看到旧文档、要么看到新文档，**不会看到半个**；处理失败则保留旧版本（parse 失败不删除旧 chunk）。
-- **不重建全库**：只重算这篇 doc；其余 docs/chunks 的 FTS 行原封不动。
-- **失败隔离**：每 doc 一个 status（pending/indexed/failed+error），重试只重试失败 doc；`POST /api/reindex?doc=`。
-- **删除**：manifest 里消失的 path → 删该 doc 的 chunks/facts/FTS 行，`documents.status=deleted`（tombstone），原文件可进回收站。
-- **重命名/移动**：先按 sha256 找同内容 → 更新 `rel_path`（复用 doc_id）；找不到则按 删除+新增。
-- **新增**：就是“拿一个当前不存在 doc_id 的 upsert”；周新增 50 篇也只是 50 个 doc 级事务。
-- **大 PDF/慢解析**：解析在 worker 异步做；解析好前旧版本（若有）继续可查；基础文字层可先入 FTS（SAG-Wiki 的 progressive 思路）。
-
-### 6.3 全量重建与回滚
-
-- `kb rebuild [--collection]` → 新库 `kb-new.sqlite` → 完成后 `current` 原子 symlink 切换，旧库保留 `N` 天。
-- 保留 `manifest` 与 `index_meta(index_version, built_at, code_version, embed_model)`。
-- **换 embedding 模型**：只重算 §2 小向量（标题/heading/属性标签，8 万条，分钟级）→ 切换 vector 版本；**不碰 chunk 索引、不重建 BM25**。
-- 换分词器/加字段：才需要全量重建（建新库+切换，几分钟到十几分钟）。
-
-### 6.4 一致性/可观测
-
-- `docs`: `revision`, `content_hash`, `indexed_at`, `status`；
-- `index_generation` 单调递增；搜索响应带 `index_generation`；缓存对不上就丢弃；
-- 每日 `kb verify`：manifest=DB 的 doc 数、抽样 hash、失败列表；指标（jobs 长度、失败数、p95 更新延迟）。
-
----
-
-## 7. 多模态 / 代码
-
-**原理图**：不进图像向量。`schematics(refdes, part, net, page, bbox, ocr_text)` 从现有 `references/docs/schematic/*.md`（已有 `| U5 | ESP32-S3 | 主控制器 |` 表格）和 PDF 抽；FTS 收 OCR 网络标号；可选 VLM 写段落描述入文本索引。查询：「哪些图有 ESP32-S3」→ part 过滤；「U5 的 GPIO35 接哪」→ net 关联；以后再加 pin 表。图纸检索工具单独一个，不混进文本 BM25。
-
-**代码**：git mirror → `ripgrep` + `tree-sitter` 符号/引用 + path 过滤 + `git log` 历史；不 embedding；自然语言问句先由 LLM planner 转符号/关键词。**详细设计见 [CODE-REPO.md](CODE-REPO.md)**（初始化、索引表、四类查询、增量 sync）。
-
----
-
-## 8. 高并发
-
-- **只读 FTS5/SQLite + 多进程 worker + LB**（无状态）；读写分离，单写者 ingest。
-- 实测（内部测试机，现有 213k chunks FTS5，多线程只读 + bm25 排序 top5）：8 线程 **2,594 QPS**，p50 1.8ms / p99 15.7ms；16 线程 1,900（[`benchmarks/fts_bench.py`](../benchmarks/fts_bench.py)）。→ 词法核能扛千级 QPS。
-- 小向量层：4.8k 标题暴力余弦 <1ms；76k heading 用矩阵乘/ANN；query embedding 本地模型。
-- **T0（规则/结构/BM25）无外呼** → 高并发主力；**T1/T2（JEV/LLM）** 独立信号量 + 队列 + 预算，打满就回落 T0 并标 `degraded`。
-- 缓存：exact query cache（key 含 generation）、facts cache、查询 embedding 缓存；TTL。
-- 索引原子切换（新库建好 → symlink → reload），读请求不中断。
-
----
-
-## 9. 成本
-
-- T0：0 模型钱（CPU）。
-- JEV 实测（13 题，$42/Btok）：7.5k in + 108 out tokens/题 = **¥0.0022/题**；同候选上火山 rerank ¥0.0083/题 对比。
-- T2 每次（planner+JEV）≈ ¥0.005–0.01；1 万次 deep ≈ ¥50–100（对比商业托管 KB 的固定月费）。
-- 换 embedding 模型：仅小向量全量重算（分钟、¥个位数），**没有 213k chunk 重嵌**。
-- 索引存储：当前 1.1GB / 213k chunks；10× 也 ~11GB，单机可行。
-
----
-
-## 10. 评测与落地
-
-**评测**：复用 13 题 + 7 同义题（[`benchmarks/queries-13.json`](../benchmarks/queries-13.json)、[EVALUATION.md](EVALUATION.md)）；新增代码/图纸题；指标：top-5、top-1、MRR/NDCG、p50/p99、QPS、¥/题、模型调用次数。
-**验收线（讨论）**：同义题 ≥5✅（现 SAG 2✅2△3❌）；13 题 top-5 ≥ 火山 10/13；T0 p99<200ms；deep ≤¥0.01/题。
-
-| 阶段 | 内容 |
-|---|---|
-| **P0 资产层** | collections 目录 + manifest(sqlite) + sha256 去重 + backups；先接 products-docs + datasheets + schematic-desc |
-| **P1 文本检索** | 自建轻量服务：chunks + FTS5 + `POST /api/search` + MCP；增量 upsert 与删除先跑通 |
-| **P2 小向量 + facts** | 表头抽 spec_facts/attr_dict（自动）；标题/heading/属性标签 embedding；`query_facts` |
-| **P3 查询规划** | 规则→实体/属性→结构化；LLM planner（兜底）+ JEV 重排；三层路由+缓存+预算 |
-| **P4 文件 UI / API** | 文件树、预览、上传、搜索页、任务页；文件下载 API；权限 |
-| **P5 代码/图纸** | code index + schematics 表 + OCR |
-| **P6 并发压测** | 多 worker、cache、限流、索引切换演练 |
-
----
-
-## 11. 待确认问题
-
-未定项/默认值见 [`OPEN-QUESTIONS.md`](OPEN-QUESTIONS.md)。
-
----
-
-## 附：实测记录（摘要，详见 [EVALUATION.md](EVALUATION.md)）
-
-- **属性标签 embedding**（`doubao-embedding-vision-251215`，1024d）：「有多沉→重量」「充电能撑多久→电池续航」「闪存→Flash 闪存容量」「拍照传感器→摄像头」全部 top-1 命中（cos 0.43–0.59）。
-- **文档标题 embedding**：4/4 口语 query 的 top-5 标题都落在 `CoreS3 描述/规格参数/产品特性`，但无法区分属性 → 需要属性标签向量补位。
-- **FTS5 并发**：8 线程 2,594 QPS，p50 1.8ms，p99 15.7ms（内部测试机，[`benchmarks/fts_bench.py`](../benchmarks/fts_bench.py)）。
-- **JEV 成本**：¥0.0022/题（7,543 in + 108 out tokens；13 题实测）。
+首轮暂按 50 QPS、fast p99 小于 200 ms 试测元数据与检索请求，大文件传输另测。历史裸 FTS5 数字与模型计费假设见[评估计划](EVALUATION.md)。首版做目录与授权，再扩展知识覆盖，最后根据实测决定语义与高级索引投入。详见[开发计划](ROADMAP.md)与[待确认项](OPEN-QUESTIONS.md)。

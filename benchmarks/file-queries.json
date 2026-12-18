@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "principals": {
+    "librarian": {
+      "scopes": ["files.read"],
+      "files_collections": ["schematics", "schematic-desc", "design-sources", "code:fixture", "products-docs", "datasheets", "firmware"]
+    },
+    "schematic_reader": {
+      "scopes": ["files.read"],
+      "files_collections": ["schematics"]
+    },
+    "text_reader": {
+      "scopes": ["search"],
+      "search_collections": ["products-docs", "schematic-desc"],
+      "files_collections": []
+    }
+  },
+  "assets": [
+    {"asset_id":"a01","collection":"schematics","kind":"schematic_pdf","product":"DemoBoard","sku":"TEST-B","hardware_version":"v1.0","version":"v1.2","path":"DemoBoard/v1.0/schematic.pdf","availability":"available"},
+    {"asset_id":"a02","collection":"schematics","kind":"schematic_pdf","product":"DemoBoard","sku":"TEST-B","hardware_version":"v2.0","version":"v1.0","path":"DemoBoard/v2.0/schematic.pdf","availability":"available"},
+    {"asset_id":"a03","collection":"design-sources","kind":"design_source","product":"DemoBoard","sku":"TEST-B","hardware_version":"v2.0","path":"DemoBoard/v2.0/main.kicad_pcb","availability":"available"},
+    {"asset_id":"a04","collection":"code:fixture","kind":"source_code","product":"DemoBoard","sku":"TEST-B","hardware_version":"v2.0","repo":"fixture","commit":"1111111111111111111111111111111111111111","path":"src/main.cpp","availability":"available"},
+    {"asset_id":"a05","collection":"code:fixture","kind":"source_code","product":"DemoBoard","sku":"TEST-B","hardware_version":"v2.0","repo":"fixture","commit":"1111111111111111111111111111111111111111","path":"examples/main.cpp","availability":"available"},
+    {"asset_id":"a06","collection":"schematics","kind":"schematic_pdf","product":"DemoModule","sku":"TEST-M","hardware_version":"v1.0","path":"DemoModule/v1.0/schematic.pdf","availability":"available"},
+    {"asset_id":"a07","collection":"schematic-desc","kind":"document","product":"DemoSensor","sku":"TEST-S","path":"DemoSensor/schematic.md","availability":"available"},
+    {"asset_id":"a08","collection":"datasheets","kind":"datasheet","product":"DemoSensor","sku":"TEST-S","path":"DemoSensor/guide.pdf","availability":"reference_only"},
+    {"asset_id":"a09","collection":"firmware","kind":"firmware","product":"DemoBoard","sku":"TEST-B","version":"v3.0","path":"DemoBoard/fw.bin","availability":"unavailable"},
+    {"asset_id":"a10","collection":"products-docs","kind":"document","product":"DemoBoard","sku":"TEST-B","path":"DemoBoard/guide.pdf","availability":"available"}
+  ],
+  "cases": [
+    {
+      "id": "board_schematic_revision",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard v1.0 硬件原理图","filters":{"product":"DemoBoard","hardware_version":"v1.0","version":"v1.2","kind":"schematic_pdf"},"limit":5},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a01"],"original_link_asset_ids":["a01"]}
+    },
+    {
+      "id": "board_schematic_ambiguous",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard 原理图","filters":{"product":"DemoBoard","kind":"schematic_pdf"}},
+      "expect": {"status":200,"outcome":"ambiguous","asset_ids":["a01","a02"],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "no_hardware_version_fallback",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard 原理图","filters":{"product":"DemoBoard","hardware_version":"v1.2","kind":"schematic_pdf"}},
+      "expect": {"status":200,"outcome":"not_found","asset_ids":[],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "module_by_sku",
+      "principal": "schematic_reader",
+      "request": {"q":"TEST-M 模块原理图","collections":["schematics"],"filters":{"sku":"TEST-M","kind":"schematic_pdf","ext":"pdf"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a06"],"original_link_asset_ids":["a06"]}
+    },
+    {
+      "id": "design_or_code",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard 源文件","filters":{"product":"DemoBoard","hardware_version":"v2.0"}},
+      "expect": {"status":200,"outcome":"ambiguous","asset_ids":["a03","a04","a05"],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "design_original",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard PCB 设计源文件","collections":["design-sources"],"filters":{"kind":"design_source","sku":"TEST-B","ext":"kicad_pcb"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a03"],"original_link_asset_ids":["a03"]}
+    },
+    {
+      "id": "code_same_basename",
+      "principal": "librarian",
+      "request": {"q":"main.cpp","collections":["code:fixture"],"filters":{"repo":"fixture","filename":"main.cpp","kind":"source_code"}},
+      "expect": {"status":200,"outcome":"ambiguous","asset_ids":["a04","a05"],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "code_exact_path_commit",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard 代码源文件","filters":{"kind":"source_code","repo":"fixture","commit":"1111111111111111111111111111111111111111","path":"src/main.cpp"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a04"],"original_link_asset_ids":["a04"]}
+    },
+    {
+      "id": "no_commit_fallback",
+      "principal": "librarian",
+      "request": {"q":"main.cpp","filters":{"kind":"source_code","repo":"fixture","commit":"2222222222222222222222222222222222222222","path":"src/main.cpp"}},
+      "expect": {"status":200,"outcome":"not_found","asset_ids":[],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "description_is_not_schematic",
+      "principal": "librarian",
+      "request": {"q":"DemoSensor 原理图 PDF","filters":{"product":"DemoSensor","kind":"schematic_pdf"}},
+      "expect": {"status":200,"outcome":"not_found","asset_ids":[],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "description_explicit",
+      "principal": "librarian",
+      "request": {"q":"DemoSensor 原理图说明","collections":["schematic-desc"],"filters":{"kind":"document","product":"DemoSensor"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a07"],"original_link_asset_ids":["a07"]}
+    },
+    {
+      "id": "reference_only",
+      "principal": "librarian",
+      "request": {"q":"DemoSensor 数据手册","filters":{"product":"DemoSensor","kind":"datasheet"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a08"],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "unavailable",
+      "principal": "librarian",
+      "request": {"q":"DemoBoard 固件","filters":{"kind":"firmware","version":"v3.0","product":"DemoBoard"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a09"],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "same_filename_filtered_by_collection",
+      "principal": "librarian",
+      "request": {"q":"guide.pdf","collections":["products-docs"],"filters":{"filename":"guide.pdf"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a10"],"original_link_asset_ids":["a10"]}
+    },
+    {
+      "id": "no_file_scope",
+      "principal": "text_reader",
+      "request": {"q":"guide.pdf","collections":["products-docs"]},
+      "expect": {"status":403,"asset_ids":[],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "explicit_forbidden_collection",
+      "principal": "schematic_reader",
+      "request": {"q":"DemoBoard","collections":["schematics","design-sources"]},
+      "expect": {"status":403,"asset_ids":[],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "implicit_filter_no_visible_match",
+      "principal": "schematic_reader",
+      "request": {"q":"DemoBoard PCB 设计源文件","filters":{"kind":"design_source","product":"DemoBoard"}},
+      "expect": {"status":200,"outcome":"not_found","asset_ids":[],"original_link_asset_ids":[]}
+    },
+    {
+      "id": "implicit_filter_visible_match",
+      "principal": "schematic_reader",
+      "request": {"q":"DemoBoard v2.0 原理图","filters":{"product":"DemoBoard","hardware_version":"v2.0"}},
+      "expect": {"status":200,"outcome":"found","asset_ids":["a02"],"original_link_asset_ids":["a02"]}
+    }
+  ]
+}

@@ -1,99 +1,44 @@
-# m5stack-knowledge-base
+# M5Stack 企业知识库
 
-M5Stack 自建的企业级知识库：**本地原始文件为唯一真源**，为 Agent（HTTP / MCP）与内部网页提供可引用的检索。
+M5Stack 自建的中央文件库与知识检索服务。首版先让同事和 Agent **找到、确认并取得正确版本的文件**，同时能用原文证据回答产品问题。
 
-> **状态：规划阶段（2026-12-18）** — 本仓库目前只有设计文档与少量基准脚本，**代码尚未开始**。欢迎在 issue / PR 里讨论设计。
+> **v1.3 规划稿 · 2026-12-18**　当前仓库包含设计、验收样例和历史基准脚本，尚未实现服务。这个公开 Git 仓库用于协作开发，企业原件存放在单独授权的文件库中。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
-## 目标与约束
+## 同事会怎样用
 
-- **本地原件、随时可取**：原始 md / PDF / 原理图 / 代码都在本地文件库，索引只是可丢弃的派生品
-- **不建全文 chunk embedding**：换 embedding 模型不需要重建库；语义靠「标题 / heading / 属性标签」小向量层 + 结构化过滤 + 查询时 LLM/JEV
-- **多源不混**：产品文档、PDF 数据手册、原理图、uiflow2 文档、代码仓库各为 collection，各自 root / 解析器 / 刷新策略
-- **高并发、低成本**：词法核可横向扩；T0 零模型成本；模型调用分层 + 缓存 + 预算
-- **增量更新**：每周新增产品、文档改内容，只重算改动的那几篇；任何更新都可回滚
-- **精确过滤**：型号、`v0.1`/`v0.2` 版本、日期、作者都是结构化字段，硬过滤先于排序
-- **约束性内容（Rules）**：提交规范等约束可被 agent 按 scope 查出、在动手前遵守
-
-## 文档导航
-
-| 文档 | 内容 |
+| 请求 | 首版应该怎样处理 |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **总架构 v1.1**：资产层 → 小向量层 → 四类索引 → 查询路由 → 高并发 / 成本 → 落地阶段 |
-| [docs/ACCESS-AND-FILES.md](docs/ACCESS-AND-FILES.md) | **权限与文件**：API Key scopes + 按 scope 的资源白名单（含**文档级写** `write_docs`）、返回字段与原始文件链接、上传写入、admin API（日志/审计/建 key）、原件 vs 派生文件布局 |
-| [docs/METADATA-VERSIONS-RULES.md](docs/METADATA-VERSIONS-RULES.md) | **精确过滤**：型号 / 版本 / 日期 / 作者、日报、约束 Rules、`doc_key` upsert 更新语义 |
-| [docs/CODE-REPO.md](docs/CODE-REPO.md) | **代码仓库**：初始化 / 索引（tree-sitter 符号 + refs + commit 历史）、四类查询、自然语言→符号链路、增量 sync |
-| [docs/ALTERNATIVES.md](docs/ALTERNATIVES.md) | **候选方案对比**：火山 / WeKnora / SAG-Wiki / RAGFlow / FastGPT / MaxKB / Dify / Onyx / LightRAG… 为什么最后是自建 + 小向量层 |
-| [docs/DECISION-LOG.md](docs/DECISION-LOG.md) | **讨论与决策记录**：时间线、终态决策速查、被撤回的想法、需求→设计对照 |
-| [docs/EVALUATION.md](docs/EVALUATION.md) | **基线与实测**：SAG-Wiki vs 官方 MCP RAG vs 本地检索；同义探针；embedding 探针；FTS 并发；JEV 成本 |
-| [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) | **待确认**的默认值 / 决策点（实现前请先看） |
-| [docs/archive/ARCHITECTURE-v0.md](docs/archive/ARCHITECTURE-v0.md) | v0 草稿（已被 v1.1 取代，留作历史） |
-| [benchmarks/fts_bench.py](benchmarks/fts_bench.py) | FTS5 并发基准脚本（复核 QPS 数字） |
-| [benchmarks/queries-13.json](benchmarks/queries-13.json) | 13 题评测集（SAG-Wiki / 火山 / 本地 三路对比用） |
+| “找一下 CoreS3 的原理图” | 按产品与资料类型查目录，返回主机原理图 PDF、版次和下载入口。底座图单独标明用途 |
+| “找一下这个产品的源文件” | 若同时有 PCB 工程、结构设计和固件源码，先让用户选。明确了仓库、文件名或后缀时直接定位 |
+| “列出这个产品的所有资料” | 按类型浏览原理图、设计文件、手册、源码、固件和说明。显示哪些原件已保存，哪些仅有来源线索 |
+| “CoreS3 的 Flash 有多大？” | 查规格与原文，附产品型号、文档修订和行号。资料缺失或冲突时说明依据 |
+| “电源管理芯片是什么？手册也给我” | 先查芯片料号，再找对应手册。知识片段和原件分别授权 |
 
-## 一图速览
+网页、HTTP 与 MCP 共用身份、权限和版本规则。**找文件不依赖 OCR、全文索引或大模型**。产品页提到某个文件，不代表已收录该原件。文件名相似也不能代替型号与版本匹配。
 
-```
-sources/ (原件, 唯一真源) ── 确定性解析/抽取 ──▶ documents / chunks / spec_facts / schematics / code symbols
-        │                                           │
-        │                                    ┌──────▼──────────────────────────┐
-        │                                    │ 4 类索引                         │
-        │                                    │  ① FTS5 文本 (BM25)             │
-        │                                    │  ② 结构化事实 (SQLite)          │
-        │                                    │  ③ 代码 (rg + tree-sitter)      │
-        │                                    │  ④ 图纸 (refdes/part/net)       │
-        │                                    │  + 小向量层: 标题/heading/属性标签 │
-        │                                    └──────┬──────────────────────────┘
-        │                                           ▼
-        │                     查询规划（词典/规则 → 结构化 → BM25 → LLM planner）→ 重排(JEV) → 引用
-        │                                           ▼
-        │                                   HTTP API  ·  MCP  ·  Web UI
-```
+## 从哪里开始
 
-三条最容易被问到的设计决定：
-
-1. **为什么不做全文 embedding？** 换模型=重建全库；多模态/代码不适合。改用「小向量层（约 8 万条短文本，换模型分钟级重建）+ BM25 + 结构化事实 + JEV 重排」。
-2. **同义词（“有多沉”→“重量”）怎么解？** 属性标签从规格表表头自动抽，对标签做 embedding；2026-12-18 的实测 4/4 top-1 命中（见 EVALUATION）。
-3. **更新/防脏？** `doc_key` 唯一；同 doc_key 改内容 = revision+1，**同一事务里删旧 chunks/FTS 插新**；旧版只留档不索引；同 sha 去重，近似重复告警 + `supersede`。
-
-## 规划阶段（P0–P6）
-
-详见 [ARCHITECTURE.md §10](docs/ARCHITECTURE.md#10-评测与落地)。
-
-| 阶段 | 内容 |
+| 文档 | 用途 |
 |---|---|
-| P0 | 资产层：collections 目录 + manifest + sha256 去重 + 备份 |
-| P1 | 文本检索：chunks + FTS5 + `POST /api/search` + MCP + 增量 upsert/删除 |
-| P2 | 小向量 + spec_facts（表头抽属性）；query_facts |
-| P3 | 查询规划：规则/实体/属性 → 结构化；LLM planner 兜底 + JEV 重排；三层路由 + 缓存 + 预算 |
-| P4 | 文件 API + Web UI：文件树、预览、上传、搜索页、任务页 |
-| P5 | 代码索引 + 原理图结构化索引 |
-| P6 | 并发压测、索引原子切换演练 |
+| [中央文件库](docs/FILE-CATALOG.md) | 文件类别、目录浏览、找原理图与源文件、澄清、取件接口和原件状态 |
+| [开发计划](docs/ROADMAP.md) | 前 10 个工作日的交付、六周试点计划与验收条件 |
+| [总架构](docs/ARCHITECTURE.md) | 来源、原件、目录发布、检索与可选模型的边界 |
+| [权限与文件](docs/ACCESS-AND-FILES.md) | 分集合授权、单文档写入、上传、下载、管理与审计 |
+| [元数据、版本与 Rules](docs/METADATA-VERSIONS-RULES.md) | 产品和资料关系、精确过滤、修订、冲突、日报与规则 |
+| [代码仓库](docs/CODE-REPO.md) | 首版按提交取源文件，后续加入符号、引用和历史检索 |
+| [评估计划](docs/EVALUATION.md) · [验收样例](benchmarks/README.md) | 文件取回与问答分别评分，保留历史实验口径 |
+| [待确认项](docs/OPEN-QUESTIONS.md) · [决策记录](docs/DECISION-LOG.md) · [候选方案](docs/ALTERNATIVES.md) | 默认值、采用原因与方案演进 |
 
-## 仓库结构（当前）
+## 第一版交付顺序
 
-```
-README.md
-docs/
-  ARCHITECTURE.md
-  ACCESS-AND-FILES.md
-  METADATA-VERSIONS-RULES.md
-  CODE-REPO.md
-  ALTERNATIVES.md
-  DECISION-LOG.md
-  EVALUATION.md
-  OPEN-QUESTIONS.md
-  archive/ARCHITECTURE-v0.md
-benchmarks/
-  fts_bench.py
-  queries-13.json
-```
+1. **登记原件。** 从受控目录、Git 快照和授权上传接入资料。保留原文件名、路径、摘要、来源、版本和适用对象。
+2. **查找与取件。** 按 SKU、型号、文件名、后缀、目录、仓库或提交查询。支持网页目录与下载，Agent 使用 `find_files` 和 `get_original_file`。
+3. **检索知识。** 先做结构化事实与 FTS5 全文检索，给出对应修订的引用。解析进度独立展示。小向量与重排经对照评测后再启用。
+
+两周本地试用、六周内部试点是按两人并行投入估算的计划。开发时按[验收用例](benchmarks/file-queries.json)核对文件身份、权限与可下载性，另用真实授权样本比对下载字节。不要用问答命中率代替取件成功率。
 
 ## 参与开发
 
-- 先读 [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) 与对应章节；有异议直接在 issue/PR 里提。
-- 设计文档是当前唯一交付物；实现开始后，PR 请附上对应的设计章节链接与验证结果。
-- 开发环境（内部）：检索机 16 vCPU / 62GB、NAS 存源文件；具体部署参数待 Q1/Q3 确认。
+先读对应的设计与待确认项。变更接口时同步更新样例和验收条件。只提交合成或有权再分发的测试材料。历史 [v0 草稿](docs/archive/ARCHITECTURE-v0.md)仅供追溯。
 
-## License
-
-尚未选定（待定）。
+项目许可证待定。

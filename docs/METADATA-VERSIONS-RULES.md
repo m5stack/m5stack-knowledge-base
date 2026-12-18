@@ -1,253 +1,179 @@
-# 精确过滤、版本/时间、约束(Rules)、更新语义
+# 文档身份、版本、精确过滤与规则
 
-> 状态：**讨论稿**（2026-12-18）；配套 [ARCHITECTURE.md](ARCHITECTURE.md)、[ACCESS-AND-FILES.md](ACCESS-AND-FILES.md)、[OPEN-QUESTIONS.md](OPEN-QUESTIONS.md)。
+> **v1.3 规划稿 · 2026-12-18**。本文约定元数据和更新语义。文件接口见[中央文件库](FILE-CATALOG.md)，授权见[权限与文件](ACCESS-AND-FILES.md)，阶段安排见[总架构](ARCHITECTURE.md)。
 
-- 日期：2026-12-18
-- 配套：`ARCHITECTURE.md`（v1.1）、`ACCESS-AND-FILES.md`
-- 回答四类问题：
-  1. 产品型号 / `v0.1`、`v0.2` / 文档时间，能不能“精准检索”？
-  2. 每天日报（按人按天）这种，怎么保证不返回一大片没带日期的？
-  3. 「约束性内容」（提交规范等）怎么让 agent 在动手前查到并遵守？
-  4. API 更新文档，是删旧换新怎么办？怎么防“类似文档越来越多”？
+## 0. 先找到原件，再解释内容
 
----
+首期先让用户按型号、文件名、资料类型和版本找到正确的文件，下载后能核对来源。PDF 尚未解析、全文索引正在重建或模型不可用时，这条路径仍应可用。
 
-## 0. 结论
+| 目的 | 入口 | 授权与返回范围 |
+|---|---|---|
+| 找原件、下载指定修订 | `POST /api/v1/files/search` 或 MCP `find_files`，再按 `asset_id` 取文件 | `files.read` + `files_collections`。查文件目录，不依赖全文召回 |
+| 搜正文、看证据 | `POST /api/v1/search` | `search` + `search_collections`。仅返回有界片段、元数据和引用 |
+| 读派生长文 | 按文档及修订分页读取 | `text.read` + `text_collections`，单独授权 |
+| 查提交规范 | `GET /api/v1/rules` 或 MCP `applicable_rules` | `search` + `search_collections` 含 `rules`，按仓库、路径、动作、分支和日期匹配 |
 
-| 诉求 | 机制 |
-|---|---|
-| 型号 / 版本 / 日期的精确命中 | **结构化字段 + hard filter**，在 SQL/FTS 查询**之前**过；不是让 BM25 去“猜” |
-| 日报“某人某天” | `author_id + report_date` 是**必填字段**；`doc_key = report:{author}:{date}` 一天一条；查询必须带 filter，**不做无过滤回退** |
-| 版本 | `doc_family`（逻辑文档）+ `version`（v0.1/v0.2，规范化后比较）+ `doc_date`；默认只出当前有效版本，`version=` 精确锁定 |
-| 约束 | `rules` 是一等文档类型：结构化 front matter + `applicable_rules(scope, action)` 接口；agent 在 `commit` 前拉取适用规则 |
-| 更新 | **`doc_key` upsert**（同一个逻辑文档永远只有一条 documents）；修改→**同事务**删旧 chunks/FTS/facts 插新→`revision+1`；旧版只留档不索引；同内容 sha 相同→`unchanged` |
-| 防脏 | 同 path 就是更新；同 sha 拒绝/去重；近似重复检测只告警；`supersedes` 显式接管旧文档；旧版本默认不出 |
+## 1. 文档元数据
 
----
+### 1.1 身份、原件与出处
 
-## 1. 文档元数据（都成字段，不做“靠正文搜”）
+| 对象 | 身份与约束 | 例子 |
+|---|---|---|
+| 逻辑文档 | `doc_id` 稳定，`UNIQUE(collection, doc_key)`。保留类型、标题、语言、资料族、生命周期和 `current_revision` | 某一版摄像头手册 |
+| 文档修订 | `(doc_id, revision)` 唯一。保存当次元数据快照、来源、来源版本、时间和变更者 | 修正该版手册的归属，修订号 7 → 8 |
+| 原件记录 | `asset_id` 标识绑定特定集合、文档和修订的不可变记录。记录当时的路径、文件名、类型、大小和完整 `sha256` | 修订 7 的引用仍指向修订 7 的文件 |
+| 文件内容 | `sha256` 用于校验与底层字节去重。引用、下载授权和删除都按原件记录判定 | 两个集合可各自保存同一份 PDF |
 
-```sql
-documents(
-  doc_id PK, doc_key UNIQUE,               -- 身份（见 §5）
-  collection, doc_type,                     -- product | datasheet | guide | faq | report | rule | code
-  doc_family,                               -- 逻辑文档族：如 "datasheet:CoreS3" / "product:CoreS3"
-  title, product_id, product_name, sku,
-  version,                                  -- "v0.2"（规范化，原文另存）
-  doc_date, doc_date_source,                -- 内容日期；来自 frontmatter/registry/文件名/正文；null=未知
-  author_id, author_name,                   -- 日报/规则等
-  locale, tags_json,
-  status,                                   -- active | superseded | deleted
-  current_revision,
-  created_at, updated_at,
-  -- 可选：valid_from, valid_to
-)
-doc_revisions(doc_id, revision, sha256, source_rel_path, created_at, created_by, active)
-```
+逻辑文档的 `active / superseded / deleted` 只描述其生命周期。原件的 `availability` 另行记录，`reference_only` 仅表示已登记来源，不能虚构字节数、摘要或下载地址。解析任务、索引任务各自记录进度与错误。目录、修订、来源映射和授权配置随原件备份，禁止仅存于可丢弃的全文索引。
 
-**关键规则：**
+### 1.2 产品、部件和资料族
 
-- `doc_date` 的来源要记：`frontmatter | registry | filename | content | unknown`；**不拿文件 mtime 当内容日期**（入库/同步时间单独存 `ingested_at`）。
-- `doc_date` 未知就 `NULL`，**用日期过滤时它不会出现**（也不会“兜底”混进来）；未过滤时它照常能搜，返回里标 `"doc_date": null`。
-- `version` 规范化：`V0.2`/`v0.2`/`0.2` → `v0.2`；保留 `version_raw`。存一个可排序的 `version_key`（数字元组或 semver 解析），供排序/比较。
-- **两个“版本”要分清**：`version` 是产品/文档版本（v0.1 vs v0.2，两个**不同逻辑文档**）；`revision` 是同一篇文档被更新（内部修订号，处理见 §5）。**不要用 revision 表达 v0.1/v0.2**。
-- 产品/型号：`product_id` 走 canonical 表（`CoreS3`/`core s3`/`K128` → 同一 id），`aliases` 从 `product_collection_cn.json` + 文档自动汇总。
+一个产品可配多种部件，一份部件资料也可供多款产品共用。记录产品与部件、部件与资料、产品与资料的多对多关系。每条关系保留证据来源、适用硬件版本和确认状态。未匹配或歧义链接列入待核清单，不能仅凭文件名相似推断适用型号。
 
-检索得分里，**元数据过滤全部进入 SQL 的 `WHERE`**（命中 `documents`/物化到 `chunks` 的字段），不是先召回再“筛掉”。不满足过滤条件的结果**永远不会进候选**。
+例如，CoreS3 产品页同时引用 GC0308 摄像头手册和 ES7210 音频芯片手册。两者各有独立的 `doc_family`，查 CoreS3 手册时应同时可见。若另一款产品也采用 GC0308，补一条适用关系即可。资料族由发布方、对象、文档编号或用途等稳定标识确定，区分语言和集合。缺少可靠标识时先独立建档，避免按 `product_id + doc_type` 合并所有手册。
 
----
+| 字段 | 表达什么 | 变更处理 |
+|---|---|---|
+| `hardware_version` | 产品硬件版次，标在适用关系上 | 指定版次只匹配明确适用的关系 |
+| `version` | 发布方标注的资料版次 | 同一资料族的不同版次分别建逻辑文档，各自可精确检索 |
+| `revision` | 库内对同一逻辑文档的修订序号 | 更正文件或业务元数据时递增，历史可追溯 |
 
-## 2. 查询接口：`filters`（hard）+ `q`（软）
+版本值同时保存原文、规范值和来源。可比较的数字版本按数字段比较，`v0.10` 晚于 `v0.2`。未标版本留空，正文提及的其他硬件或软件版本不自动成为资料版次。日期字段 `doc_date` 记录内容日期及其来源，未知为 `null`。文件修改时间、同步时间另存。
+
+## 2. 查询与引用
+
+先解析调用方可见的集合和对象，再执行结构化过滤。授权范围内的候选才参与排序、聚合和提示。文件查询直接查目录，全文检索在同一组约束下增加关键词匹配。禁止无结果时放宽条件。
+
+### 2.1 查某人的日报
+
+`daily-reports` 写入要求 `author_id` 和 `report_date`，将 `report_date` 映射到 `doc_date`。同一个人同一天共用一个 `doc_key`。下例调用 `POST /api/v1/search`，只按字段查询。
 
 ```json
-POST /api/v1/search
 {
-  "q": "屏幕 分辨率",
-  "collections": ["products-docs", "datasheets"],
-  "filters": {
-    "doc_type": ["product", "datasheet"],
-    "product": "CoreS3",
-    "version": "v0.2",
-    "sku": "K128",
-    "doc_date": {"from": "2026-01-01", "to": "2026-12-31"},
-    "author": "zhangsan",
-    "tags": ["camera"],
-    "status": "active"
-  },
-  "limit": 5
+  "collections": ["daily-reports"],
+  "filters": {"author": "zhangsan", "doc_date": "2026-12-17"},
+  "limit": 1
 }
 ```
 
-- `filters` 的每个键都是**硬约束**：无命中 → `results: []` + `hints`（例如可选值/可用日期），**绝不 `ignore filters` 回退**。
-- 响应里回显 `resolved_filters`（把 `product: "CoreS3"` 归一成 `product_id: core-s3`、`author: "张三"` 归一成 `author_id: zhang_san`），供调用方核对。
-- 排序（相关性）只在过滤之后的候选里做；`filters` 里 `doc_date` 用**闭区间**（`from`/`to` 都是日期，时区固定 `Asia/Shanghai`）；要单日就传 `from == to`。
-- 默认 `status=active`：`superseded`/`deleted` 不进结果（`include_history=true` 才看得到）。
-- 响应每条 hit 都带：`collection, doc_id, doc_type, product, version, doc_date, author?, title, heading, snippet, citation, score`。
+- 一人一天返回 0 或 1 篇文档。文件搜索和全文搜索均要求作者和日期。该集合不参与默认跨库查询，目录入口也要满足相同条件。缺字段或重名无法解析时返回 400 并提示澄清，不做全库回退。
+- 日期按 `Asia/Shanghai` 解释。调用方先把“昨天”换成绝对日期。普通资料可用 `{"from":"2026-12-01","to":"2026-12-31"}` 规定闭区间，日期未知的资料不命中。
+- `resolved_filters` 回显解析结果。可用日期、候选型号、总数与重复提示仅取自当前主体有权查看的数据。
 
-### 2.1 “查张三 2026-12-17 的日报”
+### 2.2 按型号、硬件和资料版次查找
 
-- `daily-reports` collection 上传时**必填**：`author_id`、`report_date`，`doc_key = report:{author_id}:{report_date}`（一人一天一条）。
-- 查询：
-
-```json
-{"collections":["daily-reports"], "filters":{"author":"张三","doc_date":"2026-12-17"}, "limit":3}
-```
-
-- 只出这一人这一天（0 或 1 条）。**没有**就返回空 + `hints.available_dates`（例如「张三最近提交：12-16、12-15」），**不会**因为没命中就回退到全文搜「张三 日报」然后把所有日期都返回。
-- 问「昨天」「上周五」→ **agent 先换算成绝对日期**（服务端响应当前日期 `server_today`；或调用方传 `as_of`），API 只接绝对日期。`resolved_filters` 会回显实际查的日期，错了能看出来。
-- 如果调用方没给 `filters`，只在 query 里写“张三 12-17 日报”——**planner 必须解析出 author + date 两个 filter** 才允许查 `daily-reports`；解析不出就返回澄清/空，而不是打全量（可在 collection 配置里标 `requires_filters: ["author","doc_date"]`）。
-
-### 2.2 型号 / 版本
-
-| 请求 | 行为 |
+| 条件 | 预期结果 |
 |---|---|
-| `product=CoreS3`（不传 version） | 默认 `doc_family` 的 **latest active**（该 family 里 `version_key` 最大/最新日期）；响应带 `version` + `is_latest:true` |
-| `product=CoreS3, version=v0.1` | **只**能命中 v0.1；没有 v0.1 → 空，不会拿 v0.2 凑 |
-| `product=CoreS3, include_history=true` | 返回 v0.1、v0.2 ...，每条带 `version`/`doc_date` |
-| `doc_type=datasheet, product=CoreS3, version=v0.2` | 先按字段过滤，再在文档内做 BM25/JEV |
+| `product=CoreS3` 或 `sku=K128` | 解析至同一产品，排除名称相似的独立 SKU。先按适用关系筛选，再在每个资料族内选择有效版本 |
+| `hardware_version=v0.1` | 仅返回明确适用该硬件版次的资料，不能用手册封面的 `version` 代替 |
+| `version=v0.2` | 精确锁定资料版次，未找到返回 `not_found`。可以和硬件版次同时指定 |
+| `include_history=true` | 按授权查看历史资料版次。内部旧修订按固定引用回读，已删除内容不因该开关重新出现 |
 
-- `doc_family` 从 `product_id + doc_type` 自动生成（可人工覆盖），`is_latest` 构建时算。
-- 版本对比题（「v0.1 和 v0.2 的屏幕有什么区别」）→ 两次 `query_facts/product` 分别 `version=v0.1`、`version=v0.2`，再对字段做 diff。
-- 版本号在**文件名/路径/标题/正文**都可能出现（`CoreS3 v1.0 原理图`、datasheet `V1.2`）：入库时从 `frontmatter`/文件名/正文抽进 `version`，**原文 `version_raw` 保留**；抽不到就空，不瞎猜。
+未指定资料版次时在每个资料族内优先采用发布方明确指定的当前有效版，其次采用同族可比较的最新有效版。若版本无法比较且无权威标记，返回 `ambiguous` 和可见候选。比较两个硬件版本时分别执行两次硬过滤，并保留两侧证据。
 
----
+### 2.3 引用和证据冲突
 
-## 3. 约束性内容（Rules）—— 让 agent 在动手前能查到
+- 引用至少绑定 `collection, doc_id, revision, asset_id`，已入库的原件可核对 `sha256`。路径按集合策略展示。Markdown 记录源行范围，PDF 记录原件页码，引用派生文本时再记录解析器版本与派生行范围。代码引用附仓库、提交、路径与行号。
+- 重命名或更新后，旧引用仍定位到原修订。回读时重新鉴权，已撤权、已删除或超出保留期时明确返回不可用，禁止悄悄切到最新版。
+- 事实保存原始值、单位、适用条件及单元格或段落证据。先区分对象和条件，例如产品净重与包装毛重应分别记录。相同对象、版本、属性与条件下仍有矛盾时返回 `conflict` 与双方引用。
+- 缺少可确认的适用关系、事实值或必要条件时返回 `insufficient_evidence`，例如只有电池容量时不能给出续航时长。这两种状态用于证据判断，普通文件搜索未命中仍返回 `not_found` 和空列表。
 
-### 3.1 Rule 是一等文档类型
+## 3. 约束性内容（Rules）
 
-- 放 `rules` collection；一篇 md 一个 rule（front matter + 正文），或走 `POST /api/v1/rules`（需 `admin.write`）。
-- `doc_type=rule`，结构化字段：
+### 3.1 规则的发布边界
+
+只有 `rules` 集合内经 `admin.write` 发布的规则参与约束。普通上传或同步的文档即使包含相同字段也只作为检索材料。每条规则有稳定的 `rule_id`、生效区间、负责人和复审日期。下例为一条规则的元数据。
 
 ```yaml
 rule_id: git-commit-message
-title: 提交信息必须用 Conventional Commits
-severity: must            # must | should | must_not
-priority: 100             # 同 scope 冲突时大者先
+title: 提交信息须使用 Conventional Commits
+severity: must
+priority: 100
 scope:
   repos: ["m5stack/uiflow2"]
   paths: ["src/**"]
-  actions: ["commit"]     # commit | pr | review | merge | deploy | code_gen
+  actions: ["commit"]
   branches: ["main", "release/*"]
 effective_from: 2026-12-01
 effective_to: null
 owner: platform-team
 review_at: 2027-03-01
 status: active
----
-正文：一句话结论 + 正反例 + 依据…
 ```
 
-### 3.2 取规则：**按 scope 的确定性查询**，不是语义搜索
+### 3.2 按范围查规则
 
+```text
+GET /api/v1/rules?repo=m5stack/uiflow2&paths=src/core/camera.cpp&action=commit&branch=main&as_of=2026-12-18
+applicable_rules(repo, paths, action, branch, as_of)
 ```
-GET /api/v1/rules?repo=m5stack/uiflow2&paths=src/core/camera.cpp&action=commit&as_of=2026-12-18
-→ [ {rule_id, version: 3, severity, statement, examples, owner, effective_from,
-      citation: {doc_id, path, line}, priority, stale: false}, ... ]
-```
 
-- 过滤条件：`repo`（匹配 repo 或 `repos:["*"]`）、`path`（glob）、`action`、`branch`、`as_of`（生效时间）。**只返回 active 且 `effective_from ≤ as_of < effective_to`** 的规则；按 `priority` + scope 具体度排序；同一 rule 返回当前版本。
-- MCP tool：`applicable_rules(repo, paths, action)`；也在 `search` 里支持 `filters.doc_type=rule` 查「提交规范是什么」这类说明性提问。
-- **怎么约束使用者的 agent**（三层，前两层是软的、最后一层硬）：
-  1. **Tool/Skill 指令**：KB 提供 `kb-commit-gate` skill/提示词：「执行 `git commit` / 开 PR 之前，必须先调 `applicable_rules`，把返回的 `must` 条目逐条核对；有冲突先问用户」。
-  2. **DSH / 其他宿主的 hook / 插件**：`pre-tool-use`（对 bash 的 `git commit`、`git push`、或 PR API）先拉规则、注入/拦截。会话里也方便引用 `rule_id` + citation。
-  3. **CI / pre-commit 机器校验**（真正的硬门槛）：commitlint、lint、PR 模板 checklist；KB 只作为规则的“人可读 + agent 可读”真源，`rule_id` 与 CI 检查一一对应。
-- 审计/治理：`rule_usage(rule_id, session/key, ts)`、`last_used`、`review_at` 过期标 `stale:true`；`must` 优先于 `should`；冲突规则在返回里标 `conflicts_with`，由调用方/agent 询问用户；`owner` 负责复审。退役规则 `status=deprecated` 不再返回。
-- 新员工的 agent：只要接入 `applicable_rules`，就能在提交前吃到这些约束（而不是靠人去翻 wiki）。
+- HTTP 与 MCP 使用同一判定逻辑。仓库、动作、分支须匹配，多个变更路径取匹配规则的并集并标明命中路径。缺必要上下文时要求补齐，不能用空规则集表示已通过。
+- 按 `effective_from ≤ as_of < effective_to` 选取当日有效的已发布规则，`effective_to: null` 表示无上界。复审到期标 `stale: true`，退役规则退出当前查询。使用记录保留规则 ID、修订和执行时间。
+- 返回 `rule_id, revision, severity, statement, priority, owner, citation`，按优先级和范围具体度排序。遇到相互冲突的强制或禁止条款，保留 `conflicts_with` 并交负责人确认，不能靠排序吞掉其中一条。
+- Agent 在操作前核对 `must / must_not / should`。宿主 hook 可提示或拦截，真正需要强制执行的规则由 CI 或 pre-commit 按 `rule_id` 对应校验。规则查询本身不能保证提交合规。
 
----
+## 4. 更新、发布与去重
 
-## 4. 更新语义：`doc_key` upsert，不是“再放一份”
+### 4.1 集合内定位文档
 
-### 4.1 身份 `doc_key`（最关键）
-
-| 来源 | doc_key |
+| 来源 | 建议的 `doc_key` |
 |---|---|
-| 文件/同步源 | `{collection}:{relative_path}`（路径变了→按 sha 找旧 doc 迁移，或删+增） |
-| 上传 API（有 path） | `{collection}:{path}` |
-| 业务文档（日报） | `report:{author_id}:{report_date}` |
-| 外部系统 | 调用方传 `doc_key`（或 `external_id`），最长 200，`[a-z0-9:/_.-]` |
-| 产品多版本 | 路径不同（如 `CoreS3_v0.2.md`）→ 不同 doc_key；`doc_family` 关联 |
+| Git 或文件同步 | 优先使用稳定的上游标识，缺失时由连接器用规范相对路径建立映射 |
+| 上传 | 调用方指定业务键，或由集合依据路径分配 |
+| 日报 | `report:{author_id}:{report_date}` |
+| 手册不同发布版 | 以资料标识和版次区分，归入同一资料族 |
 
-**一个 doc_key = 一条 documents 记录**（唯一索引）。内容变 → 同一个 doc 的 `revision+1`；内容不变 → no-op。
+路径移动须由明确的更名事件或已确认映射关联原 `doc_id`，同时核对旧、新位置的授权。仅有相同摘要无法区分复制与移动。若同一路径换成另一发布版手册，先区分资料版次，再决定新建或修订。
 
-### 4.2 三个 API 场景
+### 4.2 写入条件
 
-```
-① 新建：PUT /api/v1/collections/{c}/docs/{doc_key}   (或 POST /collections/{c}/files?path=…)
-② 修改同一文档：同一个 PUT，带 If-Match: "<revision>" 或 body.expected_revision
-③ 删除：DELETE /api/v1/docs/{doc_id}   （要 admin.write；软删，旧版进 history）
-```
+- 新增文件用 `POST /api/v1/collections/{collection}/files`，按键写文档用 `PUT /api/v1/collections/{collection}/docs/{doc_key}`。服务端解析集合、键、路径和目标文档的一致性，再核对写入白名单。文档级白名单按 `(collection, doc_key)` 判定。
+- 更新已有文档须提供 `If-Match` 或 `expected_revision`。缺失返回 428，过期返回 409，同时提供且两者不一致返回 400。发布事务内再次比较，两个请求持同一基准修订更新时至多一个成功。检查通过后，内容和业务元数据均未变则返回 `unchanged`。
+- `write_implies_read` 默认关闭。写入回执可用于后续条件更新，读取片段、派生长文和原件各需相应授权。
+- `DELETE /api/v1/admin/docs/{doc_id}` 需要 `admin.write` 和当前修订条件。软删后立即从普通目录、检索和历史中隐藏，后续作业不得恢复该文档。
 
-- **服务端先按 doc_key 找**：没有→`201 created`；有→比较 sha：
-  - `sha == current_sha` → `200 {"unchanged":true}`；
-  - 不同 → `200 {"action":"replaced","revision":N}`，**原子替换**（见 4.3）。
-- 调用方不需要“先查有没有再决定 delete/add”；`PUT` 本身是幂等 upsert。也提供 `GET /api/v1/docs/resolve?doc_key=…|path=…|sha256=…` 给需要先看的客户端。
-- `expected_revision` 不匹配 → `409 conflict_current_revision`（防并发覆盖），body 带当前 revision。
+### 4.3 原件与派生索引分步发布
 
-### 4.3 改一篇文档到底发生什么（一个事务，**先删旧再插新**）
+1. **暂存并校验。** 文件完整落盘并核对大小和摘要，保留当前可用原件。暂存失败不改变 `current_revision`。
+2. **发布目录。** 在一个目录事务内复核授权与修订，记录不可变原件、元数据、来源映射，推进 `current_revision` 和目录代次并写入审计与待处理事件。目录提交成功即可按权限查找，只有 `available` 原件可下载。提交失败保留上一版，未被引用的暂存文件可回收。
+3. **异步解析。** 作业绑定 `doc_id, revision, asset_id` 和解析配置。先生成候选派生物。若文档已删除、当前修订已变化或配置已失效，丢弃过时结果。失败时保留原件和任务错误，允许重试。
+4. **发布索引。** 在派生库内原子替换分块、FTS 和事实并推进 `indexed_revision` 与索引代次。检索只接受 `indexed_revision == current_revision` 且对应当前可用原件的结果。未追平时不返回旧事实或旧片段。向量按修订、模型和内容指纹校验，未就绪则跳过。
+5. **校验与恢复。** 缓存命中仍核对当前权限、目录与索引代次。按目录重放遗漏事件，核对原件摘要和引用关系。回滚通过重新发布历史内容形成新的修订，避免旧作业和旧缓存被重新当成当前结果。
 
-```
-BEGIN IMMEDIATE;
-  UPDATE doc_revisions SET active=0 WHERE doc_id=? AND active=1;
-  DELETE FROM chunks     WHERE doc_id=?;
-  DELETE FROM chunk_fts  WHERE rowid IN (旧 chunk ids);
-  DELETE FROM spec_facts WHERE doc_id=?;
-  UPDATE documents SET sha256=?, current_revision=?, doc_date=?, version=?, …;
-  INSERT 新 doc_revisions (revision, sha, source_rel_path, active=1);
-  INSERT 新 chunks / chunk_fts / spec_facts;
-COMMIT;
--- 然后：该 doc 的标题/heading 小向量更新；index_generation+=1（缓存自然失效）
-```
+### 4.4 同内容与增量同步
 
-- 读者只会看到「旧文档整体」或「新文档整体」；中途崩溃 → rollback，旧版本仍在。
-- **旧 revision 只留档**（doc_revisions/history），**不进索引**；默认搜索只认 `current_revision` 的 chunks。
-- `sources/` 旧文件进 `history/<collection>/<path>@<oldsha8>`；`derived/<oldsha>/…` 可留可 GC。
-
-### 4.4 防“类似文档越堆越多”
-
-| 情况 | 处理 |
+| 变化 | 行为 |
 |---|---|
-| 同 path 传了新版 | 就是 `revision+1` 替换（上面），**不会多一份** |
-| 同一份文件（sha 相同）又传一次 / 换个 path 传 | 先看 sha：已存在 → 返回 `duplicate_of`，**默认拒绝建新 doc**（`allow_duplicate=true` 才建，且 alias 到同一 asset） |
-| 改了内容但没给同一个 doc_key（例如上传成新文件名） | **近似重复检测**（标题归一 + chunk 内容 shingle Jaccard）→ 响应里 `warnings: ["similar_to:doc_…"]`，不自动删；让调用方确认；确认后 `POST /docs/{old_id}/supersede` → 旧 doc `status=superseded`，默认搜索不再出 |
-| 产品 v0.1 / v0.2 两版 | **不是重复**：`doc_family` 相同、`version` 不同 → 都保留；默认查（不指定 version）只出 latest active；`version=` 精确锁；`include_history` 全要 |
-| 两个源里同产品重复文档 | 同步源走 git diff + path；上游若复制出两份 → 同 sha 捕获；不同 sha 近似 → warn |
-| 旧版本该失效 | `status=superseded` / `doc_date` 过期标注；默认过滤 `active` |
+| 不同文档或集合上传相同字节 | 允许建档，各自保有 `asset_id`、出处与授权。只复用底层内容，删除一条绑定不能影响其他引用 |
+| 原件未改，业务元数据更正 | 产生新修订，刷新过滤和引用。外部产品目录或关联表变化时按依赖关系重算受影响的映射与事实 |
+| 仅解析器、分词器或模型变化 | 只重建受影响的派生物，保持原件身份和修订。输入指纹须包含相关配置与依赖版本 |
+| 同步中断或只扫描了一部分 | 不把未扫描到的文件当成删除。只处理明确删除事件或确认完整的快照差异 |
+| 内容相近，来源或用途不同 | 仅在授权范围内提示相似项，人工确认后再标 `superseded`，保留来源和历史 |
 
-- 定期巡检：`kb duplicates report`（按 sha/标题指纹/chunk 相似度列出可疑对）；`kb verify` 核对 manifest↔DB↔files；孤儿 derived/asset GC。
+### 4.5 示例：修订一篇日报
 
-### 4.5 例子：日报改一篇
-
-```
+```http
 PUT /api/v1/collections/daily-reports/docs/report:zhangsan:2026-12-17
-{"doc_key":"report:zhangsan:2026-12-17",
- "metadata":{"author":"张三","report_date":"2026-12-17"},
- "markdown":"今天做了…"}
-→ 200 {"doc_id":"d_…","revision":2,"action":"replaced"}
+If-Match: "1"
+Content-Type: application/json
+
+{"metadata":{"author_id":"zhangsan","report_date":"2026-12-17"},"markdown":"已完成样机文档核对。"}
 ```
-同一天重传 → 不会出现两条「张三 12-17 日报」。查询永远只命中 revision 最新的那条。
 
----
+目录发布后，原 `doc_id` 的 `current_revision` 为 2，原件记录更新。若另一位编辑仍以修订 1 提交，返回 409。索引尚未追平时，可按授权找新版文件，正文查询不返回修订 1 的内容。
 
-## 5. 落到实现/验收
+## 5. 验收用例
 
-- **必须加入的测试用例**：
-  - `product=CoreS3, version=v0.1` 永不返回 v0.2；缺版本→latest；`include_history` 出全部。
-  - `author=张三, doc_date=2026-12-17` 只返回 0/1 条；无结果时不会回退全量。
-  - `doc_date` 为 null 的文档在日期过滤下不出现；无日期过滤时正常出现。
-  - 同 doc_key 改 3 次 → documents 仍 1 行、revision=3、FTS 只有最新 chunks；旧词搜不到。
-  - 同 sha 换 path 上传 → 默认 409 duplicate，不新增 doc。
-  - 近似重复 → warning，不自动删除；supersede 后旧 doc 默认搜不到。
-  - `applicable_rules(repo=uiflow2, action=commit)` 只回 active、生效期内的规则，按 priority 排序。
-  - 并发两个 PUT 同一 doc_key（无 expected_revision）→ 串行覆盖（后者 revision+1）；带 expected_revision → 409。
+以下是规划中的验收条件，尚未执行。
 
----
+| 时点 | 用例 | 通过条件 |
+|---|---|---|
+| M0–M2 文件库 | 两款产品共用一份手册，一款产品同时关联多份手册 | 各手册均可查，独立资料族不互相覆盖。指定硬件版次与资料版次同时生效，无匹配返回 `not_found` |
+| M0–M2 文件库 | 跨集合相同内容、改名、撤权、删除和历史回读 | 不合并权限，原引用可定位，撤权和删除后普通用户不可读。仍有效的其他绑定可用 |
+| M0–M2 文件库 | 并发写入、暂存或提交失败、解析不可用 | 缺条件 428，条件过期 409。原件发布失败保持旧修订，解析不可用仍能查找下载已发布原件 |
+| 全文与事实 | 连续更新三次并乱序完成作业，随后只改元数据 | 旧词和旧事实不再命中，过滤结果及时更新，回滚后引用和内容一致 |
+| 全文与事实 | 同条件数值矛盾、只有电池容量、日报缺日期 | 分别返回 `conflict`、`insufficient_evidence`、400，不能用近似值或全库结果填补 |
+| Rules | 主分支与发布分支、跨目录提交、开放结束日期、冲突条款 | HTTP/MCP 一致，命中路径、修订和冲突可追溯，普通文档写入不能改变生效规则 |
 
-## 6. 几个默认值（见 [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md)）
-
-1. **不带 version 时默认 latest**（同 doc_family 只出最新），还是全部版本都出、只在字段里标？——我建议默认 latest，`include_history=true` 或 `version=` 看全。
-2. `daily-reports` 的 `requires_filters` 强制「author + 日期」；无过滤直接 400/提示——同意？
-3. 同 sha 换 path 默认 **409 duplicate**（要 `allow_duplicate=true`）——还是静默 alias？
-4. 近似重复只 warn，人工/调用方 `supersede` 才隐藏旧版——还是要自动隐藏？
-5. rules 的强约束是「skill 指令 + hook 软约束 + CI 硬校验」；KB 本身不阻止 commit——这样定位对吗？
+具体阶段与待确认项见[总架构](ARCHITECTURE.md)和[待确认问题](OPEN-QUESTIONS.md)。

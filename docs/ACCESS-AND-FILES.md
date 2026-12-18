@@ -1,327 +1,115 @@
-# 返回字段 & 权限 & 文件布局（KB 设计细节）
+# 中央文件库的访问、写入与存储
 
-> 状态：**讨论稿 v1.2**（2026-12-18）；配套 [ARCHITECTURE.md](ARCHITECTURE.md)、[OPEN-QUESTIONS.md](OPEN-QUESTIONS.md)。
+> **v1.3 规划稿 · 2026-12-18**　[总体架构](ARCHITECTURE.md) · [文件目录与查询契约](FILE-CATALOG.md) · [版本与更新规则](METADATA-VERSIONS-RULES.md)
 
-- 回答：① 检索结果要不要给原始文件链接 ② 按 key 控制「能不能拿链接」 ③ 按 key 控制「能不能写」 ④ **读写是否分离、能否「读产品文档 + 只写某一个文档」** ⑤ 有没有查日志/做操作的 admin API ⑥ 上传 PDF 时原件与派生 md 怎么放
-- v1.2 新增：**按 scope 的资源白名单**（读/写/文件各自限定 collection 或 doc）、**文档级写权限**（`write_docs`）、**admin API**（日志/审计/任务/建 key 等）。
+## 1. 首版交付
 
----
+前 10 个工作日（M0–M2）让同事和 agent 能找到、浏览、下载并校验一份确定的原件。同步提供受限上传和更新、身份校验、授权、审计与备份恢复。原理图 PDF、设计源文件和指定提交的代码文件都能直接入目录，下载不依赖 OCR、分块、模型或代码解析。
 
-## 1. 结论先行
-
-| 问题 | 设计 |
-|---|---|
-| 返回要不要原始文件链接？ | **要**，但只在有 `files.read` 且有该 collection 权限的 key 的响应里出现；否则**服务端不下发 links 字段**，下载端点同样 403 |
-| 有的 key 能返回链接、有的不能？ | **能**。读（`search`）、文件（`files.read`）、写（`write`）、管理（`admin.read/write`）**分开授权**；每类各自限定 collection / doc |
-| 有的 key 能写、有的不能？ | **能**。`write` + 资源白名单（`write_collections` / `write_docs` / `write_prefixes`）；没有 → 403 |
-| 读写分离？能否读产品文档、但只写某一个文档？ | **能**。权限按 scope 独立；同一个 key 可以「`search` 产品文档 + `write` 一个 `doc_key`」。例见 §2.4 `supervisor-progress` |
-| 有没有系统日志/操作的 API？ | **有**：`/api/v1/admin/*`（状态、审计、日志、任务、用量、建 key、重建、删文档…），用 `admin.read` / `admin.write` 的 key；首次由 bootstrap admin key 签发 |
-| 原始 PDF vs 生成 md 怎么放？ | **`sources/` 只放原件；`derived/<sha256>/<parser版本>/` 放派生物；`index/` 放索引**；三处分开，派生可删可重建 |
-
----
-
-## 2. API Key 与权限模型（v1.2）
-
-### 2.1 数据模型
-
-```sql
-api_keys(
-  key_id TEXT PK,
-  name TEXT,
-  prefix TEXT,               -- 前 8 位，列表显示用；不存明文
-  secret_hash TEXT,          -- argon2id / bcrypt
-  scopes TEXT,               -- JSON: ["search","files.read","write"] / ["admin.read"] …
-  search_collections TEXT,   -- JSON: ["products-docs","datasheets","progress"]
-  files_collections TEXT,    -- JSON
-  write_collections TEXT,    -- JSON: 整 collection 可写（可选）
-  write_docs TEXT,           -- JSON: 精确 doc_key 白名单（如 ["progress:team-progress"]）
-  write_prefixes TEXT,       -- JSON: 路径前缀白名单（可选，如 ["progress/"]）
-  qps_limit INTEGER,
-  daily_deep_limit INTEGER,
-  expires_at TEXT,
-  revoked_at TEXT,
-  created_by TEXT,
-  last_used_at TEXT
-)
-```
-
-- 创建时**只返回一次**明文 `kb_<prefix>_<random>`；库里只存 hash。
-- 请求头：`Authorization: Bearer kb_…`；**Web 端走登录 session**，不拿 API key。
-- 每次请求写 `audit_log(key_id, route, collection, doc_id?, query_hash, status, bytes, ts, ip)`。
-- **不再用「一个全局 collections 列表」**——读/文件/写各有自己的资源白名单，否则做不到「能读产品文档 + 只写一个 progress 文档」。
-
-### 2.2 权限单元（scope）与资源白名单
-
-| scope | 允许 | 资源白名单 |
+| 操作 | HTTP | MCP / Web 行为 |
 |---|---|---|
-| `search` | `POST /search`；`GET /collections`；`GET /doc` 元数据；`read`（**已抽取文本**，chars 上限分页） | `search_collections` |
-| `files.read` | 响应带 `links.original/markdown/web`；`GET /files` 目录树；下载原件 | `files_collections` |
-| `write` | `POST/PUT` 上传/更新（upsert by doc_key）；`POST /docs/{id}/reindex` | `write_collections` ∪ `write_docs` ∪ `write_prefixes` |
-| `admin.read` | 看状态 / 审计 / 日志 / 任务 / 用量 / key 列表（**只读**） | 无（全局） |
-| `admin.write` | 建/吊销/轮换 key、重建索引、删文档、改 collection 配置 | 无（全局） |
+| 找文件 | `POST /api/v1/files/search` | `find_files` 返回候选及匹配结果 |
+| 浏览目录 | `GET /api/v1/files?collection=&path=` | `list_files` 和 Web 按集合与相对路径列出直接子项 |
+| 取原件 | `GET /api/v1/files/{asset_id}/original` | `get_original_file` 使用调用者身份取指定版本，Web 预览和下载走同一授权 |
+| 新增文件 | `POST /api/v1/collections/{collection}/files` | 受限上传，文件和元数据一同提交 |
+| 查询本人上传回执 | `GET /api/v1/jobs/{job_id}` | 仅提交者凭仍有效的写入授权读取该任务的阶段、修订和结果。查看全局任务需要管理权限 |
+| 更新文档 | `PUT /api/v1/collections/{collection}/docs/{doc_key}` | 带版本条件更新，返回写入回执 |
 
-**判定顺序（服务端，每请求）**
+文件的 `kind` 采用 `schematic_pdf`、`design_source`、`source_code`、`datasheet`、`firmware`、`document`。查询结果 `outcome` 与能否下载独立判断。
 
-```
-1. authenticate(key)                        → 无效/过期/revoked → 401
-2. scope 是否具备                           → 没有 → 403 {"error":"insufficient_scope","required":"files.read"}
-3. 资源是否在白名单：
-     search: collection ∈ search_collections
-     files:  collection ∈ files_collections
-     write:  doc_key ∈ write_docs  OR  path 以某个 write_prefixes 开头  OR  collection ∈ write_collections
-                                                                       → 否则 403 {"error":"forbidden_resource", ...}
-4. 响应投影：links 只在 doc 的 collection ∈ files_collections 且 key 有 files.read 时才出现
-```
+- `found` 表示目标明确，查找单个文件时须唯一命中，显式浏览时可列出多个结果。仅当 `availability=available` 时返回可下载的原件地址。下载后按清单核对字节数和 SHA-256。
+- `ambiguous` 返回有权访问的候选及型号、版本、路径等差异，不给下载链接。选定后按固定标识领取或补齐条件重新查询。
+- `not_found` 表示授权范围内没有匹配项。`reference_only` 表示仅有来源记录，`unavailable` 表示原件当前不可取。两者都不能交付下载链接，也不能用描述文档或派生文本代替原件。
 
-> 两个维度都要过：**scope**（动作） + **资源白名单**（哪些 collection / doc）。
-> 往白名单外的 collection 传 / 改 → **403 `forbidden_resource`**，不是静默忽略。
+## 2. 每次请求如何授权
 
-### 2.3 读写是分开的（但同一个 key 可同时有）
+HTTP 使用 Bearer 身份，Web 使用登录会话，MCP 透传或绑定调用者身份。三个入口共用服务端策略。M1 先实现 `files.read`、`write` 及必要的管理能力，M2 增加 `search` 与 `text.read`。代码检索沿用下表。
 
-- **读写是两个独立的 scope 单元**；`search` / `files.read` 给读，`write` 给写。
-- 可以发**纯读 key**（只 `search` / `files.read`），也可以发**纯写 key**（只 `write`），也可以**同一个 key 都有、但各自限定资源**。
-- `write` 不会自动给 `search` 的权利；反过来 `search` 也不会给写。
-- **默认约定**：`write_docs` 里的 doc，**隐含允许该 doc 的 read**（写后要能回读/校验）——可用 `write_implies_read=false` 关。写其他 collection 仍要 `search` 白名单里有它。
-- 删除、重建、key 管理 → **`admin.write`**，不是 `write`。
+| scope | 资源范围 | 可以做什么 |
+|---|---|---|
+| `files.read` | `files_collections` | 文件查询、目录、预览、下载原件。仅需找文件时无需开通全文检索 |
+| `search` | `search_collections` | 文本或代码检索的有界片段、得分和引用。没有按偏移量连续读取正文的接口 |
+| `text.read` | `text_collections` | 按文档与版本分页读派生长文、代码上下文 |
+| `write` | `write_collections`、`write_docs`、`write_prefixes` 三者命中其一 | 新建、条件更新。无删除、授权、重建权限 |
+| `admin.read` | 系统管理元数据 | 状态、脱敏日志、审计、任务、用量、授权清单 |
+| `admin.write` | 系统管理操作 | 创建、轮换或撤销凭据，配置集合、重建、软删除 |
 
-### 2.4 典型 key（含「读产品文档 + 只写一个文档」）
+1. 身份无效、过期或被撤销返回 401。缺少 scope 或显式请求白名单外资源返回 403。未指定集合的查询只在对应白名单内执行，先过滤再匹配、计数、排序、分页。默认空白名单不授予访问权。
+2. 通过 `asset_id`、`doc_id` 等读取时，按服务端记录解析所属集合、版本和当前可见性，再授权。调用方不能自行指定归属。管理权限不自动赋予内容读取权。隐藏 MCP 工具只改善使用体验，每次调用仍执行检查。
+3. 片段引用包含 `collection`、`doc_id`、`revision`、`asset_id` 和适用的页码、行号。路径按集合披露策略处理。只有同时满足 `files.read` 与目标 `files_collections` 的请求才可获得原件链接。其余请求省略 `links`，派生长文另验 `text.read`。无论是否命中缓存，均执行相同的校验与字段筛选。
 
-| 名字 | scopes | 读：search_collections | 文件 files_collections | 写：write_docs / write_collections | 说明 |
-|---|---|---|---|---|---|
-| `chatbot-prod` | `search` | products-docs, datasheets, schematic-desc | — | — | 只读检索、不给链接 |
-| `dsh-agent` | `search`, `files.read` | 全部 | 全部 | — | 同事 agent 可看原始文件 |
-| `weekly-sync` | `write` | — | — | write_collections: [products-docs, datasheets] | 每周同步 |
-| **`supervisor-progress`** | `search`, `files.read`, `write` | **products-docs, datasheets, progress** | products-docs, datasheets, progress | **write_docs: ["progress:team-progress"]** | 能查产品文档（**原理图等不在白名单 → 看不到**）；只能写「团队进度」这一篇 |
-| `monitor` | `admin.read` | — | — | — | 看日志/审计/任务，不能操作 |
-| `admin` | `search`, `files.read`, `write`, `admin.read`, `admin.write` | `*` | `*` | `*` | 根管理员 |
+### 2.1 单文档写入示例
 
-`supervisor-progress` 的 JSON：
+以下身份可检索产品文档，只能向进度集合写入一篇指定文档。可预先授权尚未创建的目标。文档归属由 `collection` 与 `doc_key` 一起确定。
 
 ```json
 {
   "name": "supervisor-progress",
-  "scopes": ["search", "files.read", "write"],
-  "search_collections": ["products-docs", "datasheets", "progress"],
-  "files_collections": ["products-docs", "datasheets", "progress"],
+  "scopes": ["search", "write"],
+  "search_collections": ["products-docs"],
+  "files_collections": [],
+  "text_collections": [],
   "write_collections": [],
-  "write_docs": ["progress:team-progress"],
-  "write_prefixes": []
+  "write_docs": [{"collection": "progress", "doc_key": "team-progress"}],
+  "write_prefixes": [],
+  "write_implies_read": false
 }
 ```
 
-- 「产品相关」= `products-docs`（+ `datasheets` 可选）；**原理图 `schematic-desc` 不在列表里 → 搜不到、也拿不到链接**。
-- 「只能写一个文档」= `write_docs: ["progress:team-progress"]`；写其它任何 doc_key → 403。
-- 同一个 key 也能写 `progress` collection 里的其他文档？**不行**——`write_collections` 为空，只有 `write_docs` 那一个。
-- 读者（比如其他 key）想「随时看进度」→ 把 `progress` 放进它们的 `search_collections`（或给 `files.read` 看原文件）。
-- 纯读变体：去掉 `write` → 只读；纯写变体：只留 `write` + `write_docs`。
+`write_implies_read` 默认关闭。若后续启用，只允许按授权的单篇文档标识回读有界片段，不能枚举其他文档或取得原件。写入回执仅提供本次操作的标识、修订号和处理状态。需要校验原件或阅读正文时单独授权。前缀写授权同时限定集合及规范化目录边界，例如 `reports/team/` 不覆盖 `reports/team-old/`。服务端核对文档身份、已有路径和新路径，禁止用同名键、改路径或覆盖其他文档扩大授权。
 
-**写 `progress:team-progress` 的 API 流程**（就是普通的 upsert）：
+### 2.2 下载与缓存
 
-```
-PUT /api/v1/collections/progress/docs/progress:team-progress
-Authorization: Bearer <supervisor-progress>
-If-Match: "7"            # 可选，expected_revision
-{"title":"团队进度","markdown":"…"}
-→ 200 {"doc_id":"d_…","revision":8,"action":"replaced"}
-```
-→ 该 key 只有这一个 `write_docs`，别的 doc_key 都 403；`DELETE` 需要 `admin.write`（它没有）。
+首版 `links.original` 是站内地址 `/api/v1/files/{asset_id}/original`。下载、预览、重试和分段读取都带身份，按资产绑定的不可变字节提供内容。校验失败或对象缺失时停止交付并更新可用状态。URL 不带长期凭据，受保护响应默认 `Cache-Control: private, no-store`。
 
-### 2.5 拦截点（必须服务端做）
+若以后增加短时签名，签名绑定请求方法、身份、资产、用途、授权版本与过期时间。下载端校验签名、当前身份、撤销状态、集合权限与资产状态，过期或权限变化立即拒绝。不给无身份的分享链接。
 
-```
-API middleware:
-  authenticate(key)  → 无效/过期/revoked → 401
-  authorize(scope, resource)  → 403 insufficient_scope / forbidden_resource
-  handler → 按 scope 投影响应字段
-```
+服务端查询缓存按身份或等效授权范围、策略版本、集合、规范化查询与过滤条件、分页和数据代次隔离。文件目录用 `catalog_generation`，派生索引用对应 `index_generation`。缓存只留授权范围内的候选标识，重新检查可见性并生成响应。撤销或缩小权限后，旧缓存和游标不能继续返回内容。
 
-- **响应投影**：没有 `files.read` 或该 doc 的 collection 不在 `files_collections` → `results[*].links` **不出现**（不是空字符串/不可点）。
-- **端点再校验**：`GET /api/v1/files/{asset_id}/original`、`/files` 目录树也要求 `files.read` 且 collection 合法 → 手工拼 URL 也 403。
-- **链接**：`links.original` 用**短时签名 URL**（HMAC：key_id + asset_id + exp，默认 15min），URL 里不带长期 key；也可带 Bearer 走原生端点。
-- **MCP 同一套**：无 `files.read` 的 key，初始化时就**不暴露** `get_original_file` 之类的工具。
-- **审计**：所有下载也记；**限流**：`qps_limit`、`daily_deep_limit`，每 key 单独计，超限 429。
-- **admin 动作**也全部进审计（谁、什么时候、对谁、改了什么）；审计本身只读。
+## 3. 原件、修订与并发更新
 
-### 2.6 `search` 返回长什么样
+- `doc_id` 是稳定的逻辑文档标识。`doc_key` 在集合内唯一。一次修订以 `(doc_id, revision)` 定位，`asset_id` 固定绑定该集合内这篇文档的一个文件修订，包括仅登记来源线索的记录。新修订分配新资产，旧地址永远不指向新字节。
+- `sha256` 仅用于内容完整性和物理去重。不同文档、不同集合可提交相同字节，分别分配资产并独立授权。不得从哈希反查其他集合的文档，也不得向上传方披露其他文档是否存在。
+- 上传采用 multipart 文件与元数据。路径相对集合根，缺省取原文件名。拒绝绝对路径、目录穿越、越界符号链接和规范化后冲突的目标。文件名或类型不可信，执行大小与类型检查，超限返回 413，不支持的类型返回 415。设计包、固件和源码按原字节保留，不自动执行。
 
-**有 `files.read` 的 key：**
-
-```json
-{
-  "index_generation": 42,
-  "mode": "fast",
-  "results": [{
-    "chunk_id": "c_9f3a…",
-    "doc_id": "d_01H…",
-    "collection": "datasheets",
-    "title": "MSM1261D4030HCPM",
-    "heading": "ACOUSTIC & ELECTRICAL SPECIFICATIONS",
-    "snippet": "Sensitivity … -26 … dBFS",
-    "score": 0.81,
-    "citation": {"path": "datasheets/p0001_MSM1261D4030HCPM.pdf",
-                 "line_start": 12, "line_end": 18, "page": 3},
-    "links": {
-      "web": "/c/datasheets/doc/d_01H…?line=12",
-      "original": "/api/v1/files/a_7b2c…/original?exp=…&sig=…",
-      "markdown": "/api/v1/files/a_7b2c…/derived?exp=…&sig=…"
-    }
-  }]
-}
-```
-
-**没有 `files.read`（或该 collection 不在 `files_collections`）的 key：**
-
-```json
-{
-  "results": [{
-    "chunk_id": "c_9f3a…", "doc_id": "d_01H…", "collection": "datasheets",
-    "title": "MSM1261D4030HCPM", "heading": "ACOUSTIC & ELECTRICAL SPECIFICATIONS",
-    "snippet": "…", "score": 0.81,
-    "citation": {"path": "datasheets/p0001_MSM1261D4030HCPM.pdf", "line_start": 12, "line_end": 18, "page": 3}
-  }]
-}
-```
-
-- `citation`（path/line/page）**永远给**——引用与可追溯性；**links（可点击/可下载）要看 `files.read` + `files_collections`**。
-- 若连 path 都不想暴露：可配置只给 `doc_id`（默认给 path；见 OPEN-QUESTIONS）。
-- `read(doc_id, offset, limit)`（文本，`search` 也能调）→ 派生文本的有界片段；`GET original` 才需要 `files.read`。
-- MCP 工具映射同一套权限；无权限的工具不出现。
-
----
-
-## 3. 写入（上传）
-
-```
-POST /api/v1/collections/{collection}/files
-Authorization: Bearer <key with write + 资源白名单>
-multipart/form-data: file=<PDF/…>, path=<相对路径，可选>, doc_key=<可选>, note=<…>, expected_revision=<可选>
-  → 202 {"job_id":"j_…","asset_id":"a_…","doc_id":"d_…","status":"queued"}
-  → 403 insufficient_scope / forbidden_resource
-  → 413 超大小 / 415 不支持类型 / 409 路径冲突（不同 sha 且未给 expected_revision）
-```
-
-- 权限：`write` + （`write_collections` 命中该 collection，或 `write_docs` 命中该 doc_key，或 `write_prefixes` 命中该 path）。
-- **更新已有文档**：`PUT /api/v1/collections/{c}/docs/{doc_key}`（upsert → revision+1；见 [METADATA-VERSIONS-RULES.md](METADATA-VERSIONS-RULES.md)）。
-- 上传 → 先落 `sources/` → job（parse → derive → chunk → index）→ `documents.status=indexed`；202 立即返回 job id。
-- `write` 只能新增/更新；**删文档、全库重建、建/吊销 key 要 `admin.write`**。
-- 拒绝路径穿越（`..`、绝对路径、symlink 出白名单）；只能写 `sources/<collection>/` 下。
-- 并发：同 path 两个上传 → sha 去重 / 409 / 后 revision+1（视 `expected_revision`）；不静默覆盖。
-- WebDAV/SMB 默认**只读**；要写走 API（或 WebDAV 映射到 write key + 审计）。
-- 审计：谁、何时、哪个 path、sha、大小、job。
-
----
-
-## 4. 管理 API：日志、审计、操作
-
-**系统有 admin API 和 admin key**：`/api/v1/admin/*`，要求 `admin.read` 或 `admin.write`。
-
-### 4.1 查询类（`admin.read`）
-
-| API | 说明 |
+| 场景 | 处理 |
 |---|---|
-| `GET /api/v1/admin/status` | 服务状态、版本、index_generation、doc 数、队列长度、uptime |
-| `GET /api/v1/admin/audit` | **访问审计**：`from,to,key_id,route,collection,status,limit,cursor`；每条含 key、route、collection、doc、query_hash、status、bytes、ts、ip |
-| `GET /api/v1/admin/logs` | **应用日志**：`level,since,until,limit`（结构化 JSON；默认脱敏，不返回 secret/全文） |
-| `GET /api/v1/admin/jobs` | ingest 任务：状态、doc、error、耗时 |
-| `GET /api/v1/admin/usage` | 按 key / 按天：请求数、deep 次数、token 估算、成本估算、字节 |
-| `GET /api/v1/admin/keys` | key 列表（只 prefix/name/scopes/last_used，**不返回 secret**） |
-| `GET /api/v1/admin/collections` | collection 配置、文档数、最近同步时间、状态 |
+| 新建 | POST 受理返回 202 和 `job_id`，登记成功后取得文档与资产标识。已存在的键或占用中的路径返回 409，事务中用唯一约束再次防止并发重名 |
+| 更新 | 必须带 `expected_revision` 或 `If-Match`，如 `If-Match: "7"`。缺少条件返回 428，版本过期返回 409。两者同时传入但不一致返回 400 |
+| 当前修订与提交的内容及元数据完全相同 | 在授权和版本条件通过后返回 `unchanged`，不重复创建修订 |
+| 有效变更 | PUT 在同一事务比较并更新当前修订，成功同步返回 200、新 `revision` 和 `asset_id`，正文解析另行排队。两个调用者都以版本 7 更新时，只有一个能写入版本 8 |
 
-### 4.2 操作类（`admin.write`）
+### 3.1 从上传到可下载
 
-| API | 说明 |
+1. 在暂存区接收文件，计算大小和 SHA-256，校验通过后持久化不可变原件。上传期间旧版本仍可读。POST 受理只表示上传任务已持久入队，不保证原件已可下载。任务分别记录原件登记和派生解析的进度。
+2. 在清单事务中复核授权与版本条件，写入修订、资产、当前指针 `current_revision`、目录代次、审计及待处理任务。提交后文件才可见，原件登记失败保留上个指针。异步任务冲突写入失败原因，无引用的暂存对象延后清理。
+3. 文本、缩略图与高级索引可异步生成。任务固定 `doc_id + revision + asset_id`，发布时校验当前版本，迟到任务不能覆盖新修订。派生失败可重试，原件仍可取。索引成功发布时再更新 `indexed_revision`。未追平 `current_revision` 时默认全文与事实查询排除该文档，历史引用须绑定原修订并重新授权。
+4. 软删除需要 `admin.write` 和当前修订条件，目录、下载、搜索、预览与缓存均须服从删除状态。恢复时做受审计的版本变更。清理对象前检查所有集合的修订引用、保留策略和备份状态。
+
+### 3.2 存储职责
+
+| 层 | 内容与恢复策略 |
 |---|---|
-| `POST /api/v1/admin/keys` | 建 key：`{name, scopes, search_collections, files_collections, write_*, expires_at}` → **明文只返回一次** |
-| `POST /api/v1/admin/keys/{id}/revoke` | 吊销 |
-| `POST /api/v1/admin/keys/{id}/rotate` | 轮换（旧 key 立即失效，新明文一次） |
-| `POST /api/v1/admin/reindex` | `{scope:"doc|collection|all", target?}` → job |
-| `DELETE /api/v1/admin/docs/{doc_id}` | 软删（tombstone），需要 `admin.write` |
-| `POST /api/v1/admin/collections` / `PATCH /api/v1/admin/collections/{id}` | 增改 collection 配置（root/parser/refresh） |
-| `POST /api/v1/admin/reload` | 重载配置（不改数据） |
+| `sources/` | 原件与受控 Git 快照。与清单一致备份，恢复后逐项核对哈希 |
+| `manifest.sqlite` | 集合、逻辑文档、修订、资产、目录、来源、可用性、发布指针和待处理任务 |
+| `derived/<sha256>/<parser-version>/` | 可重建的解析文本、图片、页码映射。只有解析配置相同才可复用，权限和文档元数据始终单独保存 |
+| `index/`、`versions/` | 按代次构建的检索库及回滚快照。重建时独立校验，完成后原子切换 |
 
-- 所有 admin 操作写审计（谁、何时、对谁、什么参数、结果）。
-- admin API 走 HTTP（+ Web 管理页）；**默认不通过 MCP 暴露**（避免普通 agent 拿错 key 做删库）。若需要，可另开只读 `admin.read` 的 MCP 只读工具。
-- Web 管理页：**Keys**（建/吊销/scope 展示）、**Jobs**（队列/失败重试）、**Logs / Audit**（筛选）、**Usage**（用量）、**Collections**。
+目录展示由清单生成。目录对日报等受限集合强制执行必填过滤条件，未满足时不列出子项。存储路径不直接暴露给调用方。若提供 SMB 或 WebDAV 只读视图，必须有等效身份和集合隔离，禁止绕开授权直连整个原件目录。代码快照见 [代码仓库](CODE-REPO.md)。
 
-### 4.3 引导：第一个 key 从哪来
+## 4. 管理与审计
 
-- 部署/初始化时生成一个 **bootstrap admin key**（`kb_admin_…`）：打印一次 / 写到只读的 `secrets/`；库里只存 hash。
-- 之后用它调 `POST /api/v1/admin/keys` 签发**更小的 key**（如 `supervisor-progress`、`weekly-sync`）；建议 bootstrap key 仅存密码管理器，不日常使用。
-- 设 `KB_BOOTSTRAP_ADMIN_KEY` 可指定初始值；**没有默认/写死的万能 key**；丢了用宿主机上的 `kb admin reset`（要主机访问权限，不是远程 API）。
-- 监控/审计可发**只读 `admin.read`** 的 key，不能改任何东西。
+初始化时用 `kb init` 一次性发放引导身份，日常操作使用最小权限凭据。只存凭据摘要及可识别的前缀、授权范围、策略版本、到期与撤销时间。管理 API 经 HTTP 或 Web 管理页使用，默认不开放管理 MCP 工具。
 
----
+| 权限 | 规划接口 |
+|---|---|
+| `admin.read` | `GET /api/v1/admin/status`、`/api/v1/admin/jobs`、`/api/v1/admin/audit`、`/api/v1/admin/logs`、`/api/v1/admin/usage`、`/api/v1/admin/keys`、`/api/v1/admin/collections` |
+| `admin.write` | `POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/revoke`、`POST /api/v1/admin/keys/{id}/rotate`、`POST /api/v1/admin/reindex`、`POST /api/v1/admin/collections`、`PATCH /api/v1/admin/collections/{id}`、`DELETE /api/v1/admin/docs/{doc_id}` |
 
-## 5. 文件布局：原件 vs 派生
+记录时间、调用身份标识、操作、目标集合与文档修订、结果、字节数及任务标识。查询只存 `query_hash`，不记明文凭据、签名链接、文件内容或原始查询。下载、拒绝和管理操作均记录。按身份限制请求速率和深度查询预算，超限返回 429。
 
-```
-/srv/kb/
-├── sources/                           # 原件，唯一真源，人可读目录（SMB/WebDAV 可浏览）
-│   ├── products-docs/
-│   │   ├── core/CoreS3.md
-│   │   └── ...
-│   ├── datasheets/
-│   │   ├── p0001_MSM1261D4030HCPM.pdf
-│   │   └── ...
-│   ├── schematic-desc/ ...
-│   ├── progress/                      # 工作进度 / 客户交流（人工写入）
-│   ├── uiflow2-docs/ ...
-│   └── code/uiflow2/ ...              # git 仓库
-│
-├── derived/                           # 派生物：可删、可重建，不进备份重点
-│   └── <sha256>/                      # 按原件内容寻址（同一 PDF 只一份）
-│       ├── meta.json                  # sha, mime, pages, parser, model, created_at, page_map
-│       └── mineru-v2.5-vlm/
-│           ├── full.md                # 解析后的 Markdown（检索/展示用）
-│           └── images/
-│
-├── index/
-│   ├── kb-<generation>.sqlite         # chunks / FTS5 / facts / entities / documents
-│   └── vectors-<model>.sqlite         # 小向量层（标题/heading/属性标签）
-│
-├── manifest.sqlite                    # 每个 asset 一行：sha, 路径, 来源, mtime, revision, 状态
-├── history/                           # 被改/被删版本的原始文件（或 git 管 md）
-├── jobs/                              # 任务队列（SQLite）与日志
-└── versions/                          # 旧索引快照（回滚用）
-```
+## 5. 验收计划
 
-### 5.1 三条规则
-
-1. **`sources/` 永远只有原件**（PDF、md、图纸、代码）；处理后的 md **绝不**写回 `sources/`。
-2. **`derived/` 以 `sha256` 寻址**：同一 PDF 重复上传 → sha 相同 → 复用已有 derived（去重）；parser/模型升级 → 新目录，**不影响旧结果**，切换原子。
-3. **`documents` 只存指针**：`doc_id → asset_id(sha) → source rel_path + derived_prefix + parser_version + page_map`；引用行号：md 原件指向源 md，PDF 指向 `derived/…/full.md`（并带 `page`）。
-
-### 5.2 上传一篇 PDF 的完整旅程
-
-```
-用户/API 上传 foo.pdf (POST 或 Web UI 或 WebDAV)
-  1. 落临时文件 → sha256=a3f...
-  2. sources/<collection>/<path>.pdf 写入（同 sha 已存在→去重；同名不同 sha→旧版进 history/…@oldsha）
-  3. manifest 增加 asset；documents 挂 doc_id（status=parsing）
-  4. job: MinerU → derived/a3f…/mineru-v2.5-vlm/full.md + images + meta(page_map)
-  5. chunk → 写 index（FTS5 + facts）→ documents.status=indexed, revision=1
-  6. 返回 202 + job_id；web 任务页看到进度
-```
-
-- 上传到「可浏览的位置」？**`sources/<collection>/<path>`**；例如 `datasheets/p0412_foo.pdf`。
-  上传 API 的 `path` 可选：默认 `{collection}/<原文件名>`；也可以指定 `datasheets/unit/foo.pdf`（目录自动建）。
-- 文件名冲突/改内容：旧文件不直接覆盖 → `history/<collection>/<path>@<sha8>`；`revision` 记录；可撤销回上一版。
-- 派生清理：被索引引用的 `derived/<sha>/<ver>` 保留；GC 按引用计数；`derived` 丢了可重解析。
-
-### 5.3 链接语义
-
-| link | 指向 | 需要 |
-|---|---|---|
-| `citation.path` | 人读的源路径（datasheets/…pdf） | `search` 就有 |
-| `links.web` | Web UI 的文档详情页（md 渲染 / pdf.js 预览） | `files.read` + `files_collections` |
-| `links.original` | **原始 PDF / 原 md**（Content-Disposition 原文件名） | `files.read` + `files_collections` |
-| `links.markdown` | 派生的 `derived/…/full.md`（纯文本视图） | `files.read` + `files_collections` |
-
-- 下载端点：`GET /api/v1/files/{asset_id}/original`（Bearer 或签名）；`GET /api/v1/files/{asset_id}/derived`。
-- 同事 agent 的流程：`search` → 拿 `links.original` → 下载 PDF；无 files.read 的 key 只能拿 `snippet` + `read`（已抽取文本，chars 上限分页）。
-
----
-
-## 6. 待确认的默认值
-
-见 [OPEN-QUESTIONS.md](OPEN-QUESTIONS.md)（Q10–Q25 中与权限相关的条目）。
+- 从 Web 目录和 MCP 查询同一原理图、设计源文件和代码文件，下载后与源文件逐字节核对。验证同名多版本、只有引用、原件不可取和无匹配四种情况。
+- 分别用仅文件、仅单文档写入和跨集合身份核对授权与拒绝结果，撤权后重试旧链接和游标。M2 补测仅片段身份。启用缓存前复测命中时的字段筛选。
+- 两个集合上传相同字节后独立授权。并发条件更新、中途失败、任务乱序、删除与备份恢复后复核版本指针、可见性、下载哈希及审计。

@@ -1,240 +1,91 @@
-# 代码仓库：初始化、索引与检索
+# 从代码原件到符号检索
 
-> 状态：**讨论稿**（2026-12-18）；配套 [ARCHITECTURE.md](ARCHITECTURE.md)、[ACCESS-AND-FILES.md](ACCESS-AND-FILES.md)、[OPEN-QUESTIONS.md](OPEN-QUESTIONS.md)。
+> **v1.3 规划稿 · 2026-12-18**　[总体架构](ARCHITECTURE.md) · [文件目录](FILE-CATALOG.md) · [权限与写入](ACCESS-AND-FILES.md)
 
-回答：**代码仓库语义信息少，我们怎么初始化、怎么检索？**
+## 1. 首版先交付代码文件
 
----
+前 10 个工作日（M0–M2）选一个授权仓库，完成**按仓库、提交和路径找文件、浏览目录、下载原始字节、复核哈希**。用户知道文件名或路径时可直接查目录。符号、语法树、引用、正则、历史检索与自然语言规划留在高级检索阶段（M7），不阻塞任何代码原件入库。
 
-## 0. 一句话
+每个仓库使用独立的 collection，例如 `code:uiflow2` 对应 `repo=uiflow2`。仓库地址、准入路径和跟踪分支在接入时确认。默认使用上游实际的默认分支，入库时解析为完整提交哈希，不能把浮动分支名当成可复查的版本标识。
 
-代码检索**不靠语义向量**，靠四样东西：
+### 1.1 文件检索与下载
 
-1. **精确的符号/标识符索引**（`uart_init`、`M5.begin`、`CONFIG_FREERTOS_HZ`）
-2. **语法结构**（tree-sitter：函数/类/结构体/宏、签名、定义位置、近似引用）
-3. **词法全文**（代码按 camelCase/snake_case 拆词后进 FTS5；含注释、docstring）
-4. **历史与自然语言层**（README/docs、注释、commit message、错误字符串 → 这些才是代码里"语义"的载体）
-
-自然语言问句在**查询时**由 LLM planner 转成「候选标识符 + 关键词 + 可能的 regex / 路径」，再去查上面的结构化索引；**不给代码行建 embedding**。
-
----
-
-## 1. 范围与约定
-
-- **collection 独立**：每个代码仓库一个 collection，id 形如 `code:uiflow2`（或 `code/<repo>`），**不混进文档的 BM25 索引**。
-- **源**：`sources/code/<repo>/`（bare mirror `.git` + 指定 ref 的 checkout），或 `sources/code/<repo>.git` + worktree。
-- **索引维度**：`repo + ref(commit)`；默认只索引 **default branch**，后面可加其他 ref/版本。
-- **排除**：`node_modules/`、`vendor/`、`third_party/`、`dist/`、`build/`、`*_generated.*`、min 文件、lock 文件、二进制、>1MB 文件、submodule。
-- **语言**：先 C / C++（uiflow 固件） + Python；后续 JS/TS、Go、Rust、Shell 等按需加 tree-sitter grammar。
-- **权限**：与文档共用 API key/权限模型；一个 key 的 `search_collections` 里给 `code:uiflow2` 才能搜这个仓。读源码文本用 `search`（`code_read` 有 chars 上限）；拿原始文件走 `files.read`。
-
----
-
-## 2. 初始化：从 0 到可搜
-
-### 2.1 登记 repo
-
-```yaml
-# collections.yaml 中
-- id: code:uiflow2
-  type: code
-  source:
-    git: https://github.com/m5stack/uiflow_micropython.git
-    ref: main                       # 默认分支；可后续加 refs
-    include: ["**/*.c", "**/*.h", "**/*.cpp", "**/*.py", "**/*.md"]
-    exclude: ["build/**", "dist/**", "**/node_modules/**", "**/third_party/**",
-              "**/managed_components/**", "**/*.min.*", "**/*.lock"]
-  parse:
-    parser: tree-sitter
-    chunk: symbol                   # 按函数/类切；无符号的文件按 200 行
-    refs: true                      # 抽 identifier 引用（近似）
-    max_file_bytes: 1048576
-  refresh: git-poll（5min）+ webhook
-```
-
-CLI / admin：
-
-```
-kb repo add uiflow2 --url … --ref main [--include … --exclude …]
-kb repo index uiflow2          # ← 初始化（异步 job）
-kb repo status uiflow2         # 文件/符号/commit 计数、失败列表、耗时
-kb repo reindex uiflow2        # 换 grammar/全量重建
-kb repo sync uiflow2           # 增量：fetch + diff
-```
-
-### 2.2 初始化流程（一次完整建库）
-
-```
-1. git clone --mirror（或完整 clone）→ 记下 commit_sha、license、repo size
-2. git ls-tree -r -z <commit>   → 全部文件列表
-3. classify：扩展名→language；docs/config/test/generated；按 include/exclude 过滤
-4. 对每个文件跑 tree-sitter：
-     code_symbols：name, kind(function/class/struct/enum/macro/typedef/constant),
-                    signature, doc_comment, start_line, end_line, parent_symbol
-     code_units： 按 symbol 切块（含注释）→ 原文（code 列 + FTS 列）
-     code_refs：  遍历 identifier/call 表达式 → (from_symbol, name, path, line)
-5. git 历史：git log --name-status（默认全量或近 N 年）
-     code_commits：sha, author, authored_at, subject, body, changed_paths
-6. 全部写进新索引（单事务 / 新 generation），算 stats
-7. 抽样校验：文件数、符号数、parser 失败数 → repo status
-```
-
-- **大仓**：`git clone --filter=blob:none` 可后补 blob；但第一步先完整 clone，简单可靠。首次建库允许几分钟。
-- **解析失败**：不阻塞整仓——记 `parse_errors`，文件仍以纯文本进 FTS（fallback）。
-- **重复/生成文件**：`exclude` 由 repo 级配置；`kb repo plan <path>` 先给出文件/LOC/语言统计，确认排除后再 index。
-
-### 2.3 表（在独立 code 索引库里；或同一 SQLite 的 code 前缀表）
-
-```sql
-repos(repo_id PK, url, ref, commit_sha, indexed_at, langs_json, stats_json, status)
-code_files(repo_id, path, sha, lang, size, loc, commit_sha, PRIMARY KEY(repo_id,path))
-code_symbols(symbol_id PK, repo_id, path, name, kind, parent_symbol,
-             start_line, end_line, signature, doc_comment)
-code_units(unit_id PK, repo_id, path, symbol_id, kind, start_line, end_line, code)
-code_units_fts(FTS5: symbol_name, path, doc_comment, code)    -- 词化后的文本
-code_refs(repo_id, from_symbol_id, name, path, line)          -- 近似引用
-code_commits(sha PK, repo_id, author, authored_at, subject, body, changed_paths)
-code_commits_fts(FTS5: subject, body, changed_paths)
-```
-
-- 文本词化（入 FTS 前）：`getAccelData` → `get accel data getacceldata`；`uart_init` → `uart init uart_init`；原样保留；中文注释用中文分词。统一小写。
-- 行号/路径/commit 永远带在结果里 → 可引用、可跳转、可 `code_read`。
-
-### 2.4 增量更新（`repo sync`）
-
-```
-git fetch → git diff --name-status -M <old_sha>..<new_sha>
-  A/M: 重解析该 file → 删除该 file 旧 symbols/units/refs → 写新的（按文件事务）
-  D  : 删除该 file 的索引行
-  R  : 按 rename 处理（更新 path，内容可复用同一解析结果）
-  → 更新 repos.commit_sha；新 commits 进 code_commits；
-  → index_generation += 1 → 缓存失效
-```
-
-- 只重算变更文件；每周/每天多次提交也快。
-- grammar/分词器升级 → `repo reindex`（整仓重建，分钟级）。
-- 多 ref（release 分支）以后可做：`ref` 作为独立版本号建快照；默认只 main。
-
----
-
-## 3. 代码里「语义很少」怎么办
-
-**代码行不 embedding，但代码库里其实有 5 类自然语言文本**，全部进词法索引：
-
-| 语义来源 | 在哪 | 用途 |
-|---|---|---|
-| README / docs / examples | `**/*.md`、`docs/` | 「怎么用」「概念是什么」 |
-| 注释 / docstring | tree-sitter 抽到 `doc_comment` | 函数干什么、参数含义 |
-| commit message | `code_commits` | 「谁在什么时候改了什么/为什么」 |
-| 符号名 / 常量名 / 错误字符串 | 标识符拆词 | 领域词（如 `esp_camera_init`） |
-| 测试 / 插件 / 配置 | 文件、配置项 | 用法、默认值 |
-
-**查询时**再补语义：
-
-1. **LLM planner** 把「摄像头初始化在哪」→ 候选词 `camera / cam / esp_camera / ov2640 / gc0308 / init` + 可能的中文注释词「摄像头」。
-2. 用这些词查 **code_units_fts + code_symbols + docs**；再按结果让 LLM 判断/追问（agent 读代码）。
-3. **术语表**：docs 里「摄像头 → camera」这类对应关系可自动从产品文档/代码用词共现挖出候选，缓存在查询 planner 侧（不是手工维护的主数据）。
-4. 可选的**小向量**：只对 **README/文档 heading** 和 **symbol 的 docstring 一行**（若有）做少量 embedding——高信号、量小、可随时重建；**代码正文不 embed**。默认先不上，等 BM25 不够再说。
-
----
-
-## 4. 检索查询
-
-### 4.1 四类查询（都不需要 embedding）
-
-| 用户要什么 | 走什么 | 例 |
-|---|---|---|
-| 找符号定义 | `code_symbols` 精确 / 前缀匹配 | `uart_init`、`M5.begin`、`CONFIG_FREERTOS_HZ` |
-| 正则 / 字符串 | `code_grep`（ripgrep 级） | `GPIO35`、`#define.*WIFI`、报错原文 |
-| 自然语言 | `POST /api/v1/code/search` → planner → 词法/符号 | 「摄像头初始化在哪」「怎么设置 Wi‑Fi」 |
-| 历史变更 | `code_history`（git log / commits FTS） | 「最近谁改过 camera」「哪天引入了 X」 |
-
-### 4.2 MCP / API 工具
-
-| 工具 | 参数 | 返回 |
-|---|---|---|
-| `code_search` | `query, repos?, mode(auto|symbol|text|regex|history), kinds?, path_glob?, limit` | 混合命中（见下） |
-| `code_symbol` | `name, repo?, exact?` | 定义：path、signature、start/end、docstring、refs 数 |
-| `code_refs` | `name` 或 `symbol_id` | 引用点（file:line，近似） |
-| `code_read` | `repo, path, start_line, end_line` | 源码片段（有字符上限） |
-| `code_grep` | `pattern, repo?, glob?` | 匹配行（ripgrep，最多 N 条） |
-| `code_history` | `repo, path? | symbol?, since?, until?, limit?` | commits（sha、author、日期、message） |
-| `code_outline` | `repo, path` | 该文件符号树 |
-
-统一搜索请求/响应：
+[文件查询样例](../benchmarks/file-queries.json)中的演示仓库有两个 `main.cpp`。要取指定提交的 `src/main.cpp`，调用 `POST /api/v1/files/search` 或 MCP `find_files`，两者使用相同的请求体。以下使用合成数据，实际验收还要核对已登记的真实仓库快照。
 
 ```json
-POST /api/v1/code/search
-{"query": "camera init", "repos": ["uiflow2"], "mode": "auto",
- "kinds": ["function"], "path_glob": "**/*.c", "limit": 10}
-→ {"results": [{
-     "repo": "uiflow2", "commit": "6e1c…", "path": "components/esp32-camera/esp_camera.c",
-     "symbol": "esp_camera_init", "kind": "function",
-     "signature": "esp_err_t esp_camera_init(const camera_config_t *config)",
-     "start_line": 142, "end_line": 210,
-     "snippet": "…", "score": 0.83,
-     "match": "symbol", "links": {"web": "...", "original": "..."}
-   }]}
+{
+  "q": "main.cpp",
+  "collections": ["code:fixture"],
+  "filters": {
+    "kind": "source_code",
+    "repo": "fixture",
+    "commit": "1111111111111111111111111111111111111111",
+    "path": "src/main.cpp"
+  },
+  "limit": 10
+}
 ```
 
-### 4.3 排序（BM25 + 结构加权，无向量）
+- 示例应唯一命中 `a04`。只知道文件名时用 `filters.filename`，也可通过 `GET /api/v1/files?collection=code%3Afixture&path=src` 浏览当前目录。多个同名文件返回 `ambiguous`，展示有权访问的仓库、提交与相对路径供选择。
+- 指定提交时精确查对应快照，无匹配返回 `not_found`，禁止回退到当前分支。省略提交时默认查已发布的当前快照，命中结果回显完整 `commit`。
+- 仅对 `found` 且 `availability=available` 的记录调用 `GET /api/v1/files/{asset_id}/original` 或 `get_original_file`。下载内容按原件 SHA-256 校验，不进行换行转换或重新编码。`reference_only` 和 `unavailable` 只说明状态，不把指针文件或当前分支内容当成交付物。
+- 文件查询、目录、下载均要求 `files.read` 且该仓库集合属于 `files_collections`。授权与读取都以清单中的记录为准，不对任意 Git 对象提供读取接口。
 
-```
-score = BM25(code_units_fts, symbol_name=3, path=2, doc_comment=2, code=1)
-      + symbol 精确命中（name == query）大幅加权
-      + 前缀命中（name starts with query）
-      + path 命中
-      + kind 权重（function/class > variable）
-      + 引用次数（可选：被引用多的符号略提权）
-```
+### 1.2 登记一个提交
 
-- 拆词是核心：`getAccelData` 要能用 `accel`、`get accel` 查到；`uart_init` 能用 `uart init` 查到。
-- 结果必带 `repo + commit + path + line` → 引用可复盘；agent 接着 `code_read`/`code_refs` 深挖。
-- **不返回整个文件**（给 snippet + `code_read` 分页）；默认 top 10。
+1. 通过受控 Git 镜像或可信构建输入固定提交，登记来源、许可、完整提交哈希与接入规则版本。`path_in_repo` 取仓库根下的相对路径，保留大小写。首版单仓库集合的 `path` 与它一致。使用 `git ls-tree -r -z <commit>` 列树，按授权目录和文件类型筛选，排除版本库内部文件、未授权依赖和构建缓存。
+2. 提取所选普通文件的原始 blob 字节，记录 Git 对象标识、字节数、独立计算的 SHA-256 与来源。符号链接不跟随，子模块另行登记来源与提交。Git LFS 需取得并校验目标内容才能标为可下载。缺少目标时只登记线索或记录不可用。
+3. 以 `(collection, doc_key)` 维护逻辑文件，优先使用稳定上游标识，缺少标识时由仓库内相对路径建立映射。确认同一文件移动时保留 `doc_id`，单凭改名相似度不足以认定身份。每条文件修订拥有独立的 `asset_id`。快照清单保存 `(repo, commit, path) → doc_id, revision, asset_id`。未变文件可引用同一修订，返回结果中的提交取自查询快照。不同路径即使字节相同也各自授权。
+4. 在未发布的快照中准备新增、修改、删除和改名，校验清单条数、授权范围、可用状态与内容哈希。比较起始快照后，在一个事务中发布整仓快照指针、文件当前修订和目录代次。失败保留旧快照，并发任务基线过期时重新计算。旧引用按保留策略和当前授权回读。
 
-### 4.4 自然语言链路示例：「摄像头初始化在哪」
+## 2. 增量同步与一致性
 
-```
-LLM planner → tokens: camera, cam, esp_camera, ov2640, gc0308, init, 摄像头, 初始化
- → 并行：symbol 精确/前缀 + code_units_fts + docs(README/docs) + 可选 grep
- → 候选：esp_camera_init (components/esp32-camera/esp_camera.c:142)
- → 命中返回（path:line + signature + docstring）
- → 如不够：code_refs(esp_camera_init) → 调用点；code_read 看上下文
-```
+拉取到新提交后执行 `git diff --name-status -z -M <old> <new>`。差异只决定要重新处理的范围，每次发布面向完整仓库快照。
 
-其它例子：
-
-| 问法 | 路由 |
+| 变化 | 处理 |
 |---|---|
-| 「`uart_init` 在哪」 | symbol 精确 → path:line |
-| 「谁调用了 `uart_init`」 | `code_refs` → 所有调用点 |
-| 「GPIO35 用在哪」 | grep / refs |
-| 「最近谁改过 camera」 | history（path 过滤） |
-| 「`CONFIG_FREERTOS_HZ` 默认值」 | symbol/常量 |
-| 「UIFlow2 里 IMU 怎么用」 | docs + 代码 examples → 由 agent 读 |
+| 新增、修改、类型变化 | 重新检查准入、文件类型和内容，再生成新清单项。未获准的目标不进入新快照 |
+| 删除 | 从新快照和默认查询移除，旧快照按保留及访问策略处理 |
+| 重命名 | 先移除旧路径，再按新路径重新检查准入。Git 的改名推断允许伴随内容修改，必须比较实际 blob。仅在 blob、语言、解析器版本和解析规则一致时复用与路径无关的解析结果。重建路径、符号来源、引用和全文索引中的路径字段 |
+| 分支重写或筛选规则变化 | 按目标提交重新核对全树及历史范围，避免保留已移出的路径或提交 |
 
-### 4.5 和文档检索的衔接
+读取请求先固定一个快照。文件原件发布与高级索引发布各有独立指针。高级索引在后台基于该快照构建，校验通过且当前提交仍匹配后整体切换 `index_generation`。落后时标明索引更新中，默认查询不把旧数据当作当前结果，已登记的代码文件仍可下载。
 
-- 文档里出现 API 名时，`search` 命中 doc → 再 `code_symbol` 找实现；
-- 交叉问题（「CoreS3 摄像头的 SDK 接口叫什么」）→ planner 同时查 `products-docs` + `code:uiflow2`；
-- 代码的「约束」（提交规范等）不是代码索引，放 `rules` collection（见 METADATA-VERSIONS-RULES.md）。
+文件与代码查询缓存都包含身份或等效授权范围、策略版本、仓库、提交、对应代次及查询条件。跨刷新继续读取时带回原快照标识，服务端重新授权，按原提交读取。快照已清理则明确返回过期状态，不能静默切到新提交。
 
----
+## 3. M7 的高级代码检索
 
-## 5. 初始化与验收（先做一个仓）
+### 3.1 索引结构
 
-1. `kb repo plan <uiflow2>`：clone，统计语言/LOC/文件数/建议 include-exclude
-2. `kb repo index uiflow2` → 记录：文件数、symbols 数、parse 失败数、耗时、索引大小
-3. 写 10 条 code 题（含符号、grep、自然语言、历史各 2–3 条），看 top-5 命中
-4. 验证 `repo sync`：新增/修改/删除/重命名各 1 个文件 → 只重算对应文件，generation 增长
-5. 压测：symbol 精确查询、FTS 词法查询（复用 benchmark 方式）
-6. 之后再加第二个仓
+代码与产品文档分开索引，代码正文不建向量。先支持 C、C++ 与 Python，按实际语料增加语言。对大文件、生成文件或依赖库的解析限制独立于原件准入。解析器遇到无法识别的文本可降级到词法检索，记录失败原因。二进制文件只保留目录元数据和原件。
 
-**待确认（CODE 相关）**
+| 数据 | 用途 |
+|---|---|
+| `code_files` | 将快照、路径、语言、行数、解析状态和原件修订关联 |
+| `code_symbols` | tree-sitter 抽取函数、类、结构体、枚举、宏、签名、父符号与起止行 |
+| `code_units`、`code_units_fts` | 按符号切块，无符号时按行切块。FTS5 收录符号、路径、注释与代码 |
+| `code_refs` | 记录源符号、被引用名称、路径与行号。名称匹配只给近似引用，无法证明运行时调用关系 |
+| `code_commits`、`code_commits_fts` | 在授权历史范围内收录提交信息与变更路径，以仓库和提交联合定位 |
 
-- 要接哪些仓？（uiflow2 / 固件 / SDK / 其他）；默认分支？大概多大？
-- 需要哪些语言（C/C++、Python、TS…）？
-- 要不要索引全量 git 历史，还是近 1–2 年？
-- 多 release 分支要不要支持（同一 repo 多个 ref 版本）？
-- 排除清单口径：vendor / third_party 是否真的都不对 agent 开放？
-- 是否要 commit message 的语义搜索/向量？（默认：只 BM25）
+所有表、FTS 命中和引用都绑定仓库与快照。符号索引保留标识符原样供精确匹配，FTS 额外拆分 camelCase、snake_case 和中文注释。例如 `getAccelData` 可用 `accel` 命中，`uart_init` 可用 `uart init` 命中。排序优先精确符号，再结合前缀、路径、类型和 BM25。更换语法或分词规则后重建快照索引。
+
+### 3.2 查询与回读
+
+`POST /api/v1/code/search` 和 MCP `code_search` 提供符号、文本、正则和历史模式。默认返回少量有界片段，附 `repo + commit + path + line` 和索引代次。工具按以下范围区分。
+
+| MCP 工具 | 行为 | 所需授权 |
+|---|---|---|
+| `code_search`、`code_symbol`、`code_outline` | 检索符号与结构摘要 | `search` + `search_collections` |
+| `code_refs`、`code_grep`、`code_history` | 查固定提交下的近似引用、有限匹配行或授权历史摘要 | `search` + `search_collections` |
+| `code_read` | 按仓库、提交、路径和行范围分页读取派生文本 | `text.read` + `text_collections` |
+| `get_original_file` | 下载绑定资产的完整原件 | `files.read` + `files_collections` |
+
+后续调用 `code_refs`、`code_read` 等须绑定搜索结果的仓库、提交及索引快照。正则查询只读取当前快照准入的文件，限制执行时间、匹配条数和片段长度。历史摘要仅覆盖许可范围，不能用历史接口取回已撤权内容。
+
+例如“摄像头初始化在哪”可由规划器提取 `camera`、`esp_camera`、`init` 等候选词，并行查询精确符号、词法索引和已授权文档，返回定位依据。文档与代码结果各自保留集合和版本，提交约束另见 [Rules](METADATA-VERSIONS-RULES.md)。
+
+## 4. 分阶段验收
+
+- **M0–M2** 用一个真实仓库和两个已知提交验证文件名歧义、指定提交查找、目录浏览、权限拒绝与跨刷新回读。下载后与对应 Git blob 或已解析 LFS 对象逐字节核对。模拟同步中断，确认目录和下载不会混用两个提交。
+- **增量正确性** 覆盖新增、修改、删除、纯改名、改名并改内容、改扩展名和移入排除目录。与同提交全量重建逐项对照路径、哈希、可见性，高级索引上线后再核对符号和引用。
+- **M7** 固定一个提交，准备至少 10 条符号、文本、正则、自然语言和历史题，标注目标文件与行范围。记录解析覆盖率、失败数、索引大小、耗时、Top-5 及延迟。验证查询后切换提交、旧任务迟到和索引回滚，再扩展到第二个仓库。
