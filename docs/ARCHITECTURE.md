@@ -247,7 +247,7 @@ scan → 发现 (path, mtime/size) 变 → 算 sha256 → 与 manifest 比 → �
 
 **原理图**：不进图像向量。`schematics(refdes, part, net, page, bbox, ocr_text)` 从现有 `references/docs/schematic/*.md`（已有 `| U5 | ESP32-S3 | 主控制器 |` 表格）和 PDF 抽；FTS 收 OCR 网络标号；可选 VLM 写段落描述入文本索引。查询：「哪些图有 ESP32-S3」→ part 过滤；「U5 的 GPIO35 接哪」→ net 关联；以后再加 pin 表。图纸检索工具单独一个，不混进文本 BM25。
 
-**代码**：git mirror → `ripgrep` + `tree-sitter` 符号 + path 过滤 + `git log -S`；大仓换 zoekt。不 embedding；自然语言问句先由 LLM 转符号/关键词。
+**代码**：git mirror → `ripgrep` + `tree-sitter` 符号/引用 + path 过滤 + `git log` 历史；不 embedding；自然语言问句先由 LLM planner 转符号/关键词。**详细设计见 [CODE-REPO.md](CODE-REPO.md)**（初始化、索引表、四类查询、增量 sync）。
 
 ---
 

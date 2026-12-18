@@ -21,6 +21,7 @@ M5Stack 自建的企业级知识库：**本地原始文件为唯一真源**，�
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **总架构 v1.1**：资产层 → 小向量层 → 四类索引 → 查询路由 → 高并发 / 成本 → 落地阶段 |
 | [docs/ACCESS-AND-FILES.md](docs/ACCESS-AND-FILES.md) | **权限与文件**：API Key scopes + 按 scope 的资源白名单（含**文档级写** `write_docs`）、返回字段与原始文件链接、上传写入、admin API（日志/审计/建 key）、原件 vs 派生文件布局 |
 | [docs/METADATA-VERSIONS-RULES.md](docs/METADATA-VERSIONS-RULES.md) | **精确过滤**：型号 / 版本 / 日期 / 作者、日报、约束 Rules、`doc_key` upsert 更新语义 |
+| [docs/CODE-REPO.md](docs/CODE-REPO.md) | **代码仓库**：初始化 / 索引（tree-sitter 符号 + refs + commit 历史）、四类查询、自然语言→符号链路、增量 sync |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | **基线与实测**：SAG-Wiki vs 官方 MCP RAG vs 本地检索；同义探针；embedding 探针；FTS 并发；JEV 成本 |
 | [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) | **待确认**的默认值 / 决策点（实现前请先看） |
 | [docs/archive/ARCHITECTURE-v0.md](docs/archive/ARCHITECTURE-v0.md) | v0 草稿（已被 v1.1 取代，留作历史） |
@@ -74,6 +75,7 @@ docs/
   ARCHITECTURE.md
   ACCESS-AND-FILES.md
   METADATA-VERSIONS-RULES.md
+  CODE-REPO.md
   EVALUATION.md
   OPEN-QUESTIONS.md
   archive/ARCHITECTURE-v0.md
