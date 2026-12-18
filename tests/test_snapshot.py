@@ -54,3 +54,73 @@ def test_shared_manifest_never_reuses_grants_or_old_revisions(store, client, key
     client.post("/api/v1/admin/keys/" + identifier + "/revoke", headers=admin).raise_for_status()
     assert client.post(url, headers=open_reader, json={"q": "guide.md"}).status_code == 401
     assert client.get(public["links"]["original"], headers=open_reader).status_code == 401
+
+
+def test_refresh_inflight_metadata_or_stop_during_continuous_change(store, client, key, monkeypatch):
+    from kb import files
+    from kb.db import advance
+
+    reader = key(scopes=["files.read"], files_collections=["products-docs"])
+    meta = {"path": "guide.md", "product": "Scout7"}
+    with store.connect() as db, transaction(db):
+        publish(db, "products-docs", "one", meta, stage(store, "guide.md", b"first"))
+    original = files.select_files
+    attempts = []
+
+    def change(rows, request):
+        attempts.append(len(rows))
+        result = original(rows, request)
+        if len(attempts) == 1:
+            with store.connect() as other, transaction(other):
+                publish(
+                    other,
+                    "products-docs",
+                    "one",
+                    meta,
+                    stage(store, "guide.md", b"changed"),
+                    expected=1,
+                )
+        return result
+
+    url = "/api/v1/files/search"
+    body = {"filters": {"filename": "guide.md"}}
+    monkeypatch.setattr(files, "select_files", change)
+    r = client.post(url, headers=reader, json=body).raise_for_status().json()
+    assert attempts == [1, 1] and r["results"][0]["revision"] == 2
+    assert client.get(r["results"][0]["links"]["original"], headers=reader).content == b"changed"
+
+    def invalidate(rows, request):
+        attempts.append(len(rows))
+        with store.connect() as other, transaction(other):
+            advance(other)
+        return original(rows, request)
+
+    attempts.clear()
+    monkeypatch.setattr(files, "select_files", invalidate)
+    response = client.post(url, headers=reader, json=body)
+    assert response.status_code == 409 and len(attempts) == 3
+    assert "results" not in response.json()
+
+
+def test_retry_checks_revoke_even_on_empty_index(store, client, key, monkeypatch):
+    from kb import knowledge
+    from kb.access import revoke
+    from kb.db import advance
+
+    reader = key(scopes=["search"], search_collections=["products-docs"])
+    who = client.get("/api/v1/me", headers=reader).json()["id"]
+    query = knowledge.query
+    attempts = []
+
+    def change(*args, **kwargs):
+        attempts.append(True)
+        result = query(*args, **kwargs)
+        with store.connect() as other, transaction(other):
+            advance(other, "index_generation")
+            if len(attempts) == 2:
+                revoke(other, "local", who)
+        return result
+
+    monkeypatch.setattr(knowledge, "query", change)
+    r = client.post("/api/v1/search", headers=reader, json={"q": "Scout7 Flash"})
+    assert len(attempts) == 2 and r.status_code == 401 and "results" not in r.json()

@@ -13,7 +13,7 @@ from pydantic import Field
 
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import filter_assets, select_files
-from .db import advance, audit, canonical, check, digest, now, setting, transaction
+from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
 from .originals import (
     ASSET,
     Blob,
@@ -165,10 +165,11 @@ def page(db, user, query, generation, rows):
     return rows[offset:end], sign(end) if end < len(rows) else None
 
 
-def find_files(store, db, user: Identity, query: FileQuery):
+@consistent_read
+def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     allowed = user.restrict("files.read", query.collections, query.filters)
     check(query.q.strip() or query.filters, 400, "Provide q or filters")
-    generation = int(setting(db, "catalog_generation"))
+    generation = snapshot.catalog
     assets = by_collection(store, db, allowed)
     raw = query.model_dump(exclude_none=True)
     if query.evidence_collections:
@@ -178,8 +179,6 @@ def find_files(store, db, user: Identity, query: FileQuery):
         from .retrieval import follow_component
 
         result = follow_component(store, db, user, query, assets, result)
-    user.recheck(db)
-    check(generation == int(setting(db, "catalog_generation")), 409, "Catalog changed, repeat query")
     rows = result["results"]
     result["total"] = len(rows)
     rows, result["next_cursor"] = page(db, user, query, generation, rows)
@@ -188,10 +187,11 @@ def find_files(store, db, user: Identity, query: FileQuery):
     return result
 
 
-def directory(store, db, user: Identity, query: Directory):
+@consistent_read
+def directory(store, db, user: Identity, query: Directory, *, snapshot):
     filters = {k: v for k, v in {"author": query.author, "doc_date": query.doc_date}.items() if v}
     allowed = user.restrict("files.read", [query.collection], filters)
-    generation = int(setting(db, "catalog_generation"))
+    generation = snapshot.catalog
     path = relative(query.path.removesuffix("/"), root=True)
     prefix = path + "/" if path else ""
     if query.commit:
@@ -208,8 +208,6 @@ def directory(store, db, user: Identity, query: Directory):
             else:
                 files.append(row)
     items = [{"name": n, "path": prefix + n} for n in sorted(folders)] + files
-    user.recheck(db)
-    check(generation == int(setting(db, "catalog_generation")), 409, "Catalog changed, repeat query")
     results, cursor = page(db, user, query, generation, items)
     return {
         "catalog_generation": generation,

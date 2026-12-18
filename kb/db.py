@@ -11,7 +11,9 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
+from typing import NamedTuple
 
 from fastapi import HTTPException
 
@@ -174,6 +176,37 @@ def setting(db, name):
 
 def advance(db, name="catalog_generation"):
     db.execute("UPDATE settings SET v=v+1 WHERE k=?", (name,))
+
+
+class Generation(NamedTuple):
+    catalog: int
+    index: int
+
+
+def generation(db):
+    row = db.execute("""SELECT
+        (SELECT v FROM settings WHERE k='catalog_generation'),
+        (SELECT v FROM settings WHERE k='index_generation')""").fetchone()
+    return Generation(int(row[0]), int(row[1]))
+
+
+def consistent_read(operation):
+    """Retry only a changing read view. Never retry writes, 409s or obsolete cursors."""
+
+    @wraps(operation)
+    def perform(store, db, user, *args, **kwargs):
+        for _ in range(3):
+            before = generation(db)
+            result = operation(store, db, user, *args, **kwargs, snapshot=before)
+            after = generation(db)
+            user.recheck(db)
+            # Direct catalog selection and download do not depend on the worker.
+            used_index = "index_generation" in result or "trace" in result
+            if before.catalog == after.catalog and (not used_index or before.index == after.index):
+                return result
+        raise HTTPException(409, "Results changed, repeat query")
+
+    return perform
 
 
 def audit(db, actor: str, action: str, result: int, **data):

@@ -12,7 +12,7 @@ from pydantic import Field
 from . import knowledge
 from .access import Collection, Model, Short
 from .catalog import filter_assets, names_in_query, select_files
-from .db import canonical, check, digest, setting, transaction
+from .db import canonical, check, consistent_read, digest, transaction
 from .files import Query, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes
 from .parsers_facts import requested_keys
@@ -53,13 +53,13 @@ def ready(asset):
     )
 
 
-def search(store, db, user, body: ContentQuery, mode):
+@consistent_read
+def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     allowed = user.restrict("search", body.collections, body.filters)
     check(
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
-    generation = setting(db, "catalog_generation")
-    index_generation = setting(db, "index_generation")
+    index_generation = snapshot.index
     rows = filter_assets(by_collection(store, db, allowed), body.filters, body.include_history)
     series = knowledge.series_in_query(rows, body.q)
     if series:
@@ -102,13 +102,6 @@ def search(store, db, user, body: ContentQuery, mode):
             verified_bytes(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
-    user.recheck(db)
-    check(
-        generation == setting(db, "catalog_generation")
-        and index_generation == setting(db, "index_generation"),
-        409,
-        "Results changed, repeat query",
-    )
     result.update(index_generation=int(index_generation), index_status=state)
     return result
 
