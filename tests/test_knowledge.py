@@ -66,6 +66,40 @@ def test_literal_quantities_do_not_match_decimal_suffixes(db):
         assert result["total"] == 1 and text in result["results"][0]["snippet"]
 
 
+def test_explicit_api_method_is_a_literal_passage_request(db):
+    methods = ["IMU.getAccel", "Speaker.setVolume", "RTC.datetime", "I2C.readfrom"]
+    api = add(
+        db,
+        "\n\n".join(f"### {method}()\nCall the indicated function." for method in methods),
+        model="UIFlow2",
+        collection="uiflow2-docs",
+    )
+    other = add(db, "# Button.nonexistent()\nOnly an unrelated page.", "b", "Other")
+    for method in methods:
+        answer = ask(db, [api, other], "UIFlow2 " + method)
+        assert answer["outcome"] == "found"
+        assert answer["results"][0]["type"] == "passage"
+        assert method in answer["results"][0]["heading"]
+    for q in ("UIFlow2 Button.nonexistent", "UIFlow2 IMU.get", "UIFlow2 RTC.datetime_now()"):
+        assert ask(db, [api, other], q)["outcome"] == "not_found"
+    assert ask(db, [api], "Speaker.unknown")["results"] == []
+    assert ask(db, [api], "Speaker.setVolume")["outcome"] == "found"
+    gpio = add(
+        db,
+        "On ESP32-S3 the GPIO pins may be used for I2C.",
+        "gpio",
+        "UIFlow2",
+        collection="uiflow2-docs",
+    )
+    missing = ask(db, [api, gpio], "ESP32-S3 支持 Wi-Fi 6 吗")
+    assert missing["outcome"] == "insufficient_evidence" and missing["results"] == []
+    display = add(
+        db, "### fillRect(x, y, w, h)\nDraw a rectangle.", "c", "UIFlow2", collection="uiflow2-docs"
+    )
+    result = ask(db, [api, display, other], "UIFlow2 display fillRect")
+    assert result["outcome"] == "found" and result["results"][0]["citation"]["asset_id"] == "c"
+
+
 def test_exact_owner_qualifiers_and_citation(db):
     a = add(
         db,

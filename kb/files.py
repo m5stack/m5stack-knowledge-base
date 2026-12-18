@@ -118,7 +118,8 @@ def project(store, db, user, asset, *, links=True):
     line = item.pop("evidence_line", None)
     if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
         ref = db.execute(
-            """SELECT c.show_path FROM documents d JOIN assets a USING(doc_id)
+            """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.parse_status,a.indexed_version
+               FROM documents d JOIN assets a USING(doc_id)
                JOIN collections c ON c.id=d.collection
                WHERE d.collection=? AND c.channel='sync' AND d.path=? AND d.deleted_at IS NULL
                AND a.revision=d.current_revision AND a.availability='available'
@@ -131,6 +132,21 @@ def project(store, db, user, asset, *, links=True):
                 item["evidence_path"] = path
             if line is not None:
                 item["evidence_line"] = line
+                if origin in user.allowed("text.read") and ref["parse_status"] == "ready":
+                    from .parsers import PARSER_VERSION
+
+                    if ref["indexed_version"] == PARSER_VERSION:
+                        item["source_citation"] = {
+                            "collection": origin,
+                            "doc_id": ref["doc_id"],
+                            "asset_id": ref["asset_id"],
+                            "revision": ref["revision"],
+                            "sha256": ref["sha256"],
+                            "source_rev": item["source_rev"],
+                            "line_start": line,
+                            "line_end": line,
+                            "parser_version": PARSER_VERSION,
+                        }
     if item["availability"] == "available":
         p = blob_path(store, item["sha256"])
         try:

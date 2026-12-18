@@ -209,6 +209,19 @@ def sample(page, args, stage):
         "evidence_line": fact["citation"]["line_start"],
     }
     shot("manual")
+    if report["read"] == "verified":
+        stage[0] = "manual-source"
+        assert match["source_citation"]["line_start"] == 319
+        assert match["source_citation"]["asset_id"] == fact["citation"]["asset_id"]
+        button(page, "详情").click()
+        button(page, "定位来源行").click()
+        expect(page.locator(".marked")).to_contain_text("AXP2101")
+        shot("manual-source")
+        report["manual"]["source_line"] = 319
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog[open]")).to_have_count(1)
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog[open]")).to_have_count(0)
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     shot("manual-mobile")

@@ -10,6 +10,7 @@ const roles = {
   mainboard: '主板', accessory: '配件', base: '底座', example: '示例',
   pcb: 'PCB 工程', mechanical: '结构设计', template: '模板', firmware: '固件', guide: '使用指南',
   library: '库文件', license: '许可证', component: '元器件', rule: '规则',
+  api_reference: 'API 参考', manifest: '发布清单', rebuild: '重建说明',
 };
 export const parseStates = {
   pending: '待解析', queued: '排队中', running: '正在解析', processing: '正在解析',
@@ -112,6 +113,8 @@ export function openAsset(id, navigate) {
         ['硬件版本', asset.hardware_version || '未标明'], ['资料版本', asset.version || '未标明'],
         ['内部修订', asset.revision], ['更新日期', dateTime(asset.created_at)], ['来源', asset.source === 'upload' ? '授权上传' : asset.source],
         ['快照', asset.source_rev !== asset.commit && asset.source_rev || ''],
+        ['出处', asset.evidence_line && compact([collectionName(asset.evidence_collection),
+          asset.evidence_path, '第 ' + asset.evidence_line + ' 行'])],
         ['仓库', asset.repo], ['提交', asset.commit], ['仓库内路径', asset.path_in_repo],
         ['内容日期', asset.doc_date || asset.report_date], ['作者', asset.author_id],
         ['语言', asset.locale], ['文件大小', asset.size_bytes != null ? asset.size_bytes.toLocaleString() + ' 字节' : ''],
@@ -130,6 +133,10 @@ export function openAsset(id, navigate) {
       }
       if (canReadText(asset.collection) && asset.availability === 'available' && asset.parse_status === 'ready') {
         actions.append(button('读正文', () => readText(asset), 'outline', 'book'));
+      }
+      const source = asset.source_citation;
+      if (source?.doc_id && canReadText(source.collection)) {
+        actions.append(button('定位来源行', () => readText(source), 'outline', 'book'));
       }
       if (canEdit(asset) && canDownload(asset)) {
         actions.append(button('编辑文档', () => {

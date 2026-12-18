@@ -54,6 +54,7 @@ _QUANTITY = re.compile(
     rf"(?<![a-z0-9_.+-])([+-]?\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z0-9_+-]|\.[a-z0-9])",
     re.ASCII,
 )
+_API_IDENTIFIER = re.compile(r"(?<![\w.])[a-z_]\w*(?:\.[a-z_]\w*)+(?!\w|\.\w)", re.ASCII)
 
 
 def _tokens(text: str) -> list[str]:
@@ -420,9 +421,13 @@ def _scope(assets, q, resolved, members):
             resolved["product"] = names[0]
         else:
             resolved["products"] = names
-    if re.search(r"\buiflow2\b", q, re.IGNORECASE | re.ASCII) and re.search(
-        r"读取|调用|API|方法|怎么|如何", q, re.IGNORECASE
-    ):
+    api_named = bool(re.search(r"\buiflow2\b", q, re.IGNORECASE | re.ASCII))
+    only_api_docs = bool(assets) and all(a["collection"] == "uiflow2-docs" for a in assets)
+    methods = _API_IDENTIFIER.findall(fold(q)) if api_named or only_api_docs else []
+    # Limiting the readable collections must not turn a hardware specification
+    # into an API lookup. A GPIO example cannot establish a radio standard.
+    api_scope = api_named or bool(methods)
+    if api_named and (methods or re.search(r"读取|调用|API|方法|怎么|如何", q, re.IGNORECASE)):
         assets = [a for a in assets if a["collection"] == "uiflow2-docs"]
         q = re.sub(r"\buiflow2\b", "", q, flags=re.IGNORECASE | re.ASCII)
     # Remove resolved model names before detecting other, unknown model tokens.
@@ -452,9 +457,12 @@ def _scope(assets, q, resolved, members):
     ):
         if fold(name) not in identifiers and not requested_keys(name, ""):
             unknown.append(name)
+    unknown = list(dict.fromkeys([*unknown, *methods]))
     if len(unknown) > 32:
         raise ValueError("Too many identifiers")
-    return {a["asset_id"]: a for a in assets}, names, q, unknown
+    # UIFlow2 hardware pages document callable APIs. The word "display" in
+    # "UIFlow2 display fillRect" is not a request for a board's LCD dimensions.
+    return {a["asset_id"]: a for a in assets}, names, q, unknown, api_scope
 
 
 def query(
@@ -487,11 +495,13 @@ def query(
         raise ValueError("limit must be between 1 and 100")
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
-    scope, names, q, unknown = _scope(assets, q.strip(), resolved, members)
+    scope, names, q, unknown, api_scope = _scope(assets, q.strip(), resolved, members)
     keys = requested_keys(q, attribute)
     if attribute:
         resolved["attribute"] = keys[0]
-    api_question = re.search(r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", q, re.IGNORECASE)
+    api_question = api_scope or re.search(
+        r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", q, re.IGNORECASE
+    )
     items = []
     passage_count = None
     conflict = False

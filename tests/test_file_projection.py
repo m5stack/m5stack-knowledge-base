@@ -1,12 +1,18 @@
 from benchmarks.replay_files import service
 from kb.db import transaction
 from kb.originals import publish, stage
+from kb.worker import run
 
 BASE = "/api/v1"
 
 
 def test_product_page_projection_uses_its_own_grants_and_snapshot(store, key, admin):
     limited = key(scopes=["files.read"], files_collections=["datasheets"])
+    with_text = key(
+        scopes=["files.read", "text.read"],
+        files_collections=["datasheets"],
+        text_collections=["products-docs"],
+    )
     combined = key(
         scopes=["files.read", "search"],
         files_collections=["datasheets"],
@@ -53,6 +59,8 @@ def test_product_page_projection_uses_its_own_grants_and_snapshot(store, key, ad
 
         def project_all(identity):
             found = http.post(BASE + "/files/search", headers=identity, json=body).json()["results"][0]
+            if identity != with_text:
+                assert "source_citation" not in found
             assert found == http.get(url, headers=identity).json()
             directory = http.get(BASE + "/files", params={"collection": "datasheets"}, headers=identity)
             assert found in directory.json()["results"]
@@ -75,7 +83,14 @@ def test_product_page_projection_uses_its_own_grants_and_snapshot(store, key, ad
             return {k: v for k, v in found.items() if k.startswith("evidence_")}
 
         assert project_all(limited) == {}
+        assert "source_citation" not in http.get(url, headers=with_text).json()
+        assert run(store, once=True)["ready"] == 1
         assert project_all(combined) == {"evidence_line": 1, "evidence_collection": "products-docs"}
+        assert project_all(with_text) == {"evidence_line": 1, "evidence_collection": "products-docs"}
+        citation = http.get(url, headers=with_text).json()["source_citation"]
+        assert citation["doc_id"] == page["doc_id"] and citation["asset_id"] == page["asset_id"]
+        assert citation["source_rev"] == "batch-1" and citation["revision"] == 1
+        assert citation["line_start"] == citation["line_end"] == 1
         http.patch(
             BASE + "/admin/collections/products-docs", headers=admin, json={"show_path": True}
         ).raise_for_status()
@@ -87,10 +102,15 @@ def test_product_page_projection_uses_its_own_grants_and_snapshot(store, key, ad
         assert project_all(limited) == {}
         other = http.get(BASE + "/files/" + different["asset_id"], headers=combined).json()
         assert "evidence_line" not in other and "evidence_path" not in other
+        assert (
+            "source_citation"
+            not in http.get(BASE + "/files/" + different["asset_id"], headers=with_text).json()
+        )
         http.delete(
             BASE + "/admin/docs/" + page["doc_id"], headers={**admin, "If-Match": '"1"'}
         ).raise_for_status()
         assert project_all(combined) == {}
+        assert "source_citation" not in http.get(url, headers=with_text).json()
 
 
 def test_no_blob_written_for_sync_or_rules_channel(client, store, key):
