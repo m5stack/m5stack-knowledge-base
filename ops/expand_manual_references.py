@@ -296,7 +296,7 @@ def screen(pages, reserved):
     return singles, shared, summary
 
 
-def scan(docs):
+def load_pages(docs):
     raw = read_git(docs, DOCS, CATALOG, LIMIT)
     if _sha(raw) != CATALOG_SHA:
         raise ValueError("Catalog digest mismatch")
@@ -322,7 +322,11 @@ def scan(docs):
     reserved = [r for r in _links(pilot) if 312 <= r.line <= 322]
     if _sha(pilot.data) != PILOT_SHA or len(reserved) != 11:
         raise ValueError("Baseline references changed")
-    return screen(pages, reserved)
+    return pages, reserved
+
+
+def scan(docs):
+    return screen(*load_pages(docs))
 
 
 def write(out, source, entries, summary, proofs, expected):
