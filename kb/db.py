@@ -1,0 +1,181 @@
+"""Authoritative manifest. Original bytes and the search database live separately."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from fastapi import HTTPException
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def uid(kind: str) -> str:
+    return kind + "_" + secrets.token_hex(16)
+
+
+def canonical(value) -> str:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def check(condition, code: int, message: str):
+    if not condition:
+        raise HTTPException(code, message)
+
+
+SCHEMA = """
+CREATE TABLE settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE collections(
+    id TEXT PRIMARY KEY, channel TEXT NOT NULL CHECK(channel IN ('sync','upload','rules')),
+    show_path INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE api_keys(
+    id TEXT PRIMARY KEY, prefix TEXT NOT NULL, digest TEXT UNIQUE NOT NULL,
+    policy TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL,
+    expires_at TEXT, revoked_at TEXT
+);
+CREATE TABLE sessions(
+    digest TEXT PRIMARY KEY, key_id TEXT NOT NULL REFERENCES api_keys(id),
+    version INTEGER NOT NULL, expires_at TEXT NOT NULL
+);
+CREATE TABLE documents(
+    doc_id TEXT PRIMARY KEY, collection TEXT NOT NULL REFERENCES collections(id),
+    doc_key TEXT NOT NULL, path TEXT NOT NULL, current_revision INTEGER NOT NULL,
+    deleted_at TEXT, UNIQUE(collection,doc_key), UNIQUE(collection,path)
+);
+CREATE TABLE assets(
+    asset_id TEXT PRIMARY KEY, doc_id TEXT NOT NULL REFERENCES documents(doc_id),
+    revision INTEGER NOT NULL, metadata TEXT NOT NULL, sha256 TEXT, size_bytes INTEGER,
+    availability TEXT NOT NULL CHECK(availability IN ('available','reference_only','unavailable')),
+    parse_status TEXT NOT NULL, created_at TEXT NOT NULL, indexed_version TEXT,
+    UNIQUE(doc_id,revision)
+);
+CREATE INDEX asset_blob ON assets(sha256);
+CREATE TABLE jobs(
+    job_id TEXT PRIMARY KEY, asset_id TEXT NOT NULL REFERENCES assets(asset_id),
+    actor TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    error TEXT, claim TEXT
+);
+CREATE INDEX job_queue ON jobs(status,created_at);
+CREATE INDEX job_asset ON jobs(asset_id);
+CREATE TABLE snapshots(
+    id TEXT PRIMARY KEY, source TEXT NOT NULL, collection TEXT NOT NULL REFERENCES collections(id),
+    source_rev TEXT NOT NULL, connector TEXT NOT NULL, coverage TEXT NOT NULL,
+    count INTEGER NOT NULL, complete INTEGER NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE audit(
+    id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, actor TEXT NOT NULL,
+    action TEXT NOT NULL, result INTEGER NOT NULL, collection TEXT, doc_id TEXT, revision INTEGER,
+    asset_id TEXT, job_id TEXT, size_bytes INTEGER, query_hash TEXT
+);
+CREATE TABLE incidents(
+    sha256 TEXT PRIMARY KEY, detected_at TEXT NOT NULL, resolved_at TEXT
+);
+"""
+INITIAL = {
+    "products-docs": "sync",
+    "schematics": "sync",
+    "schematic-desc": "sync",
+    "design-sources": "sync",
+    "firmware": "sync",
+    "datasheets": "sync",
+    "uiflow2-docs": "sync",
+    "progress": "upload",
+    "daily-reports": "upload",
+    "rules": "rules",
+}
+
+
+@contextmanager
+def transaction(db):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield db
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+@dataclass(frozen=True)
+class Store:
+    root: Path
+    max_bytes: int = 64 * 1024**2
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            Path(os.getenv("KB_HOME", ".kb")).expanduser().resolve(),
+            int(os.getenv("KB_MAX_BYTES", "67108864")),
+        )
+
+    @contextmanager
+    def connect(self, *, index=False, create=False):
+        path = self.root / ("index.sqlite" if index else "manifest.sqlite")
+        db = sqlite3.connect(
+            path.as_uri() + ("?mode=rwc" if create else "?mode=rw"),
+            uri=True,
+            isolation_level=None,
+            timeout=15.0,
+        )
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            if create:
+                db.execute("PRAGMA journal_mode=WAL")
+            yield db
+        finally:
+            db.close()
+
+    def migrate(self):
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for name in ("sources", "staging"):
+            (self.root / name).mkdir(mode=0o700, exist_ok=True)
+        with self.connect(create=True) as db, transaction(db):
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > 1:
+                raise RuntimeError("Manifest requires a newer application")
+            if version == 0:
+                for sql in SCHEMA.split(";"):
+                    if sql.strip():
+                        db.execute(sql)
+                db.executemany("INSERT INTO collections(id,channel) VALUES(?,?)", INITIAL.items())
+                db.executemany(
+                    "INSERT INTO settings VALUES(?,?)",
+                    [
+                        ("catalog_generation", "0"),
+                        ("index_generation", "0"),
+                        ("cursor_secret", secrets.token_hex(32)),
+                    ],
+                )
+                db.execute("PRAGMA user_version=1")
+
+
+def setting(db, name):
+    return db.execute("SELECT v FROM settings WHERE k=?", (name,)).fetchone()[0]
+
+
+def advance(db, name="catalog_generation"):
+    db.execute("UPDATE settings SET v=v+1 WHERE k=?", (name,))
+
+
+def audit(db, actor: str, action: str, result: int, **data):
+    fields = ("collection", "doc_id", "revision", "asset_id", "job_id", "size_bytes", "query_hash")
+    db.execute(
+        """INSERT INTO audit(timestamp,actor,action,result,collection,doc_id,revision,
+               asset_id,job_id,size_bytes,query_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (now(), actor, action, result, *(data.get(k) for k in fields)),
+    )

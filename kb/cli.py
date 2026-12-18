@@ -1,0 +1,62 @@
+"""Local operator CLI. Only `init` displays a newly created bootstrap credential."""
+
+import argparse
+import os
+from pathlib import Path
+
+import uvicorn
+from fastapi import HTTPException
+
+from .access import bootstrap
+from .db import Store
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog="kb")
+    commands = parser.add_subparsers(dest="action", required=True)
+    init = commands.add_parser("init")
+    init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
+    commands.add_parser("migrate")
+    serve = commands.add_parser("serve")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--cert")
+    serve.add_argument("--key")
+    args = parser.parse_args()
+    store = Store.from_env()
+    try:
+        if args.action == "init":
+            if args.output:
+                with args.output.open("x") as out:
+                    try:
+                        out.write(bootstrap(store)["token"] + "\n")
+                    except Exception:
+                        args.output.unlink()
+                        raise
+            else:
+                print(bootstrap(store)["token"])
+        elif args.action == "migrate":
+            store.migrate()
+        elif args.action == "serve":
+            if args.host not in ("localhost", "127.0.0.1", "::1") and not (args.cert and args.key):
+                parser.error("Provide a TLS certificate and private key for non-loopback listeners")
+            if not (store.root / "manifest.sqlite").exists():
+                parser.error("Run kb init first")
+            from .app import create_app
+
+            uvicorn.run(
+                create_app(store),
+                host=args.host,
+                port=args.port,
+                access_log=False,
+                proxy_headers=False,
+                ssl_certfile=args.cert,
+                ssl_keyfile=args.key,
+            )
+    except HTTPException as exc:
+        parser.error(exc.detail)
+
+
+if __name__ == "__main__":
+    main()

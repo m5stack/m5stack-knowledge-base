@@ -1,0 +1,307 @@
+"""Authenticated HTTP surface. Bearer and browser sessions share the same policy."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections import deque
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
+from .db import Store, advance, audit, check, digest, setting, transaction
+
+BASE = "/api/v1"
+STATIC = Path(__file__).parent / "static"
+
+
+class Session(Model):
+    token: Short
+
+
+class NewCollection(Model):
+    id: Collection
+    channel: str = "upload"
+    show_path: bool = False
+
+
+class EditCollection(Model):
+    show_path: bool
+
+
+def profile(db, identity: Identity):
+    allowed = identity.policy.collections()
+    groups = [
+        dict(row)
+        for row in db.execute("SELECT id,channel FROM collections ORDER BY id")
+        if row["id"] in allowed
+    ]
+    return dict(identity.policy.model_dump(mode="json"), id=identity.id, collections=groups)
+
+
+def authenticate(store, authorization, cookie):
+    with store.connect() as db:
+        if authorization is not None:
+            scheme, _, token = authorization.partition(" ")
+            check(scheme.lower() == "bearer", 401, "Bearer identity required")
+            return identify(db, token=token)
+        return identify(db, session=cookie)
+
+
+def record(store, actor, action, code, fields):
+    with store.connect() as db:
+        audit(db, actor, action, code, **fields)
+
+
+def create_app(store: Store | None = None):
+    store = store or Store.from_env()
+    app = FastAPI(title="M5Stack Knowledge Base", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.store = store
+    buckets = {}
+    quota = int(os.environ.get("KB_REQUESTS_PER_MINUTE", "6000"))
+
+    @app.exception_handler(RequestValidationError)
+    @app.exception_handler(ValidationError)
+    async def reject_invalid(request, exc):
+        # FastAPI's default body diagnostics can echo credentials or document text.
+        return JSONResponse({"detail": "Invalid request fields"}, status_code=400)
+
+    @app.exception_handler(ValueError)
+    async def reject_value(request, exc):
+        return JSONResponse({"detail": "Invalid input or filter"}, status_code=400)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path = request.url.path
+        protected = path.startswith("/api/") or path.rstrip("/") == "/mcp"
+        actor = "anonymous"
+        request.state.audit = {}
+        try:
+            if protected:
+                origin = request.headers.get("origin")
+                if origin:
+                    check(
+                        origin == f"{request.url.scheme}://{request.headers.get('host')}",
+                        403,
+                        "Cross-origin request",
+                    )
+                if path != BASE + "/session" or request.method != "POST":
+                    auth = request.headers.get("authorization")
+                    if auth is None and request.cookies.get("kb_session"):
+                        check(
+                            request.method in ("GET", "HEAD")
+                            or request.headers.get("x-kb-request") == "web",
+                            403,
+                            "Web request required",
+                        )
+                    identity = await run_in_threadpool(
+                        authenticate, store, auth, request.cookies.get("kb_session")
+                    )
+                    actor = identity.id
+                    request.state.identity = identity
+                else:
+                    check(request.headers.get("x-kb-request") == "web", 403, "Web request required")
+                ts = time.monotonic()
+                if len(buckets) > 4096:
+                    for key in list(buckets):
+                        if not buckets[key] or buckets[key][-1] < ts - 60:
+                            buckets.pop(key)
+                bucket = buckets.setdefault(actor, deque())
+                while bucket and bucket[0] <= ts - 60:
+                    bucket.popleft()
+                check(len(bucket) < quota, 429, "Request budget exhausted")
+                bucket.append(ts)
+                if request.method in ("POST", "PUT", "PATCH"):
+                    cap = 1024 * 1024
+                    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+                        cap += store.max_bytes
+                    length = request.headers.get("content-length", "")
+                    check(length.isdecimal() and len(length) < 16, 411, "Content-Length required")
+                    check(int(length) <= cap, 413, "Request too large")
+            response = await call_next(request)
+        except HTTPException as exc:
+            response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        if protected:
+            route = getattr(request.scope.get("route"), "path", "auth")
+            action = getattr(request.state, "operation", request.method + " " + route)
+            await run_in_threadpool(
+                record,
+                store,
+                getattr(request.state, "actor", actor),
+                action,
+                getattr(request.state, "result", response.status_code),
+                request.state.audit,
+            )
+        response.headers.update(
+            {
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+                "X-Frame-Options": "DENY",
+                "Content-Security-Policy": (
+                    "default-src 'self'; script-src 'self'; style-src 'self'; "
+                    "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; "
+                    "base-uri 'none'; form-action 'self'"
+                ),
+            }
+        )
+        return response
+
+    @app.get("/healthz")
+    def health():
+        with store.connect() as db:
+            check(db.execute("PRAGMA user_version").fetchone()[0] == 1, 503, "Migration required")
+        return {"status": "ok"}
+
+    @app.post(BASE + "/session")
+    def start_session(req: Request, body: Session, response: Response):
+        with store.connect() as db, transaction(db):
+            identity = identify(db, token=body.token)
+            req.state.actor = identity.id
+            raw = login(db, identity)
+            response.set_cookie(
+                "kb_session",
+                raw,
+                httponly=True,
+                samesite="strict",
+                max_age=28800,
+                secure=req.url.scheme == "https",
+                path="/",
+            )
+            return profile(db, identity)
+
+    @app.delete(BASE + "/session")
+    def end_session(req: Request, response: Response):
+        with store.connect() as db:
+            db.execute(
+                "DELETE FROM sessions WHERE digest=?", (digest(req.cookies.get("kb_session", "")),)
+            )
+        response.delete_cookie("kb_session")
+        return {"status": "signed_out"}
+
+    @app.get(BASE + "/me")
+    def me(req: Request):
+        with store.connect() as db:
+            return profile(db, req.state.identity)
+
+    register_admin(app, store)
+    if STATIC.is_dir() and (STATIC / "index.html").exists():
+
+        @app.get("/")
+        def home():
+            return FileResponse(STATIC / "index.html")
+
+        app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def register_admin(app, store):
+    base = BASE + "/admin"
+
+    @app.get(base + "/status")
+    def status(req: Request):
+        req.state.identity.require("admin.read")
+        with store.connect() as db:
+            counts = {
+                key: db.execute("SELECT count(*) FROM " + key).fetchone()[0]
+                for key in ("assets", "collections", "jobs")
+            }
+            counts["documents"] = db.execute(
+                "SELECT count(*) FROM documents WHERE deleted_at IS NULL"
+            ).fetchone()[0]
+            for key in ("catalog_generation", "index_generation"):
+                counts[key] = int(setting(db, key))
+            counts["parse_status"] = dict(
+                db.execute("""SELECT parse_status,count(*) FROM assets
+                JOIN documents USING(doc_id) WHERE revision=current_revision AND deleted_at IS NULL
+                GROUP BY parse_status""")
+            )
+            counts["incidents"] = db.execute(
+                "SELECT count(*) FROM incidents WHERE resolved_at IS NULL"
+            ).fetchone()[0]
+            return counts
+
+    @app.post(base + "/keys", status_code=201)
+    def create_key(req: Request, body: Policy):
+        user = req.state.identity
+        user.require("admin.write")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            return issue(db, body, actor=user.id)
+
+    @app.post(base + "/keys/{key_id}/{operation}")
+    def change_key(req: Request, key_id: str, operation: str):
+        user = req.state.identity
+        user.require("admin.write")
+        check(operation in {"rotate", "revoke"}, 404, "Unknown operation")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            return revoke(db, user.id, key_id, rotate=operation == "rotate")
+
+    @app.post(base + "/collections", status_code=201)
+    def add_collection(req: Request, body: NewCollection):
+        user = req.state.identity
+        user.require("admin.write")
+        check(body.channel in {"upload", "sync"}, 400, "Unknown channel")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            result = db.execute(
+                "INSERT OR IGNORE INTO collections VALUES(?,?,?)",
+                (body.id, body.channel, body.show_path),
+            )
+            check(result.rowcount == 1, 409, "Collection already exists")
+            advance(db)
+            req.state.audit["collection"] = body.id
+            return body
+
+    @app.patch(base + "/collections/{collection}")
+    def edit_collection(req: Request, collection: str, body: EditCollection):
+        user = req.state.identity
+        user.require("admin.write")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            result = db.execute(
+                "UPDATE collections SET show_path=? WHERE id=?", (body.show_path, collection)
+            )
+            check(result.rowcount, 404, "Unknown collection")
+            advance(db)
+            req.state.audit["collection"] = collection
+            return {"id": collection, **body.model_dump()}
+
+    listings = {
+        "keys": """SELECT id,prefix,policy,version,created_at,expires_at,revoked_at
+                   FROM api_keys ORDER BY created_at DESC""",
+        "audit": "SELECT * FROM audit ORDER BY id DESC",
+        "logs": """SELECT timestamp,action,result FROM audit WHERE result>=400 ORDER BY id DESC""",
+        "usage": """SELECT action, count(*) AS requests, sum(coalesce(size_bytes,0)) AS bytes
+                    FROM audit GROUP BY action ORDER BY requests DESC""",
+        "collections": "SELECT * FROM collections ORDER BY id",
+        "snapshots": "SELECT * FROM snapshots ORDER BY created_at DESC",
+        "jobs": """SELECT j.*,a.doc_id,a.revision,a.parse_status,d.collection FROM jobs j JOIN assets a
+                   USING(asset_id) JOIN documents d USING(doc_id) ORDER BY j.updated_at DESC""",
+    }
+
+    @app.get(base + "/{section}")
+    def listing(req: Request, section: str, limit: int = 100, offset: int = 0):
+        import json
+
+        req.state.identity.require("admin.read")
+        check(section in listings, 404, "Unknown resource")
+        check(1 <= limit <= 500 and offset >= 0, 400, "Invalid page")
+        with store.connect() as db:
+            results = [
+                dict(row)
+                for row in db.execute(listings[section] + " LIMIT ? OFFSET ?", (limit, offset))
+            ]
+            for row in results:
+                row.pop("claim", None)
+                if "policy" in row:
+                    policy = json.loads(row.pop("policy"))
+                    row.update(policy)
+            return {"results": results}
