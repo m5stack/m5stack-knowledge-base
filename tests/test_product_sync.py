@@ -322,3 +322,49 @@ def test_restore_cannot_rollback_no_change_product_snapshot(store, admin, tmp_pa
     backup(store, fresh)
     restore(store, fresh, target)
     assert not ps.refresh(Store(target), followup)["blocked"]
+
+
+def test_shared_sources_recheck_the_changed_products_separately(store, admin, tmp_path, monkeypatch):
+    apply(store, make(tmp_path, monkeypatch))
+    current = rows(store)
+    b = make(
+        tmp_path,
+        monkeypatch,
+        rev="2",
+        parents=["1"],
+        extra={path(r): b"# New page\nDifferent link." for r in BASE},
+    )
+    before = ps.refresh(store, b)
+    assert [r["citations_to_review"] for r in before["changes"]] == [0, 0]
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "datasheets",
+            "shared",
+            {
+                "path": "part.pdf",
+                "source_rev": "1" * 40,
+                "kind": "datasheet",
+                "role": "component",
+                "subject": "PP333",
+                "related_products": [r["name"] for r in BASE],
+                "product_sources": [
+                    {
+                        "product": r["name"],
+                        "sku": r["sku"],
+                        "evidence_path": path(r),
+                        "evidence_line": 2,
+                        "evidence_sha256": current[path(r)]["sha256"],
+                    }
+                    for r in BASE
+                ],
+            },
+            None,
+        )
+    after = ps.refresh(store, b)
+    assert [r["citations_to_review"] for r in after["changes"]] == [1, 1]
+    assert before["preview_sha256"] != after["preview_sha256"]
+    with pytest.raises(HTTPException) as conflict:
+        ps.refresh(store, b, expected=before["preview_sha256"])
+    assert conflict.value.status_code == 409
+    assert rows(store) == current

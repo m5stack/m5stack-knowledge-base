@@ -68,6 +68,9 @@ def _value(asset: dict, key: str) -> str:
 
 
 def _skus(asset: dict) -> list[str]:
+    if sources := asset.get("product_sources"):
+        # Only for recognizing whole labels. Filtering uses each original pair.
+        return [source["sku"] for source in sources]
     # A catalog entry may list multiple accepted SKUs, e.g. C145/K145.
     sku = _value(asset, "sku")
     if not sku:
@@ -162,6 +165,10 @@ def _labels(assets: list[dict], text: str = "") -> dict[str, set[str]]:
             canonical[_fold(related)].add(related)
             if not related.isascii():
                 names[_spelling(related)].add(related)
+        for source in asset.get("product_sources") or []:
+            model = source["product"]
+            canonical[_fold(model)].add(model)
+            names[_fold(source["sku"])].add(model)
     if has_spoken_label(text):
         for products in canonical.values():
             for product in products:
@@ -309,6 +316,10 @@ def _versions(
             # A newer release cannot resolve a collision between models
             # sharing the same subject and family.
             row.get("product") if separate_products else None,
+            # A release for another SKU cannot supersede this shared manual.
+            frozenset((_fold(s["product"]), _fold(s["sku"])) for s in row["product_sources"])
+            if row.get("product_sources")
+            else None,
             row.get("role"),
             row.get("locale"),
             _version_number(_value(row, "hardware_version")) or row.get("hardware_version"),
@@ -320,7 +331,9 @@ def _versions(
     return chosen
 
 
-def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list[dict]:
+def _filter(
+    assets: list[dict], filters: dict, *, related: bool = False, intent: _Intent | None = None
+) -> list[dict]:
     """Apply all constraints before comparing releases within a family."""
     criteria = dict(filters)
     product = _fold(criteria.pop("product", None))
@@ -332,6 +345,8 @@ def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list
         for row in assets:
             canonical = _fold(row.get("product"))
             direct |= canonical == product
+            if product and row.get("product_sources"):
+                direct |= any(_fold(s["product"]) == product for s in row["product_sources"])
             if canonical and product and not canonical.isascii() and _spelling(canonical) == product:
                 names.add(canonical)
             if product and (related or row.get("kind") == "datasheet"):
@@ -344,12 +359,7 @@ def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list
                 by_sku.add(canonical)
         if product:
             names = {product} if direct else names | {product}
-            if by_sku:
-                # The model and SKU must name the same entity. A shared manual
-                # cannot satisfy them through two unrelated product bindings.
-                names.intersection_update(by_sku)
-                if not names:
-                    return []
+    legacy_names = names.intersection(by_sku) if by_sku else names
     when = criteria.pop("doc_date", None)
     path = _fold(criteria.pop("path", None))
     author = criteria.get("author")
@@ -364,18 +374,37 @@ def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list
     for row in assets:
         if path and path not in {_fold(row.get("path")), _fold(row.get("path_in_repo"))}:
             continue
-        if product or sku:
+        if (product or sku) and (sources := row.get("product_sources")):
+            # Keep identity, explicit filters and query aliases on the same relationship.
+            # A SKU known from a different document never grants a new binding here.
+            matches = {
+                (s["product"], s["sku"])
+                for s in sources
+                if (not product or _fold(s["product"]) in names)
+                and (not sku or _fold(s["sku"]) == sku)
+                and (not intent or not intent.products or s["product"] in intent.products)
+                and (
+                    not intent
+                    or not sku
+                    or all(s["product"] in group for group in intent.product_groups)
+                )
+            }
+            if not matches:
+                continue
+            if intent:
+                intent.bindings[row["asset_id"]] = matches
+        elif product or sku:
             subjects = {_fold(row.get("product"))}
             if related or row.get("kind") == "datasheet":
                 subjects.update(_fold(p) for p in row.get("related_products") or [])
-            if product and not names.intersection(subjects):
+            if product and not legacy_names.intersection(subjects):
                 continue
             if (
                 product
                 and sku
                 and row.get("sku")
                 and row.get("product")
-                and _fold(row["product"]) not in names
+                and _fold(row["product"]) not in legacy_names
             ):
                 continue
             # Never override a declared SKU with a looser product match.
@@ -420,6 +449,7 @@ class _Intent:
     filters: dict = field(default_factory=dict)
     products: set[str] = field(default_factory=set)
     product_groups: list[set[str]] = field(default_factory=list)
+    bindings: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
     sku_conflict: bool = False
     versions: list[str] = field(default_factory=list)
     terms: list[str] = field(default_factory=list)
@@ -812,7 +842,7 @@ def select_files(assets: list[dict], request: dict) -> dict:
         or intent.many
         or intent.purpose
     ):
-        candidates = _filter(assets, filters, related=related)
+        candidates = _filter(assets, filters, related=related, intent=intent)
         rows = [a for a in candidates if _matches(a, intent, filters, related)]
         if not (history or _pinned(filters)):
             # Bare vN can be ambiguous. Preserve matching document releases
@@ -830,6 +860,19 @@ def select_files(assets: list[dict], request: dict) -> dict:
                 _versions(rows, False, separate_products=len(intent.products) > 1) + explicit_releases
             )
         rows = list({r["asset_id"]: r for r in rows}.values())
+        # Preserve the selected relationship for citation projection. Never
+        # invent a product for a neutral query or decide from a single page.
+        if intent.bindings and any(r["asset_id"] in intent.bindings for r in rows):
+            matches = set()
+            for row in rows:
+                if row["asset_id"] in intent.bindings:
+                    matches.update(intent.bindings[row["asset_id"]])
+                else:
+                    matches.add((row.get("product"), row.get("sku")))
+            for i, key in enumerate(("product", "sku")):
+                values = {pair[i] for pair in matches}
+                if key in filters and len(values) == 1 and None not in values:
+                    filters[key] = next(iter(values))
         rows.sort(
             key=lambda row: (
                 _fold(row.get("product")) != _fold(filters.get("product")),

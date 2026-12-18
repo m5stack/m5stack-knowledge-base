@@ -116,6 +116,30 @@ def citation_source(cite):
     return {k: cite[k] for k in ("doc_id", "asset_id", "revision", "sha256", "line_start", "line_end")}
 
 
+def shared_sources(row):
+    """Keep only distinct product bindings and the immutable line coordinates."""
+    sources = row.get("source_citations", [])
+    if not isinstance(sources, list) or len(sources) > 100:
+        raise Failure("invalid_response")
+    result = []
+    seen = {k: set() for k in ("product", "sku", "asset_id")}
+    for source in sources:
+        cite = citation_source(source["citation"])
+        for name, known in seen.items():
+            value = cite[name] if name == "asset_id" else source[name]
+            if not isinstance(value, str) or not value.strip() or value.casefold() in known:
+                raise Failure("invalid_response")
+            known.add(value.casefold())
+        result.append({"product": source["product"], "sku": source["sku"], "citation": cite})
+    if (
+        result
+        and "source_citation" in row
+        and (len(result) != 1 or result[0]["citation"] != citation_source(row["source_citation"]))
+    ):
+        raise Failure("invalid_response")
+    return result
+
+
 def find(http, args):
     query = {k: v for k, v in vars(args).items() if k not in {"command", "mcp"} and v is not None}
     body = metadata(http, args.mcp, "find_files", query)
@@ -145,6 +169,8 @@ def find(http, args):
             raise Failure("invalid_response")
         if "source_citation" in row:
             item["source_citation"] = citation_source(row["source_citation"])
+        if sources := shared_sources(row):
+            item["source_citations"] = sources
         result["results"].append(item)
     return result
 

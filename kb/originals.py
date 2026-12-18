@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import tempfile
+import unicodedata
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
@@ -85,6 +86,16 @@ BINARY_TYPES = frozenset(
 PARSED = {"md", "txt", "rst", "pdf"}
 
 
+class ProductSource(Model):
+    """One product's explicit link to a shared component manual."""
+
+    product: Short
+    sku: Short
+    evidence_path: str
+    evidence_line: int = Field(ge=1, strict=True)
+    evidence_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class Metadata(Model):
     path: str
     kind: Kind = "document"
@@ -112,6 +123,41 @@ class Metadata(Model):
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
     evidence_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    product_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
+
+
+def _shared_manual(collection, m):
+    """Require a one-to-one mapping before any product or SKU can select a link."""
+    check(
+        collection == "datasheets"
+        and m.kind == "datasheet"
+        and m.role == "component"
+        and m.subject
+        and m.subject.strip() == m.subject
+        and m.source_rev
+        and not (m.product or m.sku or m.aliases)
+        and not (m.evidence_path or m.evidence_line or m.evidence_sha256 or m.evidence_collection),
+        400,
+        "Expected one shared manual without a default product or citation",
+    )
+    names, codes, paths = set(), set(), set()
+    for source in m.product_sources:
+        source.evidence_path = relative(source.evidence_path)
+        for text, seen in ((source.product, names), (source.sku, codes), (source.evidence_path, paths)):
+            key = " ".join(unicodedata.normalize("NFKC", text).casefold().replace("‐", "-").split())
+            check(
+                key and text == text.strip() and key not in seen,
+                400,
+                "Duplicate or invalid product source",
+            )
+            seen.add(key)
+        check("/" not in source.sku, 400, "Expected one SKU for each product source")
+    check(
+        names.isdisjoint(codes)
+        and sorted(m.related_products) == sorted(source.product for source in m.product_sources),
+        400,
+        "Shared manual products do not match their sources",
+    )
 
 
 def metadata(collection, key, values):
@@ -134,6 +180,8 @@ def metadata(collection, key, values):
             400,
             "A source digest requires a path, line and revision",
         )
+    if m.product_sources:
+        _shared_manual(collection, m)
     if collection == "daily-reports":
         check(
             m.report_date
@@ -363,7 +411,8 @@ def publish(
     policy = db.execute("SELECT channel FROM collections WHERE id=?", (collection,)).fetchone()
     check(policy, 403, "Unknown or forbidden collection")
     check(
-        not values.get("evidence_sha256") or policy["channel"] == "sync",
+        not (values.get("evidence_sha256") or values.get("product_sources"))
+        or policy["channel"] == "sync",
         400,
         "Source fields reserved for connectors",
     )

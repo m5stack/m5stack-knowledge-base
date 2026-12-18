@@ -431,7 +431,18 @@ def _owner(asset):
     return asset.get("product") or asset.get("subject")
 
 
+def _owner_record(asset):
+    """A board SKU is not an alias of every component on the board."""
+    owner = _owner(asset)
+    if owner == asset.get("product"):
+        return asset
+    if asset["collection"] == "datasheets":
+        return {**asset, "product": owner, "sku": None, "aliases": [], "product_sources": None}
+    return {**asset, "product": owner}
+
+
 def _labels(asset):
+    asset = _owner_record(asset)
     return [_owner(asset), *(asset.get("aliases") or []), *_skus(asset)]
 
 
@@ -526,9 +537,7 @@ def _scope(assets, q, resolved, members):
         pattern = r"\s+".join(re.escape(word) for word in series_name.split())
         q = re.sub(pattern + r"\s*系列", " ", q, count=1, flags=re.IGNORECASE).strip()
     else:
-        names = names_in_query(
-            [a if _owner(a) == a.get("product") else {**a, "product": _owner(a)} for a in catalog], q
-        )
+        names = names_in_query([_owner_record(a) for a in catalog], q)
         if not names and not resolved.get("series"):
             selected = bool(resolved.get("product") or resolved.get("sku"))
             products = [a for a in catalog if a["collection"] == "products-docs"]

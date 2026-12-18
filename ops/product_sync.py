@@ -172,6 +172,12 @@ def _state(db, bundle):
              AND json_extract(metadata,'$.evidence_path') IS NOT NULL"""
     ):
         dependencies[tuple(row)] += 1
+    for row in db.execute(
+        """SELECT json_extract(p.value,'$.evidence_path'),json_extract(a.metadata,'$.source_rev')
+           FROM documents d JOIN assets a USING(doc_id), json_each(a.metadata,'$.product_sources') p
+           WHERE d.deleted_at IS NULL AND a.revision=d.current_revision AND d.collection='datasheets'"""
+    ):
+        dependencies[tuple(row)] += 1
     approval = digest(
         canonical(
             [

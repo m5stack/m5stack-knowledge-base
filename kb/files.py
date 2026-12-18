@@ -12,7 +12,7 @@ from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
 from .access import Collection, Identity, Model, Short, relative
-from .catalog import filter_assets, select_files
+from .catalog import _spelling, filter_assets, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
 from .originals import (
     ASSET,
@@ -117,7 +117,8 @@ def _evidence_page(db, collection, path, revision, sha):
     # their line ambiguous, including when an old path is reused by another document.
     # (collection, path) is unique, so only superseded revisions can conflict.
     return db.execute(
-        """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.parse_status,a.indexed_version
+        """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.parse_status,a.indexed_version,
+                  json_extract(a.metadata,'$.product') product,json_extract(a.metadata,'$.sku') sku
            FROM documents d JOIN assets a USING(doc_id)
            JOIN collections c ON c.id=d.collection
            WHERE d.collection=:collection AND c.channel='sync' AND d.path=:path AND d.deleted_at IS NULL
@@ -134,7 +135,51 @@ def _evidence_page(db, collection, path, revision, sha):
     ).fetchone()
 
 
-def project(store, db, user, asset, *, links=True, pages=None):
+def _citation(ref, origin, revision, line):
+    from .parsers import PARSER_VERSION
+
+    if not ref or ref["parse_status"] != "ready" or ref["indexed_version"] != PARSER_VERSION:
+        return None
+    return {
+        "collection": origin,
+        "doc_id": ref["doc_id"],
+        "asset_id": ref["asset_id"],
+        "revision": ref["revision"],
+        "sha256": ref["sha256"],
+        "source_rev": revision,
+        "line_start": line,
+        "line_end": line,
+        "parser_version": PARSER_VERSION,
+    }
+
+
+def _shared_sources(db, pages, sources, item, filters):
+    """Select only the requested product. A stale link cannot fall back to a sibling."""
+    product, sku = filters.get("product"), filters.get("sku")
+    citations = []
+    for source in sources:
+        if product and _spelling(product) != _spelling(source["product"]):
+            continue
+        if sku and sku.casefold() != source["sku"].casefold():
+            continue
+        key = ("products-docs", source["evidence_path"], item["source_rev"], source["evidence_sha256"])
+        if key not in pages:
+            pages[key] = _evidence_page(db, *key)
+        ref = pages[key]
+        if not ref or any(ref[k] != source[k] for k in ("product", "sku")):
+            continue
+        cite = _citation(ref, "products-docs", item["source_rev"], source["evidence_line"])
+        if cite:
+            citations.append({"product": ref["product"], "sku": ref["sku"], "citation": cite})
+    if citations:
+        item["source_citations"] = citations
+        # A query for a part or filename alone never selects one product,
+        # even when just one page is currently readable.
+        if (product or sku) and len(citations) == 1:
+            item["source_citation"] = citations[0]["citation"]
+
+
+def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     item = {k: v for k, v in asset.items() if k != "indexed_version"}
     # The initial pilot referenced product pages. Other connectors explicitly
     # identify a synchronized source at the same revision as the target.
@@ -142,6 +187,9 @@ def project(store, db, user, asset, *, links=True, pages=None):
     path = item.pop("evidence_path", None)
     line = item.pop("evidence_line", None)
     sha = item.pop("evidence_sha256", None)
+    sources = item.pop("product_sources", None)
+    if sources and "products-docs" in user.allowed("text.read"):
+        _shared_sources(db, {} if pages is None else pages, sources, item, filters or {})
     if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
         # Several leads often share a page. Deduplicate within this response only.
         if pages is None:
@@ -156,21 +204,10 @@ def project(store, db, user, asset, *, links=True, pages=None):
                 item["evidence_path"] = path
             if line is not None:
                 item["evidence_line"] = line
-                if origin in user.allowed("text.read") and ref["parse_status"] == "ready":
-                    from .parsers import PARSER_VERSION
-
-                    if ref["indexed_version"] == PARSER_VERSION:
-                        item["source_citation"] = {
-                            "collection": origin,
-                            "doc_id": ref["doc_id"],
-                            "asset_id": ref["asset_id"],
-                            "revision": ref["revision"],
-                            "sha256": ref["sha256"],
-                            "source_rev": item["source_rev"],
-                            "line_start": line,
-                            "line_end": line,
-                            "parser_version": PARSER_VERSION,
-                        }
+                if origin in user.allowed("text.read") and (
+                    cite := _citation(ref, origin, item["source_rev"], line)
+                ):
+                    item["source_citation"] = cite
     if item["availability"] == "available":
         p = blob_path(store, item["sha256"])
         try:
@@ -224,7 +261,16 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     rows, result["next_cursor"] = page(db, user, query, generation, rows)
     pages = {}
     result["results"] = [
-        project(store, db, user, a, links=result["outcome"] == "found", pages=pages) for a in rows
+        project(
+            store,
+            db,
+            user,
+            a,
+            links=result["outcome"] == "found",
+            pages=pages,
+            filters=result["resolved_filters"],
+        )
+        for a in rows
     ]
     result["catalog_generation"] = generation
     return result
@@ -314,6 +360,7 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
                 "evidence_path",
                 "evidence_line",
                 "evidence_sha256",
+                "product_sources",
             },
             400,
             "Source fields reserved for connectors",

@@ -5,10 +5,19 @@ import sys
 
 import httpx
 
-from .fetch_original import ID, Failure, Parser, checked, citation_source, client, metadata
+from .fetch_original import (
+    ID,
+    Failure,
+    Parser,
+    checked,
+    citation_source,
+    client,
+    metadata,
+    shared_sources,
+)
 
 
-def from_query(index, *, file=False):
+def from_query(index, *, file=False, sku=None):
     """Read an explicitly selected result from an unambiguous branch."""
     if index < 1 or index > 100 or sys.stdin.isatty():
         raise ValueError
@@ -27,18 +36,26 @@ def from_query(index, *, file=False):
         raise ValueError
     row = data["results"][index - 1]
     target = None
+    selection = None
     if file:
         target = row["asset_id"]
         if not ID.fullmatch(target):
             raise ValueError
-        cite = citation_source(row["source_citation"])
+        sources = shared_sources(row)
+        if sku is not None:
+            (selection,) = [s for s in sources if s["sku"].casefold() == sku.casefold()]
+            cite = selection["citation"]
+        else:
+            cite = citation_source(row["source_citation"])
+            if sources:
+                (selection,) = sources
     else:
         cite = row["citation"]
     if type(cite["line_start"]) is not int or type(cite["revision"]) is not int:
         raise ValueError
     if not ID.fullmatch(cite["asset_id"]) or not ID.fullmatch(cite["doc_id"]):
         raise ValueError
-    return cite, target
+    return cite, target, selection
 
 
 def parse(argv):
@@ -56,6 +73,7 @@ def parse(argv):
         metavar="N",
         help="Read the source line behind file N from kb find or kb query --files on stdin",
     )
+    parser.add_argument("--source-sku", help="Choose a shared manual's product source with --from-file")
     parser.add_argument("--doc-id")
     parser.add_argument("--revision", type=int)
     parser.add_argument("--asset-id", help="Also pin the asset from the citation")
@@ -68,6 +86,9 @@ def parse(argv):
     args = parser.parse_args(argv)
     index = vars(args).pop("from_query")
     file_index = vars(args).pop("from_file")
+    sku = vars(args).pop("source_sku")
+    if sku is not None and (file_index is None or not sku.strip()):
+        parser.error("Expected --from-file and a complete source SKU")
     if file_index is not None:
         index = file_index
     if index is not None:
@@ -76,11 +97,11 @@ def parse(argv):
         ):
             parser.error("Do not override a citation")
         try:
-            cite, target = from_query(index, file=file_index is not None)
+            cite, target, selection = from_query(index, file=file_index is not None, sku=sku)
             args.doc_id, args.asset_id = cite["doc_id"], cite["asset_id"]
             args.revision, args.line = cite["revision"], cite["line_start"]
             if target:
-                args.source = (target, cite)
+                args.source = (target, cite, selection)
         except (TypeError, ValueError, LookupError, OSError, AttributeError, RecursionError, Failure):
             parser.error("Expected an unambiguous query result")
     if args.offset is None:
@@ -107,13 +128,16 @@ def request(http, args):
     if source:
         # The file and the product page have independent permissions and
         # lifetimes. A newer source must not inherit a stale line number.
-        target, pinned = source
+        target, pinned, selection = source
         record = metadata(http, args.mcp, "get_original_file", {"asset_id": target})
-        if (
-            record.get("asset_id") != target
-            or not record.get("source_citation")
-            or citation_source(record["source_citation"]) != pinned
-        ):
+        if selection is not None:
+            live = selection in shared_sources(record)
+        else:
+            live = (
+                bool(record.get("source_citation"))
+                and citation_source(record["source_citation"]) == pinned
+            )
+        if record.get("asset_id") != target or not live:
             raise Failure("source_changed_or_unavailable")
     if args.mcp:
         data = metadata(http, True, "read", body)
@@ -163,6 +187,9 @@ def request(http, args):
     }
     if source:
         result["source_for"] = target
+        if selection:
+            result["source_sku"] = selection["sku"]
+            result["source_product"] = selection["product"]
     token = http.headers["Authorization"].removeprefix("Bearer ")
     if json.dumps(token)[1:-1] in json.dumps(result, ensure_ascii=False):
         raise Failure("invalid_response")

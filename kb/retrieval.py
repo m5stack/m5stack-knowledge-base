@@ -11,11 +11,11 @@ from pydantic import Field
 
 from . import knowledge, variants
 from .access import Collection, Model, Short
-from .catalog import filter_assets, names_in_query, select_files
+from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
 from .files import Query, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes
-from .parsers_facts import requested_keys
+from .parsers_facts import LABELS, requested_keys
 from .worker import reindex
 
 
@@ -77,7 +77,8 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
     index_generation = snapshot.index
-    rows = filter_assets(by_collection(store, db, allowed), body.filters, body.include_history)
+    visible = by_collection(store, db, allowed)
+    rows = filter_assets(visible, body.filters, body.include_history)
     series = knowledge.series_in_query(rows, body.q)
     # Do not discard suffix variants before the model clarification step.
     partial = variants.partial_family(
@@ -90,14 +91,23 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         rows = [a for a in rows if knowledge._owner(a) in partial[0]]
     elif series:
         rows = filter_assets(rows, {"series": series}, body.include_history)
-    elif names := names_in_query(rows, body.q):
-        rows = [
-            a
-            for a in rows
-            if a.get("product") in names
-            or a.get("subject") in names
-            or set(a.get("related_products", [])).intersection(names)
-        ]
+    else:
+        names = names_in_query(rows, body.q)
+        if rows and body.q and (body.filters.get("product") or body.filters.get("sku")):
+            # Resolving only within a filter can hide a different named model.
+            # A deliberately incomplete name is handled above, where the user
+            # may choose a confirmed suffix after clarification.
+            named = names_in_query(visible, body.q)
+            if named and set(named).isdisjoint(names):
+                rows = []
+        if names:
+            rows = [
+                a
+                for a in rows
+                if a.get("product") in names
+                or a.get("subject") in names
+                or set(a.get("related_products", [])).intersection(names)
+            ]
     candidates = {a["asset_id"]: a for a in rows if ready(a)}
     state = Counter(
         r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
@@ -170,10 +180,20 @@ def follow_component(store, db, user, body, assets, direct):
         or filters.get("kind") != "datasheet"
         or not filters.get("product")
         or not user.allowed("search")
-        or set(filters) & {"filename", "path", "subject", "asset_id", "commit", "repo", "path_in_repo"}
+        or set(filters) & {"filename", "path", "asset_id", "commit", "repo", "path_in_repo"}
+        or "subject" in body.filters
     ):
         return direct
-    keys = requested_keys(body.q, "")
+    names = names_in_query(assets, body.q)
+    if len(names) > 1 or (names and _spelling(names[0]) != _spelling(filters["product"])):
+        return direct
+    # A suffix in a complete product title or SKU can look like an extra
+    # version constraint. Check only the words outside that exact identity.
+    role = knowledge._without_models(
+        body.q,
+        [{"collection": "products-docs", "product": filters["product"], "sku": filters.get("sku")}],
+    )
+    keys = requested_keys(role, "")
     if len(keys) != 1 or keys[0] not in {
         "pmic",
         "imu",
@@ -185,10 +205,16 @@ def follow_component(store, db, user, body, assets, direct):
         "speaker",
     }:
         return direct
-    if re.search(r"(?i)(?:\bv|版次?\s*)\d+|[a-z0-9_-]+\.(?:pdf|zip)", body.q):
+    if re.search(r"(?i)(?:\bv|版次?\s*)\d+|[a-z0-9_-]+\.(?:pdf|zip)", role):
         return direct
-    if len(names_in_query(assets, body.q)) > 1:
-        return direct
+    if subject := filters.get("subject"):
+        # A guide in another collection may have a generic subject such as
+        # IMU. Never drop an explicit subject, a part number or a real manual.
+        if not LABELS[keys[0]].fullmatch(subject) or any(
+            row.get("kind") == "datasheet" and row.get("subject") == subject for row in assets
+        ):
+            return direct
+        filters = {k: v for k, v in filters.items() if k != "subject"}
     needed = {k: v for k, v in filters.items() if k in ("product", "sku", "hardware_version")}
     evidence = search(
         store,

@@ -22,7 +22,7 @@ def filters(text):
 
 
 def parse(argv):
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser = Parser(description=__doc__, allow_abbrev=False, prog="kb query")
     parser.add_argument("question", help="Question for search or facts")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--facts", action="store_true", help="Request structured facts")
