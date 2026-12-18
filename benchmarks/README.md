@@ -26,6 +26,7 @@
 | `uv run python -m benchmarks.model_trial DOCS` | 在固定公开题目和页面上记录本地候选。按[评估说明](../docs/EVALUATION.md)另行启用可计费的在线对照 |
 | `uv run python -m benchmarks.file_hops` | 在合成库对比文件初查与两轮扩展，核对每步权限、选版、下载和停止条件。默认不用模型 |
 | `uv run python -m benchmarks.check_identity OUT/plan.json MORE/plan.json` | 按可见产品名称和 SKU 验证范围、歧义与协议一致性，不能代替每个重量值的人工核准 |
+| `uv run python -m benchmarks.check_cells BUNDLE` | 从[冻结的产品页目录](../docs/PRODUCT-SYNC.md)独立读取 656 页的 2,580 个规格单元格，核对重量、毛重、产品及包装尺寸和精确原文行。仅统计 661 页中有指定双列字段的页面，分别通过 HTTP、MCP 查询和回读 |
 | `uv run python -m benchmarks.check_uiflow` | 验证 API 声明行、未知方法和缺证。加 `--mcp` 用另一入口重跑，不执行设备 API |
 | `uv run python -m benchmarks.check_handoff` | 回环临时库中模拟只写方与协作者，竞争同一版本后合并和回读 |
 | `uv run python -m benchmarks.check_history DOCS` | 两次 Git 快照、元数据更新、回滚、删除、重建与恢复的临时库回放 |

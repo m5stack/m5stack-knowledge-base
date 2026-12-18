@@ -17,6 +17,33 @@ _ACCESSORY = r"贴纸|标签|螺丝|螺钉|开孔|安装孔|贴膜|垫片|磁铁
 # Short labels on product sheets often mean more than their literal wording.
 # Each cue must be substantiated by the corresponding type of original cell.
 _TERMS = {
+    "ambient_temperature": (
+        r"工作环境温度|环境工作温度|环境温度(?:范围|限制)|ambient (?:operating )?temperature",
+        r"(?:工作)?环境(?:工作)?温度(?:范围)?|ambient (?:operating )?temperature",
+    ),
+    "load_temperature": (
+        r"(?:空载|满载|带载|负载).{0,20}(?:工作温度|机身温度|温度)|工作温度.{0,12}(?:空载|满载)",
+        r".{0,16}(?:满载|空载|负载|带载).{0,8}温度(?:范围)?",
+    ),
+    "payload": (
+        (
+            r"(?:能夹|夹起|抓取|抓起|举起|提起|吊起|抬起|负重|承重|负载质量|有效载荷).{0,20}(?:多重|重量|多少|几克|几公斤|上限|最大)"
+            r"|(?:多重|多少克|几公斤|多大).{0,12}(?:能夹|抓取|负重|承重|载荷)|(?:最大|额定)(?:负重|承重|载荷)"
+        ),
+        r"(?:额定|允许|最大|实际|有效)?(?:承重|负重|负载质量|负载能力|载重|抓取重量|夹持重量|载荷|负载|payload)(?:范围|上限)?",
+    ),
+    "force": (
+        r"(?:拉脱|脱开|拉力|吸力|夹持力|推力|保持力).{0,16}(?:牛顿|多少牛|多大|几牛|多少\s*n\b)|(?:多少|几)牛顿",
+        r"(?:额定|最小|最大)?(?:拉脱力|拉力|吸力|夹持力|推力|保持力|脱开力|脱离力)",
+    ),
+    "peak_duration": (
+        r"(?:峰值|过载|瞬时|最大)(?:输出)?(?:功率|电流|电压|负载).{0,42}(?:维持|保持|持续|坚持|时长|几秒|多少秒|多长时间|多久)",
+        r"(?:最大|输出)?(?:峰值|过载|瞬时)?(?:输出)?(?:功率|电流|电压|负载)(?:时长|持续时间|保持时间)?",
+    ),
+    "connector": (
+        r"(?:公头|母头|公口|母口|公插|母插|公母)",
+        r"(?:通[讯信]|连接)(?:方式|接口|类型)|(?:[a-z0-9-]+\s*)?接口(?:类型|规格|形式)?|连接器(?:类型|规格|型号)?",
+    ),
     "measurement_period": (
         r"测量周期|采样间隔|间隔多久.{0,6}(?:量|测)|(?:多少|几)(?:毫)?秒.{0,3}(?:采|量|测|读).{0,2}(?:回|次)",
         r"(?:测量|测距|检测|采集|采样|刷新)(?:周期|间隔)|measurement (?:period|interval)",
@@ -67,7 +94,7 @@ _TERMS = {
     ),
     "bus_address": (
         r"(?:i2c|iic|总线).{0,18}(?:地址|十六进制|从机号)|(?:地址|十六进制).{0,12}(?:i2c|iic)",
-        r"(?:通信|通讯)(?:接口|方式|协议)|(?:I2C|IIC)(?:\s*通信)?\s*(?:从机)?地址|I2C address",
+        r"通[信讯](?:接口|方式|协议)|(?:I2C|IIC)(?:\s*通[信讯])?\s*(?:从机)?地址(?:范围|配置)?|(?:通信|通讯)?地址(?:配置|范围)?|I2C address",
     ),
     "axis_output": (
         r"(?:左右.{0,5}前后|前后.{0,5}左右|[xy]\s*轴|摇杆).{0,15}(?:读|数值|输出|范围|量程)",
@@ -143,11 +170,136 @@ _TERMS = {
     ),
 }
 TERMS = {k: (re.compile(a, FLAGS), re.compile(b, FLAGS)) for k, (a, b) in _TERMS.items()}
+CAPACITY_LABELS = ("电池规格", "电池电量", "电芯容量", "battery specifications")
+_PLUG = re.compile(r"\b(?:d[bse][- ]?\d{1,2}|rj[- ]?\d{1,2}|usb[- ]?[abc]|type[- ]?c)\b", FLAGS)
+_LEVEL = re.compile(
+    r"(?<![a-z0-9_.+-])([+−-]?\d+(?:\.\d+)?)\s*([mk]?[wav]|瓦特?|毫瓦|千瓦|安培?|毫安|伏特?|毫伏)(?![a-z])",
+    FLAGS,
+)
+_MEASURED = {
+    "ambient_temperature",
+    "load_temperature",
+    "payload",
+    "force",
+    "peak_duration",
+    "connector",
+}
+
+
+def has_capacity(item):
+    value = item["value"] + " " + (item.get("unit") or "")
+    return re.search(r"\d\s*(?:m?A[·⋅ ]?h\b|毫?安时)", value, FLAGS) is not None
+
+
+def _address(q, item):
+    label = fold(item["attribute"])
+    value = fold(item["value"])
+    if not re.search(r"\bi(?:2|i)c\b", label + " " + value, FLAGS):
+        return False
+    if "拨码" in q and "拨码" not in label + value:
+        return False
+    if "默认" in q and "默认" not in label + value:
+        return False
+    if re.search(r"范围|区间|可调|可设|配置|可选|哪些", q):
+        return bool(
+            re.search(r"\b0x[a-f0-9]{1,4}\s*[~至–—-]\s*0x[a-f0-9]{1,4}\b", value, FLAGS)
+            or len(set(re.findall(r"\b0x[a-f0-9]{1,4}\b", value, FLAGS))) > 1
+        )
+    return bool(re.search(r"\b0x[a-f0-9]{1,4}\b", value, FLAGS))
+
+
+def _levels(text):
+    units = {
+        "瓦": "w",
+        "瓦特": "w",
+        "千瓦": "kw",
+        "毫瓦": "mw",
+        "伏": "v",
+        "伏特": "v",
+        "毫伏": "mv",
+        "安": "a",
+        "安培": "a",
+        "毫安": "ma",
+    }
+    return {(Decimal(n.replace("−", "-")), units.get(u, u)) for n, u in _LEVEL.findall(fold(text))}
+
+
+def _measured(key, q, item):
+    """Check the unit and the experiment in one row. A related quantity is not a substitute."""
+    label = fold(item["attribute"])
+    context = label + " " + fold(item.get("condition"))
+    value = fold(item["value"])
+    row = context + " " + value
+    if key in {"ambient_temperature", "load_temperature"}:
+        if key == "load_temperature" and any(
+            term in q and term not in row for term in ("空载", "满载", "室温")
+        ):
+            return False
+        if (
+            key == "ambient_temperature"
+            and "范围" in q
+            and not re.search(r"\d.{0,6}(?:[~至–—-]|\.\.)\s*[-+−]?\d", value)
+        ):
+            return False
+        return bool(re.search(r"\d\s*°\s*[cf]\b|\d\s*摄氏度", value, FLAGS))
+    if key == "connector":
+        if not re.search(r"[公母](?:头|口|插|座|端)|\b(?:fe)?male\b", row, FLAGS):
+            return False
+        return set(_PLUG.findall(fold(q))) <= set(_PLUG.findall(row))
+    if key == "payload":
+        # A test mass for an RPM measurement or a motor torque is not a payload rating.
+        if not re.search(
+            r"承重|负重|载重|载荷|负载能力|抓取重量|夹持重量|负载质量|最大负载|payload", row
+        ):
+            return False
+        return bool(
+            re.search(
+                r"\d\s*(?:kg\b|g\b|千克|公斤|克)(?!\s*(?:[.·⋅×*/]|c?m\b|力|厘米|米))", value, FLAGS
+            )
+        )
+    if key == "force":
+        if any(
+            name in q and name not in row
+            for name in ("推力", "拉力", "拉脱", "吸力", "夹持力", "保持力")
+        ):
+            return False
+        return bool(re.search(r"\d\s*(?:m?n\b|牛顿?)(?!\s*(?:[.·⋅×*/]|[cm]?m\b|米))", value, FLAGS))
+    if key == "peak_duration":
+        if any(metric in q and metric not in row for metric in ("电流", "功率", "电压", "负载")):
+            return False
+        levels = _levels(q)
+        positive = []
+        parts = list(_segments(item["value"]))
+        for segment in parts:
+            evidence = context + " " + fold(segment)
+            if not levels <= _levels(evidence):
+                continue
+            if any(term in q and term not in evidence for term in ("峰值", "过载", "瞬时", "最大")):
+                continue
+            if re.search(r"\d\s*(?:[mμ]?s\b|秒|毫秒|分钟|小时)", segment, FLAGS):
+                positive.append(segment.strip())
+        if len(positive) == 1 and len(parts) > 1:
+            item["matched_condition"] = positive[0]
+        elif len(positive) > 1:
+            item["_ask_condition"] = True
+        return bool(positive)
+    return False
 
 
 def properties(q, keys):
     """Add specific technical requests and remove words merely qualifying them."""
     text = fold(q)
+    # An example peripheral attached to a host is not itself a requested part.
+    # Require a named connector and an explicit port question after the setup.
+    setup = re.search(r"(?:连接|插上|接入|要接|准备接|外接)[^。？!?]{0,48}[，,；;]", text)
+    if setup and re.search(
+        r"(?:usb(?:[- ]?[abc])?|type[- ]?c|hdmi|ethernet|rj45|网口).{0,14}(?:口|接口|端口)",
+        text[setup.end() :],
+        FLAGS,
+    ):
+        for topic, cue in (("keyboard", "键盘"), ("display", "显示器"), ("camera", "摄像头")):
+            if topic in keys and cue in setup[0] and cue not in text[setup.end() :]:
+                keys.remove(topic)
     if re.search(r"长\s*[、，,和x× ]*\s*宽\s*[、，,和x× ]*\s*高|三围|本体尺寸", text):
         keys.append("package_size" if "包装" in text else "dimensions")
     if re.search(
@@ -162,6 +314,12 @@ def properties(q, keys):
         if cue.search(text):
             keys.append(code)
     supersedes = {
+        "payload": {"product_weight", "gross_weight"},
+        "force": {"product_weight", "gross_weight"},
+        "ambient_temperature": {"temperature"},
+        "load_temperature": {"temperature"},
+        "peak_duration": {"current", "voltage", "output_voltage", "runtime"},
+        "connector": {"bus_type"},
         "snr": {"microphone", "microphone_count"},
         "sensor_temperature": {"temperature"},
         "supply": {"voltage", "current"},
@@ -190,6 +348,8 @@ def properties(q, keys):
         remove.update({"product_weight", "gross_weight"})
     if "snr" in keys and re.search(r"(?:几|多少)[个颗只路]|数量|how many", text):
         remove.discard("microphone_count")
+    if "payload" in keys and re.search("自重|自身重量|产品重量|整机重量|机身重量", text):
+        remove.discard("product_weight")
     return [k for k in dict.fromkeys(keys) if k not in remove]
 
 
@@ -198,6 +358,8 @@ def label_key(item, keys, q):
     label = fold(item["attribute"])
     for key in keys:
         if key not in TERMS or not TERMS[key][1].fullmatch(label):
+            continue
+        if key in _MEASURED and not _measured(key, q, item):
             continue
         if key == "accuracy":
             # Never replace a scoped relative or absolute metric by another.
@@ -219,11 +381,8 @@ def label_key(item, keys, q):
             continue
         if key == "distance_error" and not protocol_matches(q, item):
             continue
-        if key == "bus_address":
-            if not re.search(r"\bi(?:2|i)c\b", label + " " + fold(item["value"]), FLAGS):
-                continue
-            if not re.search(r"\b0x[a-f0-9]{1,4}\b", item["value"], FLAGS):
-                continue
+        if key == "bus_address" and not _address(q, item):
+            continue
         if key == "supply" and not (
             _CURRENT.search(item["value"]) and re.search(r"\d\s*[mμ]?V\b", item["value"], FLAGS)
         ):
@@ -302,6 +461,13 @@ _POINT = re.compile(_NUMBER + r"\s*(千克|公斤|克|毫伏|伏特?|kg|g|mV|V)(
 _PORT = re.compile(r"(?<![a-z0-9])(?:Grove|RS[- ]?485|CAN|USB(?:-C)?|PoE)(?![a-z0-9])", FLAGS)
 _CURRENT = re.compile(r"\d\s*(?:mA|μA|µA|A)(?![a-z])", FLAGS)
 _BUS = re.compile(r"\b(?:RS[- ]?(?:232|485)|CAN|I[2I]C|UART|SPI|I2S|USB|LIN|Modbus)\b", FLAGS)
+_INTERFACE = re.compile(r"(?:USB[- ]?[ABC]|Type[- ]?C|PoE|HDMI|RJ45|DP|Ethernet|NFC)", FLAGS)
+
+
+def interface_word(word):
+    return _BUS.fullmatch(word) or _INTERFACE.fullmatch(word)
+
+
 _METHOD = re.compile(r"\b(?:SS|DS)-TWR\b", FLAGS)
 
 
@@ -462,6 +628,10 @@ def scoped_identifiers(unknown, keys):
     accepted = set()
     if "bus_address" in keys:
         accepted.update(("i2c", "iic"))
+    if "connector" in keys:
+        accepted.update(fold(w) for w in unknown if _PLUG.fullmatch(w))
+    if "peak_duration" in keys:
+        accepted.update(fold(w) for w in unknown if _LEVEL.fullmatch(w))
     if "gas_accuracy" in keys:
         accepted.add("co2")
     if "distance_error" in keys:

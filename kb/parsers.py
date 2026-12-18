@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-PARSER_VERSION = "local-2"
+PARSER_VERSION = "local-3"
 # A fact must fit in a search snippet. Longer cells remain searchable as passages.
 MAX_SNIPPET = 400
 MAX_TEXT = 16 * 1024 * 1024
@@ -205,7 +205,10 @@ def _table(
     )
     owner_column = bool(owner) and owner.casefold() in fields[1:]
     comparison = _COMPARE.fullmatch(heading) or (is_spec and owner_column)
-    if is_spec and fields[0] in _SPEC_HEADERS and fields[1] in _VALUE_HEADERS:
+    # 参数 | 说明 is also used for instructions. Accept a description
+    # column as a value only for a pair under a specification heading.
+    described = _SPEC.fullmatch(heading) and fields == ["参数", "说明"]
+    if is_spec and fields[0] in _SPEC_HEADERS and (fields[1] in _VALUE_HEADERS or described):
         extras = {}
         for name, cell in zip(fields[2:], row[2:]):
             if name in {"单位", "unit", "units"} and "unit" not in extras:

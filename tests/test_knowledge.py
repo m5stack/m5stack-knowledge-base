@@ -48,6 +48,40 @@ def ask(db, assets, q="", *, mode="search", **kwargs):
 SPEC = "## 规格参数\n| 规格 | 参数 |\n| --- | --- |\n"
 
 
+def test_description_column_is_a_value_only_in_specifications(db):
+    table = "| 参数 | 说明 |\n| --- | --- |\n"
+    a = add(
+        db,
+        "## 规格参数\n"
+        + table
+        + "| 单品重量 | 8g |\n| 单品尺寸 | 6 x 5 mm |\n"
+        + "## 操作说明\n"
+        + table
+        + "| 产品重量 | 80g |\n"
+        + "## 版本记录\n"
+        + table
+        + "| 产品重量 | 30g |\n",
+    )
+    rows = ask(db, [a], "Scout7 单品重量、单品尺寸")["results"]
+    assert [(r["attribute"], r["value"]) for r in rows] == [
+        ("单品重量", "8g"),
+        ("单品尺寸", "6 x 5 mm"),
+    ]
+    assert rows[0]["citation"]["line_start"] == 4
+
+
+def test_exact_primary_repeat_uses_spec_and_different_evidence_is_preserved(db):
+    comparison = "\n## 产品对比\n| 硬件外设 | Scout7 | Scout8 |\n| --- | --- | --- |\n"
+    a = add(db, SPEC + "| 产品重量 | 50g |\n" + comparison + "| 重量 | 50g | 88g |")
+    response = ask(db, [a], "Scout7 重量")
+    assert response["total"] == 1 and response["results"][0]["origin"] == "spec"
+    b = add(db, comparison + "| 重量 | 50g | 88g |", "b")
+    assert ask(db, [a, b], "Scout7 重量")["total"] == 2
+    c = add(db, SPEC + "| 产品重量 | 53g |\n" + comparison + "| 重量 | 50g | 88g |", "c")
+    different = ask(db, [c], "Scout7 重量")
+    assert different["total"] == 2 and different["outcome"] == "conflict"
+
+
 def test_missing_attributes_keep_cited_values_and_do_not_depend_on_limit(db):
     first = add(db, SPEC + "| 闪存 | 12MB |\n| PSRAM | 2MB |\n| 锂电池 | 140mAh |")
     second = add(db, SPEC + "| Flash | 6MB |\n| 续航 | 4小时 |", "b", "Scout8")

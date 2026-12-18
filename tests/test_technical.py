@@ -277,3 +277,96 @@ def test_bus_and_controller_must_be_in_the_same_paragraph(sandbox):
     assert result["outcome"] == "found" and result["results"][0]["type"] == "passage"
     assert set(result["results"][0]["matched_keys"]) == {"soc", "bus_type"}
     absent(ask(q, mode="facts"))
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_environment_and_load_temperatures_are_separate_experiments(sandbox, mode):
+    add, ask = sandbox
+    add(
+        SPEC + "| 工作环境温度 | -25 ~ 55 ℃ |\n| 室温下满载工作温度 | 68 °C |\n"
+        "| 空载工作温度 | 33 °C |\n| 工作温度 | 41°C |"
+    )
+    both = ask("Probe7 工作环境温度范围？室温下满载时本体的工作温度是多少？", mode=mode)
+    assert both["outcome"] == "found"
+    assert [x["citation"]["line_start"] for x in both["results"]] == [4, 5]
+    assert {x["matched_key"] for x in both["results"]} == {"ambient_temperature", "load_temperature"}
+    assert ask("Probe7 空载工作温度", mode=mode)["results"][0]["value"] == "33 °C"
+    absent(ask("Probe7 室温下的空载工作温度是多少", mode=mode))
+    assert ask("Probe7 工作温度", mode=mode)["results"][0]["value"] == "41°C"
+
+
+@pytest.mark.parametrize("q", ["夹起多少克", "机械臂能抓取多重的东西", "最大承重"])
+def test_mass_torque_and_supported_payload_are_not_interchangeable(sandbox, q):
+    add, ask = sandbox
+    page = add(SPEC + "| 产品重量 | 19g |\n| 负载能力 | 9kg·cm |\n| 输出扭矩 | 2.5 kg·cm |")
+    absent(ask("Probe7 " + q))
+    alt = add(SPEC + "| 产品重量 | 73g |\n| 最大负载 | 2 kg |")
+    for mode in ("facts", "search"):
+        found = ask("Probe7 " + q, [alt], mode)
+        assert found["outcome"] == "found" and found["total"] == 1
+        assert found["results"][0]["value"] == "2 kg"
+    assert ask("Probe7 自身产品重量", [page])["results"][0]["value"] == "19g"
+
+
+def test_force_requires_an_actual_force_and_the_same_kind_of_test(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| 产品重量 | 21g |\n| 夹持力 | 23 N·m |\n| 最大拉脱力 | 16 N |")
+    for cue in ["夹持力多少牛顿", "吸力多少牛顿", "推力多大"]:
+        absent(ask("Probe7 " + cue))
+    result = ask("Probe7 拉脱试验要多少牛顿")
+    assert [r["value"] for r in result["results"]] == ["16 N"]
+
+
+def test_disallow_peak_power_without_matching_duration(sandbox):
+    add, ask = sandbox
+    bad = add(SPEC + "| 输出功率 | 峰值 152W |\n| 保护时间 | 4 秒 |")
+    good = add(SPEC + "| 输出功率 | 峰值 152W 持续 4 秒 / 峰值 19W 持续 30 秒 |")
+    q = "Probe7 峰值功率为 152 W 时可以维持多少秒"
+    absent(ask(q, [bad]))
+    r = ask(q, [good])
+    assert r["outcome"] == "found" and r["results"][0]["matched_condition"] == "峰值 152W 持续 4 秒"
+    assert ask(q.replace("152 W", "152瓦"), [good])["results"] == r["results"]
+    for other in ["52W", "2瓦", "1152W", "19V"]:
+        absent(ask(q.replace("152 W", other), [good]))
+
+
+def test_adjustable_bus_address_requires_an_explicit_range(sandbox):
+    add, ask = sandbox
+    fixed = add(SPEC + "| 通信方式 | I2C @ 0x40 |\n| 地址配置 | SPI 0x40 ~ 0x4F |")
+    q = "Probe7 拨码开关配置的 I2C 地址范围是多少"
+    absent(ask(q))
+    other = add(SPEC + "| 地址配置 | 拨码开关选择 I2C 0x30 ~ 0x3F |\n| 通信接口 | I2C 默认 0x30 |")
+    assert [r["value"] for r in ask(q)["results"]] == ["拨码开关选择 I2C 0x30 ~ 0x3F"]
+    assert [r["value"] for r in ask("Probe7 默认 IIC 地址", [other])["results"]] == ["I2C 默认 0x30"]
+    absent(ask("Probe7 默认 I2C 地址", [fixed]))
+
+
+def test_look_up_two_revisions_with_distinct_battery_spec_labels(sandbox):
+    add, ask = sandbox
+    a = add(SPEC + "| 电池 | 131mAh |", "Mini Jet", sku="R100")
+    b = add(SPEC + "| 电池规格 | 205 mAh 内置 |", "Mini Jet v1", sku="R100-V1")
+    c = add(SPEC + "| 电池规格 | 3.7 V 可拆卸 |", "Mini Jet Plus", sku="R100-Plus")
+    d = add(SPEC + "| 电池 | AA 电池架 |", "Board9", sku="M112")
+    q = "R100 和 R100-V1 的电池容量各是多少毫安时"
+    both = ask(q, [a, b, c])
+    assert both["outcome"] == "found"
+    assert [r["value"] for r in both["results"]] == ["131mAh", "205 mAh 内置"]
+    assert both["results"][1]["attribute"] == "电池规格"
+    assert both["results"][1]["matched_key"] == "battery_capacity"
+    absent(ask("R100-Plus 电池容量是多少毫安时", [c]))
+    absent(ask("M112 电池容量多少毫安时", [d]))
+
+
+def test_connector_gender_disambiguation_requires_the_requested_interface(sandbox):
+    add, ask = sandbox
+    q = "Unit Link22 的 DB25 是公头还是母头"
+    a = add(SPEC + "| 通信方式 | DB25 母头 |", "Unit Link22F")
+    b = add(SPEC + "| 通信方式 | DB25 公头 |", "Unit Link22M")
+    add(SPEC + "| 通信方式 | DB25 公头 |", "Unit Link23F")
+    both = ask(q, limit=1)
+    assert both["outcome"] == "ambiguous" and both["total"] == 2
+    assert both["candidate_products"] == ["Unit Link22F", "Unit Link22M"]
+    for asset, expected in ((a, "DB25 母头"), (b, "DB25 公头")):
+        r = ask(q, [asset], filters={"product": asset["product"]})
+        assert r["outcome"] == "found" and r["results"][0]["value"] == expected
+        absent(ask(q.replace("DB25", "DB15"), [asset], filters={"product": asset["product"]}))

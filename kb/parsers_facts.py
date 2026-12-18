@@ -17,9 +17,9 @@ def fold(s: str | None) -> str:
 # populate a missing value.
 _LABELS = {
     "gross_weight": r"毛重|(?:含)?包装重量|gross weight|package weight|shipping weight",
-    "product_weight": r"产品(?:重量|净重)|整机重量|裸机重量|净重|重量|(?:product |net )?weight",
+    "product_weight": r"产品(?:重量|净重)|单品重量|整机重量|裸机重量|净重|重量|(?:product |net )?weight",
     "package_size": r"包装尺寸|package (?:size|dimensions?)",
-    "dimensions": r"产品尺寸|外形尺寸|整机尺寸|尺寸|(?:product )?(?:size|dimensions?)",
+    "dimensions": r"产品尺寸|单品尺寸|外形尺寸|整机尺寸|尺寸|(?:product )?(?:size|dimensions?)",
     "runtime": r"续航(?:时间|时长|能力)?|电池续航(?:时间|时长)?|battery life|runtime",
     "battery_capacity": r"(?:内置|可拆卸)?(?:锂)?电池(?:容量(?:大小)?)?|(?:built.in )?battery(?: capacity)?",
     "pmic": r"电源管理(?:芯片|单元|IC)?|PMIC|PMU|power management(?: IC| chip| unit)?",
@@ -53,7 +53,7 @@ _QUESTIONS = {
     "gross_weight": r"毛重|(?:带|连|含|加|算上|包装).{0,4}(?:包装|多重|多沉|重量)|gross weight|packag(?:e|ing) weight",
     "product_weight": r"多重|多沉|重多少|重不重|重量|净重|几克|多少克|weigh(?:s|t)?\b|how heavy",
     "package_size": r"包装尺寸|package (?:size|dimensions?)",
-    "dimensions": r"整机尺寸|产品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)|(?:^\s*的?|[、，,和及与])\s*尺寸",
+    "dimensions": r"整机尺寸|产品尺寸|单品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)|(?:^\s*的?|[、，,和及与])\s*尺寸",
     "runtime": r"续航|(?:用|顶|撑|坚持|工作|运行|待机)(?:多久|多长时间|(?:多少|几)个?小时|(?:多少|几)分钟)|使用时长|battery life|run ?time|how long.*(?:battery|charge)",
     "battery_capacity": r"电池(?:容量|多大|有多大)?|多少毫安时|battery(?: capacity)?",
     "pmic": r"电源管理|管供电|负责供电|供电管理|电源芯片|\bpmic\b|\bpmu\b|power management",
@@ -164,6 +164,20 @@ def _identity(item: dict):
     return None
 
 
+def _cell_signature(item):
+    # Only coalesce a repeated comparison on the same original. Other
+    # sources, other conditions and different literal values remain visible.
+    return (
+        item["citation"]["asset_id"],
+        item["product"],
+        item["key"],
+        item.get("matched_key"),
+        item["condition"],
+        item["unit"],
+        item["value"],
+    )
+
+
 def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict], bool]:
     """Keep competing sources. A comparison table cannot overwrite a product spec."""
     candidates = []
@@ -233,6 +247,11 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
         has_soc = {x["citation"]["asset_id"] for x in candidates if x["key"] == "soc"}
         candidates = [
             x for x in candidates if x["key"] != "mcu" or x["citation"]["asset_id"] not in has_soc
+        ]
+    if any(x["origin"] == "comparison" for x in candidates):
+        primary = {_cell_signature(x) for x in candidates if x["origin"] == "spec"}
+        candidates = [
+            x for x in candidates if x["origin"] != "comparison" or _cell_signature(x) not in primary
         ]
     groups = defaultdict(set)
     conflicts = set()

@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import technical, variants
+from . import lexical, prose, technical, variants
 from .catalog import _BRAND, _skus, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
@@ -232,6 +232,8 @@ def _fact_results(db, assets, keys, q):
             lookup.extend(("keyboard", "buttons"))
         if "standby_current" in keys:
             lookup.append("current")
+        if "battery_capacity" in keys:
+            lookup.extend(technical.CAPACITY_LABELS)
         if "soc" in keys:
             lookup.append("mcu")
         values.append(json.dumps(lookup))
@@ -265,6 +267,17 @@ def _fact_results(db, assets, keys, q):
             item["matched_key"] = meaning
             if meaning == "gas_accuracy" and not technical.covers_concentration(db, item, q):
                 continue
+        if "battery_capacity" in keys and item["key"] in technical.CAPACITY_LABELS:
+            if not technical.has_capacity(item):
+                continue
+            item["matched_key"] = "battery_capacity"
+        if (
+            item["key"] == "battery_capacity"
+            and "battery_capacity" in keys
+            and re.search(r"毫安时|安时|mAh", q, re.IGNORECASE)
+            and not technical.has_capacity(item)
+        ):
+            continue
         match = item.get("matched_key", item["key"])
         if match in {"startup_time", "sensitivity", "mode_current"} and match in keys:
             valid, ambiguous = technical.state_condition(item, q, match)
@@ -747,6 +760,42 @@ def query(
                 ]
                 response["outcome"] = "found"
                 passage_count = None
+    # A bus immediately followed by 的 can resemble a second model name.
+    # Keep it mandatory in FTS and require it in the supporting cell or sentence.
+    required = unknown
+    # On a single page lexical refinement enforces both dimensions on
+    # the same operating point, regardless of the multiplication sign.
+    if len(scope) == 1 and re.search(
+        r"帧率|每秒.{0,6}帧|帧每秒|\bfps\b", rest, re.IGNORECASE | re.ASCII
+    ):
+        required = [w for w in unknown if not re.fullmatch(r"\d{2,5}x\d{2,5}", w)]
+    unresolved = any(not technical.interface_word(word) for word in required)
+    if scoped and not (unresolved or api_question or attribute or family or ask_condition or conflict):
+        # Evaluate a complete product-local pool before limiting the displayed rows.
+        # The coverage calculation below must see the evidence that actually won.
+        initial = dict(
+            response, total=len(items) if passage_count is None else passage_count, results=items
+        )
+        refined = lexical.refine(db, scope, rest, keys, mode, initial, limit=limit, required=required)
+        if refined is not initial:
+            items = refined["results"]
+            passage_count = refined["total"]
+            response["outcome"] = refined["outcome"]
+            if refined.get("clarification"):
+                response["clarification"] = refined["clarification"]
+            conflict = response["outcome"] == "conflict"
+    if scoped and not (unresolved or api_scope or attribute or family or ask_condition or conflict):
+        initial = dict(
+            response, total=len(items) if passage_count is None else passage_count, results=items
+        )
+        explanation = prose.refine(db, scope, rest, keys, mode, initial, limit=limit, required=unknown)
+        if explanation is not initial:
+            items = explanation["results"]
+            passage_count = explanation["total"]
+            response["outcome"] = explanation["outcome"]
+            # A component name may be incidental to a request for instructions.
+            # Never treat a matching paragraph as proof of that component's specs.
+            wants_fact = False
     if targets and wants_fact:
         answered = {x["product"] for x in items if x["type"] == "fact" or x.get("matched_keys")}
         indexed = {_owner(a) for a in scope.values()}
@@ -771,6 +820,8 @@ def query(
         response["outcome"] = "ambiguous"
         if "load_point" in keys:
             response["clarification"] = "不同负载下的参数不同，请补充负载和供电电压。"
+        elif "peak_duration" in keys:
+            response["clarification"] = "资料列有多个峰值和持续时间，请确认所需的测试条件。"
         else:
             response["clarification"] = "资料列出多组电流，请补充供电接口、电压或工作模式。"
     response.update(total=len(items) if passage_count is None else passage_count, results=items[:limit])

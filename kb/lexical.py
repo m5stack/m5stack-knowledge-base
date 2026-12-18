@@ -1,0 +1,599 @@
+"""Bounded, product-local refinement of search results.
+
+The structured resolver owns model names, known properties and operating
+points. This pass handles less common labels and full-text questions on a
+single approved product page. No vocabulary or statistics from other pages
+participate. Neither a title hit nor the user's numbers supply evidence.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from decimal import Decimal
+
+from . import technical
+from .parsers import PARSER_VERSION
+from .parsers_facts import QUESTIONS, choose_facts, fold
+
+_MAX_FACTS = 64
+_MAX_CHUNKS = 256
+_POOL = 32
+_TOPICS = {"camera", "microphone", "speaker", "display", "imu", "soc", "mcu", "bluetooth", "wifi"}
+_SKIP = re.compile(
+    "示例|版本历史|历史版本|变更记录|下载|引脚|原理图|对比|教程|代码|固件|pinout|changelog|example"
+)
+_FILL = re.compile(
+    "请问|帮我|查询|分别|各自|具体|可以|能够|支持|是什么|是多少|有多少|多少|有多大|怎么样|情况下|模式下|"
+    "工作时(?!间)|时候|的|[ \t]+"
+)
+_SAME = (
+    (r"通訊|通讯", "通信"),
+    (r"上下限", "范围"),
+    (r"(?:测量|检测|采集)(?:的)?(?:量程|范围)|量程", "量程"),
+    (r"最快|最高|最多", "最大"),
+    (r"最慢|最低|最少", "最小"),
+    (r"发射时|发送时", "发射"),
+    (r"接收时", "接收"),
+    (r"充电时|放电时|输出时|输入时", lambda m: m[0][:-1]),
+    (r"摄氏度|℃", "°c"),
+    (r"([内外])(?:面|侧|边)", r"\1部"),
+    (r"上行(?:和|与|、)下行|下行(?:和|与|、)上行", "上下行"),
+    (r"([上下])行速度", r"\1行速率"),
+)
+_ASK = re.compile(
+    "多少|多大|多长|多高|多快|多宽|多久|几[个路级档度位秒瓦安伏米种台次]|"
+    "上限|下限|阈值|数量|范围|量程|峰值|额定值|最大值|最小值|分辨率|频率|时延|阻值|精度|误差"
+)
+_CLAUSE = re.compile(r"和|与|以及|[、;；]")
+_FOCUS = re.compile(r"([\u3400-\u9fff]{2})(?:是|为|有|各|要)?(?:多少|多大|多长|多宽|多高)")
+_COUNT = re.compile(r"(?:几|多少)\s*([个路级档种台次])\s*([\u3400-\u9fff]{2})?")
+_MODE = re.compile(
+    "空载|满载|额定|峰值|平均|典型|连续|瞬时|待机|休眠|深睡|发射|接收|充电|放电|输入|输出|"
+    "相对|绝对|开路|短路|关断|存储温度|工作温度|温度|湿度|气压|海拔|上行|下行|内部|外部"
+)
+_NUMBER = r"(?<![a-z0-9_.])[-+±−]?\d+(?:\.\d+)?"
+_VALUE = re.compile(_NUMBER)
+_PROTOCOL = re.compile(r"(?<![a-z0-9_])[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*(?![a-z0-9_])")
+_SYMBOL = re.compile(
+    r"[kmg]?hz|fps|[kmg]?bps|baud|[kμmn]?v|[μmn]?a|[kmμ]?w|db[mv]?|[μmcnk]?m|[mμn]?s|"
+    r"[km]?ohms?|[km]?g|[kmh]?pa|m?ah|m?wh|rpm"
+)
+_PAIR = re.compile(r"(?<![a-z0-9.])(\d{2,5})\s*[x×*]\s*(\d{2,5})(?![a-z0-9.])")
+_MULTIPLE = re.compile(r"(?<![a-z0-9.])\d+\s*[x×](?![a-z0-9])")
+_CJK = re.compile(r"[\u3400-\u9fff]+")
+_BASIC = {
+    "模块",
+    "数据",
+    "设备",
+    "系统",
+    "测量",
+    "检测",
+    "规格",
+    "参数",
+    "功能",
+    "接口",
+    "工作",
+    "使用",
+    "有效",
+    "产品",
+    "控制",
+    "芯片",
+    "范围",
+    "最高",
+    "最大",
+    "最小",
+    "支持",
+    "多少",
+    "信号",
+}
+
+# The right column is evidence syntax, never a conversion or a guessed unit.
+_UNITS = [
+    (re.compile(question), re.compile(_NUMBER + r"\s*(?:" + unit + r")(?![a-z])"))
+    for question, unit in (
+        (r"频率|主频|刷新率|赫兹", r"[kmg]?hz|赫兹"),
+        (r"帧率", r"fps|帧|hz"),
+        (r"每秒.{0,5}帧|帧每秒", r"fps|帧"),
+        (r"电压|几伏|多少伏", r"[kmμ]?v|毫伏|伏特?"),
+        (r"电流|微安|毫安(?!时)|几安", r"[mμn]?a|毫安(?!时)|微安|安培"),
+        (r"功率|几瓦|多少瓦(?!时)", r"[kmμ]?w|dbm|毫瓦|瓦(?!时)"),
+        (r"阻值|阻抗|欧姆", r"[km]?ω|[km]?ohms?|千欧|欧姆|k"),
+        (r"距离|间距|长度|直径|多长|多宽|厘米|毫米|几米", r"(?:k|c|m|μ)?m|[厘毫千]?米"),
+        (r"脉宽|延迟时间|响应时间|时延|计时周期|毫秒|微秒", r"[mμn]?s|[毫微纳]?秒"),
+        (r"温度|摄氏度|°c", r"°[cf]|度"),
+        (r"湿度", r"%(?:\s*rh)?"),
+        (r"波特率|比特率|(?:传输|上行|下行)速率", r"[kmg]?b(?:ps|/s)|baud"),
+        (r"视场角|角度|几度", r"°|度"),
+        (r"分辨率", r"[x×*]\s*\d+|mp|像素|bits?|位|°c|[mμ]?v|[mμ]?a|%|[mhk]?pa"),
+    )
+]
+
+
+def _normalize(text):
+    text = fold(text)
+    for expr, replacement in _SAME:
+        text = re.sub(expr, replacement, text)
+    return text
+
+
+def _requirements(text):
+    # A quantity used only to describe a component (e.g. a temperature sensor)
+    # is not necessarily the measurement asked for.
+    trimmed = text.rstrip(" ?!？。！")
+    requested = bool(_ASK.search(trimmed))
+    units = [
+        unit
+        for term, unit in _UNITS
+        if (match := term.search(trimmed)) and (requested or match.end() == len(trimmed))
+    ]
+    # A literal unit is a constraint on the number in the source. It is
+    # neither a part number nor a request to convert between SI prefixes.
+    for word in _PROTOCOL.findall(trimmed):
+        if len(word) >= 2 and _SYMBOL.fullmatch(word):
+            units.append(re.compile(_NUMBER + r"\s*" + re.escape(word) + r"(?![a-z])"))
+    return units, requested or bool(units)
+
+
+def _compact(text):
+    return _FILL.sub("", _normalize(text))
+
+
+def _words(text):
+    """Distinct local cues. A repeated pair of characters counts only once."""
+    words = set(_PROTOCOL.findall(text))
+    for part in _CJK.findall(text):
+        for length in (2, 3, 4):
+            words.update(part[i : i + length] for i in range(len(part) - length + 1))
+    return words - _BASIC
+
+
+def _parts(text):
+    return {
+        w
+        for w in _PROTOCOL.findall(text)
+        if len(w) >= 2 and w not in {"is", "of", "the", "and"} and not _SYMBOL.fullmatch(w)
+    }
+
+
+def _subjects(query):
+    """An acronym is a subject, not evidence of the requested behavior."""
+    identifiers = _parts(query)
+    if identifiers and len(_words(_compact(query)) - identifiers) > 1:
+        return identifiers
+    return set()
+
+
+def _contains(text, label):
+    if label not in text:
+        return False
+    # Adjoining Han characters delimit an identifier even without spaces.
+    before = r"(?<![a-z0-9_])" if label[0].isascii() else ""
+    after = r"(?![a-z0-9_])" if label[-1].isascii() else ""
+    return bool(re.search(before + re.escape(label) + after, text))
+
+
+def _technical(text, evidence, units, *, exact_label=False, capacity=False):
+    if not set(_PAIR.findall(text)) <= set(_PAIR.findall(evidence)):
+        return False
+    if not set(_MODE.findall(text.replace("上下行", ""))) <= set(_MODE.findall(evidence)):
+        return False
+    if not _parts(text) <= _parts(evidence):
+        return False
+    if not all(pattern.search(evidence) for pattern in units):
+        return False
+    # Several measurements use Hz. A clock speed by itself doesn't document
+    # a requested rate of events, even when the device name is an exact hit.
+    if re.search(r"[kmg]?hz|赫兹", evidence) and any(
+        metric not in evidence
+        for metric in re.findall(r"(?:刷新率|帧率|[\u3400-\u9fff]{2}率)", text)
+        if not metric.endswith(("频率", "功率"))
+    ):
+        return False
+    counts = _COUNT.findall(text)
+    if any(
+        not re.search(r"\d\s*" + classifier + r"\s*" + noun, evidence)
+        and not (classifier == "个" and not noun and _MULTIPLE.search(evidence))
+        for classifier, noun in counts
+    ):
+        return False
+    if not (exact_label or counts or units or capacity) and any(
+        focus not in evidence for focus in _FOCUS.findall(re.sub("分别|各自", "", text))
+    ):
+        return False
+    if any(term in text and term not in evidence for term in ("阈值", "误差", "精度", "上限", "下限")):
+        return False
+    if ("范围" in text or "量程" in text) and not re.search(
+        r"范围|量程|\d.{0,10}(?:[~–—至-]|\.\.).{0,5}\d", evidence
+    ):
+        return False
+    for bound, acceptable in (("最大", r"上限|[≤<]"), ("最小", r"下限|[≥>]")):
+        if (
+            bound in text
+            and bound not in evidence
+            and not (capacity and bound == "最大" and not re.search("平均|典型|最小", evidence))
+            and not re.search(acceptable + r"|\d.{0,5}[~–至].{0,5}\d", evidence)
+        ):
+            return False
+    return True
+
+
+def _measurements(value):
+    """Preserve source substrings for alternatives, including counts in parentheses."""
+    for part in technical._segments(value):
+        group = re.fullmatch(r"(.+?)\s*[(（]([^()（）]+)[）)]", part)
+        if group and _MULTIPLE.search(fold(group[1])):
+            children = re.split(r"\s*\+\s*", group[2])
+            if len(children) > 1 and all(_MULTIPLE.search(fold(x)) for x in children):
+                yield group[1]
+                yield from children
+                continue
+        pieces = re.split(r"[,，]", part)
+        if len(pieces) > 1 and all(_VALUE.search(fold(x)) for x in pieces):
+            yield from pieces
+        else:
+            yield part
+
+
+_SWITCH = re.compile(
+    r"(未开启|未启用|没开|关闭|关掉|关了|禁用|不带|开启|启用|打开|开了|开着|带)([\u3400-\u9fff]{1,6})"
+)
+_STATE = re.compile(r"(不带|不含|禁用|关闭|无|带|含|开启|启用|有)([\u3400-\u9fff]{1,6})")
+
+
+def _switch_states(parts, text):
+    """A state can select a value only when the table itself gives both alternatives."""
+    states = {}
+    for pos, part in enumerate(parts):
+        for state, name in _STATE.findall(part):
+            enabled = state in {"带", "含", "有", "开启", "启用"}
+            states.setdefault(name, {}).setdefault(enabled, set()).add(pos)
+    for name, choices in states.items():
+        if len(choices) != 2:
+            continue
+        for state, target in _SWITCH.findall(text):
+            # A shortened compound may end where the formal term begins,
+            # but an arbitrary common character isn't sufficient.
+            short = re.split("以后|之后|时|后|下", target)[0]
+            if target.startswith(name) or (len(short) >= 2 and short.endswith(name[0])):
+                return choices[state in {"开启", "启用", "打开", "开了", "开着", "带"}]
+        return set()
+    return None
+
+
+def _capacity(text, label, value):
+    """Match a counted noun to an actual count column and a number with that noun."""
+    stem = re.sub(r"(?:数量|个数|数)$", "", label)
+    return bool(
+        stem != label
+        and len(stem) >= 2
+        and stem in text
+        and re.search(r"\d+\s*(?:个|路|组)?\s*" + re.escape(stem), value)
+    )
+
+
+def _fact_support(row, text, units, quantitative, *, exact_label=False):
+    """Require evidence within a single original cell and operating condition."""
+    label = _compact(row["attribute"])
+    context = _normalize(row["attribute"] + " " + (row.get("condition") or ""))
+    subjects = _subjects(text)
+    parts = [part.strip() for part in _measurements(row["value"])]
+    if len(parts) > 1:
+        # A combined heading cannot assign the second direction to both values.
+        context = re.sub("上下行|内外部|输入输出", "", context)
+    choices = _switch_states(parts, text) if len(parts) > 1 else None
+    matched = []
+    for pos, segment in enumerate(parts):
+        if choices and pos not in choices:
+            continue
+        value = _normalize(segment + " " + (row.get("unit") or ""))
+        if quantitative and not _VALUE.search(value):
+            continue
+        evidence = context + " " + value
+        if subjects and not _COUNT.search(text) and (_words(text) & _words(evidence)) <= subjects:
+            continue
+        if _technical(
+            text, evidence, units, exact_label=exact_label, capacity=_capacity(text, label, value)
+        ):
+            matched.append(segment)
+    if "上下行" in text and not all(direction in "".join(matched) for direction in ("上行", "下行")):
+        return False
+    if len(parts) > 1 and len(matched) == 1:
+        row["matched_condition"] = matched[0]
+    if choices == set() and len(matched) > 1:
+        row["_ask_condition"] = True
+    return bool(matched)
+
+
+def _conflicting(facts):
+    """Compare simple scalars only within an identical raw label, unit and condition."""
+    values = {}
+    for row in facts:
+        m = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*([a-zA-ZμµΩ°%]+)?", row["value"])
+        if m and (unit := m[2] or row.get("unit")):
+            group = (row["attribute"], row.get("condition"), unit)
+            number = Decimal(m[1])
+            if values.setdefault(group, number) != number:
+                return True
+    return False
+
+
+def _label_groups(text, labels):
+    """Bind coordinated measurements to separate rows before validating units.
+
+    A shared suffix may be restored only when both complete labels exist in
+    this table, e.g. X and Y followed by the same measurement name.
+    """
+    clauses = _CLAUSE.split(text)
+    if not 1 < len(clauses) <= 4:
+        clauses = [text]
+    groups = []
+    for clause in clauses:
+        query = _compact(clause)
+        bounds = re.findall(r"最大|最小|平均|典型|额定|峰值", query)
+        unqualified = query
+        for bound in bounds:
+            unqualified = unqualified.replace(bound, "")
+        hits = {label for label in labels if _contains(query, label) or _contains(unqualified, label)}
+        for bound in bounds:
+            hits.update(
+                label
+                for label in labels
+                if label.startswith(bound)
+                and len(label) >= 4
+                and _contains(unqualified, label[len(bound) :])
+            )
+        groups.append(
+            (
+                clause,
+                {
+                    label
+                    for label in hits
+                    if not any(label != other and label in other for other in hits)
+                },
+            )
+        )
+    for i in range(len(groups) - 2, -1, -1):
+        clause, hits = groups[i]
+        next_hits = groups[i + 1][1]
+        if hits or len(next_hits) != 1:
+            continue
+        next_label = next(iter(next_hits))
+        prefix = _compact(clause)
+        recovered = [
+            label
+            for label in labels
+            for n in range(2, min(len(label), len(next_label)))
+            if next_label.endswith(label[-n:]) and len(label[:-n]) >= 2 and prefix.endswith(label[:-n])
+        ]
+        if len(recovered) == 1:
+            groups[i] = (recovered[0], set(recovered))
+    named = set().union(*(hits for _, hits in groups))
+    if len(named) == 1 and len(groups) > 1:
+        common = next(iter(named))
+        for i, (clause, hits) in enumerate(groups):
+            qualifier = _compact(clause).rstrip("?!？。！值")
+            if not hits and (qualifier in ("最大", "最小") or _MODE.fullmatch(qualifier)):
+                groups[i] = (qualifier + common, named)
+    return groups
+
+
+def _related(text, label, row):
+    """Find an omitted or abbreviated label using both sides of a real spec row."""
+    value = _normalize(row["value"])
+    if _capacity(text, label, value):
+        return True
+    if _PAIR.search(text):
+        return bool(set(_PAIR.findall(text)) & set(_PAIR.findall(value)))
+    if _COUNT.search(text) and _MULTIPLE.search(value):
+        # An interface name and a count in the same row can bind “X 口” to
+        # “X 接口”. The direction and count are checked again per segment.
+        return bool(_parts(text) & _parts(label + " " + value))
+    words = _words(text)
+    shared = words & _words(value)
+    # E.g. the full compound can be in the value while the header describes
+    # its type. An isolated common bigram or a mode alone cannot qualify.
+    if _MODE.search(text) and any(len(w) >= 4 and _CJK.fullmatch(w) for w in shared):
+        return True
+    return bool(
+        re.search(r"规格|类型|型号|参数|哪种|什么", text)
+        and words & _words(label)
+        and any(len(w) >= 3 and _CJK.fullmatch(w) for w in shared)
+    )
+
+
+def _labels(db, scope, text, keys):
+    from .knowledge import _fact_results
+
+    # Reuse the authoritative projection (including exact owner, origin,
+    # unit, conditions and original cell coordinates), not FTS table text.
+    facts, _ = _fact_results(db, scope, [], "")
+    table = {}
+    for row in facts:
+        if row["origin"] != "spec":
+            continue
+        label = _compact(row["attribute"])
+        if not 2 <= len(label) <= 48 or label in _BASIC:
+            continue
+        if keys and not QUESTIONS[keys[0]].search(row["attribute"]):
+            continue
+        table.setdefault(label, []).append(row)
+    selected = {}
+    missing = ambiguous = False
+    groups = _label_groups(text, table)
+    for clause, labels in groups:
+        units, quantitative = _requirements(clause)
+        fuzzy = not labels and not keys
+        supported = []
+        compact = _compact(clause).rstrip("?!？。！")
+        for label in table if fuzzy else sorted(labels):
+            valid = []
+            for source in table[label]:
+                if fuzzy and not _related(clause, label, source):
+                    continue
+                row = dict(source)
+                if _fact_support(row, clause, units, quantitative, exact_label=compact == label):
+                    valid.append(row)
+            if len({row["condition"] for row in valid}) > 1:
+                ambiguous = True
+            supported.extend(valid)
+        if (labels or quantitative) and not supported:
+            missing = True
+        for row in supported:
+            ambiguous |= row.pop("_ask_condition", False)
+            coord = row["citation"]["line_start"], row["citation"]["column"]
+            previous = selected.get(coord)
+            if previous and previous.get("matched_condition") != row.get("matched_condition"):
+                row.pop("matched_condition", None)
+            selected[coord] = row
+    # A coordinated request can name two modes of one row in separate clauses.
+    # Avoid highlighting just the first one as the answer to the entire request.
+    if len(groups) > 1 and len(selected) == 1:
+        row = next(iter(selected.values()))
+        match = _normalize(row.get("matched_condition"))
+        value = _normalize(row["value"])
+        if match and any(
+            w in value and w not in match for w in re.findall(r"(?=([\u3400-\u9fff]{2}))", text)
+        ):
+            row.pop("matched_condition", None)
+    return (
+        [selected[coord] for coord in sorted(selected)],
+        missing,
+        ambiguous,
+    )
+
+
+def _passage_score(query, rows, units, quantitative, keys):
+    """Rank by distinct, locally rare phrases in one affirmative source sentence."""
+    words = _words(_FILL.sub(" ", _normalize(technical.hints(query))))
+    subjects = _subjects(query)
+    stats = Counter()
+    candidates = []
+    for rank, row in enumerate(rows):
+        if row["type"] != "passage" or _SKIP.search(fold(row.get("heading"))):
+            continue
+        seen = set()
+        for sentence in re.split(r"[。！？；;\n]", row["snippet"]):
+            if not sentence or "|" in sentence or sentence.startswith("#"):
+                continue
+            if keys and not QUESTIONS[keys[0]].search(sentence):
+                continue
+            text = _normalize(sentence)
+            hits = words & _words(text)
+            seen |= hits
+            if hits <= subjects or not _technical(query, text, units):
+                continue
+            if quantitative and (
+                not _VALUE.search(text) or re.search("暂无|未知|未测|不提供|待确认", text)
+            ):
+                continue
+            if len(words) > 1 and len(hits) < 2 and max(map(len, hits)) < 3:
+                continue
+            candidates.append((rank, hits))
+        stats.update(seen)
+    scores = {}
+    for rank, hits in candidates:
+        score = sum(len(word) / stats[word] for word in sorted(hits))
+        scores[rank] = max(scores.get(rank, 0), score)
+    return sorted(scores, key=lambda i: (-scores[i], i))
+
+
+def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
+    """Refine only unambiguous product-page searches, before returning a page.
+
+    The caller must skip unresolved identifiers, partial names, explicit
+    attributes and API/procedure requests. Never broaden an established scope.
+    """
+    resolved = response.get("resolved_filters", {})
+    if (
+        mode != "search"
+        or len(scope) != 1
+        or not rest.strip()
+        or len(rest) > 256
+        or not (resolved.get("product") or resolved.get("sku"))
+        or any(k in resolved for k in ("products", "series", "attribute"))
+        or response.get("degraded")
+        or response["outcome"] not in ("found", "not_found", "insufficient_evidence")
+        or (keys and (len(keys) != 1 or keys[0] not in _TOPICS))
+        or technical.tare(rest)
+    ):
+        return response
+    sid, asset = next(iter(scope.items()))
+    owner = asset.get("product")
+    if not owner or asset["collection"] != "products-docs" or resolved.get("product", owner) != owner:
+        return response
+    text = _normalize(rest)
+    if not _CJK.search(text):
+        return response
+    units, quantitative = _requirements(text)
+    rows = response["results"]
+    if keys and not quantitative:
+        return response
+    if re.search(r"[a-z_]+\.[a-z_]+", text) or _VALUE.search(_PAIR.sub(" ", text)):
+        # Do not broaden literal identifiers, quantities or testing conditions.
+        return response
+    if (
+        rows
+        and rows[0]["type"] == "fact"
+        and len(keys) == 1
+        and all(_fact_support(dict(r), text, units, quantitative) for r in rows)
+    ):
+        return response
+    size = db.execute(
+        "SELECT num_chunks FROM extracted WHERE asset_id=? AND parser=?", (sid, PARSER_VERSION)
+    ).fetchone()
+    if (
+        not size
+        or size[0] > _MAX_CHUNKS
+        or db.execute(
+            "SELECT 1 FROM facts WHERE asset_id=? LIMIT 1 OFFSET ?", (sid, _MAX_FACTS)
+        ).fetchone()
+    ):
+        return response
+    labels, missing, ambiguous = _labels(db, scope, text, keys)
+    if labels:
+        facts, conflict = choose_facts(labels, [], rest)
+        if required and not {fold(word) for word in required} <= {
+            part for row in facts for part in _parts(fold(row["snippet"]))
+        }:
+            facts = []
+        if facts:
+            conflict |= _conflicting(facts)
+            if keys:
+                for row in facts:
+                    row["matched_key"] = keys[0]
+            outcome = "conflict" if conflict else "insufficient_evidence" if missing else "found"
+            result = {**response, "outcome": outcome, "total": len(facts), "results": facts}
+            if ambiguous and outcome == "found":
+                result.update(
+                    outcome="ambiguous", clarification="资料列有不同测试条件，请指定需要的工况。"
+                )
+            return result
+    if not keys and rows and rows[0]["type"] == "fact" and not quantitative and not _parts(text):
+        return response
+    from .knowledge import _passages, _terms
+
+    pool, total = rows, response["total"]
+    if keys or (rows and rows[0]["type"] == "fact") or len(rows) < min(_POOL, response["total"]):
+        pool, total = _passages(db, scope, _terms(rest), max(_POOL, limit), required=required)
+    matched = _passage_score(text, pool[:_POOL], units, quantitative, keys)
+    if matched:
+        ordered = [pool[i] for i in matched]
+        if not quantitative:
+            ordered.extend(r for i, r in enumerate(pool) if i not in matched)
+        if keys:
+            for row in ordered:
+                row["matched_keys"] = keys
+        return {
+            **response,
+            "outcome": "found",
+            "total": len(ordered) if quantitative else total,
+            "results": ordered,
+        }
+    if quantitative:
+        return {**response, "outcome": "insufficient_evidence", "total": 0, "results": []}
+    if _subjects(text) or (
+        _parts(text) and not any(_parts(text) <= _parts(fold(row["snippet"])) for row in pool[:_POOL])
+    ):
+        return {**response, "outcome": "not_found", "total": 0, "results": []}
+    return response
