@@ -238,6 +238,12 @@ def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list
                 by_sku.add(canonical)
         if product:
             names = {product} if direct else names | {product}
+            if by_sku:
+                # The model and SKU must name the same entity. A shared manual
+                # cannot satisfy them through two unrelated product bindings.
+                names.intersection_update(by_sku)
+                if not names:
+                    return []
     when = criteria.pop("doc_date", None)
     path = _fold(criteria.pop("path", None))
     author = criteria.get("author")
@@ -257,6 +263,14 @@ def _filter(assets: list[dict], filters: dict, *, related: bool = False) -> list
             if related or row.get("kind") == "datasheet":
                 subjects.update(_fold(p) for p in row.get("related_products") or [])
             if product and not names.intersection(subjects):
+                continue
+            if (
+                product
+                and sku
+                and row.get("sku")
+                and row.get("product")
+                and _fold(row["product"]) not in names
+            ):
                 continue
             # Never override a declared SKU with a looser product match.
             if (
@@ -382,6 +396,7 @@ _TYPED_VERSION = re.compile(
 def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     """Resolve identifiers from the visible catalog before parsing ordinary words."""
     labels = _labels(assets)
+    sku_products = set()
     skus, subjects, repos = {}, {}, {}
     for row in assets:
         for sku in _skus(row):
@@ -392,13 +407,24 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     spans = _word_spans(text, labels.keys() | subjects.keys() | repos.keys() | skus.keys())
     for _, _, label in spans:
         if label in labels:
-            intent.products.update(labels[label])
+            if label in skus:
+                sku_products.update(labels[label])
+            else:
+                intent.products.update(labels[label])
         elif label in repos:
             intent.add("repo", repos[label])
         elif label in subjects:
             intent.add("subject", subjects[label])
         if label in skus:
             intent.add("sku", skus[label])
+    if sku_products:
+        if intent.products:
+            if not intent.products.intersection(sku_products):
+                intent.inconsistent = True
+            else:
+                intent.products.intersection_update(sku_products)
+        else:
+            intent.products = sku_products
     if len(intent.products) == 1:
         intent.add("product", next(iter(intent.products)))
     return _without(text, spans)

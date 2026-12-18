@@ -18,6 +18,11 @@ def main():
     init = commands.add_parser("init")
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
+    commands.add_parser("verify")
+    commands.add_parser("backup").add_argument("target", type=Path)
+    recovery = commands.add_parser("restore")
+    recovery.add_argument("snapshot", type=Path)
+    recovery.add_argument("target", type=Path)
     worker = commands.add_parser("worker")
     worker.add_argument("--once", action="store_true")
     ingest = commands.add_parser("import")
@@ -42,6 +47,17 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
+        elif args.action in ("backup", "restore", "verify"):
+            from .db import canonical
+            from .recovery import backup, restore, verify
+
+            if args.action == "backup":
+                report = backup(store, args.target)
+            elif args.action == "restore":
+                report = restore(store, args.snapshot, args.target)
+            else:
+                report = verify(store)
+            print(canonical(report))
         elif args.action == "worker":
             from .worker import run
 

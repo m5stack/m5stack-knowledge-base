@@ -69,3 +69,29 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --plan OUT/
 ```
 
 浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。模型、外部 OCR 和向量服务默认无调用。
+
+## 产品扩容
+
+从固定产品目录提取 `public=true` 的中文页面。默认扩展 Unit 路径，也可显式选择 `--series`、`--path` 或 `--all`。先准备基础试点，再执行以下命令。
+
+```sh
+uv run python ops/expand_products.py MORE DOCS --all
+uv run kb import MORE/plan.json
+uv run kb verify
+```
+
+扩容脚本只读与产品目录同提交的普通 Git 文件。已收录的 33 页、未发布条目、整篇占位与目录外路径不进追加清单，核对 `MORE/report.json` 查看跳过原因。追加产品页不会自动保存链接指向的文件。用 `benchmarks/check_originals.py MORE/plan.json` 单独验收。规则发布和查询见[规则说明](RULES.md)。
+
+## 备份、恢复与撤回
+
+```sh
+uv run kb verify
+uv run kb backup SNAPSHOT
+uv run kb restore SNAPSHOT RECOVERED
+KB_HOME="$PWD/RECOVERED" uv run kb verify
+```
+
+- 备份从 SQLite 在线备份接口取清单副本，逐件复制所有仍留存的历史原件，校验字节数和摘要。输出含敏感的授权摘要和审计，必须在受控存储上保管。缺少原件、校验失败或目标已存在时中止，不覆盖原目录。清单、来源策略和派生索引可以按此流程恢复，运行环境配置、TLS 私钥、服务单元需另行保护。
+- 恢复到新目录并重新生成索引。原 `KB_HOME` 中的最新清单用于核对撤销、删除、集合策略、快照与审计。不同库、在线修订已推进、产品新增或当前源码提交不同会拒绝恢复。普通会话和旧游标一律不沿用。无法取得最新授权和撤回记录时，禁止直接用历史备份开放服务。
+- 演练可在隔离网络下启动恢复实例，重复文件、历史引用、知识和权限检查。切换前暂停写入，确认授权与删除水位仍一致。停止 API 与 worker，同步将两者的 `KB_HOME` 指向验收通过的目录，再依次启动。保留原有目录，失败时按同样步骤切回并重新核对最新授权。
+- 单篇更正优先用带预期修订的回滚。删除时使用管理接口下架，保留全部历史引用的审计。索引可以用重建任务恢复，不能靠替换旧索引恢复旧授权。

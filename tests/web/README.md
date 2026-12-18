@@ -1,0 +1,29 @@
+# 网页验收
+
+网页使用同源 HTTP 接口和 HttpOnly 会话。静态资源由服务的 `/` 和 `/static` 提供，无需前端构建、第三方脚本或外网字体。`logo.svg` 和 `favicon.ico` 来自 M5Stack 官方品牌资源，仅用于此项目的页面身份。
+
+## 隔离浏览器回归
+
+在仓库根目录执行。首次使用 Playwright 时需要安装对应的浏览器。测试会创建临时目录、合成原件和随机身份，运行一次解析任务，并通过真实回环 HTTP 服务执行浏览器操作。退出时删除临时库。
+
+```sh
+uv sync --frozen
+uv run --no-sync --with playwright==1.64.1 playwright install chromium firefox webkit
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.browser
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.browser --browser firefox
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.browser --browser webkit
+```
+
+可追加 `--screenshots tests/web/.artifacts/chromium`，为每种引擎使用不同目录。检查 1440、1024、768、390、320 像素宽的页面，另用 390 像素宽的触控上下文复测核心操作与减少动态效果设置。测试包括登录、目录、查找、澄清、按原修订下载与比对、片段与正文授权、上传、条件更新、冲突、日报、凭据分发与撤销。触控模拟不能代表实体手机浏览器。
+
+## 已部署试点的只读验收
+
+`tests.web.pilot` 使用 [试点清单](../../ops/prepare_pilot.py) 中的 CoreS3 样本。先在受控环境配置 `BASE_URL` 与 `KB_TOKEN_FILE`，分别指向服务源站与仅本用户可读的个人访问密钥文件。需要原理图、结构设计、M5Unified 源码、手册的原件权限和产品文档的检索权限。有产品正文权限时也会校验高亮行。
+
+非回环服务必须使用 HTTPS。对自签名证书，先独立核对目标服务器指纹，再把 `KB_CA_FILE` 指向已核对的服务器叶证书 PEM。此选项让本次 Chromium 进程仅额外信任该证书中的公钥。
+
+```sh
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --plan "$PLAN"
+```
+
+`PLAN` 指向获准试点包的 `plan.json`。提供此参数会将 4 次实际下载的摘要与输入清单逐一比对，分别核对主机图、机械设计和两个固定提交的源文件。另查 Flash、供电芯片与手册线索。输出不含访问密钥。可追加 `--screenshots "$PRIVATE_OUTPUT"` 留存私有证据。截图可能含查询结果、路径与修订标识，请放在受控目录，勿提交到公开仓库。

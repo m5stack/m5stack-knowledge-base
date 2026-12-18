@@ -28,16 +28,22 @@ NAME = "note-" + ("example-" * 12) + "测试.md"
 def provision(store):
     auth, expected = seed(store, json.loads(FIXTURE.read_bytes()))
     with store.connect() as db, transaction(db):
-        granted = [*auth["librarian"]["files_collections"], "progress", "daily-reports"]
+        granted = [*auth["librarian"]["files_collections"], "progress", "daily-reports", "rules"]
         policy = Policy(
             name="test-editor",
             scopes=["files.read", "search", "text.read", "write", "admin.read", "admin.write"],
             files_collections=granted,
-            search_collections=["products-docs", "progress"],
+            search_collections=["products-docs", "progress", "rules"],
             text_collections=["products-docs", "progress"],
             write_collections=["progress", "daily-reports"],
         )
         auth["editor"] = issue(db, policy, actor="local")
+        auth["publisher"] = issue(db, Policy(name="publisher", scopes=["admin.write"]), actor="local")
+        auth["rule_reader"] = issue(
+            db,
+            Policy(name="rule-reader", scopes=["search"], search_collections=["rules"]),
+            actor="local",
+        )
         auth["writer"] = issue(
             db,
             Policy(
@@ -293,6 +299,87 @@ def admin(page, output):
         expect(page.locator(".table-wrap")).to_be_visible()
 
 
+def rules(page, auth, output):
+    # A publisher can create a rule without being able to look it up.
+    login(page, auth["publisher"])
+    btn(page.locator("#sections"), "规则").click()
+    expect(page.locator('input[name="as_of"]')).to_have_count(0)
+    expect(btn(page, "查询规则")).to_have_count(0)
+    form = page.locator("form.entry:visible")
+    statement = "核对 <b>提交信息</b>"
+    for key, value in {
+        "rule_id": "commit-title",
+        "owner": "team",
+        "statement": statement,
+        "effective_from": "2026-12-01",
+        "review_at": "2026-12-18",
+        "repos": "demo/firmware",
+        "paths": "src/**",
+        "actions": "commit",
+        "branches": "main\nrelease/*",
+    }.items():
+        form.locator(f'[name="{key}"]').fill(value)
+    screenshot(page, output, "publish-rule")
+    btn(form, "核对并发布").click()
+    expect(page.locator("dialog")).to_contain_text(statement)
+    expect(page.locator("dialog b")).to_have_count(0)
+    btn(page, "确认发布").click()
+    expect(form).to_contain_text("已发布")
+    expect(form.locator('[name="expected_revision"]')).to_have_value("1")
+    form.locator('[name="priority"]').fill("4")
+    btn(form, "核对并发布").click()
+    btn(page, "确认发布").click()
+    expect(form.locator('[name="expected_revision"]')).to_have_value("2")
+    form.locator('[name="expected_revision"]').fill("1")
+    btn(form, "核对并发布").click()
+    btn(page, "确认发布").click()
+    expect(page.locator("dialog .error")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(form.locator('[name="statement"]')).to_have_value(statement)
+    form.locator('[name="expected_revision"]').clear()
+    form.locator('[name="rule_id"]').fill("ban-title")
+    form.locator('[name="severity"]').select_option("must_not")
+    btn(form, "核对并发布").click()
+    btn(page, "确认发布").click()
+    expect(form).to_contain_text("已发布")
+    logout(page)
+    for identity in ("rule_reader", "editor"):
+        login(page, auth[identity])
+        btn(page.locator("#sections"), "规则").click()
+        query = page.locator("form.entry:visible")
+        for key, value in {
+            "repo": "demo/firmware",
+            "branch": "release/test",
+            "action": "commit",
+            "paths": "src/display.cpp\ntest/unrelated.cpp",
+            "as_of": "2026-12-19",
+        }.items():
+            query.locator(f'[name="{key}"]').fill(value)
+        btn(query, "查询规则").click()
+        expect(query).to_contain_text("冲突")
+        articles = page.locator("article.rule")
+        expect(articles).to_have_count(2)
+        first = articles.first
+        expect(first).to_contain_text("src/display.cpp")
+        expect(first).not_to_contain_text("test/unrelated.cpp")
+        expect(first).to_contain_text("已到复审日期")
+        if identity == "rule_reader":
+            expect(btn(page, "发布规则")).to_have_count(0)
+            expect(btn(page, "查看原件")).to_have_count(0)
+            expect(page.locator('input[name="rule_id"]')).to_have_count(0)
+            screenshot(page, output, "rule-match")
+        else:
+            expect(btn(page, "发布规则")).to_be_visible()
+            btn(first, "查看原件").click()
+            expect(page.locator("dialog")).to_contain_text(".json")
+            page.keyboard.press("Escape")
+        query.locator('[name="branch"]').fill("feature/test")
+        btn(query, "查询规则").click()
+        expect(query).to_contain_text("未命中")
+        expect(articles).to_have_count(0)
+        logout(page)
+
+
 def mobile(browser, url, auth, expected, output):
     context = browser.new_context(
         locale="zh-CN",
@@ -377,6 +464,7 @@ def exercise(browser, output):
                 login(page, auth["writer"])
                 expect(btn(page, "文件")).to_have_count(0)
                 expect(btn(page, "管理")).to_have_count(0)
+                expect(btn(page, "规则")).to_have_count(0)
                 btn(page, "写入文档").click()
                 form = page.locator("form.entry:visible")
                 expect(form.locator('[name="doc_key"]')).to_have_value("only")
@@ -385,6 +473,7 @@ def exercise(browser, output):
                 expect(page.locator("dl.info:visible")).to_contain_text("内部修订")
                 expect(btn(page, "查看原件")).to_have_count(0)
                 logout(page)
+                rules(page, auth, output)
             finally:
                 if errors:
                     print("Client errors", errors)

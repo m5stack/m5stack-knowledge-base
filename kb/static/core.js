@@ -50,7 +50,9 @@ export function input(name, placeholder = '', type = 'text') {
   return Object.assign(el('input'), { name, type, placeholder, autocomplete: 'off', spellcheck: false });
 }
 export function select(name, entries, blankLabel) {
-  const node = el('select');
+  // Assemble native selects in an inert template like a static form. WebKit otherwise
+  // reports its own control's shadow styles against our no-inline-style CSP.
+  const node = document.createElement('template').content.ownerDocument.createElement('select');
   node.name = name;
   if (blankLabel) node.add(new Option(blankLabel, ''));
   for (const [value, label] of entries) node.add(new Option(label, value));

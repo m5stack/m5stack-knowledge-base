@@ -51,6 +51,7 @@ def sample(page, args, stage):
             page.screenshot(
                 path=args.screenshots / (label + ".png"),
                 mask=[page.locator("#username")],
+                mask_color="#e5e5e5",
                 animations="disabled",
             )
 

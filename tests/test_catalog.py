@@ -444,3 +444,25 @@ def test_component_function_needs_evidence_even_if_only_one_manual_is_visible():
         }
     assert ids(select_files(rows, {"q": "PanelX PART008 手册"})["results"]) == {"chip-8"}
     assert len(select_files(rows, {"q": "PanelX 芯片手册"})["results"]) == 11
+
+
+def test_sku_and_model_must_identify_the_same_product_even_for_shared_manuals(catalog):
+    shared = record(
+        "shared",
+        kind="datasheet",
+        subject="ABC123",
+        product="PanelX-Lite",
+        sku="T042-Lite",
+        related_products=["PanelX"],
+    )
+    rows = [*catalog, shared]
+    for request in (
+        {"q": "PanelX T042-Lite 原理图"},
+        {"q": "PanelX T042-Lite 数据手册"},
+        {"q": "PanelX 手册", "filters": {"sku": "T042-Lite"}},
+        {"filters": {"sku": "T042-Lite", "product": "PanelX", "kind": "datasheet"}},
+    ):
+        assert select_files(rows, request)["outcome"] == "not_found"
+    assert not filter_assets([shared], {"product": "PanelX", "sku": "T042-Lite"})
+    assert ids(select_files(rows, {"q": "Panel X T042 原理图"})["results"]) == {"board"}
+    assert ids(select_files(rows, {"q": "PanelX-Lite T042-Lite 手册"})["results"]) == {"shared"}

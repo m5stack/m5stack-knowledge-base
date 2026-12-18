@@ -5,6 +5,7 @@ import { readerForm } from './evidence.js';
 import { workspace } from './write.js';
 import { writable } from './access.js';
 import { management } from './admin.js';
+import { canQueryRules, ruleWorkspace } from './rules.js';
 
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('kb-session') : null;
 const login = $('#login');
@@ -115,13 +116,14 @@ function start(me) {
   $('#username').textContent = me.name;
 
   if (has('files.read')) addPage('files', '文件', () => explorer('files', navigate));
-  if (has('search')) {
+  if (has('search') && person.search_collections.some(id => id !== 'rules')) {
     addPage('search', '内容', () => explorer('search', navigate));
     addPage('facts', '规格', () => explorer('facts', navigate));
   }
   if (has('text.read') && !has('search')) addPage('reader', '正文', readerForm);
   if (writable().length) addPage('write', '协作', () => workspace(navigate));
   if (has('admin.read') || has('admin.write')) addPage('admin', '管理', management);
+  if (canQueryRules() || has('admin.write')) addPage('rules', '规则', () => ruleWorkspace(navigate));
   if (pages.size) navigate(pages.keys().next().value);
   else work.append(el('p', 'panel pad', '当前账户暂无可用权限。请联系管理员核对集合和授权。'));
   openShared();

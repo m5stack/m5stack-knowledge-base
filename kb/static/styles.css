@@ -73,7 +73,7 @@ input::file-selector-button {
 }
 input[readonly], select:disabled { background: var(--m5-surface-subtle); }
 input::placeholder, textarea::placeholder { color: var(--m5-ink-muted); opacity: 1; }
-select { cursor: pointer; text-overflow: ellipsis; }
+select { cursor: pointer; text-overflow: ellipsis; height: 44px; }
 textarea { resize: vertical; min-height: 84px; font: 14px/1.7 var(--m5-font-mono); }
 button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -251,6 +251,9 @@ button.filename { justify-content: flex-start; padding: 0; min-height: 0; text-a
 .evidence { border-top: 1px solid var(--m5-line); padding: 20px var(--pad) 14px; }
 .evidence h3 { font-size: 16px; font-weight: 550; }
 .evidence .sub { margin-top: 4px; }
+.rule h3 { margin-block: 8px; }
+.rule-level { color: var(--m5-blue-deep); }
+.rule .warn { margin-bottom: 8px; }
 .evidence blockquote { padding-block: 10px; max-width: 90ch; white-space: pre-wrap; }
 .fact-value { font-size: 21px; line-height: 1.45; font-weight: 600; margin-top: 6px; }
 .source { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-top: 10px; }
@@ -312,7 +315,7 @@ td:not(:has(button)) { min-width: 132px; }
   .file-row:not(.columns):hover, button.folder-entry:hover { background: var(--m5-surface-subtle); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  button { transition: color 100ms, border-color 100ms, background-color 100ms; }
+  button:not(.section-button) { transition: color 100ms, border-color 100ms, background-color 100ms; }
   dialog[open] { animation: enter 150ms ease-out; }
   @keyframes enter {
     from { opacity: 0; transform: translateY(4px); }
@@ -355,13 +358,15 @@ td:not(:has(button)) { min-width: 132px; }
   .query { padding-bottom: 8px; }
   .subnav .section-button { padding-inline: 8px; }
 }
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   :root:has(#sections:not([hidden])) { --head: 100px; }
   .mast-inner { flex-wrap: wrap; gap: 0; min-height: 56px; }
   .brand { min-height: 56px; font-size: 16px; }
   #account { padding-right: 0; gap: 4px; }
   #sections { order: 3; width: 100%; justify-content: space-between; }
   #sections .section-button { flex: 1; }
+}
+@media (max-width: 700px) {
   input:not([type=checkbox]), select, textarea { font-size: 16px; }
   .login-card { grid-template-columns: 100%; min-height: auto; padding: 22px; max-width: 424px; }
   .illustration { padding: 0; }

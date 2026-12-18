@@ -1,0 +1,83 @@
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from kb.app import create_app
+from kb.db import Store
+from kb.recovery import backup, restore, verify
+from kb.worker import run
+
+URL = "/api/v1"
+DOC = URL + "/collections/progress/docs/"
+
+
+def test_restore_preserves_history_and_respects_later_revocations(store, client, key, admin, tmp_path):
+    editor = key(
+        scopes=["write", "files.read", "text.read", "search"],
+        write_collections=["progress"],
+        search_collections=["progress"],
+        files_collections=["progress"],
+        text_collections=["progress"],
+    )
+    old = key(scopes=["files.read"], files_collections=["progress"])
+    old_id = client.get(URL + "/me", headers=old).json()["id"]
+    original = client.put(DOC + "first", headers=editor, json={"markdown": "before"}).json()
+    withdrawn = client.put(DOC + "second", headers=editor, json={"markdown": "before"}).json()
+    assert run(store, once=True) == {"ready": 2}
+    latest = client.put(
+        DOC + "first", headers=editor, json={"markdown": "after", "expected_revision": 1}
+    ).json()
+    assert run(store, once=True) == {"ready": 1}
+    snapshot = tmp_path / "saved"
+    assert backup(store, snapshot)["unique_blobs"] == 2
+    assert client.post(URL + f"/admin/keys/{old_id}/revoke", headers=admin).status_code == 200
+    assert (
+        client.delete(
+            URL + "/admin/docs/" + withdrawn["doc_id"], headers={**admin, "If-Match": '"1"'}
+        ).status_code
+        == 200
+    )
+    target = tmp_path / "checked"
+    report = restore(store, snapshot, target)
+    assert report["history"] == 1
+    assert verify(Store(target))["indexed_revisions"] == 2
+    with TestClient(create_app(Store(target))) as recovered:
+        assert recovered.get(URL + "/me", headers=old).status_code == 401
+        for item in (latest, original, withdrawn):
+            r = recovered.get(URL + f"/files/{item['asset_id']}/original", headers=editor)
+            if item == withdrawn:
+                assert r.status_code == 404
+                continue
+            assert r.content == (b"after" if item == latest else b"before")
+            q = URL + f"/docs/{item['doc_id']}/revisions/{item['revision']}/text"
+            assert recovered.get(q, headers=editor).json()["text"] == r.text
+        assert (
+            recovered.post(URL + "/search", headers=editor, json={"q": "before"}).json()["results"]
+            == []
+        )
+        assert recovered.post(URL + "/search", headers=editor, json={"q": "after"}).json()["total"] == 1
+    with pytest.raises(HTTPException):
+        restore(store, snapshot, target)
+
+
+def test_no_partial_or_silent_rollback(store, client, key, tmp_path):
+    writer = key(scopes=["write"], write_collections=["progress"])
+    client.put(DOC + "first", headers=writer, json={"markdown": "one"}).raise_for_status()
+    old = tmp_path / "saved"
+    backup(store, old)
+    client.put(
+        DOC + "first", headers=writer, json={"markdown": "two", "expected_revision": 1}
+    ).raise_for_status()
+    target = tmp_path / "target"
+    with pytest.raises(HTTPException, match="Newer revisions"):
+        restore(store, old, target)
+    assert not target.exists()
+    fresh = tmp_path / "fresh"
+    backup(store, fresh)
+    damaged = next((fresh / "sources").glob("*/*"))
+    damaged.chmod(0o600)
+    damaged.write_bytes(b"err")
+    with pytest.raises(HTTPException, match="damaged"):
+        restore(store, fresh, target)
+    assert not target.exists()
+    assert verify(store)["objects"] == 2

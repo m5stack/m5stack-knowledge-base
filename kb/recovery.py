@@ -1,0 +1,240 @@
+"""Consistent offline recovery without reactivating old credentials, links or jobs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import knowledge
+from .db import Store, advance, audit, canonical, check, now, setting, transaction
+from .originals import ASSET, PARSED, as_asset, blob_path, sync_dir, valid_blob, verified_bytes
+from .worker import ensure_index
+
+
+@contextmanager
+def new_directory(target: Path):
+    target = target.resolve()
+    check(not target.exists(), 409, "Choose an unused destination")
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = Path(tempfile.mkdtemp(prefix=".kb-partial-", dir=target.parent))
+    try:
+        yield Store(temp)
+        sync_dir(temp)
+        os.rename(temp, target)
+        sync_dir(target.parent)
+    except BaseException:
+        shutil.rmtree(temp, ignore_errors=True)
+        raise
+
+
+def checksum(filename):
+    with filename.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def inventory(db):
+    check(
+        db.execute("PRAGMA integrity_check").fetchone()[0] == "ok",
+        409,
+        "Manifest integrity check failed",
+    )
+    check(not db.execute("PRAGMA foreign_key_check").fetchone(), 409, "Broken reference")
+    check(
+        not db.execute("""SELECT 1 FROM documents d LEFT JOIN assets a
+                        ON d.doc_id=a.doc_id AND a.revision=d.current_revision WHERE a.asset_id IS NULL""").fetchone(),
+        409,
+        "Invalid revision pointer",
+    )
+    return db.execute("""SELECT DISTINCT sha256,size_bytes FROM assets
+                       WHERE sha256 IS NOT NULL ORDER BY sha256""").fetchall()
+
+
+def copy_objects(db, source, dest):
+    total = 0
+    blobs = inventory(db)
+    for sha, size in blobs:
+        src = blob_path(source, sha)
+        dst = blob_path(dest, sha)
+        check(valid_blob(src, sha, size), 409, "Missing or damaged source object")
+        dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with src.open("rb") as read, dst.open("xb") as out:
+            shutil.copyfileobj(read, out)
+            out.flush()
+            os.fsync(out.fileno())
+            os.fchmod(out.fileno(), 0o400)
+        check(valid_blob(dst, sha, size), 409, "Copy verification failed")
+        total += size
+        sync_dir(dst.parent)
+    if blobs:
+        sync_dir(dest.root / "sources")
+    return {
+        "unique_blobs": len(blobs),
+        "bytes": total,
+        "catalog_generation": int(setting(db, "catalog_generation")),
+        "revisions": db.execute("SELECT count(*) FROM assets").fetchone()[0],
+    }
+
+
+def backup(store, target):
+    with new_directory(target) as out:
+        with store.connect() as db, out.connect(create=True) as dest:
+            db.backup(dest)
+            # Browser sessions never survive a restore. Keep the published backup read-only.
+            dest.execute("DELETE FROM sessions")
+            dest.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            report = copy_objects(dest, store, out)
+        manifest = out.root / "manifest.sqlite"
+        report.update(created_at=now(), manifest_sha256=checksum(manifest))
+        with (out.root / "backup.json").open("x") as summary:
+            summary.write(canonical(report) + "\n")
+            summary.flush()
+            os.fsync(summary.fileno())
+        # A backup is not a live state directory and cannot be served by accident.
+        manifest.rename(out.root / "snapshot.sqlite")
+    return report
+
+
+def rebuild(store):
+    """Build a fresh derived database in a private restore destination."""
+    ensure_index(store)
+    counts = {"ready": 0, "failed": 0, "history": 0}
+    with store.connect() as db, store.connect(index=True) as idx:
+        rows = db.execute(ASSET + "ORDER BY asset_id").fetchall()
+        for row in rows:
+            item = as_asset(row)
+            if item["availability"] != "available" or item["ext"] not in PARSED:
+                continue
+            historical = item["revision"] != item["current_revision"]
+            if historical and item["parse_status"] != "ready":
+                continue
+            data = verified_bytes(store, db, item)
+            try:
+                parsed = knowledge.parse(item, data)
+            except ValueError:
+                check(item["parse_status"] != "ready", 409, "Previously indexed text failed recovery")
+                counts["failed"] += 1
+                state = "failed"
+            else:
+                with transaction(idx):
+                    knowledge.publish(idx, item, parsed)
+                state = "ready"
+                counts["history" if historical else "ready"] += 1
+            db.execute(
+                "UPDATE assets SET parse_status=?,indexed_version=? WHERE asset_id=?",
+                (state, knowledge.PARSER_VERSION if state == "ready" else None, item["asset_id"]),
+            )
+            db.execute(
+                """UPDATE jobs SET status=?,updated_at=?,claim=NULL WHERE asset_id=?
+                       AND status IN ('pending','processing')""",
+                (state, now(), item["asset_id"]),
+            )
+        advance(db, "index_generation")
+        check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Index check failed")
+    return counts
+
+
+def reconcile(authority, db):
+    """Fail closed if a newer release would be rolled back implicitly."""
+    with authority.connect() as live, transaction(live), transaction(db):
+        check(
+            setting(db, "cursor_secret") == setting(live, "cursor_secret")
+            or setting(db, "initialized") == setting(live, "initialized")
+            and db.execute("SELECT id FROM api_keys ORDER BY rowid LIMIT 1").fetchone()[0]
+            == live.execute("SELECT id FROM api_keys ORDER BY rowid LIMIT 1").fetchone()[0],
+            409,
+            "Authority belongs to a different library",
+        )
+        docs = {r["doc_id"]: r for r in live.execute("SELECT * FROM documents")}
+        saved = db.execute("SELECT doc_id,current_revision FROM documents").fetchall()
+        check(
+            {k for k, v in docs.items() if not v["deleted_at"]} <= {r["doc_id"] for r in saved},
+            409,
+            "New documents exist, take a fresh backup",
+        )
+
+        def heads(conn):
+            return dict(conn.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'"))
+
+        check(heads(live) == heads(db), 409, "Code snapshots changed, take a fresh backup")
+        for item in saved:
+            current = docs.get(item["doc_id"])
+            if not current or current["deleted_at"]:
+                db.execute(
+                    "UPDATE documents SET deleted_at=? WHERE doc_id=?",
+                    (current["deleted_at"] if current else now(), item["doc_id"]),
+                )
+            else:
+                check(
+                    current["current_revision"] == item["current_revision"],
+                    409,
+                    "Newer revisions exist, take a fresh backup",
+                )
+        # An equal revision number in two divergent restorations is not an identity.
+        pointers = "SELECT doc_id,asset_id FROM assets JOIN documents USING(doc_id) WHERE revision=current_revision AND deleted_at IS NULL"
+        check(
+            dict(live.execute(pointers)) == dict(db.execute(pointers)), 409, "Mismatched current assets"
+        )
+        for row in live.execute("SELECT * FROM collections"):
+            db.execute("INSERT OR REPLACE INTO collections VALUES(?,?,?)", tuple(row))
+        db.execute("DELETE FROM sessions")
+        db.execute("DELETE FROM api_keys")
+        db.executemany(
+            "INSERT INTO api_keys VALUES(?,?,?,?,?,?,?,?)", live.execute("SELECT * FROM api_keys")
+        )
+        db.execute("DELETE FROM audit")
+        db.executemany(
+            "INSERT INTO audit VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", live.execute("SELECT * FROM audit")
+        )
+        db.execute("UPDATE settings SET v=? WHERE k='cursor_secret'", (secrets.token_hex(32),))
+        for name in ("catalog_generation", "index_generation"):
+            db.execute(
+                "UPDATE settings SET v=? WHERE k=?",
+                (max(int(setting(db, name)), int(setting(live, name))) + 1, name),
+            )
+        audit(db, "local", "restore", 200)
+
+
+def restore(authority: Store, source: Path, target: Path):
+    source = source.resolve()
+    meta = json.loads((source / "backup.json").read_text())
+    check(checksum(source / "snapshot.sqlite") == meta["manifest_sha256"], 409, "Invalid backup digest")
+    with new_directory(target) as dest:
+        shutil.copyfile(source / "snapshot.sqlite", dest.root / "manifest.sqlite")
+        dest.migrate()
+        with dest.connect() as db:
+            report = copy_objects(db, Store(source), dest)
+            check(all(meta[key] == value for key, value in report.items()), 409, "Invalid inventory")
+        report.update(rebuild(dest))
+        with dest.connect() as db:
+            reconcile(authority, db)
+            inventory(db)
+            report["catalog_generation"] = int(setting(db, "catalog_generation"))
+    return report
+
+
+def verify(store: Store):
+    with store.connect() as db:
+        blobs = inventory(db)
+        for sha, size in blobs:
+            check(valid_blob(blob_path(store, sha), sha, size), 409, "Object verification failed")
+        result = {"objects": len(blobs), "catalog_generation": int(setting(db, "catalog_generation"))}
+        ready = db.execute(ASSET + "AND parse_status='ready'").fetchall()
+        if ready:
+            with store.connect(index=True) as idx:
+                check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Invalid index")
+                for row in ready:
+                    check(
+                        idx.execute(
+                            "SELECT 1 FROM extracted WHERE asset_id=? AND parser=?",
+                            (row["asset_id"], knowledge.PARSER_VERSION),
+                        ).fetchone(),
+                        409,
+                        "Incomplete index",
+                    )
+        return dict(result, indexed_revisions=len(ready))
