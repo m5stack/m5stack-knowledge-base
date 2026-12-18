@@ -311,14 +311,17 @@ def test_live_mock_sends_only_raw_query_and_limit_and_checks_both_mcp_views(monk
     assert bench.main(["--live"]) == 1 and len(calls) == 54
 
 
-@pytest.mark.parametrize("suite,n", [("field", 16), ("reserve", 24), ("acceptance", 36)])
+@pytest.mark.parametrize(
+    "suite,n",
+    [("field", 16), ("reserve", 24), ("acceptance", 36), ("transfer-a", 50), ("transfer-b", 50)],
+)
 def test_independent_set_is_digest_locked(tmp_path, monkeypatch, suite, n):
     data = bench.load_fixture(suite)
     assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
         e["product"] for c in DATA["cases"] for e in c["evidence"]
     )
     assert len(data["cases"]) == len({c["id"] for c in data["cases"]}) == n
-    for name in {"field": [], "reserve": ["field"], "acceptance": ["field", "reserve"]}[suite]:
+    for name in bench.SUITES[1 : bench.SUITES.index(suite)]:
         previous = bench.load_fixture(name)
         assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
             e["product"] for c in previous["cases"] for e in c["evidence"]
@@ -337,7 +340,7 @@ def test_independent_set_is_digest_locked(tmp_path, monkeypatch, suite, n):
     assert bench.score(responses)["passed"] == 0
     damaged = tmp_path / "field.json"
     damaged.write_bytes(bench.fixture(suite)[0].read_bytes() + b" ")
-    monkeypatch.setattr(bench, suite.upper(), damaged)
+    monkeypatch.setattr(bench, suite.upper().replace("-", "_"), damaged)
     with pytest.raises(ValueError):
         bench.load_fixture(suite)
     with pytest.raises(ValueError):

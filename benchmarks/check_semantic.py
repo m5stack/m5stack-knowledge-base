@@ -44,6 +44,11 @@ RESERVE_LOCK = "29895f49fda7323fb54700d50a4641a09a6c0d8d91db68fee5c28fe2948df7b5
 
 ACCEPTANCE = Path(__file__).with_name("products-acceptance-blind.json")
 ACCEPTANCE_LOCK = "01b7df5c6f484ff010b698c96ec379f6934d92f636646f6dd6cdd917226587c2"
+TRANSFER_A = Path(__file__).with_name("products-transfer-a.json")
+TRANSFER_A_LOCK = "bf222a2d6c77037c7a4904b376c881c35295be841ba0e28999e8dfef40543ab5"
+TRANSFER_B = Path(__file__).with_name("products-transfer-b.json")
+TRANSFER_B_LOCK = "9a88155cbb9bb0e4c3c2deb4787a7ca8516b15d7f23ea6a8e10ec10853f14800"
+SUITES = ("semantic", "field", "reserve", "acceptance", "transfer-a", "transfer-b")
 
 
 def _sha(value):
@@ -56,7 +61,11 @@ def _require(condition):
 
 
 def fixture(suite):
-    _require(suite in {"semantic", "field", "reserve", "acceptance"})
+    _require(suite in SUITES)
+    if suite == "transfer-a":
+        return TRANSFER_A, TRANSFER_A_LOCK
+    if suite == "transfer-b":
+        return TRANSFER_B, TRANSFER_B_LOCK
     if suite == "acceptance":
         return ACCEPTANCE, ACCEPTANCE_LOCK
     if suite == "reserve":
@@ -410,9 +419,7 @@ def main(argv=None) -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--live", action="store_true")
     action.add_argument("--verify-git", type=Path, metavar="DOCS")
-    parser.add_argument(
-        "--suite", choices=("semantic", "field", "reserve", "acceptance"), default="semantic"
-    )
+    parser.add_argument("--suite", choices=SUITES, default="semantic")
     args = parser.parse_args(argv)
     if args.live:
         return run_service(lambda client, _: evaluate(client, args.suite))

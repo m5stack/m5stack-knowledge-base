@@ -1,0 +1,1653 @@
+{
+  "schema_version": 1,
+  "source_rev": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "collection": "products-docs",
+  "catalog": {
+    "path": "static/json/product_collection_cn.json",
+    "sha256": "fd3c8ad494666f1961c998f8e7a5d24c7accc02754fde411dd82bf86c69da3a6",
+    "public": true
+  },
+  "instructions": "仅 q 是检索输入。所有期望内容仅供离线核对。证据数组列出需覆盖的公开文献位置。反例中的证据用于说明条件或适用边界，不代表可以据此给出唯一数值。",
+  "coordinates": "路径相对于公开文档仓库，行号和表格列均从 1 开始。整页摘要按原始文件字节计算。行摘要按 UTF-8 去掉行尾换行符后计算，单元格摘要按保留原标记、去掉首尾空白的单元格计算。",
+  "counts": {
+    "questions": 50,
+    "products": 55,
+    "series": 24,
+    "expect": {
+      "specification": 28,
+      "insufficient_evidence": 5,
+      "body_only": 12,
+      "clarify": 5
+    },
+    "anchors": {
+      "name": 23,
+      "sku": 22,
+      "ambiguous": 5
+    }
+  },
+  "cases": [
+    {
+      "id": "transfer-b-01",
+      "q": "Unit UHF-RFID 批量盘点，标签缓存区能存下多少个标签？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "缓存区可存 200 个标签。",
+      "reason": "该数值描述标签缓存容量。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_UHF-RFID.md",
+          "product": "Unit UHF-RFID",
+          "sku": "U107",
+          "series": "无线通信",
+          "title": "Unit UHF-RFID",
+          "sha256": "76ea4ef09d96c8c68783cf7211af4f11d8477cf46f9416d0e8c667b47725b3eb",
+          "section": "规格参数",
+          "section_line": 42,
+          "line": 50,
+          "line_sha256": "f6bb01d455c626a46198a086df0fc0bb7d3611469f804c0f266a0bfe708f4b50",
+          "key_values": [
+            "200 标签"
+          ],
+          "attribute": "标签缓存区",
+          "column": 2,
+          "raw_cell_sha256": "03be6845fc46f0bcf4c81ab4577a3bfd4f40301c16b36d303d13d06ff32245e8"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-02",
+      "q": "车间 25°C，Unit NCIR 对着 120°C 的工件测，这时测温误差能保证在多少度以内？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "资料不足，无法确认这一工况的误差上限。",
+      "reason": "精度值要求环境和物体均在 0 至 50°C，工件温度超出该条件。可测到这个温度也无法证明该精度。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_NCIR.md",
+          "product": "Unit NCIR",
+          "sku": "U028",
+          "series": "传感器",
+          "title": "Unit NCIR",
+          "sha256": "c15308cdc7ebfc7acd1f5d20f16a4802531351e111dcf848c36898918902f174",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 45,
+          "line_sha256": "43a320ceb79be89102d1e89e34d714a8b70b13c02d86b4ff485fae86ee669f76",
+          "key_values": [
+            "±0.5 °C",
+            "环境温度和被测物体温度均为 0 ~ 50 °C"
+          ],
+          "attribute": "测量精度",
+          "column": 2,
+          "raw_cell_sha256": "df24ad796ea1e7cc0b4a537a996c3feed607d8ecaf28389cef7c779044cfd1a8"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-03",
+      "q": "UnitV2 连电脑看画面时老卡，文档推荐用哪两个浏览器？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "推荐使用 Edge 和 Chrome。",
+      "reason": "连接注意事项列出推荐浏览器并说明了可能的卡顿现象。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/UnitV2.md",
+          "product": "UnitV2",
+          "sku": "U078-D",
+          "series": "摄像头",
+          "title": "UnitV2",
+          "sha256": "51b9cd42c1b1384fb292083ab06bc04453f58010a12f2045daa78dc4d0766b02",
+          "section": "注意事项",
+          "section_line": 23,
+          "line": 25,
+          "line_sha256": "360adcbb96cef917f6ee411fe4025915ec846336c8fe2f4033216caa2fb04a73",
+          "key_values": [
+            "推荐使用 Edge 和 Chrome",
+            "画面不流畅"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-04",
+      "q": "给 Unit Glass 画 UI，整屏画布开多少像素，点亮后是什么颜色？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "整屏分辨率为 128 × 64 像素，显示颜色为蓝色。",
+      "reason": "整屏分辨率和显示颜色见规格的两个独立条目，透明区另有尺寸。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_Glass.md",
+          "product": "Unit Glass",
+          "sku": "U158",
+          "series": "人机交互",
+          "title": "Unit Glass",
+          "sha256": "114bb74611a048fdea9f39866cfafc41819a1538868f6a0b3b91c4b2d3ee5bc0",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 46,
+          "line_sha256": "9f3499a764dc00f12d020a64782d6443ffd71abfeaacd0bdff7c89bfea7ff23c",
+          "key_values": [
+            "128 x 64"
+          ],
+          "attribute": "分辨率",
+          "column": 2,
+          "raw_cell_sha256": "2c8d93c8a40d03dbf889dde56b291ceb3554a4bc039c89ced74bb9b566619766"
+        },
+        {
+          "path": "static/zh_CN/unit/Unit_Glass.md",
+          "product": "Unit Glass",
+          "sku": "U158",
+          "series": "人机交互",
+          "title": "Unit Glass",
+          "sha256": "114bb74611a048fdea9f39866cfafc41819a1538868f6a0b3b91c4b2d3ee5bc0",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 47,
+          "line_sha256": "bee4a5026a4e0798a77c3bc54f37f683feb95fe033637da16c2149ee602dfe27",
+          "key_values": [
+            "蓝色"
+          ],
+          "attribute": "显示颜色",
+          "column": 2,
+          "raw_cell_sha256": "67035e6b7f82acdb9ab43bb4925f377f4a7e5a5a3cc61b8eb3db2038364c3cf3"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-05",
+      "q": "K146 用电池，挂着 4G 网一直待机能撑多久？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "4G 联网待机续航为 3 小时 18 分钟。",
+      "reason": "续航表分别列出两种联网方式，本题取 4G 待机值。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/core/Xiaozhi_Card_Kit.md",
+          "product": "Xiaozhi Card Kit（小智墨伴）",
+          "sku": "K146",
+          "series": "E-Paper",
+          "title": "Xiaozhi Card Kit（小智墨伴）",
+          "sha256": "1112e37cdc9b39c551ac711863b6940dae411818311cd301a59423836eb32a7f",
+          "section": "规格参数",
+          "section_line": 73,
+          "line": 86,
+          "line_sha256": "168a09828f4faba12bc0a6e6ebcb19bf5ce6c0949ebaae128abeb6633e47db51",
+          "key_values": [
+            "4G 联网",
+            "3h18min"
+          ],
+          "attribute": "电池续航（待机状态）",
+          "column": 2,
+          "raw_cell_sha256": "458ee8983f6acb0f38e217164cdef867ca906daf68acd657d94350882558b51e"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-06",
+      "q": "Hat ToF 想测到两米，得开哪个模式，现场光线有什么要求？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "需要启用 Long Range 模式，并处于无红外线干扰的黑暗环境。",
+      "reason": "测量环境说明限定了达到两米所需的设置和光照条件。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/hat/Hat_ToF.md",
+          "product": "Hat ToF",
+          "sku": "U072",
+          "series": "传感器",
+          "title": "Hat ToF",
+          "sha256": "5f8be930895b2389039d624aabbbe638535c1fc70f20a64bd736917d9960b6b5",
+          "section": "操作说明",
+          "section_line": 58,
+          "line": 60,
+          "line_sha256": "4f10ed1a375601a416bbb3fcef43f95c3a786f40a76940b0228f068b36f45a78",
+          "key_values": [
+            "200cm",
+            "Long Range",
+            "无红外线干扰的黑暗环境"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-07",
+      "q": "同事说是 Atom JoyStick，没记版次，随套件配的电池有多少 mAh？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请核对完整版本或货号。Atom JoyStick 配 300 mAh，Atom JoyStick v1.1 配 320 mAh。",
+      "reason": "两个版本的随附电池容量不同，未给版次时应先澄清。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/app/Atom_JoyStick.md",
+          "product": "Atom JoyStick",
+          "sku": "K137",
+          "series": "Atom Kit",
+          "title": "Atom JoyStick",
+          "sha256": "6c07df97ad309789430f5bd666033cc43af6eff81999070462e0491ebad83119",
+          "section": "规格参数",
+          "section_line": 57,
+          "line": 65,
+          "line_sha256": "cb41107ffd9629295ee8065c4f7ee26d25b359ef99bcabddb5e6e20b24da1753",
+          "key_values": [
+            "300mAh"
+          ],
+          "attribute": "电池电量",
+          "column": 2,
+          "raw_cell_sha256": "b415893a857db633a959e7f534b650880e607f481b27af190c1b14b1f52f8076"
+        },
+        {
+          "path": "static/zh_CN/app/Atom_JoyStick_v1.1.md",
+          "product": "Atom JoyStick v1.1",
+          "sku": "K137-V11",
+          "series": "Atom Kit",
+          "title": "Atom JoyStick v1.1",
+          "sha256": "8e28687ec96e6d524677e66b0f1648c8dcb56152afd04281a6de6824f9658310",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 75,
+          "line_sha256": "de627b4c2a3ee8c3705c5713a40bc2be4f510df4844597a659617069b6cc482c",
+          "key_values": [
+            "320mAh"
+          ],
+          "attribute": "电池规格",
+          "column": 2,
+          "raw_cell_sha256": "9a54cf7a6dcb7d55c6f22d5390d72158c0e7253c7c5a06ad686a7a5744c55479"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-08",
+      "q": "M133 的 IN+ 到 IN- 之间，典型输入阻抗是多少欧？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "典型输入阻抗为 200 Ω。",
+      "reason": "端子对和典型值条件均由该行属性限定。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/module/Module13.2_AIN4-20mA.md",
+          "product": "Module13.2 AIN4-20mA",
+          "sku": "M133",
+          "series": "Module13.2",
+          "title": "Module13.2 AIN4-20mA",
+          "sha256": "f9fed4c173a334510524471ab5e20a8113c09a519a2c52304f78493115858b54",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 52,
+          "line_sha256": "fa5d6153642463c1887abbf5bac08488f745668172fb9ddfebfd96ecc04e3592",
+          "key_values": [
+            "200Ω"
+          ],
+          "attribute": "IN+ 与 IN- 输入阻抗典型值",
+          "column": 2,
+          "raw_cell_sha256": "5bf677ad23173272195d3e446d6a2d749da9ead0be3655617ced4c2fbbaae271"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-09",
+      "q": "做语音采集，Atom VoiceS3R 用的 codec 是哪颗，麦克风 SNR 有多少？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "音频编解码器是 ES8311，麦克风信噪比为 65 dB。",
+      "reason": "编解码器型号与麦克风信噪比分别由两个器件条目说明。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/core/Atom_VoiceS3R.md",
+          "product": "Atom VoiceS3R",
+          "sku": "C126-ECHO",
+          "series": "Atom",
+          "title": "Atom VoiceS3R",
+          "sha256": "6445ddf9155db2cc54dfb18015ef2c529406a993c1eedc65fb7b9317ffdd1f99",
+          "section": "规格参数",
+          "section_line": 62,
+          "line": 70,
+          "line_sha256": "847a1d3d0eff825edcc231018282c89a320960866a42421825daf2d1cd58b21a",
+          "key_values": [
+            "ES8311"
+          ],
+          "attribute": "音频编解码器",
+          "column": 2,
+          "raw_cell_sha256": "234f5c503339bf36d456ad59cae21752d6980a31179de1c4554f7889943fb6c7"
+        },
+        {
+          "path": "static/zh_CN/core/Atom_VoiceS3R.md",
+          "product": "Atom VoiceS3R",
+          "sku": "C126-ECHO",
+          "series": "Atom",
+          "title": "Atom VoiceS3R",
+          "sha256": "6445ddf9155db2cc54dfb18015ef2c529406a993c1eedc65fb7b9317ffdd1f99",
+          "section": "规格参数",
+          "section_line": 62,
+          "line": 71,
+          "line_sha256": "cba3b2a88163db04819227c680d5c487673a320dd3840890b408b00e9e577489",
+          "key_values": [
+            "信噪比",
+            "65 dB"
+          ],
+          "attribute": "麦克风",
+          "column": 2,
+          "raw_cell_sha256": "654f25161e268ac89b235325fa78471d13c02a6098d32f6fa317c1c3de94f531"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-10",
+      "q": "M039 的 X、Y、Z 轴能各设各的微步细分吗？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "不能。三轴共用同一套细分设置。",
+      "reason": "操作说明指出细分控制位由三轴共用，支持的档位列表本身不能说明是否独立。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/module/Module13.2_Stepmotor_Driver.md",
+          "product": "Module13.2 Stepmotor Driver",
+          "sku": "M039",
+          "series": "Module13.2",
+          "title": "Module13.2 Stepmotor Driver",
+          "sha256": "07eaadfd6329ca82377f7908ccc32fe221dca85ef843e7af62198f7dc5a49106",
+          "section": "操作说明",
+          "section_line": 68,
+          "line": 72,
+          "line_sha256": "33973f0eb6685a7a2f09acc0c8b9475dfc1094301a0368aedf2c347c0093c6f3",
+          "key_values": [
+            "设置细分",
+            "三轴共用同一设置"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-11",
+      "q": "U233 选配 AB 相编码器，每转脉冲数支持什么范围？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "支持 3 到 15 PPR。",
+      "reason": "编码器输入参数用 PPR 给出支持范围。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_4EncoderMotor_Driver.md",
+          "product": "Unit 4EncoderMotor Driver",
+          "sku": "U233",
+          "series": "驱动单元",
+          "title": "Unit 4EncoderMotor Driver",
+          "sha256": "ec0e32042afa224d2b1b47d3ca681b65a4a9bc19aac21dfc907043697c837fab",
+          "section": "规格参数",
+          "section_line": 70,
+          "line": 79,
+          "line_sha256": "6ca9fff3ad30a3f655bec6ec3aa6f8e68f5153138994d49c792f41acb8e8dd20",
+          "key_values": [
+            "AB 编码器输入",
+            "3 ~ 15 PPR"
+          ],
+          "attribute": "编码器",
+          "column": 2,
+          "raw_cell_sha256": "27e380fb53ba401a2ac8903e7012a839de652eb413735ac2f328cc7ac50567ec"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-12",
+      "q": "Faces Finger 采集一帧指纹，感应阵列横竖各有多少像素？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "感应阵列为 160 × 160 像素。",
+      "reason": "阵列尺寸直接给出两个方向的像素数，灰度级和 DPI 各有独立含义。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/faces/Faces_Finger.md",
+          "product": "Faces Finger",
+          "sku": "A066",
+          "series": "Faces",
+          "title": "Faces Finger",
+          "sha256": "1a7dd780a5f306c57da78725b66a23af58d17bffd04aa5a7ba91b9dd5f8d06e3",
+          "section": "规格参数",
+          "section_line": 31,
+          "line": 35,
+          "line_sha256": "c7bbb91a63edb0352b3190d6828e95589a04946dd28fba154c601a71f4ec63e2",
+          "key_values": [
+            "160 x 160 像素"
+          ],
+          "attribute": "感应阵列尺寸",
+          "column": 2,
+          "raw_cell_sha256": "5930fbff80fc39d4b06d06d671555f37519c8ad30f01e7a1b598673590c54b66"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-13",
+      "q": "帮我对一下 A172 的 BOM，SDIO 连接器的完整料号是什么？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "接口规格为 HC-PBB40C-20DP-0.4V-02。",
+      "reason": "SDIO 接口规格一行给出了带后缀的完整标识。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/stamp/Stamp-AddOn_C6_For_P4.md",
+          "product": "Stamp-AddOn C6 For P4",
+          "sku": "A172",
+          "series": "Stamp",
+          "title": "Stamp-AddOn C6 For P4",
+          "sha256": "2b10c0de1708177d5a8f898e41a454358213fdb12d2842f740a68105273a7989",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 55,
+          "line_sha256": "bac2e9255bd1bc347e246fdc6c87b2eb6aa20aca7c394e4840f00da06aeb05c3",
+          "key_values": [
+            "HC-PBB40C-20DP-0.4V-02"
+          ],
+          "attribute": "SDIO 接口规格",
+          "column": 2,
+          "raw_cell_sha256": "754fd529f9c4309fcbdb94f681c545c8923d65fd7d9075220de2298c800f3245"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-14",
+      "q": "K023-B 测 0.3 微米的颗粒，计数效率有几成？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "0.3 微米时为 50%，即五成。",
+      "reason": "计数效率分粒径列出，较大颗粒对应另一档效率。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/app/PM2.5_Air_Quality_Kit-SHT30.md",
+          "product": "PM2.5 Air Quality Kit-SHT30",
+          "sku": "K023-B",
+          "series": "其他",
+          "title": "PM2.5 Air Quality Kit-SHT30",
+          "sha256": "03977fe78cc6951b28cbb7e9891b2db1791f7adc6d9e87c69ccfff88f8f98c33",
+          "section": "规格参数",
+          "section_line": 56,
+          "line": 64,
+          "line_sha256": "4bdaa5555a1d0a99c9d12800d57dfd9bd5196bd59495421b27155055011c8df1",
+          "key_values": [
+            "50%@0.3 微米"
+          ],
+          "attribute": "颗粒物计数效率",
+          "column": 2,
+          "raw_cell_sha256": "583d4d0134adeaa39bda4f0898d710a275e938fddf00940ec622df69145ceef2"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-15",
+      "q": "U019 的探针能一直埋在潮湿的花土里做长期监测吗？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "不宜长期放在潮湿环境。电极没有防腐和防水能力，资料将其用途限定为概念验证。",
+      "reason": "操作注意事项直接说明了电极的防护限制和适用场景。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_Earth.md",
+          "product": "Unit Earth",
+          "sku": "U019",
+          "series": "传感器",
+          "title": "Unit Earth",
+          "sha256": "f9776459bb20a97ccea4a30194179711b9b86a464fd2b3ed6c16634c5ed6725a",
+          "section": "操作说明",
+          "section_line": 42,
+          "line": 44,
+          "line_sha256": "c1ab12f33545e62f89809d53471c17f7f4e484e532dec63c4cacf98a573f8bee",
+          "key_values": [
+            "并不防腐或防水",
+            "仅用于概念验证",
+            "长时间放置在潮湿的环境中"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-16",
+      "q": "这块扩展单元只能看清 EXT.IO，最后有没有数字看不出来，I2C 应该找哪个地址？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请先确认尾部有没有数字 2。Unit EXT.IO 标注 0x27，Unit EXT.IO2 标注 0x45。",
+      "reason": "后缀区分了两种扩展单元，两者的通信地址不同。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_EXT.IO.md",
+          "product": "Unit EXT.IO",
+          "sku": "U011",
+          "series": "拓展单元",
+          "title": "Unit EXT.IO",
+          "sha256": "13684aab0d5c60ea6d620be24f4438da264a4e3b15078efb1fa1572aff51c1eb",
+          "section": "规格参数",
+          "section_line": 30,
+          "line": 34,
+          "line_sha256": "7fe13da87f68aa2b1c6b92562dcdd95b15bad5cdb0fe13265a7b6864be75cf40",
+          "key_values": [
+            "0x27"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "4ad0c81429803b42425802c3527530d90b77a204ae7b8229882bd391f114884c"
+        },
+        {
+          "path": "static/zh_CN/unit/Unit_EXT.IO2.md",
+          "product": "Unit EXT.IO2",
+          "sku": "U011-B",
+          "series": "拓展单元",
+          "title": "Unit EXT.IO2",
+          "sha256": "538d71320815329f71d1c4d0bcdfc83a27d338f2ca318fe612da0adedcd755b5",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 45,
+          "line_sha256": "1d19577627ec35141bf26fbe23b6505dc8dedf09bf4c1078c7138cdbe3e1c18c",
+          "key_values": [
+            "0x45"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "d50157c69e4d638364c57a51f8434e84d619a44fbf5248bd0fda041775e37c79"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-17",
+      "q": "Cap LoRa-1262 切到 FSK 调制时，接收灵敏度能到多少 dBm？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "资料不足，无法确认 FSK 调制下的接收灵敏度。",
+      "reason": "给出的灵敏度仅对应 LoRa 低速率模式，不能直接用于 FSK。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/cap/Cap_LoRa-1262.md",
+          "product": "Cap LoRa-1262",
+          "sku": "U214",
+          "series": "无线通信",
+          "title": "Cap LoRa-1262",
+          "sha256": "658b3a7591aa74f6585b5a3d6e30a8215856cb63ad9932b4ab2e182043930b86",
+          "section": "规格参数",
+          "section_line": 56,
+          "line": 66,
+          "line_sha256": "e13492aca61bd6067d3c50cd9e00b9267a6686d90219f623bad8e62330207bcb",
+          "key_values": [
+            "-147dBm",
+            "LoRa 低速率模式"
+          ],
+          "attribute": "LoRa 接收灵敏度",
+          "column": 2,
+          "raw_cell_sha256": "60a2e12b28d133ec6c854dadfc266e9f30c930a1b226e49de6d9e74217f03af8"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-18",
+      "q": "仓库要核对 A034，20cm 那包五根线合起来多重？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "20 cm、5 根装的重量为 22.0 g。",
+      "reason": "同一货号下有不同线长和包装数量，应核对 20 cm 的五根装。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/cable/Grove_Cable.md",
+          "product": "Grove Cable",
+          "sku": "A034",
+          "series": "线材",
+          "title": "Grove Cable",
+          "sha256": "a06d502690a0831a2faa9c6e06caeacd7aa9044e842083507cf9ef50db6a75c3",
+          "section": "规格参数",
+          "section_line": 27,
+          "line": 33,
+          "line_sha256": "ca5583a2260345de30c7e6a7b851afb3a82347ba9805b6d1483ea3686dd532de",
+          "key_values": [
+            "22.0g"
+          ],
+          "attribute": "20cm (5pcs) 重量",
+          "column": 2,
+          "raw_cell_sha256": "bd4798b092e5073e62118462085e4f8d34155de23ff8fcaa5263c1b1e7adf431"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-19",
+      "q": "A105 串口收数据时，接收缓冲区能放多少字节？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "接收缓冲区为 576 字节。",
+      "reason": "同一格同时列出收发两侧容量，本题只取接收侧。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/ESP32_Downloader_Kit.md",
+          "product": "ESP32 Downloader Kit",
+          "sku": "A105",
+          "series": "其他",
+          "title": "ESP32 Downloader Kit",
+          "sha256": "76f6622422cc6a2a0d3239695227a50dd593d42693ea1be0b48164dd451b5043",
+          "section": "规格参数",
+          "section_line": 36,
+          "line": 44,
+          "line_sha256": "81ee9ee7eabdd3d0a962b9a6a09caff98db6d914e98300cfa780c855c723a5ef",
+          "key_values": [
+            "576 字节的接收缓冲区"
+          ],
+          "attribute": "缓冲区",
+          "column": 2,
+          "raw_cell_sha256": "097f87f13d711c5eb4e6f4c675a0db907d0b65aee776bd66bc1012f6b3ecab65"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-20",
+      "q": "M122 刷好固件了，boot0 的拨动开关怎么拨才能从闪存跑我自己的程序？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "拨到 0 端拉低，即从闪存读取用户程序的正常使用模式。",
+      "reason": "拨动开关说明区分了烧写状态和正常启动状态。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/module/Module13.2_4In8Out.md",
+          "product": "Module13.2 4In8Out",
+          "sku": "M122",
+          "series": "Module13.2",
+          "title": "Module13.2 4In8Out",
+          "sha256": "8ada8e5da14a550e9c23234a1930b455963485af68c092c58fec0f54152c3675",
+          "section": "操作说明",
+          "section_line": 54,
+          "line": 56,
+          "line_sha256": "706a534171ec3f86cf6efa356e57de9396e454baf4f2aea342adc74c28ea7fbb",
+          "key_values": [
+            "拨到 0 端拉低",
+            "从闪存开始读取用户程序"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-21",
+      "q": "准备换摄像头模组，只知道是 PoE CAM-W，没拿到修订号。图像传感器该买哪款？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请先核对版本。Unit PoE CAM-W 使用 OV2640，Unit PoE CAM-W v1.1 使用 OV3660。",
+      "reason": "同一简称对应不同修订版，模组的图像传感器型号随版本变化。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_PoE_CAM-W.md",
+          "product": "Unit PoE CAM-W",
+          "sku": "U121-B",
+          "series": "摄像头",
+          "title": "Unit PoE CAM-W",
+          "sha256": "b58c2ee3847124643b9864ae31f370a3c3c06da2abc98990eeb654aa2e17c2cf",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 55,
+          "line_sha256": "be83bd0010c490b221b27ec61b0f6cad1bb8a8f4c87e51ed5485460c6a84fdd2",
+          "key_values": [
+            "OV2640"
+          ],
+          "attribute": "摄像头模块",
+          "column": 2,
+          "raw_cell_sha256": "c0bb52ead89e2b963fd118c03af380978688f97b28832b18e4be00dc95d04079"
+        },
+        {
+          "path": "static/zh_CN/unit/Unit_PoE_CAM-W_v1.1.md",
+          "product": "Unit PoE CAM-W v1.1",
+          "sku": "U121-B-V11",
+          "series": "摄像头",
+          "title": "Unit PoE CAM-W v1.1",
+          "sha256": "d1f4abde17619fdffb47eeed916e7d0b61f62efced9e36dd77400a4bd1be0f71",
+          "section": "规格参数",
+          "section_line": 51,
+          "line": 56,
+          "line_sha256": "734252a486aedda42b470c5bbe934b11b9ed862e3f4d19ad75128c2b2ee42b07",
+          "key_values": [
+            "OV3660"
+          ],
+          "attribute": "摄像头模块",
+          "column": 2,
+          "raw_cell_sha256": "6a26fc14a52bba61b4d14ee9fcfc22a9ac0274ad16c71e4eb268f7fcb7ada710"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-22",
+      "q": "U224 蜂鸣器接 5V，用 9.9kHz、50% 占空比让它响，这时板子电流多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "该鸣响条件下为 198.3 mA。",
+      "reason": "工作功耗一栏给出 5 V 电源下的电流，并注明了鸣响频率与占空比。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/chain/Chain_Buzzer.md",
+          "product": "Chain Buzzer",
+          "sku": "U224",
+          "series": "人机交互",
+          "title": "Chain Buzzer",
+          "sha256": "346f5ab9d1c810d9d1699af3088d608dae31407f0bdc7cd1f7c63f7385b1dce8",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 56,
+          "line_sha256": "7e2ddd00bf9a78c79a485c76b1c3249abebddaf7c1a35b4a5eeb794b00464994",
+          "key_values": [
+            "5V@198.3mA",
+            "占空比 50%",
+            "9.9kHz"
+          ],
+          "attribute": "工作功耗",
+          "column": 2,
+          "raw_cell_sha256": "8c41d79a5c901fbbdd1026f8bb4cf910b6afb90c1443628fcfe4b74929d2374a"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-23",
+      "q": "A166 接 5V，录音的时候从电源取多少毫安？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "5 V 录音模式下电流为 12.71 mA。",
+      "reason": "该行按待机、录音和播放音量分列，需取录音工况。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/atom/Atomic_Audio-3.5_Base.md",
+          "product": "Atomic Audio-3.5 Base",
+          "sku": "A166",
+          "series": "Atomic Base",
+          "title": "Atomic Audio-3.5 Base",
+          "sha256": "973f5a22d4a349fb663a1ded034eace88fc266de10fea9fc44d2f821f77078b8",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 55,
+          "line_sha256": "28f5d57103ff1c294c5c3afc4d9a929521ea391cace682fb310c22d204eec1de",
+          "key_values": [
+            "录音模式",
+            "5V@12.71mA"
+          ],
+          "attribute": "功耗",
+          "column": 2,
+          "raw_cell_sha256": "a01859e235428351642552ab2afe6e2c6afdfc0225c945aa3f813ae857552743"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-24",
+      "q": "我手里是 Mini BPS 小气压计，新旧版分不清，温度读数最小一格是多少度？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请确认是哪一版。Unit Mini BPS 的温度分辨率为 0.01°C，Unit Mini BPS v1.1 为 0.0002°C。",
+      "reason": "两版的温度分辨率不同，共同简称不足以确定读数步进。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_Mini_BPS.md",
+          "product": "Unit Mini BPS",
+          "sku": "U090",
+          "series": "传感器",
+          "title": "Unit Mini BPS",
+          "sha256": "412cb8e9bd476d202c39b4e08af8143d91aff130bf73437da5622ec26ffacaa3",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 51,
+          "line_sha256": "bc7a9f070b770fe92313f0f5e68a5673cefb95e3786d3199cebf6622caebcd24",
+          "key_values": [
+            "0.01°C"
+          ],
+          "attribute": "温度分辨率",
+          "column": 2,
+          "raw_cell_sha256": "7f51a8512ba1941cd7ada93f9671a3cb59158fa886b77ed516a96bb8de714ba8"
+        },
+        {
+          "path": "static/zh_CN/unit/Unit_Mini_BPS_v1.1.md",
+          "product": "Unit Mini BPS v1.1",
+          "sku": "U090-B",
+          "series": "传感器",
+          "title": "Unit Mini BPS v1.1",
+          "sha256": "7899ebad3831505e95191d1b55e042f579375010aa93b5c0eb7c5b10231e8a19",
+          "section": "规格参数",
+          "section_line": 37,
+          "line": 46,
+          "line_sha256": "7678f56e197289ed51c4a2414e2d3efd85d1b760d5ddc33bd1428f6dbb3b5e94",
+          "key_values": [
+            "0.0002°C"
+          ],
+          "attribute": "温度分辨率",
+          "column": 2,
+          "raw_cell_sha256": "f62a4b10918de6f9068116c950ccdb4bffdb925852c33d428b370d4a757ca58d"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-25",
+      "q": "StamPLC AC 继电器的动作时间和释放时间，上限各是几毫秒？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "动作时间不超过 10 ms，释放时间不超过 5 ms。",
+      "reason": "两个方向的时间均为上界，需要保留不等号含义。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/stamplc/StamPLC_AC.md",
+          "product": "StamPLC AC",
+          "sku": "A160",
+          "series": "扩展模块",
+          "title": "StamPLC AC",
+          "sha256": "6c20216d8e89a7ec33c72b856df8b485446177221cb0ce68c58810b8434f1d1b",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 56,
+          "line_sha256": "18b844626588c0dceafd5f4ef0ff11fce923d2bcfd67e7ed120fcab795d4eccb",
+          "key_values": [
+            "≤ 10ms"
+          ],
+          "attribute": "动作时间",
+          "column": 2,
+          "raw_cell_sha256": "ea83be1460d9a99168663f38492711616dc6b8335d89eba286c497fb62bcc39a"
+        },
+        {
+          "path": "static/zh_CN/stamplc/StamPLC_AC.md",
+          "product": "StamPLC AC",
+          "sku": "A160",
+          "series": "扩展模块",
+          "title": "StamPLC AC",
+          "sha256": "6c20216d8e89a7ec33c72b856df8b485446177221cb0ce68c58810b8434f1d1b",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 57,
+          "line_sha256": "a8b35153d5a6d3e1e891ec75c2efc296ff9e87cfb050e84b6a2583725cea73b7",
+          "key_values": [
+            "≤ 5ms"
+          ],
+          "attribute": "释放时间",
+          "column": 2,
+          "raw_cell_sha256": "a61e73a8504eb8c7f499ac0469c6d525228b2adc8bcd8ffa5be7b115f0fb2963"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-26",
+      "q": "U173 在暗处扫纸上的二维码，环境照度最低要多少 lux 才能读出来？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "资料不足，无法确认最低环境照度。",
+      "reason": "照明条目给出了补光光源类型，未规定可成功识读的最低环境照度。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_QRCode.md",
+          "product": "Unit QRCode",
+          "sku": "U173",
+          "series": "其他",
+          "title": "Unit QRCode",
+          "sha256": "1bc4c308ec74308bb9e9b1aa8080398f2acae6dbe1807e1f66f33a62a864caf4",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 49,
+          "line_sha256": "ae079d031ce25ca3efcef97f0811176b91f36b40598104be131bcfca2b7e93d7",
+          "key_values": [
+            "白光 LED"
+          ],
+          "attribute": "照明",
+          "column": 2,
+          "raw_cell_sha256": "c4b356491d88cf2e75a9e49674df5921a4df879ffa99dd7f2ac84c5ea416a6d9"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-27",
+      "q": "A151 备料，管理充放电的和负责升压的分别是哪两颗芯片？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "充放电芯片为 LGS4056HDA，升压芯片为 ETA9085E10。",
+      "reason": "按功能分别对应充放电和升压两个器件。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/atom/Atomic_Battery_Base.md",
+          "product": "Atomic Battery Base",
+          "sku": "A151",
+          "series": "Atomic Base",
+          "title": "Atomic Battery Base",
+          "sha256": "ffe0cb265a9c649b49f5ea6734cf61035139d98d7b308a692f3557473c5be2ad",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 47,
+          "line_sha256": "e77e9d2ceb8840bb58c29cff90639f0e4fa27b756f4022d0d1ed4006202b110c",
+          "key_values": [
+            "LGS4056HDA"
+          ],
+          "attribute": "充放电芯片",
+          "column": 2,
+          "raw_cell_sha256": "a4f834be9db777edf5d5cdac6dc3bc1a9b35f651e349d4aff45b19751da840f4"
+        },
+        {
+          "path": "static/zh_CN/atom/Atomic_Battery_Base.md",
+          "product": "Atomic Battery Base",
+          "sku": "A151",
+          "series": "Atomic Base",
+          "title": "Atomic Battery Base",
+          "sha256": "ffe0cb265a9c649b49f5ea6734cf61035139d98d7b308a692f3557473c5be2ad",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 48,
+          "line_sha256": "d1311b84a306ddf3f787d5b1f5da88a7f3e100651ee901cdac844468f9431709",
+          "key_values": [
+            "ETA9085E10"
+          ],
+          "attribute": "升压芯片",
+          "column": 2,
+          "raw_cell_sha256": "59239ec7b38dc5d88b99aa969eb6fce505043ab3c77bce48a5294c863a40e48c"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-28",
+      "q": "S005 的 RTC 在室温下连续走一天，最坏会跑偏几秒？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "资料不足，无法确认一天内的最大计时偏差。",
+      "reason": "规格只标出 RTC 型号，页面未给出室温走时误差或可换算日误差的精度界限。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/stamp/Stamp_Timer_Power.md",
+          "product": "Stamp Timer Power",
+          "sku": "S005",
+          "series": "其他",
+          "title": "Stamp Timer Power",
+          "sha256": "d6ce5f0607b917921a80b207b94973897d3a8f8d7f058df70ee9630a21921bb9",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 47,
+          "line_sha256": "41c45d7805e8bdc68d0142699b70015246052f6d37f2d3378ae23ba4f332b4de",
+          "key_values": [
+            "BM8563"
+          ],
+          "attribute": "RTC",
+          "column": 2,
+          "raw_cell_sha256": "fb1e581e64a50e3b5a3cca8f504c7a39e693ad4af4e75c5b36ff3d6e3bab75d1"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-29",
+      "q": "U012-B 做模拟量输出，电压误差和电压线性度误差分别标了多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "输出电压误差小于 0.2%，输出电压线性度误差为 0.01%。",
+      "reason": "两个误差指标分别列出，只有前者带严格小于号。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_DAC2.md",
+          "product": "Unit DAC2",
+          "sku": "U012-B",
+          "series": "传感器",
+          "title": "Unit DAC2",
+          "sha256": "ea67f2afcecae6f47d2aadd2cba1b273cb08aca5b663615f20ec3f61ca6c3703",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 46,
+          "line_sha256": "c5d1ac9eba68c786292280a2e4ee9fe26ae54725f393c0c7feb71797bc932213",
+          "key_values": [
+            "<0.2%"
+          ],
+          "attribute": "输出电压误差",
+          "column": 2,
+          "raw_cell_sha256": "349270c7e8dfab977469cf0c5e02596b20681687fe4bd54496d6d65d55f0aa9c"
+        },
+        {
+          "path": "static/zh_CN/unit/Unit_DAC2.md",
+          "product": "Unit DAC2",
+          "sku": "U012-B",
+          "series": "传感器",
+          "title": "Unit DAC2",
+          "sha256": "ea67f2afcecae6f47d2aadd2cba1b273cb08aca5b663615f20ec3f61ca6c3703",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 47,
+          "line_sha256": "e41fe6cd000700f3a1d77a9df770b1d7ed087fc8b48aea35025cc366cc729f75",
+          "key_values": [
+            "0.01%"
+          ],
+          "attribute": "输出电压线性度误差",
+          "column": 2,
+          "raw_cell_sha256": "49bd8b2cb41d8e9351cfd2d6da9577b5a6a4a526361c35f95f81286c8c0e0434"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-30",
+      "q": "A073 这张卡能把 UID 改成我指定的号码吗？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "不能，卡片不支持重写 UID。",
+      "reason": "操作说明专门限定了 UID 的写入能力，普通存储区的可写性不能用于判断。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/RFID_Card_13.56MHz.md",
+          "product": "RFID Card 13.56MHz",
+          "sku": "A073",
+          "series": "其他",
+          "title": "RFID Card 13.56MHz",
+          "sha256": "928dce384fad78c1910489e2d1369e27c04496d8fbd694ef0b3c15a49ce22d43",
+          "section": "操作说明",
+          "section_line": 39,
+          "line": 41,
+          "line_sha256": "66e35275fc94d7ddfd5466fbd43ffd5d184d10d36524323ff57a6d470a5b9505",
+          "key_values": [
+            "不支持重写 UID"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-31",
+      "q": "Cap CC1101 跑 FSK，空中速率 58kbps，在 315MHz 这档通信距离标了多远？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "该配置下标注的通信距离为 435 m。",
+      "reason": "表格按频段给出距离，315 MHz 单独列值，不能套用其他频段。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/cap/Cap_CC1101.md",
+          "product": "Cap CC1101",
+          "sku": "U219",
+          "series": "无线通信",
+          "title": "Cap CC1101",
+          "sha256": "476ce31b5a85028d59710bc1518c3f0e42d86d81ec3af9fe73f0787146e07c4a",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 64,
+          "line_sha256": "a410cc3b43147a9da61f51142cf88e9ab2af140cd0b202f3f4a51ffb7282a0ca",
+          "key_values": [
+            "315MHz",
+            "435m"
+          ],
+          "attribute": "通信距离（FSK 调制，58kbps 空中速率）",
+          "column": 2,
+          "raw_cell_sha256": "45559e9535ffa667db9e540fb088a0b8007febebd36cf502c6c3154edab1fb28"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-32",
+      "q": "清单上摄像头只写了 U037，做视野估算该按多少度的视角？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请确认是 M5Camera-F 还是 M5Camera-F New。前者标注 160°，后者标注 150°。",
+      "reason": "两份产品页使用相同的 U037 货号，镜头视角却不同，仅靠货号无法确定。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/M5Camera-F.md",
+          "product": "M5Camera-F",
+          "sku": "U037",
+          "series": "摄像头",
+          "title": "M5Camera-F",
+          "sha256": "4b9f44e95cc0df33528e73b04cd2239d64bac67ec993271251f71ed8a4beb92f",
+          "section": "规格参数",
+          "section_line": 33,
+          "line": 42,
+          "line_sha256": "49d5e1a9ed94d5b0a0bc6bf9c1e8ee42f297384eb082668b349822da4589706f",
+          "key_values": [
+            "160°"
+          ],
+          "attribute": "视角",
+          "column": 2,
+          "raw_cell_sha256": "5a32d499d357ede8d135337c6c79af65568a67e49365fd9016cf86e33395b42c"
+        },
+        {
+          "path": "static/zh_CN/unit/M5Camera-F_New.md",
+          "product": "M5Camera-F New",
+          "sku": "U037",
+          "series": "摄像头",
+          "title": "M5Camera-F New",
+          "sha256": "091edc0299117d9badefc11289a092a522e405bddb0dce8fe7a9dadb252ebdb7",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 52,
+          "line_sha256": "e6edc1e0802b05a1be1a594664a265090a014e46e76a6285b0cef4c3e1d98e00",
+          "key_values": [
+            "150°"
+          ],
+          "attribute": "视角",
+          "column": 2,
+          "raw_cell_sha256": "da55d90ca28901699c812316d71ce10988f19eae84d16e0238a76166dc96e95a"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-33",
+      "q": "给 Hat SPK2 写播放驱动，音频采样位宽有哪几档，采样率支持多大范围？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "位宽支持 16、24 和 32 位，采样率范围为 8 至 96 kHz。",
+      "reason": "位宽以位数列举，采样率以频率区间给出。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/hat/Hat_SPK2.md",
+          "product": "Hat SPK2",
+          "sku": "U055-B",
+          "series": "音频单元",
+          "title": "Hat SPK2",
+          "sha256": "2aa54bb06598512219c83a46b67dbe9a61a6692e0f7adc3176853ce0f8bca01f",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 45,
+          "line_sha256": "ced771264803f51b711acd5c59d3ba7e4978e3a972907ea09c2f12def3891de4",
+          "key_values": [
+            "16 / 24 / 32 位"
+          ],
+          "attribute": "音频位宽",
+          "column": 2,
+          "raw_cell_sha256": "670cc58ba6ff4166f602a6eafa29639c274987052171cd9232b93676e61de194"
+        },
+        {
+          "path": "static/zh_CN/hat/Hat_SPK2.md",
+          "product": "Hat SPK2",
+          "sku": "U055-B",
+          "series": "音频单元",
+          "title": "Hat SPK2",
+          "sha256": "2aa54bb06598512219c83a46b67dbe9a61a6692e0f7adc3176853ce0f8bca01f",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 47,
+          "line_sha256": "3accd39006ad116fcc6f91deca231235a68131f80dc840ba999385279dd1714e",
+          "key_values": [
+            "8kHz",
+            "96kHz"
+          ],
+          "attribute": "采样率",
+          "column": 2,
+          "raw_cell_sha256": "00eb71d2528099c2823a02e537bc44502cf28f21c848e10d813f9b373b1c3a39"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-34",
+      "q": "Atom DTU NBIoT2 配的胶棒天线增益多少 dBi？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "胶棒天线增益为 2.5 dBi。",
+      "reason": "天线一栏同时列有增益、总长和接头，增益对应 dBi。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/atom/Atom_DTU_NBIoT2.md",
+          "product": "Atom DTU NBIoT2",
+          "sku": "K059-B",
+          "series": "Atom DTU",
+          "title": "Atom DTU NBIoT2",
+          "sha256": "dc23e240fbc12217a6e21d857cb087ded2788d876d33a7d9bcffadc4264083f4",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 59,
+          "line_sha256": "87c76b56ee147588c33d366609b449ac642b52b0dcebaa502f71d458e3f38063",
+          "key_values": [
+            "胶棒天线",
+            "2.5dBi"
+          ],
+          "attribute": "天线",
+          "column": 2,
+          "raw_cell_sha256": "27c4cb95b3687bbf1a5ef4af766e5fed146132e1cabca6323a6c0afb0b6ce2e8"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-35",
+      "q": "除了测距，Unit UWB 出厂带的固件还能帮我传一段自定义消息吗？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "不能，当前随设备提供的固件只支持传输测距信息。",
+      "reason": "操作说明明确限制了当前固件可传输的内容。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_UWB.md",
+          "product": "Unit UWB",
+          "sku": "U100",
+          "series": "无线通信",
+          "title": "Unit UWB",
+          "sha256": "e06a783182810dacf16e00e735d0cbe4d76c89313e0ffcc4b230f3c9acc1f7aa",
+          "section": "操作说明",
+          "section_line": 60,
+          "line": 62,
+          "line_sha256": "d279622435917ddf9af4b406cdbd8110d2f3986d62c63b029f5c0869c9e506ab",
+          "key_values": [
+            "仅支持测距信息的传输",
+            "暂不支持自定义信息传输"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-36",
+      "q": "给 Base DIN 配个圆口适配器，插头中心是正极还是负极？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "中心为正极，外圈为负极。",
+      "reason": "直流电源接口的适配公头标有内外极性。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/base/Base_DIN.md",
+          "product": "Base DIN",
+          "sku": "M132",
+          "series": "Base",
+          "title": "Base DIN",
+          "sha256": "807c3ef4d34e49f1359c45d47f331e4db00047dc7bc60ada827e327100daff2d",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 56,
+          "line_sha256": "d983c6a135251129c9956290e4bcddde4fc238ce738b124e029f25407161e98d",
+          "key_values": [
+            "内正外负"
+          ],
+          "attribute": "DC 电源接口",
+          "column": 2,
+          "raw_cell_sha256": "6b669b8bebf9bb4a589fcf0d669c7370c62d6020e3ffc5edc3c5482201e7b59e"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-37",
+      "q": "Chain DualKey 上没找到复位键，接着 USB-C 时怎么让它正常重启？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "将开关拨至中间位置，断开 USB-C 数据线再接上，重连时不要按住 Key1。",
+      "reason": "重启小节同时说明了开关位置、数据线操作和按键限制。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/chain/Chain_DualKey.md",
+          "product": "Chain DualKey",
+          "sku": "C147",
+          "series": "人机交互",
+          "title": "Chain DualKey",
+          "sha256": "e53eb1ad46defd449b1d9baff183f4658e8b63f16379ecd17b6462264d3df350",
+          "section": "操作说明",
+          "section_line": 70,
+          "line": 78,
+          "line_sha256": "f79fffb68b9f8c8471ef3fa0c8e00fb74cf50a1df48cd58b45c35db78a44da24",
+          "key_values": [
+            "开关拨至中间位置",
+            "断开 USB-C 数据线并重新连接",
+            "请勿按住 Key1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-38",
+      "q": "A161 上 IO2 那边已经开了 G22，IO1 这边能再把 G22 也打开吗？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "不能。一个引脚只允许开启一组，IO2 已启用 G22 时，IO1 不能重复启用。",
+      "reason": "拨码操作说明明确列举了这个重复启用的例子。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/Atomic_ToUnit_Base.md",
+          "product": "Atomic ToUnit Base",
+          "sku": "A161",
+          "series": "连接器",
+          "title": "Atomic ToUnit Base",
+          "sha256": "1297330b0bf0bacc7a3779c5c77296d0ab31f8d6c03c5f0ede2f6ba1c111557f",
+          "section": "操作说明",
+          "section_line": 48,
+          "line": 57,
+          "line_sha256": "fe81c06e9e8a4303b63213317c2ea7ee09f2a3a71932987f0a154c6502b36dca",
+          "key_values": [
+            "同一引脚仅可开启一组",
+            "IO1 侧不可再启用 G22"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-39",
+      "q": "K050 输出冲到 2A 峰值，最长允许保持多少毫秒？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "资料不足，未给出峰值电流允许持续的时间。",
+      "reason": "输出电流一栏列出了实际电流和峰值，缺少对应的脉冲宽度或持续时间。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/atom/Atom_HDriver.md",
+          "product": "Atom HDriver",
+          "sku": "K050",
+          "series": "Atom Kit",
+          "title": "Atom HDriver",
+          "sha256": "8d4763cf6e777f3810de4eda384a825f31c09ec7a5590f7285e97ea56e25f3d2",
+          "section": "规格参数",
+          "section_line": 51,
+          "line": 56,
+          "line_sha256": "2cda99563d16f1c8809cfdb0ed90a415ba5dd7b37de8e5fd03bec5b886d420eb",
+          "key_values": [
+            "峰值 2A"
+          ],
+          "attribute": "输出电流",
+          "column": 2,
+          "raw_cell_sha256": "c963b5fae2012bcdfefc6b03e33760c2b437473468b7f68ba04a398180bf4f17"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-40",
+      "q": "装 Magnet Nut 的螺丝时，为什么不能使劲拧到底？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "铜螺母与底座通过胶水粘接，扭力过大容易让铜螺母脱落。",
+      "reason": "装配注意事项解释了粘接结构和过大扭力造成的后果。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/Magnet_Nut.md",
+          "product": "Magnet Nut",
+          "sku": "A184",
+          "series": "其他",
+          "title": "Magnet Nut",
+          "sha256": "119a6ef68ef91ee8b3515ae16156c882f6830d45ac2df8b3c38d42b4b528aad1",
+          "section": "注意事项",
+          "section_line": 22,
+          "line": 24,
+          "line_sha256": "1208f4ef15007c94a3f9f60cfd6c0775ee348ab3bd5b6dc213002a7f233b60a9",
+          "key_values": [
+            "胶水粘接结构",
+            "铜螺母脱落"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-41",
+      "q": "A090-V12 要给电池充电，插充电线之前板上的开关应该拨到哪边？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "充电前先将开关拨到 ON 位置。",
+      "reason": "充电操作说明给出了接入电源前的开关状态。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/atom/Atomic_Motion_Base_v1.2.md",
+          "product": "Atomic Motion Base v1.2",
+          "sku": "A090-V12",
+          "series": "Atomic Base",
+          "title": "Atomic Motion Base v1.2",
+          "sha256": "134698256e6fc7cb5986c8d568bf42c54e309d5bf41134e4adb671133d213684",
+          "section": "操作说明",
+          "section_line": 79,
+          "line": 81,
+          "line_sha256": "e35a6680734e65734ee065245a0289437729d9fa1df230ef5ff23f41e5e5a048",
+          "key_values": [
+            "充电前",
+            "开关拨至 ON 位置"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-42",
+      "q": "Stamp Cat1 往云端传数据，上行最快能跑多少兆比特每秒？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "最大上行速率为 5 Mbps。",
+      "reason": "上传对应上行方向，上下行速率在同一单元格分别标注。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/stamp/Stamp_Cat1.md",
+          "product": "Stamp Cat1",
+          "sku": "S004",
+          "series": "无线通信",
+          "title": "Stamp Cat1",
+          "sha256": "9ac08f17489f15414ebd8d85587076e207c62f0e4b5306f71fa9ae31bc456c52",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 63,
+          "line_sha256": "c2e82dd1cafdb6cd8d9056c3af08deb19a34673f68a2fbddf1997cb33d256dad",
+          "key_values": [
+            "最大上行速率 5Mbps"
+          ],
+          "attribute": "上下行速度",
+          "column": 2,
+          "raw_cell_sha256": "2ac0a8871697c28eb2759aed3fb36c06a58a907528ee02f610ed2047be124a96"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-43",
+      "q": "M139 上 CAN 和 RS485 两条总线的最高速率各是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "CAN 最高 1 Mbps，RS485 最高 512 Kbps。",
+      "reason": "总线各有独立的最高速率，具体距离下的实测值另有记录。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/module/Module13.2_PwrCAN.md",
+          "product": "Module13.2 PwrCAN",
+          "sku": "M139",
+          "series": "Module13.2",
+          "title": "Module13.2 PwrCAN",
+          "sha256": "f110b97eff9ac08f1cd981e914507f67bd6359d5a61902cc8fa93165bb68a8fd",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 59,
+          "line_sha256": "36ff65860ab6c2e027ad7df41e1b22d00a64cf553d778587f99b4ecedd842163",
+          "key_values": [
+            "最大 1Mbps"
+          ],
+          "attribute": "CAN 总线速率",
+          "column": 2,
+          "raw_cell_sha256": "7860aa756f7e41f7911d16950d72a92268499f34c846b6922fac5a7e706da07a"
+        },
+        {
+          "path": "static/zh_CN/module/Module13.2_PwrCAN.md",
+          "product": "Module13.2 PwrCAN",
+          "sku": "M139",
+          "series": "Module13.2",
+          "title": "Module13.2 PwrCAN",
+          "sha256": "f110b97eff9ac08f1cd981e914507f67bd6359d5a61902cc8fa93165bb68a8fd",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 60,
+          "line_sha256": "09ad8faf886c5c18d02bb7eaa90f399c07b47c493c55ece103ee065e77e35fd9",
+          "key_values": [
+            "最大 512Kbps"
+          ],
+          "attribute": "RS485 总线速率",
+          "column": 2,
+          "raw_cell_sha256": "fb2620d5efac2e2c7ab884bda9437c571a3cff9318631327347a0361fe8c79e6"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-44",
+      "q": "U159 上那颗振动马达，额定转速每分钟几转？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "额定转速为 12000 转每分钟。",
+      "reason": "额定转速以 RPM 标注。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/hat/Hat_Vibrator.md",
+          "product": "Hat Vibrator",
+          "sku": "U159",
+          "series": "执行器",
+          "title": "Hat Vibrator",
+          "sha256": "58e4dd0d31b36075f131bc23a77cdbd687d505cb8407b9d3a7e7dd6f82a0846a",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 48,
+          "line_sha256": "a6eec6de0a3d60d26741c7f18521a6a39fabc13d155a49649bf4cf42f80fadd4",
+          "key_values": [
+            "12000RPM"
+          ],
+          "attribute": "额定转速",
+          "column": 2,
+          "raw_cell_sha256": "3a9a31ee4a5c20965e856c7358744bc5137358eaf54ffa22650031dc3e4ea612"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-45",
+      "q": "串口程序要读 Atom GPS，波特率先设多少，输出数据按哪套协议解析？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "波特率为 9600 bps，输出协议为 NMEA-0183。",
+      "reason": "串口速率和输出协议分属两行，需要分别核对。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/atom/Atom_GPS.md",
+          "product": "Atom GPS",
+          "sku": "K043",
+          "series": "Atom Kit",
+          "title": "Atom GPS",
+          "sha256": "d1c9fc0a2e381765888a9ae5c56769bc19995b45321ad49610a30d4a8e33431e",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 57,
+          "line_sha256": "465528e25903816f5f2c62d1a4f4e8d4f8ac8b41cd1fc905384653337e56d52a",
+          "key_values": [
+            "9600bps"
+          ],
+          "attribute": "波特率",
+          "column": 2,
+          "raw_cell_sha256": "4edb2a86309c6849f90457e51ee758ca96322c969b5db54eac475f9484fd39e6"
+        },
+        {
+          "path": "static/zh_CN/atom/Atom_GPS.md",
+          "product": "Atom GPS",
+          "sku": "K043",
+          "series": "Atom Kit",
+          "title": "Atom GPS",
+          "sha256": "d1c9fc0a2e381765888a9ae5c56769bc19995b45321ad49610a30d4a8e33431e",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 58,
+          "line_sha256": "ec15d81199fc8b4043d03f71bb4c14e5458d05da963f35bba2f9667874543cba",
+          "key_values": [
+            "NMEA-0183"
+          ],
+          "attribute": "输出协议",
+          "column": 2,
+          "raw_cell_sha256": "e53fccd9f29d072a7f48419a303dc3f12f907e74e6641e024c8ab41784fa3472"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-46",
+      "q": "Unit FlashLight 想当常亮灯用，开关上该选哪个英文模式？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "选择 Torch 模式。",
+      "reason": "工作模式说明把持续点亮和脉冲闪光分开说明。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/unit/Unit_FlashLight.md",
+          "product": "Unit FlashLight",
+          "sku": "U152",
+          "series": "执行器",
+          "title": "Unit FlashLight",
+          "sha256": "03b60fa6fa2cf10e1bc10d9576e6118139abd87bb6b2754bbf6ce0117132ee83",
+          "section": "操作说明",
+          "section_line": 52,
+          "line": 58,
+          "line_sha256": "3027ac028f64092c0368da9312c6f404890009fe7680ff2b040e805bde316741",
+          "key_values": [
+            "Torch",
+            "常亮"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-47",
+      "q": "Module LLM Kit 的 LPDDR4 里，专门留给硬件加速的有多少 GB？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "硬件加速专用内存为 3 GB。",
+      "reason": "内存一栏分别给出系统内存和硬件加速专用内存。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/module/Module_LLM_Kit.md",
+          "product": "Module LLM Kit",
+          "sku": "K144",
+          "series": "Module",
+          "title": "Module LLM Kit",
+          "sha256": "490a858eb62663bcfeef88e2d639b79ea66fc3b3b1d55ee1a0521191de48b8ab",
+          "section": "规格参数",
+          "section_line": 75,
+          "line": 80,
+          "line_sha256": "b60c3cb3ade77fd96d68f584408893efde1f3af2c3da17aeaf01e4c2687fd7f2",
+          "key_values": [
+            "3GB 硬件加速专用内存"
+          ],
+          "attribute": "内存",
+          "column": 2,
+          "raw_cell_sha256": "b9a58ad2dc43a29699622ad45835017712376cbfa5cdbd06191579ca17d3917e"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-48",
+      "q": "Servo Kit 180° 用 6.0V 供电，舵机转过 60° 标称要几秒？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "6.0 V 下转过 60° 需要 0.09 秒。",
+      "reason": "速度按供电电压分别给出，取 6.0 V 对应的每 60° 用时。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/Servo_Kit_180.md",
+          "product": "Servo Kit 180°",
+          "sku": "A076-B",
+          "series": "舵机",
+          "title": "Servo Kit 180°",
+          "sha256": "4694fae307deb56a3b3b4ca146fde1859666047009d05bdebd4193d664b700cd",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 49,
+          "line_sha256": "5ab916180e3717d40ccc6fd73baeddd4ccc2f02dd2350bc62c98705099e0332b",
+          "key_values": [
+            "0.09sec/60°/6.0V"
+          ],
+          "attribute": "180 舵机速度",
+          "column": 2,
+          "raw_cell_sha256": "2011ffd149d50993fa27798b513bde243f50f48e57824550f1331edda35429dd"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-49",
+      "q": "修一台 Bala2，驱动电机的 IC 要备哪个型号？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "电机驱动芯片是 HR8833。",
+      "reason": "维修用料应按电机驱动一项核对，底座主控另列。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/app/Bala2.md",
+          "product": "Bala2",
+          "sku": "K014-C",
+          "series": "机器人",
+          "title": "Bala2",
+          "sha256": "0f9107aff1b35615d3e48aade3bd5fe9e92ea6d117204fd3936bc59500703ebe",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 68,
+          "line_sha256": "0d33ec675af9442dedc118ee0388f9e2a1b8b4ee9cc7588b5f0503d2bfc9c730",
+          "key_values": [
+            "HR8833"
+          ],
+          "attribute": "电机驱动",
+          "column": 2,
+          "raw_cell_sha256": "2828c02e84dc44a7b1eb544be388d1ec4ed0b438f2d510e40a2143852870467a"
+        }
+      ]
+    },
+    {
+      "id": "transfer-b-50",
+      "q": "画堆叠高度图，Bus Socket SMD 13.2 的排母塑胶本体有多高？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "排母塑高为 9.2 mm。",
+      "reason": "堆叠时要看排母塑高，排针高度和针距另有标注。",
+      "evidence": [
+        {
+          "path": "static/zh_CN/accessory/Bus_Socket_SMD_13.2.md",
+          "product": "Bus Socket SMD 13.2",
+          "sku": "A117",
+          "series": "连接器",
+          "title": "Bus Socket SMD 13.2",
+          "sha256": "dab7779808a9751352587feeff068586fa66d2407254a97b6000493c033e8959",
+          "section": "规格参数",
+          "section_line": 31,
+          "line": 36,
+          "line_sha256": "3dd1c9eea2c0fb848e6e5db45cfc789b150f99566a961bf535a8b4b2e8896e30",
+          "key_values": [
+            "9.2mm"
+          ],
+          "attribute": "排母塑高",
+          "column": 2,
+          "raw_cell_sha256": "d3e48e676e9593ea6850ebb37567e4f7225f1b71b49638a8b12fa91164d01f7e"
+        }
+      ]
+    }
+  ]
+}

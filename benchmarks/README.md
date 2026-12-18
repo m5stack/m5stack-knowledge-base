@@ -33,6 +33,7 @@
 | `uv run python -m benchmarks.check_product_sync DOCS` | 以十个历史提交演练[产品页增量更新](../docs/PRODUCT-SYNC.md)、两来源原子发布、旧引用和公开范围缩减 |
 | `uv run python -m benchmarks.check_semantic --suite reserve --live` | 独立保留的[24 道新题](products-reserve-blind.json)，每次使用同一冻结快照、问题、证据与首位完整性规则 |
 | `uv run python -m benchmarks.check_semantic --suite acceptance --live` | 独立冻结的[36 道验收题](products-acceptance-blind.json)，覆盖 41 款另外的产品与 24 个系列。只传问题和条数。每题须同时满足证据和双协议一致性要求 |
+| `uv run python -m benchmarks.check_semantic --suite transfer-a --live` | [A 组 50 题](products-transfer-a.json)与 [B 组 50 题](products-transfer-b.json)独立编写，另一组用 `--suite transfer-b`。按源路径 UTF-8 的 SHA-256 首字节奇偶划分，两组共 111 个新产品。每组各 28 道规格、12 道正文、5 道澄清和 5 道缺证，沿用同一评分规则 |
 
 ### 原件逐件核对与恢复对照
 
