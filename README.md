@@ -6,11 +6,13 @@ M5Stack 自建的中央文件库与知识检索服务。首版先让同事和 Ag
 
 ## 存储、检索与权限
 
-[![M5Stack 企业知识库首版架构。原件先登记，文件按清单取回，知识从事实表和全文索引检索。右侧列出五种授权示例。](docs/assets/knowledge-base-architecture.png)](docs/assets/knowledge-base-architecture.svg)
+[![M5Stack 企业知识库首版架构。原件先登记，文件按清单取回，知识从事实表和全文索引检索。右侧列出六种授权示例。](docs/assets/knowledge-base-architecture.png)](docs/assets/knowledge-base-architecture.svg)
 
-[放大查看架构图](docs/assets/knowledge-base-architecture.svg) · [存储与检索设计](docs/ARCHITECTURE.md) · [权限示例与边界](docs/ACCESS-AND-FILES.md)
+[放大查看架构图](docs/assets/knowledge-base-architecture.svg) · [查询与取件详图](docs/assets/query-and-retrieval.svg) · [存储与检索设计](docs/ARCHITECTURE.md) · [权限示例与边界](docs/ACCESS-AND-FILES.md)
 
-同事可以在 Codex、DSH 等工具里让 Agent 代查或更新资料。每次请求都按调用者的身份、操作和资源范围授权。例如，同一个 Agent 可以查产品规格、更新指定的进度文档，却没有下载图纸或回读进度的权限。
+**日常协作用读写组合。** 研发在 Codex 里先读进度，带修订号更新。测试在 DSH 中按自己的权限读取已发布版本，再写回复核结果。只写配置留给无需读取业务内容的单向上报程序。
+
+**找文件也走查询。** 查资料内容用事实表和全文索引，找原件用文件清单。Agent 可以在同一次对话里分别完成两项查询，再按选定的修订领取文件。
 
 ## 同事会怎样用
 

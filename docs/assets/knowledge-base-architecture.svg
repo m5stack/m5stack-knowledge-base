@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="knowledge-base-architecture-title knowledge-base-architecture-desc" id="knowledge-base-architecture-root">
 <title id="knowledge-base-architecture-title">M5Stack 企业知识库 · 存储、检索与权限架构</title>
-<desc id="knowledge-base-architecture-desc">受控资料先保存原件再发布版本清单，授权用户可直接取件或搜索异步生成的事实与全文索引，右侧列出五种独立授权示例。</desc>
+<desc id="knowledge-base-architecture-desc">受控资料先保存原件再发布版本清单，授权用户可直接取件或搜索异步生成的事实与全文索引，右侧列出六种独立授权示例。</desc>
 <defs>
       <style>#knowledge-base-architecture-root { color: #102942; font-family: "Helvetica Neue","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif; }
       #knowledge-base-architecture-root .diagram-container { overflow-x:auto; width:100% }
@@ -25,7 +25,7 @@
 </g>
 <path d="M220 24V64" fill="none" stroke="#C3D4E1" stroke-width="1.5" />
 <text x="244" y="56" font-size="33" font-weight="720" fill="#102942" text-anchor="start" letter-spacing="0">企业知识库 · 存储、检索与权限</text>
-<text x="1248" y="51" font-size="17" font-weight="630" fill="#006BAF" text-anchor="end" letter-spacing="0">v1.3   /   首版评审稿</text>
+<text x="1248" y="51" font-size="17" font-weight="630" fill="#006BAF" text-anchor="end" letter-spacing="0">01   /   v1.3  评审稿</text>
 <path d="M32 84H1248" fill="none" stroke="#C3D4E1" stroke-width="1" />
 <!-- 存储层和读取路径 -->
 <text x="32" y="122" font-size="16" font-weight="700" fill="#006BAF" text-anchor="start" letter-spacing="0" class="mono">01</text>
@@ -72,8 +72,8 @@
 </g>
 <text x="88" y="375" font-size="21" font-weight="700" fill="#006BAF" text-anchor="start" letter-spacing="0">找文件</text>
 <text x="364" y="373" font-size="14" font-weight="600" fill="#006BAF" text-anchor="end" letter-spacing="0" class="mono">files.read</text>
-<text x="52" y="410" font-size="17" font-weight="500" fill="#102942" text-anchor="start" letter-spacing="0">按型号、用途、版本或提交筛选</text>
-<text x="52" y="438" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">下载时复核权限，取回指定版本</text>
+<text x="52" y="410" font-size="17" font-weight="500" fill="#102942" text-anchor="start" letter-spacing="0">查清单，按型号、用途或提交筛选</text>
+<text x="52" y="438" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">选定修订，凭资产标识取回原件</text>
 <path d="M52 457H364" fill="none" stroke="#B7D3E8" stroke-width="1" />
 <text x="52" y="488" font-size="15" font-weight="650" fill="#006BAF" text-anchor="start" letter-spacing="0">例</text>
 <text x="84" y="488" font-size="17" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">K128 主机原理图 → 7 页 PDF</text>
@@ -84,7 +84,7 @@
 <text x="488" y="375" font-size="21" font-weight="700" fill="#006F65" text-anchor="start" letter-spacing="0">查知识</text>
 <text x="764" y="373" font-size="14" font-weight="600" fill="#006F65" text-anchor="end" letter-spacing="0" class="mono">search</text>
 <text x="452" y="410" font-size="16" font-weight="500" fill="#102942" text-anchor="start" letter-spacing="0">规格查事实表，正文用 FTS5 / BM25</text>
-<text x="452" y="438" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">只用当前修订，索引滞后不返回旧文</text>
+<text x="452" y="438" font-size="15" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">可选增强用 Embedding 补候选、JEV 重排</text>
 <path d="M452 457H764" fill="none" stroke="#B1D8D1" stroke-width="1" />
 <text x="452" y="488" font-size="15" font-weight="650" fill="#006F65" text-anchor="start" letter-spacing="0">例</text>
 <text x="480" y="488" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">CoreS3 闪存 → 16 MB · 原文第 69 行</text>
@@ -95,13 +95,13 @@
 <path d="M2 3h20v18H2z M6 9l4 3-4 3 M13 16h5" fill="none" stroke="#006BAF" stroke-width="1.85" />
 </g>
 <text x="88" y="590" font-size="20" font-weight="670" fill="#102942" text-anchor="start" letter-spacing="0">Codex  /  DSH  /  Web</text>
-<text x="52" y="627" font-size="17" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">MCP 查询 · HTTP 条件更新</text>
+<text x="52" y="627" font-size="17" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">MCP 查询 · HTTP 读写</text>
 <path d="M356 602H394" fill="none" stroke="#006BAF" stroke-width="2" marker-end="url(#knowledge-base-architecture-query)"/>
 <g transform="translate(420 570) scale(1)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 <path d="M12 1L3 5v6q0 8 9 12q9-4 9-12V5z M7.5 12l3 3 6-6" fill="none" stroke="#006BAF" stroke-width="1.85" />
 </g>
 <text x="456" y="590" font-size="20" font-weight="670" fill="#102942" text-anchor="start" letter-spacing="0">FastAPI 统一鉴权</text>
-<text x="420" y="627" font-size="17" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">先限定可见范围，再匹配、计数和排序</text>
+<text x="420" y="627" font-size="17" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">默认拒绝。先按权限过滤，再查找和排序</text>
 <!-- 授权规则与独立的示例身份 -->
 <rect x="820" y="104" width="428" height="552" rx="8" fill="#F5F8FB" stroke="#CDDBE6" stroke-width="1.15"/>
 <g transform="translate(844 126) scale(1.15)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -109,10 +109,10 @@
 </g>
 <text x="884" y="149" font-size="23" font-weight="700" fill="#102942" text-anchor="start" letter-spacing="0">权限如何生效</text>
 <text x="844" y="187" font-size="19" font-weight="650" fill="#006BAF" text-anchor="start" letter-spacing="0">有效身份  +  操作权限  +  授权范围</text>
-<text x="844" y="218" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">按集合授权，默认拒绝。每次请求都要核验。</text>
+<text x="844" y="218" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">读取按集合授权，写入可限到单篇文档。</text>
 <path d="M844 238H1224" fill="none" stroke="#C3D4E1" stroke-width="1" />
 <text x="844" y="269" font-size="17" font-weight="650" fill="#102942" text-anchor="start" letter-spacing="0">授权示例</text>
-<text x="1224" y="269" font-size="14" font-weight="400" fill="#425C72" text-anchor="end" letter-spacing="0">每行代表一个独立身份</text>
+<text x="1224" y="269" font-size="14" font-weight="400" fill="#425C72" text-anchor="end" letter-spacing="0">每行代表一种独立配置</text>
 <rect x="836" y="284" width="396" height="36" rx="4" fill="#E4EDF5" stroke="none" stroke-width="1"/>
 <text x="844" y="308" font-size="15" font-weight="640" fill="#425C72" text-anchor="start" letter-spacing="0">用途</text>
 <text x="972" y="308" font-size="15" font-weight="640" fill="#425C72" text-anchor="middle" letter-spacing="0">搜片段</text>
@@ -121,65 +121,78 @@
 <text x="1152" y="308" font-size="15" font-weight="640" fill="#425C72" text-anchor="middle" letter-spacing="0">写文档</text>
 <text x="1212" y="308" font-size="15" font-weight="640" fill="#425C72" text-anchor="middle" letter-spacing="0">管理</text>
 <g data-profile="answer" data-grants="10000" aria-label="产品问答">
-<text x="844" y="346" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">产品问答</text>
-<circle cx="972" cy="340" r="11" fill="#006F65"/>
-<path d="M967 340l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1026 340h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1086 340h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1146 340h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1206 340h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<text x="844" y="342" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">产品问答</text>
+<circle cx="972" cy="336" r="11" fill="#006F65"/>
+<path d="M967 336l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1026 336h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1086 336h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1146 336h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1206 336h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
 </g>
-<path d="M844 360H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
+<path d="M844 353H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
 <g data-profile="reader" data-grants="11000" aria-label="文档查阅">
-<text x="844" y="386" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">文档查阅</text>
-<circle cx="972" cy="380" r="11" fill="#006F65"/>
-<path d="M967 380l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="1032" cy="380" r="11" fill="#006F65"/>
-<path d="M1027 380l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1086 380h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1146 380h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1206 380h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<text x="844" y="376" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">文档查阅</text>
+<circle cx="972" cy="370" r="11" fill="#006F65"/>
+<path d="M967 370l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1032" cy="370" r="11" fill="#006F65"/>
+<path d="M1027 370l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1086 370h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1146 370h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1206 370h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
 </g>
-<path d="M844 400H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
+<path d="M844 387H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
 <g data-profile="download" data-grants="00100" aria-label="图纸下载">
-<text x="844" y="426" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">图纸下载</text>
-<path d="M966 420h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1026 420h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<circle cx="1092" cy="420" r="11" fill="#006F65"/>
-<path d="M1087 420l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1146 420h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1206 420h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<text x="844" y="410" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">图纸下载</text>
+<path d="M966 404h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1026 404h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<circle cx="1092" cy="404" r="11" fill="#006F65"/>
+<path d="M1087 404l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1146 404h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1206 404h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
 </g>
-<path d="M844 440H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
-<g data-profile="progress" data-grants="00010" aria-label="进度回写">
-<text x="844" y="466" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">进度回写</text>
-<path d="M966 460h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1026 460h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1086 460h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<circle cx="1152" cy="460" r="11" fill="#006F65"/>
-<path d="M1147 460l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M1206 460h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M844 421H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
+<g data-profile="editor" data-grants="11110" aria-label="进度协作">
+<text x="844" y="444" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">进度协作</text>
+<circle cx="972" cy="438" r="11" fill="#006F65"/>
+<path d="M967 438l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1032" cy="438" r="11" fill="#006F65"/>
+<path d="M1027 438l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1092" cy="438" r="11" fill="#006F65"/>
+<path d="M1087 438l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1152" cy="438" r="11" fill="#006F65"/>
+<path d="M1147 438l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1206 438h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
 </g>
-<path d="M844 480H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
+<path d="M844 455H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
+<g data-profile="progress" data-grants="00010" aria-label="单向上报">
+<text x="844" y="478" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">单向上报</text>
+<path d="M966 472h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1026 472h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1086 472h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<circle cx="1152" cy="472" r="11" fill="#006F65"/>
+<path d="M1147 472l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1206 472h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+</g>
+<path d="M844 489H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
 <g data-profile="admin" data-grants="00001" aria-label="系统管理">
-<text x="844" y="506" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">系统管理</text>
-<path d="M966 500h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1026 500h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1086 500h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<path d="M1146 500h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
-<circle cx="1212" cy="500" r="11" fill="#006F65"/>
-<path d="M1207 500l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="844" y="512" font-size="16" font-weight="600" fill="#102942" text-anchor="start" letter-spacing="0">系统管理</text>
+<path d="M966 506h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1026 506h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1086 506h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<path d="M1146 506h12" fill="none" stroke="#7790A5" stroke-width="1.7" />
+<circle cx="1212" cy="506" r="11" fill="#006F65"/>
+<path d="M1207 506l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
-<path d="M844 520H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
+<path d="M844 523H1224" fill="none" stroke="#D9E4ED" stroke-width="1" />
 <circle cx="856" cy="544" r="11" fill="#006F65"/>
 <path d="M851 544l3.5 3.5 6.5 -7" fill="none" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="876" y="550" font-size="14" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">已授权</text>
 <path d="M960 544H972" fill="none" stroke="#7790A5" stroke-width="1.7" />
 <text x="982" y="550" font-size="14" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">未授权</text>
 <text x="1224" y="550" font-size="14" font-weight="400" fill="#425C72" text-anchor="end" letter-spacing="0">按需组合</text>
-<text x="844" y="585" font-size="16" font-weight="400" fill="#102942" text-anchor="start" letter-spacing="0">可仅写入指定进度文档，回读需另行授权。</text>
-<text x="844" y="612" font-size="16" font-weight="400" fill="#102942" text-anchor="start" letter-spacing="0">管理员需另获内容权限。撤权后旧链接失效。</text>
-<text x="844" y="639" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">下载、拒绝和管理操作均记入审计日志。</text>
+<text x="844" y="585" font-size="16" font-weight="400" fill="#102942" text-anchor="start" letter-spacing="0">协作可读项目进度，仅能更新指定文档。</text>
+<text x="844" y="612" font-size="16" font-weight="400" fill="#102942" text-anchor="start" letter-spacing="0">单向上报只收回执。管理员需另获内容权限。</text>
+<text x="844" y="639" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">每次下载复核权限，撤权后旧链接失效。</text>
 <!-- 图例 -->
 <path d="M32 672H1248" fill="none" stroke="#C3D4E1" stroke-width="1" />
 <path d="M32 696h36" fill="none" stroke="#537088" stroke-width="2" marker-end="url(#knowledge-base-architecture-flow)"/>
@@ -188,5 +201,5 @@
 <text x="248" y="702" font-size="15" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">后台建索引</text>
 <path d="M372 696h36" fill="none" stroke="#006BAF" stroke-width="2" marker-end="url(#knowledge-base-architecture-query)"/>
 <text x="420" y="702" font-size="15" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">授权请求</text>
-<text x="1248" y="702" font-size="15" font-weight="400" fill="#425C72" text-anchor="end" letter-spacing="0">清单和索引存于本地盘。备份原件、清单、权限与审计记录，索引可重建。</text>
+<text x="1248" y="702" font-size="15" font-weight="400" fill="#425C72" text-anchor="end" letter-spacing="0">清单和索引存于本地盘。原件、清单、权限与审计记录须备份，索引可重建。</text>
 </svg>
