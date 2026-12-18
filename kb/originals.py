@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Literal
 from pydantic import Field, TypeAdapter
 
 from .access import Identity, Model, Short, relative
-from .db import Store, advance, audit, canonical, check, now, uid
+from .db import Store, advance, audit, canonical, check, now, transaction, uid
 
 Kind = Literal["document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet"]
 TEXT_TYPES = frozenset(
@@ -233,17 +234,25 @@ def valid_blob(path, sha, size):
         return False
 
 
-def unavailable(db, sha):
-    db.execute(
-        """INSERT INTO incidents VALUES(?,?,NULL) ON CONFLICT(sha256)
-               DO UPDATE SET detected_at=excluded.detected_at,resolved_at=NULL""",
-        (sha, now()),
-    )
-    if db.execute(
-        "UPDATE assets SET availability='unavailable' WHERE sha256=? AND availability='available'",
-        (sha,),
-    ).rowcount:
-        advance(db)
+def unavailable(store, db, sha, size):
+    """Record object failure and invalidate all bindings in one manifest commit."""
+    with nullcontext() if db.in_transaction else transaction(db):
+        # An operator may already have repaired the object while this reader
+        # waited for the catalog lock. Do not undo the repair.
+        if valid_blob(blob_path(store, sha), sha, size):
+            return
+        db.execute(
+            """INSERT INTO incidents VALUES(?,?,NULL) ON CONFLICT(sha256)
+                   DO UPDATE SET detected_at=excluded.detected_at,resolved_at=NULL
+                   WHERE resolved_at IS NOT NULL""",
+            (sha, now()),
+        )
+        if db.execute(
+            "UPDATE assets SET availability='unavailable' WHERE sha256=? AND availability='available'",
+            (sha,),
+        ).rowcount:
+            advance(db)
+            audit(db, "local", "original.unavailable", 503, size_bytes=size)
 
 
 def verified_bytes(store, db, asset):
@@ -257,7 +266,7 @@ def verified_bytes(store, db, asset):
     except OSError:
         pass
     if data is None or hashlib.sha256(data).hexdigest() != sha:
-        unavailable(db, sha)
+        unavailable(store, db, sha, asset["size_bytes"])
         check(False, 503, "Original verification failed")
     return data
 

@@ -118,7 +118,7 @@ def project(store, db, asset, *, links=True):
         except OSError:
             present = False
         if not present:
-            unavailable(db, item["sha256"])
+            unavailable(store, db, item["sha256"], item["size_bytes"])
             item["availability"] = "unavailable"
         elif links:
             item["links"] = link(item["asset_id"])

@@ -19,6 +19,10 @@ def main():
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
     commands.add_parser("verify")
+    commands.add_parser("incidents")
+    repair = commands.add_parser("repair")
+    repair.add_argument("sha256", help="Object digest reported by 'kb incidents'")
+    repair.add_argument("source", type=Path, help="Trusted replacement with the exact original bytes")
     commands.add_parser("backup").add_argument("target", type=Path)
     recovery = commands.add_parser("restore")
     recovery.add_argument("snapshot", type=Path)
@@ -47,14 +51,18 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
-        elif args.action in ("backup", "restore", "verify"):
+        elif args.action in ("backup", "restore", "verify", "incidents", "repair"):
             from .db import canonical
-            from .recovery import backup, restore, verify
+            from .recovery import backup, incidents, repair_original, restore, verify
 
             if args.action == "backup":
                 report = backup(store, args.target)
             elif args.action == "restore":
                 report = restore(store, args.snapshot, args.target)
+            elif args.action == "incidents":
+                report = incidents(store)
+            elif args.action == "repair":
+                report = repair_original(store, args.sha256, args.source)
             else:
                 report = verify(store)
             print(canonical(report))

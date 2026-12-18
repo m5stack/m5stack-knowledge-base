@@ -82,6 +82,19 @@ uv run kb verify
 
 扩容脚本只读与产品目录同提交的普通 Git 文件。已收录的 33 页、未发布条目、整篇占位与目录外路径不进追加清单，核对 `MORE/report.json` 查看跳过原因。追加产品页不会自动保存链接指向的文件。用 `benchmarks/check_originals.py MORE/plan.json` 单独验收。规则发布和查询见[规则说明](RULES.md)。
 
+## 原件缺失或损坏
+
+下载或巡检发现原件异常时，服务将所有引用同一摘要的修订标记为不可用。管理状态的 `incidents` 按对象计数。用本机运维命令取得待修清单，从受控上游或已验证备份中取回原始字节。
+
+```sh
+uv run kb verify
+uv run kb incidents
+uv run kb repair "$SHA256" "$SOURCE_FILE"
+uv run kb verify
+```
+
+首次校验遇到异常会返回非零状态。修复命令只接受待修清单中的摘要。字节数、SHA-256 和落盘校验都通过后，原有修订重新可取，已撤回的文档保持下架。当前修订的失败或待处理解析任务重新排队。换版必须通过正常发布流程。可用 `uv run pytest -q tests/test_repair.py` 复测同长度损坏、历史修订、撤回和命令行修复。
+
 ## 备份、恢复与撤回
 
 ```sh

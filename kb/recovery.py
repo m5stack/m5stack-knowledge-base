@@ -13,8 +13,18 @@ from pathlib import Path
 
 from . import knowledge
 from .db import Store, advance, audit, canonical, check, now, setting, transaction
-from .originals import ASSET, PARSED, as_asset, blob_path, sync_dir, valid_blob, verified_bytes
-from .worker import ensure_index
+from .importer import read_local
+from .originals import (
+    ASSET,
+    PARSED,
+    as_asset,
+    blob_path,
+    sync_dir,
+    unavailable,
+    valid_blob,
+    verified_bytes,
+)
+from .worker import ensure_index, reindex
 
 
 @contextmanager
@@ -36,6 +46,70 @@ def new_directory(target: Path):
 def checksum(filename):
     with filename.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def incidents(store: Store):
+    with store.connect() as db:
+        return [
+            dict(row)
+            for row in db.execute("""
+                SELECT i.sha256, i.detected_at, a.size_bytes, count(*) AS revisions
+                FROM incidents i JOIN assets a USING(sha256)
+                WHERE i.resolved_at IS NULL GROUP BY i.sha256, a.size_bytes
+                ORDER BY detected_at, i.sha256""")
+        ]
+
+
+def repair_original(store: Store, sha: str, source: Path):
+    """Replace one damaged object with identical bytes. Never publish a new document."""
+    with store.connect() as db:
+        row = db.execute(
+            """SELECT size_bytes FROM assets JOIN incidents USING(sha256)
+               WHERE sha256=? AND resolved_at IS NULL AND availability='unavailable' LIMIT 1""",
+            (sha,),
+        ).fetchone()
+        check(row, 409, "No open incident for that object")
+        size = row["size_bytes"]
+        target = blob_path(store, sha)
+        data = read_local(source.parent, source.name, size)
+        check(len(data) == size and hashlib.sha256(data).hexdigest() == sha, 409, "Wrong repair bytes")
+        # Close and sync the replacement before the short publication transaction.
+        with tempfile.TemporaryDirectory(dir=store.root / "staging") as staging:
+            replacement = Path(staging) / sha
+            with replacement.open("xb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o400)
+                os.fsync(stream.fileno())
+            check(valid_blob(replacement, sha, size), 503, "Replacement verification failed")
+            with transaction(db):
+                changed = db.execute(
+                    "UPDATE incidents SET resolved_at=? WHERE sha256=? AND resolved_at IS NULL",
+                    (now(), sha),
+                )
+                check(changed.rowcount == 1, 409, "Incident already resolved")
+                target.parent.mkdir(mode=0o700, exist_ok=True)
+                check(not target.parent.is_symlink(), 409, "Unexpected storage directory")
+                sync_dir(target.parent.parent)
+                os.replace(replacement, target)
+                sync_dir(target.parent)
+                check(valid_blob(target, sha, size), 503, "Stored object verification failed")
+                affected = db.execute(
+                    """UPDATE assets SET availability='available'
+                       WHERE sha256=? AND size_bytes=? AND availability='unavailable'""",
+                    (sha, size),
+                ).rowcount
+                check(affected, 409, "No affected revisions")
+                advance(db)
+                rows = db.execute(
+                    ASSET
+                    + """AND sha256=? AND current_revision=revision
+                               AND parse_status IN ('pending','failed')""",
+                    (sha,),
+                ).fetchall()
+                queued = sum(reindex(db, "local", doc_id=r["doc_id"]) for r in rows)
+                audit(db, "local", "original.repair", 200, size_bytes=size)
+        return {"sha256": sha, "size_bytes": size, "revisions": affected, "queued": queued}
 
 
 def inventory(db):
@@ -221,8 +295,12 @@ def restore(authority: Store, source: Path, target: Path):
 def verify(store: Store):
     with store.connect() as db:
         blobs = inventory(db)
+        invalid = 0
         for sha, size in blobs:
-            check(valid_blob(blob_path(store, sha), sha, size), 409, "Object verification failed")
+            if not valid_blob(blob_path(store, sha), sha, size):
+                unavailable(store, db, sha, size)
+                invalid += 1
+        check(not invalid and not incidents(store), 409, "Originals need repair. Run kb incidents")
         result = {"objects": len(blobs), "catalog_generation": int(setting(db, "catalog_generation"))}
         ready = db.execute(ASSET + "AND parse_status='ready'").fetchall()
         if ready:
