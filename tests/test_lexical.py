@@ -359,10 +359,50 @@ def test_paraphrased_measurement_returns_a_source_not_a_new_fact(page):
         assert row["type"] == "passage" and row["review_required"] is True
         assert row["citation"]["line_start"] == 4 and "2.8 mm" in row["snippet"]
         assert all(k not in row for k in ("value", "matched_keys", "matched_condition"))
-    for wrong in ("接线端子之间的间距是多少厘米", "线圈的工作频率多少", "端子电压有几伏"):
+    for wrong in (
+        "接线端子之间的间距是多少厘米",
+        "线圈的工作频率多少",
+        "端子电压有几伏",
+        "线圈的间距是多少毫米",
+        "端子直径是多少毫米",
+    ):
         assert ask("Gauge9 " + wrong)["outcome"] == "insufficient_evidence"
     assert not ask(q, mode="facts")["results"]
     assert not ask(q, visible=[])["results"]
+
+
+def test_related_rows_complete_only_the_requested_dimensions_before_pagination(page):
+    add, ask = page
+    add(SPEC + "|机械端子间距|2.8 mm|\n|感应线圈直径|8 mm|\n|封装高度|5 mm|")
+    for q in (
+        "接线端子之间的间距和感应线圈的直径分别是多少毫米",
+        "线圈的直径还有端子之间的间距多少毫米",
+        "端子间距多少毫米，线圈直径是多少毫米",
+    ):
+        answer = ask("Gauge9 " + q)
+        assert answer["outcome"] == "found" and answer["total"] == 2
+        assert [x["citation"]["line_start"] for x in answer["results"]] == [4, 5]
+        first = ask("Gauge9 " + q, limit=1)
+        assert first["total"] == 2 and first["results"] == answer["results"][:1]
+    for q in ("端子间距和线圈厚度是多少毫米", "端子间距和线圈工作电压各是多少"):
+        partial = ask("Gauge9 " + q)
+        assert partial["outcome"] == "insufficient_evidence"
+        assert [x["citation"]["line_start"] for x in partial["results"]] == [4]
+
+
+def test_parts_and_conditions_are_not_additional_measurements(page):
+    add, ask = page
+    add(SPEC + "|测量范围|4 ~ 53 cm|\n|振荡频率|典型 35 Hz，最高 62 Hz|\n|外壳材质|ABS|")
+    for q, label in [
+        ("测量范围，用厘米标的数字是多少", "测量范围"),
+        ("振荡频率，典型值是多少 Hz", "振荡频率"),
+        ("配合支架、导轨和螺栓使用，想确认振荡频率是多少", "振荡频率"),
+        ("估算计数要多久，振荡频率的最高值是多少", "振荡频率"),
+    ]:
+        result = ask("Gauge9 " + q)
+        assert result["outcome"] == "found"
+        assert [r["attribute"] for r in result["results"]] == [label]
+    assert ask("Gauge9 能运行多久？振荡频率的最高值是多少")["outcome"] == "insufficient_evidence"
 
 
 @pytest.mark.parametrize("unit", ["uA", "µA", "μA"])

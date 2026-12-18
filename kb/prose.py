@@ -166,7 +166,10 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
         or any(k in resolved for k in ("products", "series", "attribute"))
         or response.get("degraded")
         or response["outcome"] not in ("found", "insufficient_evidence", "not_found")
-        or any(r.get("matched_keys") or r.get("matched_condition") for r in response["results"])
+        or any(
+            r.get("matched_keys") or r.get("matched_condition") or r.get("review_required")
+            for r in response["results"]
+        )
     ):
         return response
     sid, asset = next(iter(scope.items()))

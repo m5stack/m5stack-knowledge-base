@@ -45,7 +45,8 @@ _ASK = re.compile(
     "多少|多大|多长|多高|多快|多宽|多久|几[个路级档度位秒瓦安伏米种台次]|"
     "上限|下限|阈值|数量|范围|量程|峰值|额定值|最大值|最小值|分辨率|频率|时延|阻值|精度|误差"
 )
-_CLAUSE = re.compile(r"和|与|以及|[、;；]")
+_CLAUSE = re.compile(r"(?<!饱)和|与|以及|还有(?!多少|几)|[、;；]")
+_FIELD_QUESTION = re.compile(r"多少|多大|多高|多宽|多长|几[个路档台瓦安伏米]")
 _FOCUS = re.compile(r"([\u3400-\u9fff]{2})(?:是|为|有|各|要)?(?:多少|多大|多长|多宽|多高)")
 _COUNT = re.compile(r"(?:几|多少)\s*([个路级档种台次])\s*([\u3400-\u9fff]{2})?")
 _MODE = re.compile(
@@ -390,6 +391,12 @@ def _label_groups(text, labels):
     this table, e.g. X and Y followed by the same measurement name.
     """
     clauses = _CLAUSE.split(text)
+    if len(clauses) == 1 and "," in text:
+        # Only split a comma between self-contained questions. A leading
+        # clause can specify the operating condition for all that follows.
+        parts = text.split(",")
+        if all(_FIELD_QUESTION.search(p) and _words(_compact(p)) for p in parts):
+            clauses = parts
     if not 1 < len(clauses) <= 4:
         clauses = [text]
     groups = []
@@ -484,7 +491,8 @@ def _labels(db, scope, text, keys):
             continue
         table.setdefault(label, []).append(row)
     selected = {}
-    missing = ambiguous = False
+    missing = []
+    ambiguous = False
     groups = _label_groups(text, table)
     for clause, labels in groups:
         units, quantitative = _requirements(clause)
@@ -513,7 +521,7 @@ def _labels(db, scope, text, keys):
                 ambiguous = True
             supported.extend(valid)
         if (labels or quantitative) and not supported:
-            missing = True
+            missing.append(clause)
         for row in supported:
             ambiguous |= row.pop("_ask_condition", False)
             coord = row["citation"]["line_start"], row["citation"]["column"]
@@ -536,6 +544,7 @@ def _labels(db, scope, text, keys):
         missing,
         ambiguous,
         facts,
+        len(groups),
     )
 
 
@@ -610,7 +619,7 @@ def _passage_score(query, rows, units, quantitative, keys):
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
-def _table_excerpts(query, pool, facts, units):
+def _table_excerpts(query, pool, facts, units, quantitative):
     """Preserve relevant FTS hits when the question paraphrases a field.
 
     A measurement in a two-column specification can be worth reading
@@ -623,6 +632,16 @@ def _table_excerpts(query, pool, facts, units):
         if row["origin"] == "spec" and row["citation"]["column"] == 2
     }
     wanted = _words(_FILL.sub(" ", query)) - _subjects(query)
+    if not wanted:
+        return []
+    # If the request names a component documented by a different row,
+    # a shared measurement name must not silently change that component.
+    anchors = {
+        word
+        for row in by_line.values()
+        for word in wanted & _words(_normalize(row["attribute"]))
+        if len(word) == 2 and _CJK.fullmatch(word) and not _MODE.fullmatch(word)
+    }
     candidates = []
     for hit in pool:
         loc = hit["citation"]
@@ -633,14 +652,48 @@ def _table_excerpts(query, pool, facts, units):
             continue
         label = _normalize(row["attribute"])
         shared = wanted & _words(label)
+        # Generic fields may spell out a feature only in their values.
+        value = _reading(row["value"])
+        if not anchors <= _words(label + " " + value):
+            continue
+        phrases = {word for word in wanted & _words(value) if len(word) >= 3}
+        if any(
+            axis in query and axis not in label + value
+            for axis in ("间距", "直径", "厚度", "宽度", "高度", "阻抗", "阻值", "分辨率", "采样率")
+        ):
+            continue
         # A mode alone ("输入", "空载", etc.) is not the requested property.
-        if not any(not _MODE.fullmatch(w) for w in shared):
+        if not any(not _MODE.fullmatch(w) for w in shared | phrases):
             continue
         check = dict(row)
-        if not _fact_support(check, query, units, True) or check.get("_ask_condition"):
+        if not _fact_support(
+            check, query, units, quantitative, exact_label=_contains(_compact(query), _compact(label))
+        ) or check.get("_ask_condition"):
             continue
         candidates.append({**hit, "review_required": True})
     return candidates
+
+
+def _other_fields(db, scope, source, selected, missing):
+    """Match each remaining request independently using distinct cited rows."""
+    from .knowledge import _passages, _terms
+
+    taken = {r["citation"]["line_start"] for r in selected}
+    excerpts = []
+    for clause in missing:
+        units, quantitative = _requirements(clause)
+        if not quantitative or not _words(_compact(clause)):
+            continue
+        pool, _ = _passages(db, scope, _terms(clause), _POOL)
+        rows = _table_excerpts(clause, pool, source, units, quantitative)
+        if len(rows) != 1:
+            continue
+        (hit,) = rows
+        line = hit["citation"]["line_start"]
+        if line not in taken:
+            excerpts.append(hit)
+            taken.add(line)
+    return excerpts
 
 
 def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
@@ -695,7 +748,13 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
         ).fetchone()
     ):
         return response
-    labels, missing, ambiguous, source = _labels(db, scope, text, keys)
+    labels, missing, ambiguous, source, groups = _labels(db, scope, text, keys)
+    excerpts = []
+    if groups > 1 and missing and not (keys or ambiguous or required or _parts(text)):
+        # Do not move protocol qualifiers from one sub-question to another.
+        excerpts = _other_fields(db, scope, source, labels, missing)
+        if len(excerpts) == len(missing):
+            missing = []
     if labels:
         facts, conflict = choose_facts(labels, [], rest)
         if required and not {fold(word) for word in required} <= {
@@ -704,6 +763,9 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
             facts = []
         if facts:
             conflict |= _conflicting(facts)
+            if excerpts and not conflict:
+                facts.extend(excerpts)
+                facts.sort(key=lambda r: r["citation"]["line_start"])
             if keys:
                 for row in facts:
                     row["matched_key"] = keys[0]
@@ -714,6 +776,13 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
                     outcome="ambiguous", clarification="资料列有不同测试条件，请指定需要的工况。"
                 )
             return result
+    if excerpts:
+        return {
+            **response,
+            "outcome": "insufficient_evidence" if missing else "found",
+            "results": excerpts,
+            "total": len(excerpts),
+        }
     if not keys and rows and rows[0]["type"] == "fact" and not quantitative and not _parts(text):
         return response
     from .knowledge import _passages, _terms
@@ -721,7 +790,19 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     pool, total = rows, response["total"]
     if keys or (rows and rows[0]["type"] == "fact") or len(rows) < min(_POOL, response["total"]):
         pool, total = _passages(db, scope, _terms(rest), max(_POOL, limit), required=required)
+    # Evaluate the leading table excerpt and the best sentence before
+    # pagination. A row retrieved by FTS is not an inferred fact.
+    nearby = []
+    if not keys and groups == 1:
+        nearby = _table_excerpts(text, pool[:_POOL], source, units, quantitative)
     matched = _passage_score(text, pool[:_POOL], units, quantitative, keys)
+    if nearby and (not matched or nearby[0]["citation"] == pool[0]["citation"]):
+        result = {**response, "outcome": "found", "total": len(nearby), "results": nearby}
+        if len(nearby) > 1 and quantitative:
+            result.update(
+                outcome="ambiguous", clarification="有多行相关规格，请确认所需的字段和适用条件。"
+            )
+        return result
     if matched:
         ordered = [pool[i] for i in matched]
         if not quantitative:
@@ -736,16 +817,6 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
             "results": ordered,
         }
     if quantitative:
-        if not keys and not _CLAUSE.search(text):
-            nearby = _table_excerpts(text, pool[:_POOL], source, units)
-            if nearby:
-                result = {**response, "outcome": "found", "total": len(nearby), "results": nearby}
-                if len(nearby) > 1:
-                    result.update(
-                        outcome="ambiguous",
-                        clarification="有多行相关规格，请确认所需的字段和适用条件。",
-                    )
-                return result
         return {**response, "outcome": "insufficient_evidence", "total": 0, "results": []}
     if _subjects(text) or (
         _parts(text) and not any(_parts(text) <= _parts(fold(row["snippet"])) for row in pool[:_POOL])
