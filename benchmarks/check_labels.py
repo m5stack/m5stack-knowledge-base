@@ -1,0 +1,174 @@
+"""Ask one mechanical question per distinct, plain-text specification field.
+
+Extract from the frozen public product bundle, independently of the service.
+This measures field retrieval, not the naturalness of a question, the
+physical correctness of a specification or the validity of an abstention.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import re
+import time
+from collections import Counter
+from pathlib import Path
+
+import httpx
+from fastapi import HTTPException
+
+from kb.db import canonical
+from ops.product_sync import LIMIT, Bundle, _bytes
+
+from .check_cells import SNAPSHOT, fingerprint
+from .check_facts import run
+from .check_identity import COLLECTION, REVISION, request
+
+HEADERS = {("规格", "参数"), ("主控资源", "参数"), ("项目", "参数"), ("参数", "说明")}
+TEMPLATE = "{product} 的{label}是什么？"
+
+
+def fields(source):
+    in_specs = False
+    header = False
+    pending = False
+    cells = []
+    counts = Counter()
+    for line, text in enumerate(source.splitlines(), 1):
+        text = text.strip()
+        if text.startswith("#"):
+            in_specs = text == "## 规格参数"
+        columns = [v.strip() for v in text.split("|")]
+        if not in_specs or len(columns) != 4 or columns[0] or columns[-1]:
+            header = False
+            pending = False
+            continue
+        a, b = columns[1:3]
+        if (a, b) in HEADERS:
+            pending, header = True, False
+            continue
+        if pending:
+            header = all(re.fullmatch(r":?-{2,}:?", v) for v in [a, b])
+            pending = False
+            continue
+        if not header or not a:
+            continue
+        a = " ".join(a.split())
+        counts[a.casefold()] += 1
+        # Leave Markdown links, styled text, missing cells and long
+        # paragraphs out. Their projections are not exact source strings.
+        b = re.sub(r"<br\s*/?>", " / ", b, flags=re.IGNORECASE)
+        if (
+            len(a) > 100
+            or len(a + b) > 380
+            or any(s in a + b for s in ("**", chr(96), "](", "\\|"))
+            or re.search(r"</?[a-zA-Z][^>]*>", a + b)
+            or html.unescape(a + b) != a + b
+            or b.casefold() in ("", "-", "—", "/", "n/a", "待确认", "未知")
+        ):
+            continue
+        cells.append((line, a, " ".join(b.split())))
+    return [row for row in cells if counts[row[1].casefold()] == 1]
+
+
+def corpus(folder):
+    bundle = Bundle.model_validate_json((folder / "products.json").read_bytes())
+    if bundle.target != REVISION or len(bundle.pages) != 661 or fingerprint(bundle.pages) != SNAPSHOT:
+        raise ValueError("Wrong snapshot")
+    cases = []
+    for number, page in enumerate(bundle.pages, 1):
+        source = _bytes(folder, page, LIMIT).decode("utf-8-sig")
+        for line, label, value in fields(source):
+            cases.append((number, page, line, label, value))
+    if (len(cases), len({r[0] for r in cases}), len({r[3] for r in cases})) != (7469, 660, 1466):
+        raise ValueError("Coverage changed")
+    return cases
+
+
+def assess(body, page, line, label, value):
+    if body.get("degraded"):
+        return "degraded"
+    if body["outcome"] in {"conflict", "ambiguous", "not_found", "insufficient_evidence"}:
+        return body["outcome"]
+    if body["outcome"] != "found" or not body["results"]:
+        return "malformed"
+    for rank, row in enumerate(body["results"], 1):
+        cite = row["citation"]
+        if (
+            row.get("product") != page.product
+            or row.get("sku") != page.sku
+            or cite["collection"] != COLLECTION
+            or cite["sha256"] != page.sha256
+            or cite["source_rev"] != REVISION
+        ):
+            return "other_source"
+        if cite["line_start"] != line or cite["line_end"] != line:
+            continue
+        if row["type"] == "fact":
+            if (
+                row.get("origin") != "spec"
+                or cite.get("column") != 2
+                or row.get("attribute") != label
+                or row.get("value") != value
+                or row["snippet"] != label + " | " + value
+            ):
+                return "different_cell"
+            return "first_cell" if rank == 1 else "late_cell"
+        if row["type"] == "passage" and label in row["snippet"] and value in row["snippet"]:
+            return "first_passage" if rank == 1 else "late_passage"
+    return "missing_line"
+
+
+def evaluate(client, cases, rate=30):
+    results = Counter()
+    misses = []
+    for index, (entry, page, line, label, value) in enumerate(cases, 1):
+        start = time.monotonic()
+        q = TEMPLATE.format(product=page.product, label=label)
+        try:
+            left = request(client, "search", q, index, False)
+            right = request(client, "search", q, index, True)
+            if canonical(left) != canonical(right):
+                reason = "parity"
+            else:
+                reason = assess(left, page, line, label, value)
+        except (httpx.HTTPError, TypeError, AttributeError, LookupError, ValueError):
+            reason = "request_error"
+        results[reason] += 1
+        if reason != "first_cell":
+            misses.append({"entry": entry, "line": line, "reason": reason})
+        # Bound the combined HTTP/MCP traffic without scheduling catch-up bursts.
+        if wait := max(0, 1 / rate - (time.monotonic() - start)):
+            time.sleep(wait)
+    return {
+        "source_rev": REVISION,
+        "snapshot_sha256": SNAPSHOT,
+        "template": TEMPLATE,
+        "protocols": ["http", "mcp"],
+        "total": len(cases),
+        "pages": len({c[0] for c in cases}),
+        "distinct_labels": len({c[3] for c in cases}),
+        "passed": results["first_cell"],
+        "counts": dict(sorted(results.items())),
+        "other": misses,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument(
+        "--pairs-per-second", type=int, choices=range(1, 41), default=30, metavar="1-40"
+    )
+    args = parser.parse_args()
+    try:
+        cases = corpus(args.bundle)
+    except (HTTPException, ValueError, OSError, TypeError):
+        print(json.dumps({"error": "invalid_source_bundle"}))
+        return 2
+    return run(lambda client, _: evaluate(client, cases, args.pairs_per_second))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

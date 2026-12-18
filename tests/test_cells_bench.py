@@ -4,6 +4,7 @@ import hashlib
 
 import pytest
 
+from benchmarks import check_labels
 from benchmarks.check_cells import COLLECTION, REVISION, cells, evaluate, fingerprint, probe
 from benchmarks.replay_files import service
 from kb import worker
@@ -21,6 +22,16 @@ def test_reject_duplicate_or_empty_labels():
     with pytest.raises(ValueError, match="empty"):
         cells(SPEC + "| 毛重 | |")
     assert cells("## 使用说明\n|毛重|15g|\n" + SPEC + "|手册|8g|\n|毛重|9g|注释|") == {}
+
+
+def test_plain_label_scope_excludes_repeated_labels_and_formatted_text():
+    rows = check_labels.fields(
+        SPEC
+        + "|颜色|蓝色|\n|颜色|红色|\n|材料|[合金](file.md)|\n"
+        + "|转速|未知|\n|输出  类型|数字|\n|输出 类型|模拟|\n|接口|UART|\n"
+        + "## 调用方法\n|项目|参数|\n|--|--|\n|电源|12 V|\n"
+    )
+    assert rows == [(10, "接口", "UART")]
 
 
 def test_paired_raw_citations_across_line_endings(store, admin):
@@ -75,3 +86,9 @@ def test_paired_raw_citations_across_line_endings(store, admin):
         assert probe(http, wrong, text, expected) == "location"
         assert probe(http, page, text, {**expected, "毛重": (6, "35g")}) == "cell"
         assert probe(http, page, text.replace("红色", "绿色"), expected) == "raw_text"
+        labels = [(3, page, *v) for v in check_labels.fields(text)]
+        answer = check_labels.evaluate(http, labels, rate=40)
+        assert answer["counts"] == {"first_cell": 4}
+        assert answer["distinct_labels"] == 4 and answer["pages"] == 1
+        bad = [(3, page, 7, "颜色", "黑色")]
+        assert check_labels.evaluate(http, bad, rate=40)["counts"] == {"different_cell": 1}
