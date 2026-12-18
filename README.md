@@ -19,7 +19,7 @@ M5Stack 自建的企业级知识库：**本地原始文件为唯一真源**，�
 | 文档 | 内容 |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **总架构 v1.1**：资产层 → 小向量层 → 四类索引 → 查询路由 → 高并发 / 成本 → 落地阶段 |
-| [docs/ACCESS-AND-FILES.md](docs/ACCESS-AND-FILES.md) | **权限与文件**：API Key scopes、返回字段与原始文件链接、上传写入、原件 vs 派生文件布局 |
+| [docs/ACCESS-AND-FILES.md](docs/ACCESS-AND-FILES.md) | **权限与文件**：API Key scopes + 按 scope 的资源白名单（含**文档级写** `write_docs`）、返回字段与原始文件链接、上传写入、admin API（日志/审计/建 key）、原件 vs 派生文件布局 |
 | [docs/METADATA-VERSIONS-RULES.md](docs/METADATA-VERSIONS-RULES.md) | **精确过滤**：型号 / 版本 / 日期 / 作者、日报、约束 Rules、`doc_key` upsert 更新语义 |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | **基线与实测**：SAG-Wiki vs 官方 MCP RAG vs 本地检索；同义探针；embedding 探针；FTS 并发；JEV 成本 |
 | [docs/OPEN-QUESTIONS.md](docs/OPEN-QUESTIONS.md) | **待确认**的默认值 / 决策点（实现前请先看） |

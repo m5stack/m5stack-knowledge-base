@@ -116,7 +116,7 @@ POST /api/v1/search
 
 ### 3.1 Rule 是一等文档类型
 
-- 放 `rules` collection；一篇 md 一个 rule（front matter + 正文），或走 `POST /api/v1/rules`（`manage`）。
+- 放 `rules` collection；一篇 md 一个 rule（front matter + 正文），或走 `POST /api/v1/rules`（需 `admin.write`）。
 - `doc_type=rule`，结构化字段：
 
 ```yaml
@@ -176,7 +176,7 @@ GET /api/v1/rules?repo=m5stack/uiflow2&paths=src/core/camera.cpp&action=commit&a
 ```
 ① 新建：PUT /api/v1/collections/{c}/docs/{doc_key}   (或 POST /collections/{c}/files?path=…)
 ② 修改同一文档：同一个 PUT，带 If-Match: "<revision>" 或 body.expected_revision
-③ 删除：DELETE /api/v1/docs/{doc_id}   （要 manage；软删，旧版进 history）
+③ 删除：DELETE /api/v1/docs/{doc_id}   （要 admin.write；软删，旧版进 history）
 ```
 
 - **服务端先按 doc_key 找**：没有→`201 created`；有→比较 sha：
