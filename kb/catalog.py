@@ -802,6 +802,19 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
 def _clarify(rows: list[dict]) -> str:
     if {r.get("kind") for r in rows} == {"source_code", "design_source"}:
         return "需要设计文件，还是程序源码？"
+    if len({r.get("product") for r in rows}) == 1 and all(
+        r.get("kind") == "design_source" for r in rows
+    ):
+        names = {
+            "mechanical": "结构设计",
+            "pcb": "主板 PCB",
+            "template": "扩展模板",
+            "footprint": "封装",
+        }
+        roles = {r.get("role") for r in rows}
+        if len(roles) > 1 and roles <= names.keys():
+            choices = [label for role, label in names.items() if role in roles]
+            return "需要" + "、".join(choices[:-1]) + "，还是" + choices[-1] + "？"
     for key, question in (
         ("kind", "需要哪一类文件？"),
         ("product", "请先选择产品型号。"),
@@ -882,6 +895,24 @@ def select_files(assets: list[dict], request: dict) -> dict:
     ):
         candidates = _filter(assets, filters, related=related, intent=intent)
         rows = [a for a in candidates if _matches(a, intent, filters, related)]
+        # For an open-ended source request, clarify code vs design first.
+        # Within one product's designs, also offer direct templates and
+        # footprints for disambiguation. Never substitute them for a missing
+        # primary design, or relax an explicit PCB, format or version constraint.
+        if (
+            not related
+            and not (intent.purpose or intent.model_3d or intent.terms)
+            and (intent.source or intent.filters.get("kind") == "design_source")
+            and filters.get("product")
+            and {r.get("kind") for r in rows} == {"design_source"}
+        ):
+            rows.extend(
+                a
+                for a in candidates
+                if a.get("role") in {"template", "footprint"}
+                and a.get("kind") == "design_source"
+                and _matches(a, intent, filters, True)
+            )
         if not (history or _pinned(filters)):
             # Bare vN can be ambiguous. Preserve matching document releases
             # without reviving every obsolete file for matching hardware.

@@ -255,11 +255,26 @@ def sample(page, args, stage):
     shot("manual-mobile")
     if args.expanded:
         page.set_viewport_size({"width": 1440, "height": 940})
+        if args.templates:
+            stage[0] = "source-disambiguation"
+            choice = ask("文件", "找一下 CoreS3 的源文件")
+            assert choice["outcome"] == "ambiguous" and choice["total"] == 2
+            assert {r["role"] for r in choice["results"]} == {"mechanical", "template"}
+            expect(page.locator("#work")).to_contain_text("需要结构设计，还是扩展模板？")
+            choices = page.locator(".results:visible article.file-row")
+            expect(button(choices, "下载")).to_have_count(0)
+            expect(button(choices, "选定")).to_have_count(2)
+            shot("source-choices")
+            template = ask("文件", "K128 扩展模块 PCB 模板")
+            assert template["outcome"] == "found" and template["total"] == 1
+            assert template["results"][0]["source_citation"]["line_start"] == 298
+            assert ask("文件", "CoreS3 主板 PCB 工程")["outcome"] == "not_found"
+            report["design_choices"] = {"roles": 2, "template_line": 298, "host_pcb": "not_found"}
         stage[0] = "batch-selection"
         inventory = ask("文件", "列出 CoreS3 的全部资料")
-        assert inventory["outcome"] == "found" and inventory["total"] == 15
+        assert inventory["outcome"] == "found" and inventory["total"] == 15 + int(args.templates)
         rows = page.locator(".results:visible article.file-row")
-        expect(rows.locator(".batch-check")).to_have_count(4)
+        expect(rows.locator(".batch-check")).to_have_count(4 + int(args.templates))
         for result in inventory["results"]:
             choice = rows.filter(has_text=result["filename"]).locator(".batch-check input")
             if result["availability"] != "available":
@@ -447,6 +462,7 @@ if __name__ == "__main__":
         action="store_true",
         help="Also check a pinned schematic lead on the expanded pilot",
     )
+    parser.add_argument("--templates", action="store_true", help="Also check the CoreS3 bus template")
     parser.add_argument(
         "--preview", action="store_true", help="Compare both text previews with originals"
     )
@@ -456,6 +472,8 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if options.drawings and not options.expanded:
         parser.error("--drawings requires --expanded")
+    if options.templates and not options.expanded:
+        parser.error("--templates requires --expanded")
     stage = ["setup"]
     try:
         main(options, stage)

@@ -777,7 +777,7 @@ def test_extension_templates_and_component_footprints_have_distinct_purposes():
         ("PanelX DIP footprint", {"dip"}),
         ("T042 .kicad_mod", {"smd", "dip"}),
         ("T042 的结构文件", {"mechanical"}),
-        ("T042 的源文件", {"mechanical"}),
+        ("T042 的源文件", {"mechanical", "bus", "smd", "dip", "other"}),
     ):
         result = select_files(rows, {"q": q})
         assert ids(result["results"]) == targets, q
@@ -810,3 +810,16 @@ def test_extension_templates_and_component_footprints_have_distinct_purposes():
     result = select_files(rows, {"q": "PanelX PcbDoc"})
     assert result["outcome"] == "ambiguous" and ids(result["results"]) == {"pcb", "bus"}
     assert ids(select_files(rows, {"q": "PanelX 主板 PCB 工程"})["results"]) == {"pcb"}
+
+
+def test_open_design_request_clarifies_without_turning_a_template_into_a_host_project(catalog):
+    designs = [r for r in catalog if r["collection"] == "design-sources"]
+    for q in ["PanelX 的源文件", "T042 设计源文件", "PanelX source files"]:
+        answer = select_files(designs, {"q": q, "limit": 1})
+        assert answer["outcome"] == "ambiguous" and ids(answer["results"]) == {"template", "case"}
+        assert answer["clarification"] == "需要结构设计，还是扩展模板？"
+        assert select_files(designs[:1], {"q": q})["outcome"] == "not_found"
+        assert ids(select_files(designs[1:], {"q": q})["results"]) == {"case"}
+        assert ids(select_files(designs, {"q": q, "filters": {"ext": "stl"}})["results"]) == {"case"}
+        assert not select_files(designs, {"q": q, "filters": {"version": "v99"}})["results"]
+    assert not select_files(designs, {"q": "PanelX 主板 PCB"})["results"]
