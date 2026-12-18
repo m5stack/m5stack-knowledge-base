@@ -225,11 +225,17 @@ def _fact_results(db, assets, keys, q):
             citation=citation,
             snippet=f"{row['attribute']} | {row['value']}",
         )
-        if semantic and (meaning := technical.label_key(item, keys)):
+        if semantic and (meaning := technical.label_key(item, keys, q)):
             item["matched_key"] = meaning
             if meaning == "gas_accuracy" and not technical.covers_concentration(db, item, q):
                 continue
         match = item.get("matched_key", item["key"])
+        if match in {"startup_time", "sensitivity", "mode_current"} and match in keys:
+            valid, ambiguous = technical.state_condition(item, q, match)
+            if not valid:
+                continue
+            if ambiguous:
+                item["_ask_condition"] = True
         if match == "runtime" and not technical.supports_runtime(q, item["value"]):
             continue
         if (
@@ -258,7 +264,7 @@ def _fact_results(db, assets, keys, q):
 # SQLite's built-in bm25() uses global document frequencies, even after a SQL
 # permissions filter. Recompute statistics on the visible snapshot to avoid
 # changing ranking when invisible or superseded documents are added.
-def _passages(db, assets, q, limit, *, only_first=False, required=()):
+def _passages(db, assets, q, limit, *, only_first=False, required=(), support=None):
     ids = _ids(assets)
     bindings = [ids, PARSER_VERSION]
     if only_first:
@@ -318,6 +324,8 @@ def _passages(db, assets, q, limit, *, only_first=False, required=()):
         stats = []
         wanted = set(terms)
         for row in rows:
+            if support and not support(row, _owner(assets[row["asset_id"]])):
+                continue
             if identifiers:
                 # Decomposed compound tokens improve recall, but an explicit
                 # part number still needs a literal, whole identifier in evidence.
@@ -525,6 +533,8 @@ def _missing_attributes(items, names, keys, rest):
     for item in items:
         if item["type"] == "fact" and item["product"] in answered:
             answered[item["product"]].add(item.get("matched_key", item["key"]))
+        if item["type"] == "passage" and item["product"] in answered:
+            answered[item["product"]].update(item.get("matched_keys", ()))
     # "无线连接" asks for documented wireless options. It does not independently
     # demand a Bluetooth and a Wi-Fi specification.
     alternatives = {"wifi", "bluetooth"}
@@ -580,7 +590,7 @@ def query(
     api_question = api_scope or re.search(
         r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", rest, re.IGNORECASE
     )
-    if not api_scope and has_spoken_label(rest):
+    if not api_scope and (has_spoken_label(rest) or technical.incomplete_name(rest)):
         return {
             "resolved_filters": resolved,
             "outcome": "insufficient_evidence",
@@ -621,20 +631,6 @@ def query(
         if "series" in resolved and len(keys) == 1 and not conflict:
             # For enumeration, count members once, not every copy in comparison tables.
             items = list({item["product"]: item for item in reversed(items)}.values())[::-1]
-    elif (
-        mode == "search"
-        and not attribute
-        and not unknown
-        and keys == ["runtime"]
-        and len(scope) > 0
-        and len(names) <= 1
-        and scoped
-        and technical.photo_task(rest)
-    ):
-        candidates, _ = _passages(db, scope, "定时拍照 连续工作 续航 每小时 每分钟 拍摄", 100)
-        items = [r for r in candidates if technical.supports_runtime(rest, r["snippet"])]
-        response["outcome"] = "found" if items else "insufficient_evidence"
-        wants_fact = not items
     elif wants_fact and (
         mode == "facts"
         or unknown
@@ -676,8 +672,41 @@ def query(
     targets = names
     if not names and wants_fact and (resolved.get("product") or resolved.get("sku")):
         targets = sorted({a["product"] for a in scope.values() if a.get("product")}, key=fold)
+    # A paragraph can answer a multi-property request only with affirmative
+    # support for the entire combination. Mere lexical hits do not count.
+    if (
+        scope
+        and targets
+        and mode == "search"
+        and not unknown
+        and not conflict
+        and not attribute
+        and not api_question
+        and not resolved.get("series")
+        and (terms := technical.prose_query(rest, keys))
+        and (gaps := _missing_attributes(items, targets, keys, rest))
+    ):
+        eligible = {sid: a for sid, a in scope.items() if _owner(a) in gaps}
+        if eligible:
+            passages, _ = _passages(
+                db,
+                eligible,
+                terms,
+                100,
+                support=lambda row, owner: technical.supports_prose(row, keys, rest, owner),
+            )
+            proofs = {}
+            for row in passages:
+                row["matched_keys"] = keys
+                proofs.setdefault(row["product"], row)
+            if proofs:
+                items = [proofs[name] for name in targets if name in proofs] + [
+                    item for item in items if item["product"] not in proofs
+                ]
+                response["outcome"] = "found"
+                passage_count = None
     if targets and wants_fact:
-        answered = {x["product"] for x in items if x["type"] == "fact"}
+        answered = {x["product"] for x in items if x["type"] == "fact" or x.get("matched_keys")}
         indexed = {_owner(a) for a in scope.values()}
         missing = [name for name in targets if name not in answered]
         missing_attributes = _missing_attributes(items, targets, keys, rest)
@@ -693,7 +722,7 @@ def query(
     if response["outcome"] == "found" and (family or ask_condition):
         response["outcome"] = "ambiguous"
         if family:
-            response["clarification"] = "有多个额定规格，请确认完整型号或 SKU。"
+            response["clarification"] = "有多款型号符合描述，请确认完整型号或 SKU。"
         elif "load_point" in keys:
             response["clarification"] = "不同负载下的参数不同，请补充负载和供电电压。"
         else:

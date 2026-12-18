@@ -12,6 +12,7 @@ from decimal import Decimal
 from .parsers_facts import fold
 
 FLAGS = re.IGNORECASE | re.ASCII
+_ACCESSORY = r"贴纸|标签|螺丝|螺钉|开孔|安装孔|贴膜|垫片|磁铁|镜头|卡槽|纸卷|热敏纸|相纸"
 
 # Short labels on product sheets often mean more than their literal wording.
 # Each cue must be substantiated by the corresponding type of original cell.
@@ -92,6 +93,54 @@ _TERMS = {
         r"瓦时|瓦特小时|(?<![a-z])m?Wh(?![a-z])",
         r"(?:电池|电芯)(?:能量|容量|电量)|battery energy",
     ),
+    "accessory_size": (
+        rf"(?:{_ACCESSORY}).{{0,22}}(?:尺寸|大小|多大|直径|宽度|长度|公差)",
+        r".{1,18}(?:规格|尺寸|大小|直径|宽度|长度)",
+    ),
+    "radio_distance": (
+        r"通[信讯]距离|传输距离|传[输送]?.{0,5}多远|传输范围",
+        r"(?:无线)?(?:通[信讯]|传输|收发)(?:有效)?(?:距离|范围)",
+    ),
+    "startup_time": (
+        r"(?:启动|重捕捉|首次定位).{0,12}(?:时间|时长|多久|几秒|多少秒|多少毫秒)",
+        r"(?:首次定位|[冷热温]?启动|定位|捕获|重捕捉)(?:时间|时长)|time to first fix",
+    ),
+    "mode_current": (
+        r"(?:显示|亮度|rgb|灯光|发光|背光|led|数码管).{0,24}(?:电流|多少毫安|多少微安)",
+        r"(?:工作|显示|运行)(?:电流|功耗)|current consumption",
+    ),
+    "sleep_current": (
+        r"(?:休眠|睡眠|睡着|深睡).{0,22}(?:电流|多少微安|多少毫安)",
+        r"(?:深度)?(?:休眠|睡眠|深睡)(?:模式|状态)?(?:功耗|电流)|sleep current",
+    ),
+    "read_current": (
+        r"(?:连续|持续|一直)(?:读取|读数|采样|测量).{0,20}(?:电流|多少微安|多少毫安)",
+        r"(?:连续|持续)(?:读取|读数|采样|测量)(?:模式)?(?:功耗|电流)",
+    ),
+    "distance_error": (
+        r"(?:测距|距离|[ds]s-twr).{0,16}(?:误差|精度|偏差)",
+        r"(?:测距|测量|距离)(?:误差|偏差|精度|准确度)",
+    ),
+    "accuracy": (
+        r"(?<!高)精度|准确度|测量误差",
+        r"(?:检测|测量|压力|气压|传感器|定位|温度|湿度|电流|电压)?(?:相对|绝对)?(?:精度|准确度|误差)(?:正负|范围)?",
+    ),
+    "command_count": (
+        r"(?:命令词|内置命令|语音命令|词库).{0,20}(?:上限|容量|多少|几条|数量)|(?:多少|几)条.{0,6}命令",
+        r"(?:语音|内置|支持)?(?:命令词|指令词|命令|词库)(?:上限|数量|容量|条数)",
+    ),
+    "output_voltage": (
+        r"输出电压|输出.{0,6}(?:几伏|多少伏)|(?:满载|空载).{0,10}电压",
+        r"(?:直流|DC\s*)?输出电压(?:范围)?(?:\s*\([^)]*\))?",
+    ),
+    "bus_type": (
+        r"(?:什么|哪种|哪个|哪条|哪个类型的|什么类型的)总线|(?:通信|通讯)总线|总线类型",
+        r"通[讯信](?:接口|总线|协议|方式)|总线类型|communication interface",
+    ),
+    "package_contents": (
+        r"(?:[每一]个?[包盒套袋箱]|包装内).{0,15}(?:数量|多少|几个|几只|几件)|(?:几个|多少)(?:装|个一包)",
+        r"(?:每包|包装|套装|装箱)数量",
+    ),
 }
 TERMS = {k: (re.compile(a, FLAGS), re.compile(b, FLAGS)) for k, (a, b) in _TERMS.items()}
 
@@ -99,8 +148,12 @@ TERMS = {k: (re.compile(a, FLAGS), re.compile(b, FLAGS)) for k, (a, b) in _TERMS
 def properties(q, keys):
     """Add specific technical requests and remove words merely qualifying them."""
     text = fold(q)
-    if re.search(r"长\s*[、，,和x× ]*\s*宽\s*[、，,和x× ]*\s*高", text):
+    if re.search(r"长\s*[、，,和x× ]*\s*宽\s*[、，,和x× ]*\s*高|三围|本体尺寸", text):
         keys.append("package_size" if "包装" in text else "dimensions")
+    if re.search(
+        r"(?:带载|装上|换上|装了|带着|挂上|负载|占空比).{0,35}(?:转速|转每分|每分钟多少转|rpm)", text
+    ):
+        keys.append("load_point")
     if re.search(r"(?:待机|standby).{0,16}(?:毫安(?!时)|微安|ma\b|ua\b)", text, FLAGS):
         keys.append("standby_current")
     if re.search(r"(?:能用|可以用|能撑|连续工作|能坚持).{0,3}(?:几天|多少天|几日|几个月)", text):
@@ -116,12 +169,21 @@ def properties(q, keys):
         "load_point": {"current", "product_weight"},
         "measurement_current": {"current"},
         "battery_energy": {"battery_capacity"},
+        "distance_error": {"accuracy"},
+        "gas_accuracy": {"accuracy"},
+        "sleep_current": {"current"},
+        "read_current": {"current"},
+        "mode_current": {"current"},
+        "accessory_size": {"dimensions"},
     }
     remove = set()
     for code in keys:
         remove.update(supersedes.get(code, ()))
-    if "runtime" in keys and not re.search(r"电池容量|毫安时|battery capacity", text):
-        remove.add("battery_capacity")
+    if "runtime" in keys:
+        if re.search(r"电池.{0,5}容量|容量.{0,4}电池|毫安时|battery capacity", text):
+            keys.append("battery_capacity")
+        else:
+            remove.add("battery_capacity")
     if "runtime" in keys and photo_task(text):
         remove.update({"camera", "wifi"})
     if tare(text):
@@ -131,11 +193,31 @@ def properties(q, keys):
     return [k for k in dict.fromkeys(keys) if k not in remove]
 
 
-def label_key(item, keys):
+def label_key(item, keys, q):
     """Return a canonical request key while retaining the raw label and value."""
     label = fold(item["attribute"])
     for key in keys:
         if key not in TERMS or not TERMS[key][1].fullmatch(label):
+            continue
+        if key == "accuracy":
+            # Never replace a scoped relative or absolute metric by another.
+            if any(qualifier in q and qualifier not in label for qualifier in ("定位", "相对", "绝对")):
+                continue
+            quantities = r"压力|气压|温度|湿度|电流|电压"
+            if (subject := re.match(quantities, label)) and subject[0] not in q:
+                continue
+        if key == "accessory_size" and not any(
+            subject in label for subject in re.findall(_ACCESSORY, q)
+        ):
+            continue
+        if key in {"mode_current", "sleep_current", "read_current"}:
+            if not _CURRENT.search(item["value"]) and item.get("unit") not in {"A", "mA", "µA", "μA"}:
+                continue
+            if "实测" in q and "实测" not in item["value"] + (item["condition"] or ""):
+                continue
+        if key == "bus_type" and not _BUS.search(item["value"]):
+            continue
+        if key == "distance_error" and not protocol_matches(q, item):
             continue
         if key == "bus_address":
             if not re.search(r"\bi(?:2|i)c\b", label + " " + fold(item["value"]), FLAGS):
@@ -178,9 +260,20 @@ def hints(text):
     return " ".join([text, *extra])
 
 
-# Only ratings at a terminal model boundary form a family. Do not interpret
-# arbitrary prefixes, unrelated board names or unknown hardware revisions.
+# A terminal rating can form a family. For numbered variants, also require
+# an explicit mention that the numeric suffix is incomplete.
 _RATING = re.compile(r"(.+?[a-z0-9])-\d+(?:\.\d+)?(?:A|mA|V|W|kg|mm|MHz)", FLAGS)
+_NUMBERED = re.compile(r"((?:Unit|Hat|Module|Base|Atom|Stamp) [a-z]{2,})\d{1,4}", FLAGS)
+_INCOMPLETE = re.compile(
+    r"(?:后面|后缀|尾号|数字|编号).{0,8}(?:看不清|不确定|忘了|不知道|不记得|缺了|磨掉|掉了|缺失)|只(?:记得|看得清)"
+)
+
+
+def incomplete_name(text):
+    return bool(
+        _INCOMPLETE.search(text)
+        and re.search(r"\b(?:Unit|Hat|Module|Base|Atom|Stamp)\s+[a-z]{2,}\b", text, FLAGS)
+    )
 
 
 def rated_family(catalog, q, *, selected=False):
@@ -188,9 +281,14 @@ def rated_family(catalog, q, *, selected=False):
         return [], q
     groups = {}
     normalized = fold(q)
+    partial = bool(_INCOMPLETE.search(q))
     for asset in catalog:
         name = asset.get("product")
-        if name and (m := _RATING.fullmatch(name)) and fold(m[1]) in normalized:
+        if (
+            name
+            and (m := _RATING.fullmatch(name) or (partial and _NUMBERED.fullmatch(name)))
+            and fold(m[1]) in normalized
+        ):
             groups.setdefault(m[1], set()).add(name)
     for prefix, options in sorted(groups.items(), key=lambda pair: -len(pair[0])):
         expr = r"(?<![a-z0-9_.+/-])" + re.escape(prefix) + r"(?![a-z0-9_.+/-])"
@@ -203,6 +301,33 @@ _NUMBER = r"(?<![0-9a-z.+-])([+-]?\d+(?:\.\d+)?)"
 _POINT = re.compile(_NUMBER + r"\s*(千克|公斤|克|毫伏|伏特?|kg|g|mV|V)(?![a-z0-9])", FLAGS)
 _PORT = re.compile(r"(?<![a-z0-9])(?:Grove|RS[- ]?485|CAN|USB(?:-C)?|PoE)(?![a-z0-9])", FLAGS)
 _CURRENT = re.compile(r"\d\s*(?:mA|μA|µA|A)(?![a-z])", FLAGS)
+_BUS = re.compile(r"\b(?:RS[- ]?(?:232|485)|CAN|I[2I]C|UART|SPI|I2S|USB|LIN|Modbus)\b", FLAGS)
+_METHOD = re.compile(r"\b(?:SS|DS)-TWR\b", FLAGS)
+
+
+def protocol_matches(q, item):
+    methods = set(_METHOD.findall(fold(q)))
+    if "单边" in q:
+        methods.add("ss-twr")
+    if "双边" in q:
+        methods.add("ds-twr")
+    if not methods:
+        return True
+    parts = list(_segments(item["value"]))
+    matched = []
+    for method in methods:
+        values = [
+            part
+            for part in parts
+            if method in _METHOD.findall(fold(part + " " + (item["condition"] or "")))
+            and re.search(r"\d\s*(?:m|cm|mm|米|厘米|毫米|%)(?![a-z])", part, FLAGS)
+        ]
+        if not values:
+            return False
+        matched.extend(values)
+    if len(parts) > 1 and len(matched) == 1:
+        item["matched_condition"] = matched[0].strip()
+    return True
 
 
 def points(text):
@@ -237,6 +362,56 @@ def _segments(value):
     yield value[start:]
 
 
+def _percentages(text):
+    values = {Decimal(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s*%", text)}
+    for word in re.findall(r"([一二三四五六七八九十])成", text):
+        values.add(Decimal("零一二三四五六七八九十".index(word) * 10))
+    return values
+
+
+def state_condition(row, q, key):
+    """Require every stated mode in this row, preserving one or several matches."""
+    modes = [state for state in ("冷启动", "热启动", "温启动", "跟踪", "重捕捉") if state in q]
+    if key == "mode_current":
+        modes = [("brightness", value) for value in _percentages(q)]
+        if re.search("全开|都开满|全部开启", q):
+            modes.append(("all", None))
+    segments = list(_segments(row["value"]))
+    if not modes:
+        return True, key == "mode_current" and len(segments) > 1
+    matches = set()
+    ambiguous = False
+    for mode in modes:
+        relevant = []
+        for part in segments:
+            text = part + " " + (row.get("condition") or "")
+            if key == "mode_current":
+                if not points(q).issubset(points(text)) or not _CURRENT.search(text):
+                    continue
+                if mode[0] == "all":
+                    if not re.search("全开|全部开启", text):
+                        continue
+                    if "rgb" in fold(q) and "rgb" not in fold(text):
+                        continue
+                elif (
+                    mode[1] not in _percentages(text)
+                    or re.search("显示|数码管|屏幕|背光", q)
+                    and not re.search("数码管|显示|屏幕|背光", text)
+                ):
+                    continue
+            elif mode not in text + row["attribute"]:
+                continue
+            relevant.append(part.strip())
+        if not relevant:
+            return False, False
+        if len(relevant) > 1:
+            ambiguous = True
+        matches.update(relevant)
+    if len(matches) == 1 and len(segments) > 1:
+        row["matched_condition"] = next(iter(matches))
+    return True, ambiguous
+
+
 def conditioned(row, q):
     """Choose a single, intact operating point. Never join two lines to meet a condition."""
     requested = points(q)
@@ -259,7 +434,9 @@ def conditioned(row, q):
             for term in ("空载", "接收", "发送", "发射", "按键模式", "休眠", "关闭模式", "电池供电")
         ):
             continue
-        if ("转速" in q or "每分钟" in q or "rpm" in fold(q)) and not re.search(
+        if re.search(r"装上|装了|换上|带载|挂上", q) and ("空载" in text or not requested):
+            continue
+        if ("转速" in q or "每分钟" in q or "转每分" in q or "rpm" in fold(q)) and not re.search(
             r"rpm|转速|转/分", text, FLAGS
         ):
             continue
@@ -287,6 +464,8 @@ def scoped_identifiers(unknown, keys):
         accepted.update(("i2c", "iic"))
     if "gas_accuracy" in keys:
         accepted.add("co2")
+    if "distance_error" in keys:
+        accepted.update(("ss-twr", "ds-twr"))
     if set(keys).intersection({"load_point", "standby_current", "current"}):
         accepted.update(("rs485", "rs-485", "grove", "usb", "usb-c", "poe", "can"))
     result = []
@@ -335,8 +514,13 @@ def supports_runtime(q, snippet):
     for sentence in re.split(r"[。！？；;\n]", snippet):
         if schedule != _schedule(sentence):
             continue
+        duration = r"[一二三四五六七八九十半\d.]+\s*(?:个月|周|天|小时|分钟)"
         if not re.search(
-            r"(?:续航|持续运行|连续工作|可工作|可用|能用)\s*(?:约)?[一二三四五六七八九十半\d.]+\s*(?:个月|周|天|小时|分钟)",
+            r"(?:续航|持续运行|连续工作|可工作|可用|能用)\s*(?:约)?"
+            + duration
+            + "|"
+            + duration
+            + r"(?:以上|左右)?的?续航",
             sentence,
         ):
             continue
@@ -348,6 +532,59 @@ def supports_runtime(q, snippet):
         ):
             continue
         return True
+    return False
+
+
+def prose_query(q, keys):
+    """Only admit passage proofs for well-defined combinations of requested properties."""
+    wanted = set(keys)
+    if wanted == {"package_contents"}:
+        return "包装内容 包装清单 包含 套装内容"
+    if wanted == {"soc", "bus_type"}:
+        return "微处理器 处理器 主控 总线 通信"
+    if "runtime" in wanted and wanted <= {"runtime", "battery_capacity"} and photo_task(q):
+        return "定时拍照 连续工作 续航 每小时 每分钟 拍摄"
+    return None
+
+
+def supports_prose(row, keys, q, owner):
+    snippet = row["snippet"]
+    if "package_contents" in keys:
+        if not owner or not re.search(r"包装内容|包装清单|套装内容|包含", row["heading"]):
+            return False
+        return bool(
+            re.search(
+                r"(?:^|\n)\s*(?:[-*]\s*)?\d+\s*[×x*]\s*" + re.escape(owner) + r"(?![a-z0-9_+./-])",
+                snippet,
+                FLAGS,
+            )
+        )
+    if "bus_type" in keys:
+        # Both the processor identifier and the bus must be named in
+        # the same source paragraph, with a communication statement.
+        processor = r"\b[a-z][a-z0-9_-]*\d[a-z0-9_-]*\b"
+        label = r"(?:微处理器|处理器|主控(?:芯片)?|MCU)"
+        return any(
+            _BUS.search(line)
+            and re.search("通信|通讯|总线", line)
+            and re.search(
+                processor + r"\s*" + label + "|" + label + r"\s*(?:为|是|采用|使用)?\s*" + processor,
+                line,
+                FLAGS,
+            )
+            for line in snippet.splitlines()
+        )
+    if "runtime" in keys:
+        return supports_runtime(q, snippet) and (
+            "battery_capacity" not in keys
+            or bool(
+                re.search(
+                    r"(?:\d+(?:\.\d+)?\s*m?Ah\s*(?:锂)?电池|电池.{0,8}\d+(?:\.\d+)?\s*m?Ah)",
+                    snippet,
+                    FLAGS,
+                )
+            )
+        )
     return False
 
 

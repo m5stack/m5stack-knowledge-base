@@ -189,3 +189,89 @@ def test_tare_is_a_function_not_the_product_weight(sandbox):
         assert result["results"][0]["type"] == "passage"
         assert "去皮" in result["results"][0]["snippet"]
     assert ask("Probe7 产品重量")["results"][0]["value"] == "87g"
+
+
+def test_unreadable_code_requires_visible_numbered_siblings(sandbox):
+    add, ask = sandbox
+    first = add(SPEC + "|产品尺寸|10x23mm|", "Unit VX18")
+    second = add(SPEC + "|产品尺寸|19x30mm|", "Unit VX36")
+    add(SPEC + "|产品尺寸|16x15mm|", "Unit VY36")
+    add(SPEC + "|产品尺寸|22x44mm|", "Unit VX11", deleted=True)
+    question = "只记得 Unit VX，后缀忘了，本体尺寸是多少"
+    result = ask(question)
+    assert result["outcome"] == "ambiguous" and result["total"] == 2
+    assert {r["product"] for r in result["results"]} == {first["product"], second["product"]}
+    missing = ask(question, [second])
+    absent(missing)
+    absent(ask("只记得 Unit WX 产品尺寸"))
+    specific = ask(question, [first], filters={"product": first["product"]})
+    assert specific["outcome"] == "found" and specific["results"][0]["value"] == "10x23mm"
+    assert not ask("Unit VX88 产品尺寸")["results"]
+
+
+def test_several_cold_start_attributes_require_independent_support(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| 启动时间 | 热启动：3s；冷启动：13s |\n| 灵敏度 | 热启动：-111 dBm；冷启动：-99 dBm |")
+    one = ask("Probe7 冷启动时间和对应灵敏度")
+    assert one["outcome"] == "found"
+    assert [r["matched_condition"] for r in one["results"]] == ["冷启动：13s", "冷启动：-99 dBm"]
+    absent(ask("Probe7 温启动时间和灵敏度"))
+    both = ask("Probe7 热启动和冷启动时间")
+    assert both["outcome"] == "found" and "matched_condition" not in both["results"][0]
+
+
+def test_current_needs_current_units_and_all_display_settings(sandbox):
+    add, ask = sandbox
+    add(
+        SPEC
+        + "| 工作功耗 | 显示 70%：9V@5mA / 显示 80%：9V@6mA / 显示 RGB 全开：9V@13mA |\n| 休眠功耗 | 实测 73mW |\n| 连续读取功耗 | 36μA |"
+    )
+    for q in [
+        "Probe7 显示 90% 电流",
+        "Probe7 显示七成电流 5V",
+        "Probe7 显示七成和九成的电流",
+        "Probe7 休眠电流",
+        "Probe7 连续读取实测电流",
+    ]:
+        absent(ask(q))
+    one = ask("Probe7 显示七成的电流")
+    assert one["results"][0]["matched_condition"] == "显示 70%：9V@5mA"
+    both = ask("Probe7 显示七成和 RGB 全开时分别需要多少电流")
+    assert both["outcome"] == "found" and "matched_condition" not in both["results"][0]
+
+
+def test_protocol_support_does_not_establish_accuracy(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| 测距功能 | DS-TWR / SS-TWR |\n| 测量误差 | SS-TWR：未测；DS-TWR：0.25 m |")
+    for method in ["SS-TWR", "单边"]:
+        absent(ask("Probe7 的 " + method + " 测距误差"))
+    direct = ask("Probe7 的 DS-TWR 测距误差")
+    assert direct["outcome"] == "found"
+    assert direct["results"][0]["matched_condition"] == "DS-TWR：0.25 m"
+
+
+def test_pack_counts_are_per_product_and_do_not_count_accessories(sandbox):
+    add, ask = sandbox
+    add("## 包装清单\n- 8 x Probe7\n- 1 x Cable\n", sku="AB17")
+    add("## 包装内容\n- 16 x Probe9-Plus\n", "Probe9", sku="AB19")
+    add("## 适配清单\n- 7 x Probe9\n", "Probe9", sku="AB19")
+    missing = ask("AB17 和 AB19 每盒有几个")
+    assert missing["outcome"] == "insufficient_evidence"
+    assert missing["coverage"]["missing_products"] == ["Probe9"]
+    add("## 包装内容\n- 3 × Probe9\n", "Probe9", sku="AB19")
+    result = ask("AB17 和 AB19 每盒有几个", limit=1)
+    assert result["total"] == 2 and result["outcome"] == "found"
+    assert result["results"][0]["product"] == "Probe7"
+    assert result["results"][0]["matched_keys"] == ["package_contents"]
+
+
+def test_bus_and_controller_must_be_in_the_same_paragraph(sandbox):
+    add, ask = sandbox
+    add("主控采用 WQ847。另见连接说明。\n\n通过 UART 总线通信。")
+    q = "Probe7 用什么处理器、什么总线"
+    absent(ask(q))
+    add("内置 WS712 处理器，使用 UART 总线通信。")
+    result = ask(q)
+    assert result["outcome"] == "found" and result["results"][0]["type"] == "passage"
+    assert set(result["results"][0]["matched_keys"]) == {"soc", "bus_type"}
+    absent(ask(q, mode="facts"))
