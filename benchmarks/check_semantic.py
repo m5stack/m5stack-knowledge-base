@@ -38,6 +38,10 @@ LIMIT = 10
 POSITIVE = ("specification", "body_only")
 
 
+RESERVE = Path(__file__).with_name("products-reserve-blind.json")
+RESERVE_LOCK = "29895f49fda7323fb54700d50a4641a09a6c0d8d91db68fee5c28fe2948df7b5"
+
+
 def _sha(value):
     return hashlib.sha256(value.encode() if isinstance(value, str) else value).hexdigest()
 
@@ -48,7 +52,9 @@ def _require(condition):
 
 
 def fixture(suite):
-    _require(suite in {"semantic", "field"})
+    _require(suite in {"semantic", "field", "reserve"})
+    if suite == "reserve":
+        return RESERVE, RESERVE_LOCK
     return (FIXTURE, LOCK) if suite == "semantic" else (FIELD, FIELD_LOCK)
 
 
@@ -398,7 +404,7 @@ def main(argv=None) -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--live", action="store_true")
     action.add_argument("--verify-git", type=Path, metavar="DOCS")
-    parser.add_argument("--suite", choices=("semantic", "field"), default="semantic")
+    parser.add_argument("--suite", choices=("semantic", "field", "reserve"), default="semantic")
     args = parser.parse_args(argv)
     if args.live:
         return run_service(lambda client, _: evaluate(client, args.suite))

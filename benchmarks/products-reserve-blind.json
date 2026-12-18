@@ -1,0 +1,836 @@
+{
+  "schema_version": 1,
+  "source_rev": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "collection": "products-docs",
+  "catalog": {
+    "path": "static/json/product_collection_cn.json",
+    "sha256": "fd3c8ad494666f1961c998f8e7a5d24c7accc02754fde411dd82bf86c69da3a6",
+    "public": true
+  },
+  "instructions": "仅 q 是检索输入。所有期望内容仅供离线核对。证据数组列出需覆盖的公开文献位置。反例中的证据用于说明条件或适用边界，不代表可以据此给出唯一数值。",
+  "coordinates": "路径相对于公开文档仓库，行号和表格列均从 1 开始。整页摘要按原始文件字节计算。行摘要按 UTF-8 去掉行尾换行符后计算，单元格摘要按保留原标记、去掉首尾空白的单元格计算。",
+  "counts": {
+    "questions": 24,
+    "products": 28,
+    "series": 23,
+    "expect": {
+      "specification": 12,
+      "body_only": 6,
+      "clarify": 3,
+      "insufficient_evidence": 3
+    },
+    "anchors": {
+      "name": 9,
+      "sku": 12,
+      "ambiguous": 3
+    }
+  },
+  "cases": [
+    {
+      "id": "reserve-01",
+      "q": "AI Pyramid-Pro 准备接键盘、鼠标和移动硬盘，机箱外面能直接插设备的 USB-A 口有几个？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "外部有 3 个 USB-A 接口。",
+      "reason": "另外一个接口在机箱内部，统计外部可用口时要单独扣除。",
+      "evidence": [
+        {
+          "product": "AI Pyramid-Pro",
+          "sku": "AI-003-Pro",
+          "series": "AI PC",
+          "path": "static/zh_CN/ai_hardware/AI_Pyramid-Pro.md",
+          "title": "AI Pyramid-Pro",
+          "sha256": "681272ae2ea22b8f7742840a8ad8511b8e5b06ff52466de21f0b734ee737bcab",
+          "section": "规格参数",
+          "section_line": 72,
+          "line": 84,
+          "line_sha256": "8aa1d54d45092243da2405b9e0309318d5c562f307c22b30ff5a42ba5fe442a9",
+          "key_values": [
+            "3x 外部接口",
+            "1x 内部板载接口"
+          ],
+          "attribute": "USB-A 接口",
+          "column": 2,
+          "raw_cell_sha256": "8239466b3a0aa3c7c8a9e70259df0c6a9e63f09427800b94c04710e92838fcb4"
+        }
+      ]
+    },
+    {
+      "id": "reserve-02",
+      "q": "T001 插上充电线后，怎么从指示灯看出还在充，还是已经充满了？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "充电时灯闪烁，充满后常亮。",
+      "reason": "灯的颜色和数量不能说明充电状态，需要对照操作描述。",
+      "evidence": [
+        {
+          "product": "Tail Bat",
+          "sku": "T001",
+          "series": "Atom Tail",
+          "path": "static/zh_CN/atom/Tail_Bat.md",
+          "title": "Tail Bat",
+          "sha256": "00939fb7cc73bcf2a5af424d8db01660563562b7afd90e16016037641f203ff4",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "94b13d32922e0df2b3cbfb4d638448667c59fe58fc4e4581458b0c232bead946",
+          "key_values": [
+            "充电时",
+            "闪烁",
+            "充满后",
+            "常亮"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-03",
+      "q": "做音序器要估一下资源，U187 开了音效以后最多还有多少复音？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "带效果时为 38 复音。",
+      "reason": "同一行分开标注带效果和无效果两档，应取带效果的数值。",
+      "evidence": [
+        {
+          "product": "Unit MIDI",
+          "sku": "U187",
+          "series": "音频单元",
+          "path": "static/zh_CN/unit/Unit_MIDI.md",
+          "title": "Unit MIDI",
+          "sha256": "d4f8a513ed72bd8a6367e28356f6d12fad09e42b94579f2019a0ffb76461426d",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 51,
+          "line_sha256": "8819d1dab5bc6c85bc345dd93252cdb2c32fff0461f5fa3404f88a438a2cc57a",
+          "key_values": [
+            "38 复音",
+            "带效果"
+          ],
+          "attribute": "复音数",
+          "column": 2,
+          "raw_cell_sha256": "e0c72aeb13a7f5440e5a227ebbbad2480fa012dbc10ee76ab9a28b39f47e476f"
+        }
+      ]
+    },
+    {
+      "id": "reserve-04",
+      "q": "AI-001 的工作环境温度范围是多少？室温下满载时，卡本身的工作温度又是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "允许的环境温度为 0 至 60 °C，室温下满载工作温度为 70 °C。",
+      "reason": "环境温度限制和卡在特定工况下的温度分列两行。",
+      "evidence": [
+        {
+          "product": "LLM‑8850 Card",
+          "sku": "AI-001",
+          "series": "AI 加速卡",
+          "path": "static/zh_CN/ai_hardware/LLM-8850_Card.md",
+          "title": "LLM‑8850 Card",
+          "sha256": "64a122ce93dbea6b898588a10802709ef6a6bfb9cf97d7cb54369b1d9e59d283",
+          "section": "规格参数",
+          "section_line": 55,
+          "line": 68,
+          "line_sha256": "22d04014e9938d815371d9876ae20a36e0133c877b682feb22695646a175c6fb",
+          "key_values": [
+            "0 ~ 60",
+            "°C"
+          ],
+          "attribute": "工作环境温度",
+          "column": 2,
+          "raw_cell_sha256": "0237b84987f70ef01e59723a99de6d74dc14e5ed761428348eb3ea82aea48a9c"
+        },
+        {
+          "product": "LLM‑8850 Card",
+          "sku": "AI-001",
+          "series": "AI 加速卡",
+          "path": "static/zh_CN/ai_hardware/LLM-8850_Card.md",
+          "title": "LLM‑8850 Card",
+          "sha256": "64a122ce93dbea6b898588a10802709ef6a6bfb9cf97d7cb54369b1d9e59d283",
+          "section": "规格参数",
+          "section_line": 55,
+          "line": 69,
+          "line_sha256": "4ebebbd658a3996e35af09dd7a9e87c97fceda16dbe400a2bd31194c2e83a00e",
+          "key_values": [
+            "70",
+            "°C"
+          ],
+          "attribute": "室温下的满载工作温度",
+          "column": 2,
+          "raw_cell_sha256": "a67b0827524488111a8a90ee27255e4d1f43239bde4011fd2abb9f7e7e50cb8a"
+        }
+      ]
+    },
+    {
+      "id": "reserve-05",
+      "q": "仓库清单只写了 Module13.2 RS232，配线前能确定模块上的 DB9 是公头还是母头吗？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请核对末尾是 F 还是 M。RS232F 装母头，RS232M 装公头。",
+      "reason": "两款模块的接头方向不同，系列名无法唯一确定。",
+      "evidence": [
+        {
+          "product": "Module13.2 RS232F",
+          "sku": "M130",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_RS232F.md",
+          "title": "Module13.2 RS232F",
+          "sha256": "37e54e588e69c2621fce241efe44e3890157d5365dd2c48530424ed4992063df",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 47,
+          "line_sha256": "e6365d5cf54850fd5e64040d67f954600cd5e61fb516d51b4cad95ad7e876441",
+          "key_values": [
+            "DB9 母头接口"
+          ],
+          "attribute": "通讯方式",
+          "column": 2,
+          "raw_cell_sha256": "2a04fc93eb31d761a7f1acc4d89ba26424cb13b4a8ba0a209a1df86fa291d20e"
+        },
+        {
+          "product": "Module13.2 RS232M",
+          "sku": "M131",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_RS232M.md",
+          "title": "Module13.2 RS232M",
+          "sha256": "1012b927abe59a52e59141ec6617e71b331aa807dda973c0d00f374df65822db",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 47,
+          "line_sha256": "e2b6851fdd3226aa326177281e33e70b00cc3fa9c6aafd6d92c0227c25bd93d6",
+          "key_values": [
+            "DB9 公头接口"
+          ],
+          "attribute": "通讯方式",
+          "column": 2,
+          "raw_cell_sha256": "6970ca4308bd58ebfd09c8718acbcf0083a30321903d12573d62e8957f60f778"
+        }
+      ]
+    },
+    {
+      "id": "reserve-06",
+      "q": "StamPLC IO 用拨码开关配置 I2C 地址，可设范围是多少？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "可设为 0x20 至 0x2F。",
+      "reason": "通信方式栏只给出一个地址，完整区间见地址配置栏。",
+      "evidence": [
+        {
+          "product": "StamPLC IO",
+          "sku": "A176",
+          "series": "扩展模块",
+          "path": "static/zh_CN/stamplc/StamPLC_IO.md",
+          "title": "StamPLC IO",
+          "sha256": "dc3535c56e9ba85d9c69cd0f460b48f84ea3f275319f4883421abad36c3ef2d3",
+          "section": "规格参数",
+          "section_line": 57,
+          "line": 70,
+          "line_sha256": "304f93ae7e8139084064839be1212247fb0bc862ecf5fd7e2ffd73922ca23268",
+          "key_values": [
+            "拨码开关",
+            "0x20 ~ 0x2F"
+          ],
+          "attribute": "地址配置",
+          "column": 2,
+          "raw_cell_sha256": "29046f51559b78b7fb2d467a0a5f043e74ef3117e598459aa0df99d62fa1a017"
+        }
+      ]
+    },
+    {
+      "id": "reserve-07",
+      "q": "PuppyC 演示时老是打滑，按产品介绍，地垫表面最好有什么特点？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "建议用柔软、摩擦力较大的表面。",
+      "reason": "选垫子要考虑脚与地面的接触状况，相关建议在产品介绍里。",
+      "evidence": [
+        {
+          "product": "PuppyC",
+          "sku": "K035",
+          "series": "机器人",
+          "path": "static/zh_CN/hat/PuppyC.md",
+          "title": "PuppyC",
+          "sha256": "53c4a674942d11214da2e135782085014016a619dbf61269a9215d8eda1bb0a0",
+          "section": "描述",
+          "section_line": 11,
+          "line": 13,
+          "line_sha256": "a7792fe044c14fae0f57d2d2c05551d11143d0e7d95e35fa3a9b50dff3bb3977",
+          "key_values": [
+            "摩擦力较大",
+            "柔软"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-08",
+      "q": "给 A143 磁吸头做拉脱测试，产品页规定到多少牛顿才会脱开？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "无法给出牛顿数。页面只说明意外拉扯时磁吸头能脱开。",
+      "reason": "文中描述了脱开行为，未列拉脱力的测试阈值。",
+      "evidence": [
+        {
+          "product": "Magnetic Type-C Cable",
+          "sku": "A143",
+          "series": "线材",
+          "path": "static/zh_CN/accessory/Magnetic_Type-C_Cable.md",
+          "title": "Magnetic Type-C Cable",
+          "sha256": "46b40c5abeeecda7750faa83d4884bb9ba4694062470ad84ef8c3a70892b3cd5",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "57b32f557e37961aacf82a81aa6795190e2e8fcea31379f4a8601d7e920486ac",
+          "key_values": [
+            "磁吸头",
+            "拉扯",
+            "自动脱落"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-09",
+      "q": "画 A183 小屏的转接板，屏上那只连接器是什么规格？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "使用间距 0.4 mm 的 12P 板对板连接器。",
+      "reason": "配对时要按屏上连接器的实际针数、间距和类别选型。",
+      "evidence": [
+        {
+          "product": "Display 1.14 For StickS3",
+          "sku": "A183",
+          "series": "显示屏",
+          "path": "static/zh_CN/accessory/display/Display_1.14_For_StickS3.md",
+          "title": "Display 1.14 For StickS3",
+          "sha256": "135c2fd4eb4cd42982b27ade405cc2ada70b2328c2222ce4f9d62d1ab214b5fe",
+          "section": "规格参数",
+          "section_line": 42,
+          "line": 51,
+          "line_sha256": "3e8c8ef411a6b24b9a53f182931740b99fd4588b3c74994f3ff096c0e41ae4a0",
+          "key_values": [
+            "0.4mm-12P",
+            "B2B"
+          ],
+          "attribute": "连接方式",
+          "column": 2,
+          "raw_cell_sha256": "721dcde4a8b12b9dcee4ba00ed6ebb2960f0d2a2d0420064ef163ca0e2759e3c"
+        }
+      ]
+    },
+    {
+      "id": "reserve-10",
+      "q": "给 Unit PoE-P4 配交换机，产品页标的 PoE 标准和最大 PoE 功率分别是什么？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "标明符合 IEEE 802.3at，最大 PoE 功率为 6 W。",
+      "reason": "协议标准和设备标注的功率是两项独立信息。",
+      "evidence": [
+        {
+          "product": "Unit PoE-P4",
+          "sku": "U213",
+          "series": "以太网",
+          "path": "static/zh_CN/unit/Unit_PoE-P4.md",
+          "title": "Unit PoE-P4",
+          "sha256": "694747ef44c3e4aa035f70d1e513317de96005955f9def961c0f712b2015fb04",
+          "section": "规格参数",
+          "section_line": 66,
+          "line": 77,
+          "line_sha256": "1fdb9bf8152abde5ad3ce46c2f2663a4fcf890b0bdb8ea36c25f54da2edfe518",
+          "key_values": [
+            "IEEE802.3at"
+          ],
+          "attribute": "PoE 标准",
+          "column": 2,
+          "raw_cell_sha256": "3cadd646c56a3f226545cca95973e4d84e0029738438e95ac9d1ef1ebdb774fa"
+        },
+        {
+          "product": "Unit PoE-P4",
+          "sku": "U213",
+          "series": "以太网",
+          "path": "static/zh_CN/unit/Unit_PoE-P4.md",
+          "title": "Unit PoE-P4",
+          "sha256": "694747ef44c3e4aa035f70d1e513317de96005955f9def961c0f712b2015fb04",
+          "section": "规格参数",
+          "section_line": 66,
+          "line": 78,
+          "line_sha256": "bb2160c7031593ba8a9eb90fc1551e2d1662a8cc1e3aa9d398c0b8f8c2e8c2fe",
+          "key_values": [
+            "最大功率",
+            "6W"
+          ],
+          "attribute": "PoE 功率",
+          "column": 2,
+          "raw_cell_sha256": "d11359806331ae7bba0938fabdc1e827d4d1da15efdfcb0495dc4aadfe67d594"
+        }
+      ]
+    },
+    {
+      "id": "reserve-11",
+      "q": "A071 这个 T 形接头上，终端电阻要怎么打开和关闭？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "手动拨动内部的拨码开关。",
+      "reason": "开关的控制方式见接头的操作说明。",
+      "evidence": [
+        {
+          "product": "485T",
+          "sku": "A071",
+          "series": "连接器",
+          "path": "static/zh_CN/accessory/485T.md",
+          "title": "485T",
+          "sha256": "b188913358e04e7c187fc0718c0dde36946a35a77d99ba9ab625954793e70db9",
+          "section": "操作说明",
+          "section_line": 35,
+          "line": 39,
+          "line_sha256": "30a36b7fc626b733c5de121549548894acdb68020f0bc5c0afd5d20c657fa2ff",
+          "key_values": [
+            "拨码开关",
+            "手动",
+            "终端电阻"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-12",
+      "q": "客户只说用了 Unit 8Servos2，型号后缀没拍到。主机跟这块板走什么通信接口？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "需要确认是 I2C 版还是 Chain 版。前者用 I2C，后者通过 UART 使用 Chain 协议。",
+      "reason": "两个版本接口不同，舵机路数相同，不能靠路数判定。",
+      "evidence": [
+        {
+          "product": "Unit 8Servos2-I2C",
+          "sku": "U222",
+          "series": "驱动单元",
+          "path": "static/zh_CN/unit/Unit_8Servos2-I2C.md",
+          "title": "Unit 8Servos2-I2C",
+          "sha256": "4b53ba3665652c9a41bc242e86cc5d2c3458224fd43c4c124fec1bb5d3cfcad6",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 66,
+          "line_sha256": "8bed829851ad0b4453da50051591afc7846b77ebf2dfc4ab834a2c8b620209f6",
+          "key_values": [
+            "I2C",
+            "0x25 ~ 0x34"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "70c86f04d205d604f2a93d6e59ccff3bd91f7f9931dd06d0272f45cb984e2a4a"
+        },
+        {
+          "product": "Unit 8Servos2-Chain",
+          "sku": "U223",
+          "series": "驱动单元",
+          "path": "static/zh_CN/unit/Unit_8Servos2-Chain.md",
+          "title": "Unit 8Servos2-Chain",
+          "sha256": "f02fef27d6b8c0bfb3ca5aab542adf5a4c5b1a2dd3372614f10a6d2379721dae",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 66,
+          "line_sha256": "10d180b9efb6e275452676fea87baa3e6fa45d4495a437d94bcd0f4301470657",
+          "key_values": [
+            "UART",
+            "Chain"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "0f4c16b42c6f3b431acc8ad7b86de9a612db2f6b77b99fd4068f08aa3540187d"
+        }
+      ]
+    },
+    {
+      "id": "reserve-13",
+      "q": "在估算上传日志要多久，Atom DTU Cat1 标称的最大上行速率是多少？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "最大上行速率为 5 Mbps。",
+      "reason": "上传对应上行口径，表中同时列出的下行速率不能用来回答。",
+      "evidence": [
+        {
+          "product": "Atom DTU Cat1",
+          "sku": "K120",
+          "series": "Atom DTU",
+          "path": "static/zh_CN/atom/Atom_DTU_Cat1.md",
+          "title": "Atom DTU Cat1",
+          "sha256": "50f2f7f59974ab88320a410277d5d545f57ac5f0082bb2b809a5d3a988ccb9a0",
+          "section": "规格参数",
+          "section_line": 53,
+          "line": 58,
+          "line_sha256": "c2e82dd1cafdb6cd8d9056c3af08deb19a34673f68a2fbddf1997cb33d256dad",
+          "key_values": [
+            "最大上行速率",
+            "5Mbps"
+          ],
+          "attribute": "上下行速度",
+          "column": 2,
+          "raw_cell_sha256": "2ac0a8871697c28eb2759aed3fb36c06a58a907528ee02f610ed2047be124a96"
+        }
+      ]
+    },
+    {
+      "id": "reserve-14",
+      "q": "要排查 Voice Pyramid 的录放音链路，负责音频采集和音频解码的芯片各是哪颗？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "采集用 ES7210，解码用 ES8311。",
+      "reason": "采集端和解码端各有芯片型号，功放另外列出。",
+      "evidence": [
+        {
+          "product": "Voice Pyramid",
+          "sku": "A167",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Voice_Pyramid.md",
+          "title": "Voice Pyramid",
+          "sha256": "eb4067e48f0737b520d30d9ee6a0409803e6f9b91ddbec27526ab3684faf5a29",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 67,
+          "line_sha256": "d094af401229d24ae288b26057ee534dd647ff2989a764388483c56a0dc8e41a",
+          "key_values": [
+            "ES7210"
+          ],
+          "attribute": "音频采集芯片",
+          "column": 2,
+          "raw_cell_sha256": "706f3329d66076cde4cc6c7d04d4aa9229d6b80eb5ab0c2cbbbb9a22338f1f02"
+        },
+        {
+          "product": "Voice Pyramid",
+          "sku": "A167",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Voice_Pyramid.md",
+          "title": "Voice Pyramid",
+          "sha256": "eb4067e48f0737b520d30d9ee6a0409803e6f9b91ddbec27526ab3684faf5a29",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 66,
+          "line_sha256": "a5a9e73afd231e01604c8ae93615fdf5e5f5db82aab3eedc3a1b8ca2a5d6216a",
+          "key_values": [
+            "ES8311"
+          ],
+          "attribute": "音频解码芯片",
+          "column": 2,
+          "raw_cell_sha256": "41b37634d174c5b6330e54f4f2d159a38463f8fad81772b1a3c8eb692eaaf8c8"
+        }
+      ]
+    },
+    {
+      "id": "reserve-15",
+      "q": "Unit TypeC to Grove 另外接了 USB 电源以后，主机信号从哪一路 Grove 进，合并后的信号从哪两路出？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "第一路接信号源，第二路和第三路是合并后的接口。",
+      "reason": "供电规格不足以说明各个接口的分工，接法见正文。",
+      "evidence": [
+        {
+          "product": "Unit TypeC to Grove",
+          "sku": "U151",
+          "series": "拓展单元",
+          "path": "static/zh_CN/unit/Unit_TypeC_to_Grove.md",
+          "title": "Unit TypeC to Grove",
+          "sha256": "60565ba868d96a702951fef15ffdc599cd2b2872eb3445cde422ec7e1c675814",
+          "section": "描述",
+          "section_line": 17,
+          "line": 19,
+          "line_sha256": "2ac63c5034552740d8a5a5dc7f745e93d87286fae2c08140fc6870a6e5fa754f",
+          "key_values": [
+            "第一路",
+            "信号来源",
+            "第二路和第三路",
+            "合并"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-16",
+      "q": "M137 的峰值功率标了 150 W，资料有没有说一次最多能维持多少秒？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "没有给出可维持的秒数。额定功率为 100 W，峰值为 150 W。",
+      "reason": "峰值功率本身无法确定允许持续的时间。",
+      "evidence": [
+        {
+          "product": "Module13.2 PPS",
+          "sku": "M137",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_PPS.md",
+          "title": "Module13.2 PPS",
+          "sha256": "02c9ad39885c93b1220cca450b617eb1dfbac214f5b82efc3c645ed7179283f3",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 60,
+          "line_sha256": "c0f9669bf6543718f9490d786a17609b458b0d5d6ef19ea974ca21bbc5615179",
+          "key_values": [
+            "100W",
+            "峰值 150W"
+          ],
+          "attribute": "输出功率",
+          "column": 2,
+          "raw_cell_sha256": "f42ed913cc665936c784b3304d7b6c81509b1e50c99b022d859a24181b06820f"
+        }
+      ]
+    },
+    {
+      "id": "reserve-17",
+      "q": "U182-Lite 用 16 V 供电，带 200 克负载时，规格表给的电机转速是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "这组条件下列出的转速为 1400 rpm。",
+      "reason": "该行有多个负载档位，需要把转速与对应的负载和电压一起核对。",
+      "evidence": [
+        {
+          "product": "Unit Roller485-Lite",
+          "sku": "U182-Lite",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_Roller485-Lite.md",
+          "title": "Unit Roller485-Lite",
+          "sha256": "1de8fd7cb933ccbc0b609803530832423c51c8bd7157987aeefd2e49fa05c8fa",
+          "section": "规格参数",
+          "section_line": 60,
+          "line": 72,
+          "line_sha256": "1184a044cc041dff60588a3a9d024fc4356caa89fe4bd02175cbcba4280cd0fb",
+          "key_values": [
+            "200g",
+            "1400rpm",
+            "16V"
+          ],
+          "attribute": "负载",
+          "column": 2,
+          "raw_cell_sha256": "8b0685fbea40bf5f693946be024d261f4d9728aec1a552c9faa4cb01a2d1b525"
+        }
+      ]
+    },
+    {
+      "id": "reserve-18",
+      "q": "把 Chain Encoder 串到主控上时，连接件上的三角箭头应该朝主控还是朝外？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "箭头从主控指向外侧。",
+      "reason": "操作说明规定了连接方向，插头外形无法单独确定方向。",
+      "evidence": [
+        {
+          "product": "Chain Encoder",
+          "sku": "U207",
+          "series": "人机交互",
+          "path": "static/zh_CN/chain/Chain_Encoder.md",
+          "title": "Chain Encoder",
+          "sha256": "072d13c538809dd076aaf440112ef1c486f0ca8433db2ddaad49dfada809c745",
+          "section": "操作说明",
+          "section_line": 62,
+          "line": 64,
+          "line_sha256": "7d3d618e9fcb35e2cdcb9c15291484f4e5213214a645fb6808f71721be19298a",
+          "key_values": [
+            "三角箭头",
+            "主控",
+            "指向外侧"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-19",
+      "q": "手里有 K138 和 K138-V11 两个版本，原配电池容量各多少毫安时？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "K138 为 300 mAh，K138-V11 为 320 mAh。",
+      "reason": "两个版本各有独立的电池记录，需要分别核对。",
+      "evidence": [
+        {
+          "product": "StampFly",
+          "sku": "K138",
+          "series": "无人机",
+          "path": "static/zh_CN/app/StampFly.md",
+          "title": "StampFly",
+          "sha256": "d5bddc261e79023299745df82d9580bb75e9816858857a56fbe0f04cd487f6ff",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 73,
+          "line_sha256": "130033409d0ca7fa83794649dfa8c8d7c03ddbe7e5b2d6a34b1a3c9a412d96ab",
+          "key_values": [
+            "300mAh"
+          ],
+          "attribute": "电池",
+          "column": 2,
+          "raw_cell_sha256": "f9a70bb36fb4409d479ceb2f8d3b795d97700af156c1177444b034968152abdd"
+        },
+        {
+          "product": "StampFly v1.1",
+          "sku": "K138-V11",
+          "series": "无人机",
+          "path": "static/zh_CN/app/StampFly_v1.1.md",
+          "title": "StampFly v1.1",
+          "sha256": "cd71201791da16fff3f7210139bbc1583e0f58c5b755a2744a318af7b8d26b53",
+          "section": "规格参数",
+          "section_line": 64,
+          "line": 79,
+          "line_sha256": "0f47185d1ff3a6437b52c088c7ebc468b6f0373dab8f7eeb69f0bc3de2f78276",
+          "key_values": [
+            "320mAh"
+          ],
+          "attribute": "电池规格",
+          "column": 2,
+          "raw_cell_sha256": "0f119c9ac809df08df9fc5dfc9a837ebe15c9348a1150c18db7c5201c0bcff34"
+        }
+      ]
+    },
+    {
+      "id": "reserve-20",
+      "q": "同事报的型号是 Unit LoRaE220，频段还没确认，最大发射功率这一栏该填多少 dBm？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "请先确认频段。920 版标为 13 dBm，433 版标为 22 dBm。",
+      "reason": "频段后缀缺失，两款产品的发射功率上限不同。",
+      "evidence": [
+        {
+          "product": "Unit LoRaE220-920",
+          "sku": "U170",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_LoRaE220-920.md",
+          "title": "Unit LoRaE220-920",
+          "sha256": "ae43a54cf80a936cd1d5a85a869fc00773ede598603248b444b8bbd8ec36e1c4",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 48,
+          "line_sha256": "bf9d8305f0346d69d156a4097d9db14ee315c4bd9f5ce38d2c02969c1966b1f5",
+          "key_values": [
+            "13dBm"
+          ],
+          "attribute": "最大发射功率",
+          "column": 2,
+          "raw_cell_sha256": "79a47e3733f1c36a802648fac4118540692e0b724feef03b71bc0e6db5b20a14"
+        },
+        {
+          "product": "Unit LoRaE220-433",
+          "sku": "U170-433",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_LoRaE220-433.md",
+          "title": "Unit LoRaE220-433",
+          "sha256": "31be7e55e598bc550faf3a4ba5934811c649bff46999f15381e65c075f151e9c",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 53,
+          "line_sha256": "799d2b2e3c83cd7c119f0fe1eccd9e82696945e178f66a4c9d8a0aab835fa526",
+          "key_values": [
+            "22dBm"
+          ],
+          "attribute": "最大发射功率",
+          "column": 2,
+          "raw_cell_sha256": "221368fb7117896a9dde603fbf8855863e229ce940dd4a68097d018f59e55544"
+        }
+      ]
+    },
+    {
+      "id": "reserve-21",
+      "q": "A157 在 3840 × 2160 这一档最高能跑多少帧每秒？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "该分辨率下最高为 60 fps。",
+      "reason": "帧率上限和对应的输出分辨率要一起保留。",
+      "evidence": [
+        {
+          "product": "CamModule SC850SL",
+          "sku": "A157",
+          "series": "摄像头",
+          "path": "static/zh_CN/accessory/CamModule_SC850SL.md",
+          "title": "CamModule SC850SL",
+          "sha256": "51a5eb507b371763e0fd32ab8c2215c5bbb03ab98d39e22ec52bf10352e7d5b0",
+          "section": "规格参数",
+          "section_line": 52,
+          "line": 61,
+          "line_sha256": "563d7604150dd18fe6f8073a70ba893859d35198462260a58ff284e3a4cd3ddd",
+          "key_values": [
+            "3840 × 2160",
+            "60 fps"
+          ],
+          "attribute": "最大帧率",
+          "column": 2,
+          "raw_cell_sha256": "c34371f748942e6fda6db83b79cbcffc90bbc3b2f9b1069935488ba75b88c7e0"
+        }
+      ]
+    },
+    {
+      "id": "reserve-22",
+      "q": "K115-B 接旧显示器时画面异常，文档建议确认显示器有没有哪种缩放功能？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "应确认显示器支持自适应分辨率缩放。",
+      "reason": "操作说明指出，缺少该功能可能造成显示异常。",
+      "evidence": [
+        {
+          "product": "Atom Display-Lite",
+          "sku": "K115-B",
+          "series": "Atom Kit",
+          "path": "static/zh_CN/atom/Atom_Display-Lite.md",
+          "title": "Atom Display-Lite",
+          "sha256": "2ae05fd15022ed139635d0c6fb2a552641cf9590a8dfcfcc471c00fe01ccdfdc",
+          "section": "操作说明",
+          "section_line": 54,
+          "line": 56,
+          "line_sha256": "747f5747ee4adac05653fec88f4c56c1f6fe4791fc5cdb85d25b2e8cff4072e9",
+          "key_values": [
+            "自适应分辨率缩放",
+            "显示异常"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reserve-23",
+      "q": "在给小机械臂选夹爪，U102 标称最多能夹起多少克重的物体？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "没有标出最大夹持物重量。表中给的是 2.5 kg·cm 的输出扭矩。",
+      "reason": "扭矩和可夹起的质量是不同的量，不能直接把前者换成克数。",
+      "evidence": [
+        {
+          "product": "Catch",
+          "sku": "U102",
+          "series": "舵机",
+          "path": "static/zh_CN/unit/Catch.md",
+          "title": "Unit Catch",
+          "sha256": "769584098535705a91b03fe4b1f9fa5f30a511be272aa5d2d99c6135cb4d3d55",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 53,
+          "line_sha256": "cb39b1a0bf9eb5ffb953c3f7ef9d958b1caf8d9f57857bcbc1f6cb38aa5168a0",
+          "key_values": [
+            "2.5 kg·cm"
+          ],
+          "attribute": "输出扭矩",
+          "column": 2,
+          "raw_cell_sha256": "fe2dc23d5ab7473566c3328e1a49840cc0d911ceef9291fc2306c9336e2b4e4a"
+        }
+      ]
+    },
+    {
+      "id": "reserve-24",
+      "q": "Unit Gesture 的手势识别频率，典型值是多少 Hz？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "典型值为 120 Hz。",
+      "reason": "同一行还列出了最大值，估算典型工作状态应取典型值。",
+      "evidence": [
+        {
+          "product": "Unit Gesture",
+          "sku": "U127",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Gesture.md",
+          "title": "Unit Gesture",
+          "sha256": "680a67d627ecd784202da1b279306d68ad88242eafba6ebdc1c418e4b821ecab",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 49,
+          "line_sha256": "308294c6da6e462d7aaaccc5cf6aafc2433ddc768f3751167cb1c5dbf34b0886",
+          "key_values": [
+            "典型值",
+            "120Hz"
+          ],
+          "attribute": "手势识别频率",
+          "column": 2,
+          "raw_cell_sha256": "386955a33d8d81da8801432040b1787d2b79b3d720f757b467566cd134b08c60"
+        }
+      ]
+    }
+  ]
+}

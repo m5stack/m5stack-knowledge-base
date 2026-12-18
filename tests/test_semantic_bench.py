@@ -311,12 +311,18 @@ def test_live_mock_sends_only_raw_query_and_limit_and_checks_both_mcp_views(monk
     assert bench.main(["--live"]) == 1 and len(calls) == 54
 
 
-def test_field_set_is_independent_and_digest_locked(tmp_path, monkeypatch):
-    data = bench.load_fixture("field")
+@pytest.mark.parametrize("suite,n", [("field", 16), ("reserve", 24)])
+def test_independent_set_is_digest_locked(tmp_path, monkeypatch, suite, n):
+    data = bench.load_fixture(suite)
     assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
         e["product"] for c in DATA["cases"] for e in c["evidence"]
     )
-    assert len(data["cases"]) == len({c["id"] for c in data["cases"]}) == 16
+    assert len(data["cases"]) == len({c["id"] for c in data["cases"]}) == n
+    if suite == "reserve":
+        previous = bench.load_fixture("field")
+        assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
+            e["product"] for c in previous["cases"] for e in c["evidence"]
+        )
     responses = {}
     for case in data["cases"]:
         outcome = {"clarify": "ambiguous", "insufficient_evidence": "insufficient_evidence"}.get(
@@ -327,12 +333,12 @@ def test_field_set_is_independent_and_digest_locked(tmp_path, monkeypatch):
             "results": [row(e) for e in case["evidence"]] if outcome == "found" else [],
             "clarification": "请确认型号" if outcome == "ambiguous" else "",
         }
-    assert bench.compare(responses, responses, "field")["passed"] == 16
+    assert bench.compare(responses, responses, suite)["passed"] == n
     assert bench.score(responses)["passed"] == 0
     damaged = tmp_path / "field.json"
-    damaged.write_bytes(bench.FIELD.read_bytes() + b" ")
-    monkeypatch.setattr(bench, "FIELD", damaged)
+    damaged.write_bytes(bench.fixture(suite)[0].read_bytes() + b" ")
+    monkeypatch.setattr(bench, suite.upper(), damaged)
     with pytest.raises(ValueError):
-        bench.load_fixture("field")
+        bench.load_fixture(suite)
     with pytest.raises(ValueError):
         bench.load_fixture("unknown")
