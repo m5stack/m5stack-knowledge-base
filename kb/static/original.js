@@ -35,6 +35,7 @@ export function stateLabel(asset) {
 }
 const downloadPath = asset => `/files/${idPart(asset.asset_id)}/original`;
 const previewLimit = 1024 * 1024;
+const stlLimit = 4 * 1024 * 1024;
 const displayLimit = 64 * 1024;
 const plainText = /^(?:license|readme|makefile)$|\.(?:md|mdx|txt|csv|rst|json|yaml|yml|c|cc|cpp|cxx|h|hpp|py|js|ts|rs|ino|go|java|sh|xml|dxf|kicad_pcb|kicad_sch)$/i;
 const textOriginal = asset => canDownload(asset) && plainText.test(asset.filename)
@@ -74,6 +75,42 @@ function preview(asset) {
     }
   }
   load();
+}
+
+function structureNotice(asset) {
+  if (!canDownload(asset)) return '当前无法取得原件，不能预览结构。';
+  if (asset.size_bytes > stlLimit) return '超过 4 MiB 的结构文件请下载后查看。';
+  if (!Number.isSafeInteger(asset.size_bytes) || asset.size_bytes < 134) {
+    return '文件过短或大小未知，无法预览二进制 STL。可下载原件后查看。';
+  }
+  if (typeof asset.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(asset.sha256) || !globalThis.crypto?.subtle) {
+    return '无法校验 SHA-256，结构预览不可用。';
+  }
+  return '';
+}
+
+async function previewStructure(asset) {
+  if (structureNotice(asset)) return;
+  const { content, panel, signal } = dialog('预览结构', 'structure');
+  const message = status();
+  const summary = el('p', 'sub', compact([`修订 ${asset.revision}`, bytes(asset.size_bytes)]));
+  content.append(el('div', 'structure-header', el('h3', '', asset.filename), summary), message);
+  notify(message, '正在核对原件长度和 SHA-256…');
+  try {
+    const data = await getBytes(asset, signal);
+    if (signal.aborted || !panel.open) return;
+    const { showStructure } = await import('./stl.js');
+    if (signal.aborted || !panel.open) return;
+    const count = showStructure(content, data, signal, reason => {
+      notify(message, reason, 'warn', button('返回详情', () => panel.close()));
+    });
+    summary.textContent = `修订 ${asset.revision} · ${count.toLocaleString('zh-CN')} 个三角面`;
+    notify(message);
+  } catch (error) {
+    if (signal.aborted) return;
+    const reason = error instanceof TypeError ? '无法加载结构预览。可返回详情下载原件。' : error.message;
+    notify(message, reason, 'error', button('返回详情', () => panel.close()));
+  }
 }
 
 export function requestDownload(asset, data) {
@@ -183,10 +220,15 @@ export function openAsset(id, navigate, selection, license) {
         ['文档标识', asset.doc_id], ['原件标识', asset.asset_id],
       ]);
       const textFile = textOriginal(asset);
+      const structure = /\.stl$/i.test(asset.filename);
+      const structureNote = structure ? structureNotice(asset) : '';
       if (canDownload(asset)) {
         actions.append(downloadButton(asset, message, 'primary', signal));
         if (textFile && asset.size_bytes <= previewLimit) {
           actions.append(button('预览原件', () => preview(asset), 'outline', 'file'));
+        }
+        if (structure && !structureNote) {
+          actions.append(button('预览结构', () => previewStructure(asset), 'outline', 'chip'));
         }
         actions.append(button('复制站内链接', () => copy(`${location.origin}/#file/${idPart(id)}`, message,
           '已复制固定修订链接。接收者需用自己的账户登录。'), 'outline', 'link'));
@@ -211,7 +253,7 @@ export function openAsset(id, navigate, selection, license) {
       }
       const note = asset.availability === 'reference_only' ? '仅登记来源线索，尚未归档原件。'
         : asset.availability === 'unavailable' ? '原件暂不可用，请联系资料维护者。'
-        : textFile && asset.size_bytes > previewLimit ? '超过 1 MiB 的文本请下载后查看。' : '';
+        : textFile && asset.size_bytes > previewLimit ? '超过 1 MiB 的文本请下载后查看。' : structureNote;
       content.replaceChildren(
         el('div', 'object-heading', icon(iconFor(asset)), el('h3', '', asset.filename), stateLabel(asset)),
         note && el('p', 'sub', note), actions, message, productSources(asset, selection) || '', meta,

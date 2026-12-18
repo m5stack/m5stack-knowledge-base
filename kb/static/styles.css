@@ -327,6 +327,32 @@ dialog {
   overscroll-behavior: contain; scroll-padding-top: 74px;
 }
 dialog.reader { width: min(980px, calc(100% - 32px)); scroll-padding-top: 140px; }
+dialog.structure { width: min(1000px, calc(100% - 32px)); }
+.structure-header, .structure-footer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
+}
+.structure-view {
+  display: block; width: 100%; height: clamp(200px, 54dvh, 552px);
+  background: radial-gradient(var(--m5-line) .8px, transparent 1px) center / 20px 20px var(--m5-surface-subtle);
+  border: 1px solid var(--m5-line); border-radius: var(--m5-radius-sm);
+  cursor: grab; touch-action: none; user-select: none;
+}
+.structure-view:active { cursor: grabbing; }
+.structure-view.pan { cursor: move; }
+.structure-controls { display: flex; align-items: center; gap: 6px; }
+.structure-controls output { width: 48px; text-align: center; font-size: 14px; }
+.structure-controls button { min-width: 44px; padding-inline: 12px; }
+.structure-controls button:nth-child(-n+3) { font-size: 19px; font-weight: 600; }
+.structure-controls [aria-pressed=true] {
+  color: var(--m5-blue-deep); border-color: var(--m5-blue); background: var(--active);
+}
+@media (max-width: 652px) {
+  .structure-view { height: clamp(180px, 90dvh - 276px, 520px); }
+  .structure-footer { flex-direction: column-reverse; align-items: stretch; gap: 10px; }
+  .structure-controls { gap: 4px; }
+  .structure-controls button { flex: 1; padding-inline: 6px; }
+  .structure-controls button:nth-child(-n+3) { flex: none; }
+}
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 .modal-title {
   position: sticky; top: 0; z-index: 1; background: white;
@@ -522,4 +548,17 @@ td:not(:has(button)) { min-width: 132px; }
   .mast { position: static; }
   #auth { padding-block: 16px; }
   .illustration img { max-height: 160px; }
+}
+@media (max-height: 540px) and (min-width: 520px) {
+  dialog.structure { width: min(1000px, calc(100% - 16px)); max-height: calc(100dvh - 16px); }
+  .structure .modal-title { padding-block: 2px; }
+  .structure .modal-body:has(.structure-view) {
+    display: grid; grid-template-columns: minmax(0, 1fr) 176px; padding: 8px 12px; gap: 10px 16px;
+  }
+  .structure-view { grid-area: 1 / 1 / 3 / 2; height: max(184px, 100dvh - 84px); }
+  .structure-header { grid-column: 2; align-self: end; gap: 2px; }
+  .structure-footer { grid-column: 2; align-self: start; gap: 10px; }
+  .structure-controls { display: grid; grid-template-columns: repeat(6, 1fr); width: 100%; }
+  .structure-controls > * { grid-column: span 2; }
+  .structure-controls button:nth-child(n+4) { grid-column: span 3; }
 }
