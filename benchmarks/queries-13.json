@@ -1,0 +1,15 @@
+[
+ {"id":"q1","query":"CoreS3 的主控芯片是什么","type":"单事实","filter":"product","local":["CoreS3","主控"],"expect":"ESP32-S3"},
+ {"id":"q2","query":"CoreS3 的屏幕尺寸和分辨率是多少","type":"规格","filter":"product","local":["CoreS3","屏幕","分辨率"],"expect":"2.0\" 320x240 ILI9342C/E"},
+ {"id":"q3","query":"StickS3 的 IMU 型号是什么","type":"规格","filter":"product","local":["StickS3","IMU"],"expect":"BMI270"},
+ {"id":"q4","query":"Core2 的屏幕尺寸和分辨率是多少","type":"规格","filter":"product","local":["Core2","屏幕","分辨率"],"expect":"2.0\" 320x240 ILI9342C/E"},
+ {"id":"q5","query":"CoreS3 的电源管理芯片是什么","type":"规格","filter":"product","local":["CoreS3","AXP2101"],"expect":"AXP2101"},
+ {"id":"q6","query":"Cardputer 的键盘有多少个按键","type":"规格","filter":"product","local":["Cardputer","56","按键"],"expect":"56"},
+ {"id":"q7","query":"Unit CamS3 用的麦克风型号是什么","type":"跨文档","filter":"product","local":["Unit CamS3","麦克风"],"expect":"MSM261D/…"},
+ {"id":"q8","query":"CoreS3 和 Core2 的屏幕有什么不同","type":"对比","filter":"product","local":["CoreS3","Core2","屏幕"],"expect":"同 2.0\" 320x240; driver ILI9342C/E"},
+ {"id":"q9","query":"Core 系列都用到哪些主控","type":"枚举","filter":"product","local":["Core","主控"],"expect":"ESP32 / ESP32-S3 / STM32MP135 / ESP32-C61 / ESP32-P4"},
+ {"id":"q10","query":"UIFlow2 怎么读取 IMU 加速度","type":"代码/API","filter":"uiflow","local":["uiflow","IMU","accel"],"expect":"UIFlow2 IMU API (get_accelerometer etc.)"},
+ {"id":"q11","query":"ESP32-S3 支持 Wi-Fi 6 吗","type":"芯片/多跳","filter":"","local":["ESP32-S3","Wi-Fi"],"expect":"2.4GHz 802.11 b/g/n, 不支持 Wi-Fi 6"},
+ {"id":"q12","query":"MSM261D4030H1CPM 的灵敏度是多少","type":"数据手册","filter":"product","local":["MSM261D4030H1CPM","灵敏度"],"expect":"datasheet spec"},
+ {"id":"q13","query":"CoreInk 的主控是什么","type":"单事实","filter":"product","local":["CoreInk","主控"],"expect":"ESP32-PICO-D4"}
+]

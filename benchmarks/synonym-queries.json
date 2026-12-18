@@ -1,0 +1,30 @@
+[
+ {
+  "id": "s1",
+  "query": "CoreS3 机身有多沉"
+ },
+ {
+  "id": "s2",
+  "query": "CoreS3 一次充电能撑多久"
+ },
+ {
+  "id": "s3",
+  "query": "CoreS3 用什么处理器"
+ },
+ {
+  "id": "s4",
+  "query": "CoreS3 拍照用的什么传感器"
+ },
+ {
+  "id": "s5",
+  "query": "CoreS3 的闪存有多大"
+ },
+ {
+  "id": "s6",
+  "query": "CoreS3 支持哪些无线连接"
+ },
+ {
+  "id": "s7",
+  "query": "CoreS3 有几个麦克风"
+ }
+]
