@@ -2,6 +2,7 @@
 
 python -m tests.web.stl [--browser chromium] [--width 320] [--screenshots <directory>]
 --live exercises the read-only CoreS3 pilot via BASE_URL and KB_TOKEN_FILE.
+Add --cardputer for the 135,512-triangle Cardputer-Adv model.
 --local-ui can overlay this checkout's static assets on a loopback pilot only.
 """
 
@@ -29,6 +30,7 @@ else:
     from usability import ORIGIN, STATIC, Fixture, button
 
 CORES3 = "e113f76db8d829b8737cfcc79c1835fa98274a9fc828ef5df5173b1c9c58e585"
+CARDPUTER = "50c2b2a72694dd7461125489d99a2f863630bb0c224f86f98f95dda15ae45c00"
 
 
 def stl(triangles):
@@ -59,6 +61,21 @@ def asset(data, **updates):
         "links": {"original": "/api/v1/files/design/original"},
         **updates,
     }
+
+
+def largest_mesh():
+    """Last complete 50-byte triangle below 8 MiB. Tile a plane without overlap."""
+    count = (8 * 1024 * 1024 - 84) // 50
+    data = bytearray(84 + count * 50)
+    struct.pack_into("<I", data, 80, count)
+    for i in range(count):
+        x, y = divmod(i // 2, 290)
+        if i % 2:
+            points = (x + 1, y + 1, 0, x, y + 1, 0, x + 1, y, 0)
+        else:
+            points = (x, y, 0, x + 1, y, 0, x, y + 1, 0)
+        struct.pack_into("<3f9fH", data, 84 + i * 50, 0, 0, 1, *points, 0)
+    return bytes(data)
 
 
 class Catalog(Fixture):
@@ -150,6 +167,20 @@ def surface(canvas):
     }""")
 
 
+def rotated_surface(canvas):
+    """Check both the interactive and the settled frame against the raster limits."""
+    canvas.evaluate("""c => {
+      c.samples = [];
+      c.observe = new MutationObserver(() => c.samples.push(c.width * c.height));
+      c.observe.observe(c, {attributes:true, attributeFilter:['width','height']});
+    }""")
+    canvas.press("ArrowRight")
+    result = surface(canvas)
+    samples = canvas.evaluate("c => { c.observe.disconnect(); return c.samples; }")
+    assert len(samples) >= 2 and 0 < samples[0] <= 220000 and max(samples) <= 2100000
+    return result
+
+
 def exercise(page, model, reads, shots, stage):
     engine, width = page.context.browser.browser_type.name, page.viewport_size["width"]
     detail = page.get_by_role("dialog", name="原件详情")
@@ -189,8 +220,7 @@ def exercise(page, model, reads, shots, stage):
         assert surface(canvas) == first
 
     stage[0] = "rotate"
-    canvas.press("ArrowRight")
-    assert surface(canvas)[0] != first[0]
+    assert rotated_surface(canvas)[0] != first[0]
     canvas.press("Home")
     assert surface(canvas) == first
     box = canvas.bounding_box()
@@ -280,7 +310,7 @@ def rejection_cases(page, server, reads, stage):
         ({"availability": "unavailable"}, "暂不可用"),
         ({"collection": "private"}, "无法取得原件"),
         ({"links": {"original": "https://untrusted.invalid/x"}}, "无法取得原件"),
-        ({"size_bytes": 4 * 1024 * 1024 + 1}, "超过 4 MiB"),
+        ({"size_bytes": 8 * 1024 * 1024 + 1}, "超过 8 MiB"),
         ({"sha256": None}, "无法校验 SHA-256"),
         ({"size_bytes": 84}, "无法预览二进制 STL"),
     ):
@@ -292,6 +322,20 @@ def rejection_cases(page, server, reads, stage):
             expect(button(detail, "下载")).to_be_visible()
         close()
     assert len(reads) == 1
+    stage[0] = "largest-complete-file"
+    server.data = largest_mesh()
+    server.detail = asset(server.data)
+    assert len(server.data) == 8388584
+    trigger.press("Enter")
+    show.press("Enter")
+    expect(view).to_contain_text("167,770 个三角面")
+    canvas = view.locator("canvas[data-ready]")
+    expect(canvas).to_be_focused()
+    first = surface(canvas)
+    assert first[1] > 500 and rotated_surface(canvas)[0] != first[0]
+    page.go_back()
+    expect(show).to_be_focused()
+    close()
     triangle = (0, 0, 0, 0, 2, 0, 0, 0, 2)
     for name, data, updates, error in (
         ("length", box(), {"size_bytes": 200}, "长度不符"),
@@ -372,7 +416,9 @@ def run(browser, args, width, stage):
         stage[0] = "search"
         button(page.locator("#sections"), "文件").click()
         query = page.get_by_role("searchbox", name="查找文件")
-        name = "CoreS3.stl" if args.live else "样件.STL"
+        name = "样件.STL"
+        if args.live:
+            name = "Cardputer-Adv.stl" if args.cardputer else "CoreS3.stl"
         query.fill(name)
         with page.expect_response("**/api/v1/files/search") as event:
             query.press("Enter")
@@ -386,7 +432,8 @@ def run(browser, args, width, stage):
         model = event.value.json()
         assert model["asset_id"] == item["asset_id"] and model["filename"] == name
         if args.live:
-            assert model["sha256"] == CORES3 and model["size_bytes"] == 1930484
+            expected = (CARDPUTER, 6775684) if args.cardputer else (CORES3, 1930484)
+            assert (model["sha256"], model["size_bytes"]) == expected
         exercise(page, model, reads, args.screenshots, stage)
         if args.live:
             page.go_back()
@@ -405,6 +452,7 @@ def run(browser, args, width, stage):
             "width": width,
             "sha256": model["sha256"],
             "revision": model["revision"],
+            "bytes": model["size_bytes"],
             "triangles": (model["size_bytes"] - 84) // 50,
             "downloads": 0,
         }
@@ -425,7 +473,12 @@ def main(args):
         args.screenshots.mkdir(mode=0o700, parents=True, exist_ok=True)
     reports = []
     with sync_playwright() as pw:
-        for engine in args.browser or ("chromium", "firefox", "webkit"):
+        defaults = (
+            ("chromium",)
+            if args.live and os.environ.get("KB_CA_FILE")
+            else ("chromium", "firefox", "webkit")
+        )
+        for engine in args.browser or defaults:
             browser = getattr(pw, engine).launch(args=launch_args(engine) if args.live else [])
             try:
                 for width in args.width or (320, 1440):
@@ -453,7 +506,10 @@ if __name__ == "__main__":
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--local-ui", action="store_true")
+    parser.add_argument("--cardputer", action="store_true")
     options = parser.parse_args()
     if options.local_ui and not options.live:
         parser.error("--local-ui requires --live")
+    if options.cardputer and not options.live:
+        parser.error("--cardputer requires --live")
     main(options)

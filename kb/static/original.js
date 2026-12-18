@@ -35,7 +35,7 @@ export function stateLabel(asset) {
 }
 const downloadPath = asset => `/files/${idPart(asset.asset_id)}/original`;
 const previewLimit = 1024 * 1024;
-const stlLimit = 4 * 1024 * 1024;
+const stlMiB = 8; // At most 167,770 complete binary facets before allocation.
 const displayLimit = 64 * 1024;
 const plainText = /^(?:license|readme|makefile)$|\.(?:md|mdx|txt|csv|rst|json|yaml|yml|c|cc|cpp|cxx|h|hpp|py|js|ts|rs|ino|go|java|sh|xml|dxf|kicad_pcb|kicad_sch)$/i;
 const textOriginal = asset => canDownload(asset) && plainText.test(asset.filename)
@@ -79,7 +79,7 @@ function preview(asset) {
 
 function structureNotice(asset) {
   if (!canDownload(asset)) return '当前无法取得原件，不能预览结构。';
-  if (asset.size_bytes > stlLimit) return '超过 4 MiB 的结构文件请下载后查看。';
+  if (asset.size_bytes > stlMiB * 1024 * 1024) return `超过 ${stlMiB} MiB 的结构文件请下载后查看。`;
   if (!Number.isSafeInteger(asset.size_bytes) || asset.size_bytes < 134) {
     return '文件过短或大小未知，无法预览二进制 STL。可下载原件后查看。';
   }

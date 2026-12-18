@@ -228,7 +228,8 @@ export function showStructure(content, data, signal, failed) {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       if (!w || !h) return;
       const sample = Math.min(moving ? 1 : 2, Math.sqrt((moving ? 220000 : 2100000) / (w * h)));
-      const width = Math.round(w * sample), height = Math.round(h * sample);
+      // Round down on both axes so the pixel and scan-conversion budgets stay hard limits.
+      const width = Math.floor(w * sample), height = Math.floor(h * sample);
       if (frame?.width !== width || frame.height !== height) frame = buffers(ctx, width, height);
       const [rx, ry] = project(points, projected, matrix);
       const scale = .45 * Math.min(width / rx, height / ry) * zoom;
