@@ -19,6 +19,11 @@ def main():
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
     commands.add_parser("verify")
+    commands.add_parser("build-index").add_argument("target", type=Path)
+    switch = commands.add_parser("switch-index")
+    switch.add_argument("source", type=Path)
+    switch.add_argument("--save-current", type=Path)
+    switch.add_argument("--for-parser", help="Expected parser when rolling back a stopped deployment")
     commands.add_parser("incidents")
     repair = commands.add_parser("repair")
     repair.add_argument("sha256", help="Object digest reported by 'kb incidents'")
@@ -51,6 +56,17 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
+        elif args.action in ("build-index", "switch-index"):
+            from .db import canonical
+            from .indexes import build_index, switch_index
+
+            if args.action == "build-index":
+                report = build_index(store, args.target)
+            else:
+                report = switch_index(
+                    store, args.source, previous=args.save_current, parser=args.for_parser
+                )
+            print(canonical(report))
         elif args.action in ("backup", "restore", "verify", "incidents", "repair"):
             from .db import canonical
             from .recovery import backup, incidents, repair_original, restore, verify

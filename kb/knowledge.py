@@ -76,12 +76,17 @@ def _tokens(text: str) -> list[str]:
     return tokens
 
 
-def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
-    """Replace only one immutable ID. The caller owns the transaction and freshness check."""
-    sid = asset["asset_id"]
+def discard(db: sqlite3.Connection, sid: str) -> None:
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM chunks WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM facts WHERE asset_id=?", (sid,))
+    db.execute("DELETE FROM extracted WHERE asset_id=?", (sid,))
+
+
+def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
+    """Replace only one immutable ID. The caller owns the transaction and freshness check."""
+    sid = asset["asset_id"]
+    discard(db, sid)
     title = _tokens(
         " ".join(asset.get(k) or "" for k in ("title", "path", "product", "sku", "subject"))
     )
