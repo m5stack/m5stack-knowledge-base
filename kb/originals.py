@@ -86,6 +86,13 @@ BINARY_TYPES = frozenset(
 PARSED = {"md", "txt", "rst", "pdf"}
 
 
+class LicenseRef(Model):
+    """An explicit same-snapshot record in the independently granted licenses collection."""
+
+    path: str
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class ProductSource(Model):
     """One product's explicit link to a shared component manual."""
 
@@ -123,6 +130,8 @@ class Metadata(Model):
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
     evidence_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    evidence_source_rev: Short | None = None
+    license_ref: LicenseRef | None = None
     product_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
 
 
@@ -179,6 +188,24 @@ def metadata(collection, key, values):
             m.evidence_path and m.source_rev and m.evidence_line,
             400,
             "A source digest requires a path, line and revision",
+        )
+    if m.evidence_source_rev is not None:
+        check(
+            m.evidence_collection
+            and m.evidence_sha256
+            and m.evidence_source_rev.strip() == m.evidence_source_rev
+            and not m.product_sources,
+            400,
+            "A separate evidence revision requires a pinned page in a named collection",
+        )
+        if m.kind == "design_source" and m.evidence_collection == "products-docs":
+            check(m.product and m.sku, 400, "Expected the product name and SKU of the cited page")
+    if m.license_ref:
+        m.license_ref.path = relative(m.license_ref.path)
+        check(
+            collection != "licenses" and m.source_rev and m.role != "license",
+            400,
+            "A license reference requires an original with a source revision",
         )
     if m.product_sources:
         _shared_manual(collection, m)
@@ -391,6 +418,19 @@ def document_key(key):
     return key
 
 
+def source_license(db, ref, revision):
+    """Resolve only a current, approved license at the pinned revision and digest."""
+    return db.execute(
+        """SELECT a.asset_id,a.revision,a.sha256,a.size_bytes
+           FROM documents d JOIN assets a USING(doc_id)
+           JOIN collections c ON c.id=d.collection
+           WHERE d.collection='licenses' AND c.channel='sync' AND d.path=? AND d.deleted_at IS NULL
+             AND a.revision=d.current_revision AND a.availability='available' AND a.sha256=?
+             AND json_extract(a.metadata,'$.source_rev')=? AND json_extract(a.metadata,'$.role')='license'""",
+        (ref["path"], ref["sha256"], revision),
+    ).fetchone()
+
+
 def publish(
     db,
     collection,
@@ -411,7 +451,10 @@ def publish(
     policy = db.execute("SELECT channel FROM collections WHERE id=?", (collection,)).fetchone()
     check(policy, 403, "Unknown or forbidden collection")
     check(
-        not (values.get("evidence_sha256") or values.get("product_sources"))
+        not any(
+            values.get(field)
+            for field in ("evidence_sha256", "product_sources", "evidence_source_rev", "license_ref")
+        )
         or policy["channel"] == "sync",
         400,
         "Source fields reserved for connectors",
@@ -446,6 +489,12 @@ def publish(
         check(policy["channel"] == "sync", 403, "Wrong source channel")
     check_revision(before, expected, create)
     values = metadata(collection, key, values)
+    if ref := values.get("license_ref"):
+        check(
+            source_license(db, ref, values["source_rev"]),
+            409,
+            "Missing license for this source revision",
+        )
     meta = canonical(values)
     sha = blob.sha256 if blob else None
     if before and not force and before["sha256"] == sha and before["metadata"] == meta:

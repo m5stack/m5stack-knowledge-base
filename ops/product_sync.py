@@ -165,7 +165,8 @@ def _state(db, bundle):
     current = {r["path"]: dict(r) for r in docs}
     dependencies = Counter()
     for row in db.execute(
-        """SELECT json_extract(metadata,'$.evidence_path'),json_extract(metadata,'$.source_rev')
+        """SELECT json_extract(metadata,'$.evidence_path'),
+                  coalesce(json_extract(metadata,'$.evidence_source_rev'),json_extract(metadata,'$.source_rev'))
            FROM documents JOIN assets USING(doc_id)
            WHERE deleted_at IS NULL AND revision=current_revision
              AND coalesce(json_extract(metadata,'$.evidence_collection'),'products-docs')='products-docs'

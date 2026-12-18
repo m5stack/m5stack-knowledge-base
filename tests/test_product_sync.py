@@ -368,3 +368,40 @@ def test_shared_sources_recheck_the_changed_products_separately(store, admin, tm
         ps.refresh(store, b, expected=before["preview_sha256"])
     assert conflict.value.status_code == 409
     assert rows(store) == current
+
+
+def test_previews_use_the_document_commit_for_external_structures(store, admin, tmp_path, monkeypatch):
+    apply(store, make(tmp_path, monkeypatch))
+    current = rows(store)
+    product = BASE[0]
+    location = path(product)
+    candidate = make(
+        tmp_path, monkeypatch, rev="2", parents=["1"], extra={location: b"# Point\nRevised structure.\n"}
+    )
+    preview = ps.refresh(store, candidate)
+    assert preview["changes"][0]["citations_to_review"] == 0
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "design-sources",
+            "shape",
+            {
+                "path": "Point.stl",
+                "source_rev": "e" * 40,
+                "kind": "design_source",
+                "role": "mechanical",
+                "product": product["name"],
+                "sku": product["sku"],
+                "evidence_path": location,
+                "evidence_collection": "products-docs",
+                "evidence_line": 2,
+                "evidence_source_rev": "1" * 40,
+                "evidence_sha256": current[location]["sha256"],
+            },
+            None,
+        )
+    updated = ps.refresh(store, candidate)
+    assert (
+        updated["changes"][0]["citations_to_review"] == 1
+        and updated["preview_sha256"] != preview["preview_sha256"]
+    )

@@ -25,6 +25,7 @@ from .originals import (
     lookup,
     metadata,
     publish,
+    source_license,
     stage,
     unavailable,
     verified_bytes,
@@ -191,6 +192,17 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     path = item.pop("evidence_path", None)
     line = item.pop("evidence_line", None)
     sha = item.pop("evidence_sha256", None)
+    revision = item.pop("evidence_source_rev", None)
+    license_ref = item.pop("license_ref", None)
+    if license_ref and "licenses" in user.allowed("files.read"):
+        document = source_license(db, license_ref, item["source_rev"])
+        if document:
+            item["license_file"] = {
+                "collection": "licenses",
+                "filename": license_ref["path"].rsplit("/", 1)[-1],
+                "source_rev": item["source_rev"],
+                **dict(document),
+            }
     sources = item.pop("product_sources", None)
     if sources and "products-docs" in user.allowed("text.read"):
         _shared_sources(db, {} if pages is None else pages, sources, item, filters or {})
@@ -198,10 +210,17 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
         # Several leads often share a page. Deduplicate within this response only.
         if pages is None:
             pages = {}
-        key = (origin, path, item.get("source_rev"), sha)
+        key = (origin, path, revision or item.get("source_rev"), sha)
         if key not in pages:
             pages[key] = _evidence_page(db, *key)
         ref = pages[key]
+        if (
+            ref
+            and revision
+            and origin == "products-docs"
+            and any(item.get(k) and item[k] != ref[k] for k in ("product", "sku"))
+        ):
+            ref = None
         if ref:
             item["evidence_collection"] = origin
             if ref["show_path"]:
@@ -209,7 +228,7 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
             if line is not None:
                 item["evidence_line"] = line
                 if origin in user.allowed("text.read") and (
-                    cite := _citation(ref, origin, item["source_rev"], line)
+                    cite := _citation(ref, origin, revision or item["source_rev"], line)
                 ):
                     item["source_citation"] = cite
     if item["availability"] == "available":
@@ -364,6 +383,8 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
                 "evidence_path",
                 "evidence_line",
                 "evidence_sha256",
+                "evidence_source_rev",
+                "license_ref",
                 "product_sources",
             },
             400,

@@ -140,6 +140,30 @@ def shared_sources(row):
     return result
 
 
+def license_file(row):
+    """Only accept a separately addressable, same-revision license."""
+    item = row.get("license_file")
+    if item is None:
+        return None
+    if (
+        not isinstance(item, dict)
+        or item["collection"] != "licenses"
+        or not ID.fullmatch(item["asset_id"])
+        or item["asset_id"] == row["asset_id"]
+        or not SHA.fullmatch(item["sha256"])
+        or type(item["size_bytes"]) is not int
+        or item["size_bytes"] <= 0
+        or type(item["revision"]) is not int
+        or item["revision"] < 1
+        or not item["source_rev"]
+        or item["source_rev"] != row["source_rev"]
+    ):
+        raise Failure("invalid_response")
+    return {
+        k: item[k] for k in ("collection", "asset_id", "revision", "size_bytes", "sha256", "source_rev")
+    }
+
+
 def find(http, args):
     query = {k: v for k, v in vars(args).items() if k not in {"command", "mcp"} and v is not None}
     body = metadata(http, args.mcp, "find_files", query)
@@ -179,6 +203,8 @@ def find(http, args):
             item["source_citation"] = citation_source(row["source_citation"])
         if sources := shared_sources(row):
             item["source_citations"] = sources
+        if license_record := license_file(row):
+            item["license_file"] = license_record
         result["results"].append(item)
     return result
 
@@ -206,23 +232,50 @@ def save(response, output, expected, size):
         os.link(tmp.name, output, follow_symlinks=False)
 
 
-def get(http, args):
-    if os.path.lexists(args.output):
-        raise Failure("output_exists")
-    asset = metadata(http, args.mcp, "get_original_file", {"asset_id": args.asset_id})
-    if asset["asset_id"] != args.asset_id:
+def original(http, mcp, identifier, sha):
+    asset = metadata(http, mcp, "get_original_file", {"asset_id": identifier})
+    if asset["asset_id"] != identifier:
         raise Failure("identity_mismatch")
     if asset["availability"] != "available":
         raise Failure("not_available")
-    if asset["sha256"] != args.sha256:
+    if asset["sha256"] != sha:
         raise Failure("digest_mismatch")
     size = asset["size_bytes"]
-    path = f"{FILES}/{args.asset_id}/original"
+    path = f"{FILES}/{identifier}/original"
     if type(size) is not int or size < 0 or asset["links"]["original"] != path:
         raise Failure("invalid_response")
-    with http.stream("GET", path) as response:
-        save(response, args.output, args.sha256, size)
-    return {"outcome": "verified", "asset_id": args.asset_id, "sha256": args.sha256, "size_bytes": size}
+    return asset
+
+
+def deliver(http, asset, output):
+    with http.stream("GET", asset["links"]["original"]) as response:
+        save(response, output, asset["sha256"], asset["size_bytes"])
+    return {"outcome": "verified", **{k: asset[k] for k in ("asset_id", "sha256", "size_bytes")}}
+
+
+def get(http, args):
+    notice = getattr(args, "license_output", None)
+    if os.path.lexists(args.output) or (notice and os.path.lexists(notice)):
+        raise Failure("output_exists")
+    asset = original(http, args.mcp, args.asset_id, args.sha256)
+    if notice:
+        pin = license_file(asset)
+        if not pin:
+            raise Failure("license_unavailable")
+        document = original(http, args.mcp, pin["asset_id"], pin["sha256"])
+        if (
+            document.get("role") != "license"
+            or document["revision"] != document["current_revision"]
+            or any(document.get(k) != v for k, v in pin.items())
+        ):
+            raise Failure("license_mismatch")
+        # Each verified file is published without overwriting prior output.
+        # An interrupted pair may leave only the verified license on disk.
+        receipt = deliver(http, document, notice)
+    result = deliver(http, asset, args.output)
+    if notice:
+        result["license_file"] = receipt
+    return result
 
 
 class Parser(argparse.ArgumentParser):
@@ -254,6 +307,7 @@ def parse(argv):
     fetch.add_argument("--asset-id", required=True)
     fetch.add_argument("--sha256", "--expected-sha256", required=True, type=str.lower)
     fetch.add_argument("--output", required=True)
+    fetch.add_argument("--license-output", help="First save the linked license at a separate new path")
     args = parser.parse_args(argv)
     args.mcp = getattr(args, "mcp", False)
     if args.command == "find":
@@ -265,6 +319,16 @@ def parse(argv):
         if os.path.basename(args.output) in {"", ".", ".."}:
             parser.error("Provide an output filename")
         args.output = Path(args.output)
+        if args.license_output is not None:
+            if os.path.basename(args.license_output) in {"", ".", ".."}:
+                parser.error("Provide a license filename")
+            args.license_output = Path(args.license_output)
+            try:
+                same = args.license_output.resolve() == args.output.resolve()
+            except (OSError, RuntimeError):
+                parser.error("Invalid output paths")
+            if same:
+                parser.error("Choose separate output paths")
     return args
 
 

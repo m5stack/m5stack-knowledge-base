@@ -455,6 +455,7 @@ class _Intent:
     terms: list[str] = field(default_factory=list)
     purpose: str = ""
     source: bool = False
+    model_3d: bool = False
     many: bool = False
     inconsistent: bool = False
 
@@ -471,6 +472,11 @@ def _without(text: str, spans: list[tuple[int, int, str]]) -> str:
         cursor = end
     return " ".join([*pieces, text[cursor:]])
 
+
+_MODEL_3D = re.compile(
+    r"(?:三维|(?a:\b3[ -]?d\b))\s*(?:结构|机械)?\s*(?:模型|文件|(?a:\b(?:models?|files?)\b))"
+)
+_SHAPE_EXT = {"stl", "step", "stp", "iges", "igs", "obj", "x_t", "sldprt", "sldasm", "fcstd"}
 
 # Put specific intents before more general forms ("firmware source" vs firmware).
 _KIND_WORDS = (
@@ -640,6 +646,10 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         text,
     )
     intent.many = bool(re.search(_LIST_WORDS, text, re.ASCII))
+    if _MODEL_3D.search(text):
+        intent.model_3d = True
+        intent.add("kind", "design_source")
+        text = _MODEL_3D.sub(" ", text)
     for kind, pattern in _KIND_WORDS:
         if re.search(pattern, text):
             intent.add("kind", kind)
@@ -650,9 +660,12 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
             break
     if "kind" not in intent.filters and re.search(r"源文件|源工程|(?a:\bsources?\b)", text):
         intent.source = True
-    for ext in re.findall(r"(?<![a-z0-9_])\.([a-z][a-z0-9_]*)|(?a:\b(pdf|stl|step|dxf)\b)", text):
+    ext_word = r"(?<![a-z0-9_])\.([a-z][a-z0-9_]*)|(?a:\b(pdf|stl|step|stp|obj|iges|igs|dxf)\b)"
+    for ext in re.findall(ext_word, text):
         intent.add("ext", ext[0] or ext[1])
-    text = re.sub(r"(?<![a-z0-9_])\.[a-z][a-z0-9_]*|(?a:\b(?:pdf|stl|step|dxf)\b)", " ", text)
+    text = re.sub(ext_word, " ", text)
+    if intent.filters.get("ext") in _SHAPE_EXT:
+        text = text.replace("模型", " ")
     for _, pattern in (*_KIND_WORDS, *_PURPOSE_WORDS):
         text = re.sub(pattern, " ", text)
     intent.terms = re.findall(r"[a-z0-9_+.-]+|[\u3400-\u9fff]+", _FILLERS.sub(" ", text).strip(".?!"))
@@ -666,7 +679,7 @@ def resolve_query(assets: list[dict], q: str) -> dict:
 
 
 _AUXILIARY = {"accessory", "base", "adapter", "template", "footprint", "expansion"}
-_CAD_EXT = {"dxf", "dwg", "step", "stp", "stl", "sldprt", "sldasm", "iges", "fcstd"}
+_CAD_EXT = {"dxf", "dwg"} | _SHAPE_EXT
 _PCB_EXT = {"pcb", "brd", "kicad_pcb", "kicad_pro", "pcbdoc", "prjpcb"}
 _SCH_EXT = {"kicad_sch", "sch", "schdoc"}
 
@@ -713,6 +726,8 @@ def _purpose_match(row: dict, purpose: str, product: str, related: bool) -> bool
 
 
 def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
+    if intent.model_3d and _fold(_value(row, "ext")) not in _SHAPE_EXT:
+        return False
     if intent.source and row.get("kind") not in {"design_source", "source_code"}:
         return False
     # A repository includes supporting files. License documents and guides
