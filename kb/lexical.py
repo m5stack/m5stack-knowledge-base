@@ -654,7 +654,7 @@ def _labels(db, scope, text, keys):
             # A qualified suffix (e.g. "接收频率" within a longer label)
             # must identify just one column with no additional mode. The
             # original clause still controls literal units, bounds and scope.
-            focus = _compact(re.split(r"(?:[是为有]?多少|有?多大|有?多长)", clause, 1)[0])
+            focus = _compact(re.split(r"(?:[是为有]?多少|有?多大|有?多长)", clause, maxsplit=1)[0])
             focus = focus.strip("?!？。！").removesuffix("范围")
             if len(focus) >= 3:
                 longer = [label for label in table if label.endswith(focus) and _contains(label, focus)]
