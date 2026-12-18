@@ -174,8 +174,12 @@ export function dialog(title, css = '') {
   const trigger = document.activeElement;
   panel.addEventListener('close', () => {
     controller.abort();
+    // Close is queued. A new field may already have focus when the event arrives.
+    const restore = document.activeElement === document.body || panel.contains(document.activeElement);
     panel.remove();
-    if (trigger?.isConnected && !trigger.closest('[hidden]')) trigger.focus({ preventScroll: true });
+    if (restore && trigger?.isConnected && !trigger.closest('[hidden],dialog:not([open])')) {
+      trigger.focus({ preventScroll: true });
+    }
   }, { once: true });
   document.body.append(panel);
   panel.showModal();
@@ -188,7 +192,7 @@ export async function copy(value, target, success = '已复制。') {
     await navigator.clipboard.writeText(value);
     notify(target, success, 'success');
   } catch {
-    const manual = input('copy');
+    const manual = value.includes('\n') ? el('textarea') : input('copy');
     manual.value = value;
     manual.readOnly = true;
     manual.setAttribute('aria-label', '待复制的内容');

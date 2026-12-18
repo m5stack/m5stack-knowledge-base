@@ -33,6 +33,12 @@ export function stateLabel(asset) {
     availability[state] || '无法取得');
 }
 const downloadPath = asset => `/files/${idPart(asset.asset_id)}/original`;
+const previewLimit = 1024 * 1024;
+const displayLimit = 64 * 1024;
+const plainText = /^(?:license|readme|makefile)$|\.(?:md|mdx|txt|csv|rst|json|yaml|yml|c|cc|cpp|cxx|h|hpp|py|js|ts|rs|ino|go|java|sh|xml|dxf|kicad_pcb|kicad_sch)$/i;
+const textOriginal = asset => canDownload(asset) && plainText.test(asset.filename)
+  && Number.isSafeInteger(asset.size_bytes) && asset.size_bytes >= 0;
+
 export async function getBytes(asset, signal) {
   const data = await api(downloadPath(asset), { signal, binary: true });
   if (asset.size_bytes != null && data.byteLength !== asset.size_bytes) throw new Error('原件长度不符，已停止取件。');
@@ -43,6 +49,32 @@ export async function getBytes(asset, signal) {
   }
   return data;
 }
+
+function preview(asset) {
+  if (!textOriginal(asset) || asset.size_bytes > previewLimit) return;
+  const { content, signal } = dialog('预览原件', 'reader');
+  const message = status();
+  const body = el('pre', 'reading preview');
+  content.append(el('p', 'sub', compact([asset.filename, `修订 ${asset.revision}`, bytes(asset.size_bytes)])), message, body);
+  async function load() {
+    notify(message, '正在核对原件…');
+    try {
+      // File permission is checked by the server on every explicit preview.
+      // Do not invoke the derived text API or render HTML, Markdown or embeds.
+      const data = await getBytes(asset, signal);
+      if (signal.aborted) return;
+      const truncated = data.byteLength > displayLimit;
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      body.textContent = decoder.decode(new Uint8Array(data).subarray(0, displayLimit), { stream: truncated });
+      if (truncated) notify(message, '仅显示前 64 KiB 的完整字符。可返回详情下载原件。', 'warn');
+      else notify(message, data.byteLength ? '' : '这是空文本文件。');
+    } catch (error) {
+      if (!signal.aborted) notify(message, error.message, 'error', button('重试', load));
+    }
+  }
+  load();
+}
+
 export function downloadButton(asset, message, css = 'text', signal) {
   const btn = button('下载', () => run(btn, message, '正在取得原件…', async () => {
     const data = await getBytes(asset, signal);
@@ -87,12 +119,16 @@ export function openAsset(id, navigate) {
         ['正文', parseStates[asset.parse_status] || asset.parse_status],
         ['文档标识', asset.doc_id], ['原件标识', asset.asset_id],
       ]);
+      const textFile = textOriginal(asset);
       if (canDownload(asset)) {
         actions.append(downloadButton(asset, message, 'primary', signal));
+        if (textFile && asset.size_bytes <= previewLimit) {
+          actions.append(button('预览原件', () => preview(asset), 'outline', 'file'));
+        }
         actions.append(button('复制站内链接', () => copy(`${location.origin}/#file/${idPart(id)}`, message,
           '已复制固定修订链接。接收者需用自己的账户登录。'), 'outline', 'link'));
       }
-      if (canReadText(asset.collection) && asset.availability === 'available') {
+      if (canReadText(asset.collection) && asset.availability === 'available' && asset.parse_status === 'ready') {
         actions.append(button('读正文', () => readText(asset), 'outline', 'book'));
       }
       if (canEdit(asset) && canDownload(asset)) {
@@ -102,7 +138,8 @@ export function openAsset(id, navigate) {
         }, 'outline', 'edit'));
       }
       const note = asset.availability === 'reference_only' ? '仅登记来源线索，尚未归档原件。'
-        : asset.availability === 'unavailable' ? '原件暂不可用，请联系资料维护者。' : '';
+        : asset.availability === 'unavailable' ? '原件暂不可用，请联系资料维护者。'
+        : textFile && asset.size_bytes > previewLimit ? '超过 1 MiB 的文本请下载后查看。' : '';
       content.replaceChildren(
         el('div', 'object-heading', icon(iconFor(asset)), el('h3', '', asset.filename), stateLabel(asset)),
         note && el('p', 'sub', note), actions, message, meta,

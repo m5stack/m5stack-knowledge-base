@@ -4,7 +4,9 @@ import { api, button, canReadFile, canReadText, collectionName, compact, dialog,
 function position(citation) {
   const c = citation;
   const lines = c.line_start ? `第 ${c.line_start}${c.line_end && c.line_end !== c.line_start ? '–' + c.line_end : ''} 行` : '';
-  return compact([c.page && `第 ${c.page} 页`, lines, c.column && `列 ${c.column}`, c.header_line && `表头第 ${c.header_line} 行`]);
+  const page = c.page ? `第 ${c.page}${c.page_end && c.page_end !== c.page ? '–' + c.page_end : ''} 页` : '';
+  return compact([page, lines, c.column && `列 ${c.column}`, c.header_line && `表头第 ${c.header_line} 行`,
+    c.refdes && '位号 ' + c.refdes]);
 }
 
 export function evidence(result, openAsset) {
@@ -22,11 +24,13 @@ export function evidence(result, openAsset) {
     if (c.links?.original && canReadFile(c.collection)) {
       actions.append(button('查看原件', () => openAsset(c.asset_id), 'text', 'file'));
     }
-    const summary = compact([collectionName(c.collection), c.path || c.filename || c.doc_id,
+    const summary = compact([collectionName(c.collection), c.path || c.filename,
+      c.hardware_version && '硬件 ' + c.hardware_version, c.version && '资料 ' + c.version,
       c.revision && `修订 ${c.revision}`, position(c)]);
     const details = el('details', 'citation', el('summary', '', summary), info([
       ['文档标识', c.doc_id], ['原件标识', c.asset_id], ['SHA-256', c.sha256],
       ['规格原文', result.type === 'fact' ? result.snippet : null],
+      ['SKU', c.sku], ['快照', c.source_rev !== c.commit && c.source_rev || ''],
       ['仓库', c.repo], ['提交', c.commit], ['解析器', c.parser_version],
     ]));
     body.append(el('footer', 'source', details, actions));
@@ -62,7 +66,7 @@ export function readText(citation) {
   let pending = false;
   controls.hidden = true;
   jump.hidden = !citation.line_start;
-  content.append(el('p', 'sub', compact([citation.filename || citation.doc_id, `修订 ${citation.revision}`, position(citation)])),
+  content.append(el('p', 'sub', compact([citation.path || citation.filename || citation.doc_id, `修订 ${citation.revision}`, position(citation)])),
     controls, message, text);
 
   async function load(offset, direction) {
@@ -71,14 +75,15 @@ export function readText(citation) {
     for (const btn of [next, prev, jump]) setBusy(btn, true);
     notify(message, '正在读取指定修订…');
     const ref = citation.line_start;
-    const visited = [];
+    const initial = offset;
+    const visited = direction === 'locate' && initial ? [...history, current.offset] : [];
     try {
       // A long document stays paged. Stop bounded jumps instead of fetching the entire source.
       const path = `/docs/${idPart(citation.doc_id)}/revisions/${idPart(citation.revision)}/text`;
       let page;
-      for (;;) {
-        page = await api(path + `?offset=${offset}&limit=4000`, { signal });
-        if (direction !== 'locate' || page.citation?.line_end >= ref || page.next_offset == null || visited.length >= 10) break;
+      for (let index = 0; ; index++) {
+        page = await api(path + `?offset=${offset}&limit=8000`, { signal });
+        if (direction !== 'locate' || page.citation?.line_end >= ref || page.next_offset == null || index >= 10) break;
         visited.push(offset);
         offset = page.next_offset;
       }
@@ -92,7 +97,9 @@ export function readText(citation) {
       range.textContent = compact([position(page.citation || {}), `共 ${page.total} 字符`]);
       text.replaceChildren();
       const start = page.citation?.line_start;
-      for (const [index, line] of page.text.split('\n').entries()) {
+      const lines = page.text.split('\n');
+      if (lines.at(-1) === '') lines.pop();
+      for (const [index, line] of lines.entries()) {
         const number = start != null ? start + index : null;
         const hit = ref && number >= ref && number <= (citation.line_end || ref);
         text.append(el('div', hit ? 'line marked' : 'line', el('span', 'line-number', number), el('span', '', line)));
@@ -105,7 +112,7 @@ export function readText(citation) {
       else panel.scrollTop = 0;
     } catch (error) {
       if (signal.aborted) return;
-      notify(message, error.message, 'error', button('重试', () => load(offset, direction)));
+      notify(message, error.message, 'error', button('重试', () => load(initial, direction)));
     } finally {
       pending = false;
       for (const btn of [next, prev, jump]) setBusy(btn, false);

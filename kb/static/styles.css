@@ -263,6 +263,10 @@ button.filename { justify-content: flex-start; padding: 0; min-height: 0; text-a
 .cross-evidence > h3 { padding: 16px var(--pad) 4px; font-size: 14px; color: var(--m5-blue-deep); }
 .cross-evidence .evidence { border: 0; padding-top: 8px; }
 .reading { line-height: 1.7; font: 14px/1.7 var(--m5-font-mono); }
+.reading.preview {
+  margin: 0; padding-block: 12px; border-top: 1px solid var(--m5-line);
+  white-space: pre-wrap; tab-size: 4; unicode-bidi: plaintext;
+}
 .line { display: grid; grid-template-columns: 4em 1fr; white-space: pre-wrap; }
 .line-number { user-select: none; color: var(--m5-ink-muted); text-align: end; padding-right: 16px; }
 .line.marked { background: var(--active); box-shadow: inset 3px 0 var(--m5-blue); }
@@ -278,7 +282,7 @@ dialog {
   padding: 0; border: 0; border-radius: var(--m5-radius-lg); color: inherit;
   overscroll-behavior: contain; scroll-padding-top: 74px;
 }
-dialog.reader { width: min(980px, calc(100% - 32px)); }
+dialog.reader { width: min(980px, calc(100% - 32px)); scroll-padding-top: 140px; }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 .modal-title {
   position: sticky; top: 0; z-index: 1; background: white;
@@ -288,6 +292,10 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .modal-body { display: flex; flex-direction: column; gap: 16px; padding: var(--pad); }
 .modal-body > .info { margin: 0; }
 .modal-body > .info:first-child { border: 0; }
+.page-controls {
+  position: sticky; top: 65px; background: white;
+  padding-block: 6px; border-bottom: 1px solid var(--m5-line);
+}
 .page-controls .sub { margin-right: auto; }
 .subnav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px var(--pad); border-bottom: 1px solid var(--m5-line); }
 .subnav:has(.section-button) { padding-block: 0; }
@@ -414,6 +422,7 @@ td:not(:has(button)) { min-width: 132px; }
   .line { grid-template-columns: 3em minmax(0, 1fr); }
   .line-number { padding-right: 8px; }
   .page-controls .sub { width: 100%; }
+  dialog.reader { scroll-padding-top: 174px; }
   .subnav { gap: 4px; }
   .subnav button { padding-inline: 8px; }
   .subnav button:nth-child(3):not(.section-button) { margin-left: 0; }

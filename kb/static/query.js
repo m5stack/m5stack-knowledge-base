@@ -1,4 +1,4 @@
-import { button, collectionName, el, field, icon, input, kinds, select } from './core.js';
+import { button, collectionName, el, field, has, icon, input, kinds, person, select } from './core.js';
 
 export const labels = {
   sku: 'SKU', product: '产品型号', kind: '资料类型', version: '资料版本', hardware_version: '硬件版本',
@@ -54,6 +54,12 @@ export function makeQuery(mode, collections, search, reset) {
     add(advanced, key);
   }
   add(advanced, 'doc_date', input('doc_date', '', 'date'));
+  const limit = select('limit', [5, 10, 50, 100].map(n => [String(n), n + ' 项']), '20 项（默认）');
+  advanced.append(field('每次显示', limit));
+  const sources = has('search') ? person.search_collections.filter(id => id !== 'daily-reports') : [];
+  const evidence = files && sources.length && select('evidence_collections',
+    sources.map(id => [id, collectionName(id)]), '授权范围内');
+  if (evidence) advanced.append(field('查手册时的证据来源', evidence));
   const history = input('include_history', '', 'checkbox');
   const list = input('selection', '', 'checkbox');
   const flags = el('div', 'actions', field('包含历史资料版本', history), files && field('列出所有匹配文件', list));
@@ -84,8 +90,9 @@ export function makeQuery(mode, collections, search, reset) {
     for (const [key, control] of Object.entries(controls)) {
       if (control.value.trim() && key !== 'attribute') filters[key] = control.value.trim();
     }
-    const body = { q: q.value.trim(), filters, limit: 20, include_history: history.checked };
+    const body = { q: q.value.trim(), filters, limit: Number(limit.value) || 20, include_history: history.checked };
     if (range.value) body.collections = [range.value];
+    if (evidence && evidence.value) body.evidence_collections = [evidence.value];
     // Omit the default so the catalog can also infer an explicit list request from q.
     if (files && list.checked) body.selection = 'list';
     if (facts && controls.attribute.value.trim()) body.attribute = controls.attribute.value.trim();
@@ -96,10 +103,12 @@ export function makeQuery(mode, collections, search, reset) {
     search(request());
   });
   return {
-    form, q, submit, list, request, countExtra,
-    scope(id) {
-      range.value = id;
+    form, q, submit, request,
+    leaveDaily() {
+      if (range.value !== 'daily-reports') return;
+      range.value = controls.author.value = controls.doc_date.value = '';
       updateRange();
+      countExtra();
     },
     daily() {
       range.value = 'daily-reports';

@@ -144,6 +144,23 @@ def sample(page, args, stage):
             assert sha == known
         if args.plan:
             assert sha == approved[(collection, revision, path)]
+        if args.preview and collection.startswith("code:"):
+            stage[0] = "preview-" + str(index + 1)
+            button(result, "详情").click()
+            details = page.locator("dialog[open]").last
+            with page.expect_response(
+                lambda response, key=asset["asset_id"]: response.url.endswith(f"/{key}/original")
+            ) as preview:
+                button(details, "预览原件").click()
+            assert preview.value.status == 200
+            body = page.locator("pre.preview")
+            expect(body).not_to_be_empty()
+            assert body.text_content() == content.decode("utf-8-sig")
+            report["verified_code_previews"] = report.get("verified_code_previews", 0) + 1
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog[open]")).to_have_count(1)
+            page.keyboard.press("Escape")
+            expect(page.locator("dialog[open]")).to_have_count(0)
         report["originals"].append(
             {
                 "collection": collection,
@@ -252,6 +269,9 @@ def main(args, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument(
+        "--preview", action="store_true", help="Compare both text previews with originals"
+    )
     parser.add_argument(
         "--plan", type=Path, help="Approved local plan.json for independent code hashes"
     )

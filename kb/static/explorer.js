@@ -2,7 +2,7 @@ import { api, button, bytes, collectionName, compact, el, empty, heading, icon, 
   notify, person, setBusy, status } from './core.js';
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
-import { canDownload, downloadButton, iconFor, openAsset, roleName, stateLabel } from './original.js';
+import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
 import { evidence } from './evidence.js';
 
 const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
@@ -102,7 +102,9 @@ function fileRow(asset, ambiguous, showDetail, message) {
     el('div', 'target', el('strong', '', subject || '—'), el('div', 'sub', target)),
     el('div', 'edition', compact([hardware, version]) || source || '—',
       el('div', 'sub', compact([`修订 ${asset.revision}`, version && source || '']))),
-    el('div', 'availability', stateLabel(asset), el('div', 'sub', bytes(asset.size_bytes))), actions);
+    el('div', 'availability', stateLabel(asset), el('div', 'sub', bytes(asset.size_bytes)),
+      ['pending', 'processing', 'failed'].includes(asset.parse_status)
+        && el('div', 'sub', '内容' + parseStates[asset.parse_status])), actions);
   row.dataset.assetId = asset.asset_id;
   return row;
 }
@@ -172,6 +174,7 @@ export function explorer(mode, navigate) {
   }
 
   function browse(collection, path = '') {
+    if (collection !== 'daily-reports') form.leaveDaily();
     const { author, doc_date } = form.request().filters;
     if (collection === 'daily-reports' && (!author || !doc_date)) {
       form.daily();
@@ -209,7 +212,7 @@ export function explorer(mode, navigate) {
       breadcrumb.replaceChildren(el('strong', '', '查询结果'));
       if (files) {
         directory.highlight();
-        breadcrumb.append(button('返回目录', () => load(lastDirectory || { collection: defaultCollection, path: '' }), 'text'));
+        breadcrumb.append(button('返回目录', () => browse(lastDirectory?.collection || defaultCollection, lastDirectory?.path), 'text'));
       }
     }
     const total = data.total == null || count === data.total ? '' : ` / ${data.total}`;
@@ -218,18 +221,23 @@ export function explorer(mode, navigate) {
     const note = [];
     if (files && data.outcome === 'ambiguous') {
       const prompt = data.clarification || '有多份匹配。请核对对象和版次，选定其中一份。';
-      const all = button('列出全部', () => {
-        form.list.checked = true;
-        form.countExtra();
-        search({ ...target.request, selection: 'list' });
-      }, 'text');
+      const all = button('列出全部', () => search({ ...target.request, selection: 'list' }), 'text');
       notify(outcome, prompt, 'warn', all);
     } else {
-      if (data.outcome === 'conflict') note.push('资料有冲突，请核对各条证据。');
-      if (data.outcome === 'insufficient_evidence') note.push('证据不足，当前资料无法确认结论。');
+      const facts = data.trace?.find(hop => hop.step === 'facts')?.outcome;
+      if (data.outcome === 'conflict' || facts === 'conflict') note.push('资料有冲突，请核对各条证据。');
+      if (data.outcome === 'insufficient_evidence' || facts === 'insufficient_evidence') {
+        note.push('证据不足，当前资料无法确认结论。');
+      }
       const missing = data.missing_products || data.coverage?.missing_products;
       if (missing?.length) note.push('缺少资料的型号　' + missing.join('、'));
-      if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
+      const state = data.index_status || {};
+      const pending = (state.pending || 0) + (state.processing || 0);
+      if (pending) note.push(`检索范围内有 ${pending} 份内容待解析。`);
+      if (state.failed) note.push(`检索范围内有 ${state.failed} 份内容解析失败。`);
+      if (data.degraded === 'index_unavailable') note.push('内容索引暂不可用，请稍后重试。');
+      else if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
+      if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
       notify(outcome, compact([...note, explanation]), note.length ? 'warn' : '');
     }
   }
@@ -262,11 +270,13 @@ export function explorer(mode, navigate) {
         path = '/files?' + params;
       } else {
         options.method = 'POST';
-        options.body = { ...target.request, cursor };
+        options.body = { ...target.request };
+        if (files) options.body.cursor = cursor;
+        else if (cursor) options.body.limit = cursor;
       }
       const data = await api(path, options);
       if (signal.aborted) return;
-      if (!cursor) rows.clear();
+      if (!cursor || !files) rows.clear();
       const ambiguous = data.outcome === 'ambiguous';
       for (const dir of data.directories || []) {
         const entry = button(dir.name, () => browse(target.collection, dir.path), 'folder-entry', 'folder');
@@ -279,7 +289,8 @@ export function explorer(mode, navigate) {
       }
       showHeader(target, data, rows.size);
       notify(message);
-      next = data.next_cursor;
+      next = !files && rows.size < data.total && rows.size < 100
+        ? Math.min(100, rows.size + target.request.limit) : data.next_cursor;
       pager.hidden = !next;
       const old = [...body.children];
       const children = [];

@@ -109,34 +109,39 @@ function writeForm(edit, onSuccess) {
   const form = el('form', 'pad entry', fields, message, el('div', 'actions', action, clear));
   let dirty = false;
   let originalText = '';
-  let source;
+  let bound = false;
   const isDaily = () => collection.value === 'daily-reports';
   const dailyKey = () => {
-    if (isDaily() && author.value.trim() && date.value) key.value = `report:${author.value.trim()}:${date.value}`;
+    if (!isDaily() || bound) return;
+    const next = author.value.trim() && date.value ? `report:${author.value.trim()}:${date.value}` : '';
+    if (next !== key.value) expected.value = '';
+    key.value = next;
   };
   function syncFields() {
     const id = collection.value;
     const docs = person.write_docs.filter(d => d.collection === id).map(d => d.doc_key);
     const prefixes = person.write_prefixes.filter(d => d.collection === id).map(d => d.prefix);
     const full = person.write_collections.includes(id);
+    const single = !full && docs.length === 1 && !prefixes.length;
+    collection.disabled = expected.readOnly = bound;
     author.required = date.required = isDaily();
+    author.readOnly = date.readOnly = isDaily() && (bound || single);
     daily.hidden = !isDaily();
-    key.readOnly = isDaily() || (!full && docs.length === 1 && !prefixes.length);
-    if (key.readOnly && !isDaily()) key.value = docs[0];
-    if (isDaily()) {
-      const match = docs.length === 1 && docs[0].match(/^report:(.+):(\d{4}-\d{2}-\d{2})$/);
+    key.readOnly = bound || isDaily() || single;
+    if (!bound && single && !isDaily()) key.value = docs[0];
+    if (!bound && isDaily()) {
+      const match = single && docs[0].match(/^report:(.+):(\d{4}-\d{2}-\d{2})$/);
       if (match) [, author.value, date.value] = match;
       dailyKey();
     }
-    hint.textContent = full ? (edit ? '适用于 Markdown 和文本文件。更新时请提交读取到的修订号。' : '仅新增文件。指定相对路径时，末尾必须保留原文件名。')
+    hint.textContent = bound ? '保存时会核对此文档的基准修订号。清空后可切换文档。'
+      : full ? (edit ? '适用于 Markdown 和文本文件。更新时请提交读取到的修订号。' : '仅新增文件。指定相对路径时，末尾必须保留原文件名。')
       : [docs.length && '获准文档　' + docs.join('、'), prefixes.length && '获准目录　' + prefixes.join('、')].filter(Boolean).join(' · ');
   }
   function reset() {
     form.reset();
     originalText = '';
-    source = null;
-    collection.disabled = false;
-    expected.readOnly = false;
+    bound = false;
     more.open = false;
     kind.value = 'document';
     dirty = false;
@@ -162,18 +167,16 @@ function writeForm(edit, onSuccess) {
         const body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
         reset();
         originalText = body;
-        source = asset;
+        bound = true;
         collection.value = asset.collection;
-        collection.disabled = true;
         key.value = asset.doc_key;
         path.value = asset.path || '';
         expected.value = asset.revision;
-        expected.readOnly = true;
         author.value = asset.author_id || '';
         date.value = asset.report_date || '';
         syncFields();
-        key.readOnly = true;
         text.value = body;
+        fields.disabled = false;
         text.focus();
       } catch (error) {
         notify(message, error.message, 'error');
@@ -190,6 +193,7 @@ function writeForm(edit, onSuccess) {
   });
   author.addEventListener('input', dailyKey);
   date.addEventListener('input', dailyKey);
+  key.addEventListener('input', () => { expected.value = ''; });
   form.addEventListener('submit', event => {
     event.preventDefault();
     run(action, message, edit ? '正在保存…' : '正在上传…', async () => {
@@ -212,7 +216,10 @@ function writeForm(edit, onSuccess) {
           else if (originalText.includes('\r\n')) body.markdown = text.value.replace(/\n/g, '\r\n');
           const headers = expected.value ? { 'If-Match': `"${expected.value}"` } : {};
           result = await api(base + '/docs/' + idPart(docKey), { method: 'PUT', headers, body });
+          bound = true;
+          key.value = docKey;
           expected.value = result.revision;
+          syncFields();
           originalText = body.markdown;
           dirty = false;
         } else {
@@ -233,7 +240,7 @@ function writeForm(edit, onSuccess) {
       } catch (error) {
         if (edit && error.status === 409) {
           notify(message, '修订冲突，草稿已保留。请重新读取当前文件，核对并合并修改。', 'error',
-            ...(source ? [button('复制草稿', () => copy(text.value, message), 'text')] : []));
+            button('复制草稿', () => copy(text.value, message), 'text'));
         } else throw error;
       } finally {
         fields.disabled = false;

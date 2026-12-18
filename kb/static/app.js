@@ -120,7 +120,7 @@ function start(me) {
     addPage('search', '内容', () => explorer('search', navigate));
     addPage('facts', '规格', () => explorer('facts', navigate));
   }
-  if (has('text.read') && !has('search')) addPage('reader', '正文', readerForm);
+  if (has('text.read') && !pages.has('search')) addPage('reader', '正文', readerForm);
   if (writable().length) addPage('write', '协作', () => workspace(navigate));
   if (has('admin.read') || has('admin.write')) addPage('admin', '管理', management);
   if (canQueryRules() || has('admin.write')) addPage('rules', '规则', () => ruleWorkspace(navigate));

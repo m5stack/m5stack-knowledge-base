@@ -134,12 +134,20 @@ function publicationPanel(published) {
     const { panel, content } = dialog('核对规则发布范围');
     const response = status();
     const confirm = button('确认发布', () => run(confirm, response, '正在发布…', async () => {
-      const receipt = await api('/admin/rules', { method: 'POST', body });
-      revision.value = receipt.revision;
-      published();
-      panel.close();
-      const verb = receipt.status === 'unchanged' ? '内容未变' : '已发布';
-      notify(message, `${verb}　${receipt.rule_id} · 修订 ${receipt.revision}`, 'success');
+      fields.disabled = submit.disabled = true;
+      try {
+        const receipt = await api('/admin/rules', { method: 'POST', body });
+        revision.value = receipt.revision;
+        published();
+        panel.close();
+        const verb = receipt.status === 'unchanged' ? '内容未变' : '已发布';
+        notify(message, `${verb}　${receipt.rule_id} · 修订 ${receipt.revision}`, 'success');
+      } catch (error) {
+        if (!panel.open) notify(message, error.message, 'error');
+        throw error;
+      } finally {
+        fields.disabled = submit.disabled = false;
+      }
     }), 'primary');
     content.append(info([
       ['规则', body.rule_id], ['状态', body.status === 'retired' ? '退役' : '生效'],
@@ -150,6 +158,7 @@ function publicationPanel(published) {
       ['约束标识', body.constraint_id], ['冲突规则', body.conflicts_with.join('、')],
     ]), response, el('div', 'actions', button('返回编辑', () => panel.close()), confirm));
   });
+  key.addEventListener('input', () => { revision.value = ''; });
   form.addEventListener('input', () => notify(message));
   return form;
 }
