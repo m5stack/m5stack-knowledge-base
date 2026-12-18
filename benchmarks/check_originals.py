@@ -52,15 +52,28 @@ def evaluate(client, plan, *, mcp=False):
                 asset = chosen
             assert asset["source_rev"] == source["source_rev"]
             assert asset["filename"] == Path(path).name
+            binding = [
+                source["collection"],
+                source["source_rev"],
+                path,
+                asset["doc_id"],
+                asset["revision"],
+                asset["asset_id"],
+            ]
+            assert asset["collection"] == source["collection"]
             row = {
                 "collection": source["collection"],
                 "input": len(rows) + 1,
                 "revision": asset["revision"],
                 "availability": asset["availability"],
+                "binding_sha256": hashlib.sha256(
+                    json.dumps(binding, separators=(",", ":")).encode()
+                ).hexdigest(),
             }
             if entry.get("reference_only"):
                 assert asset["availability"] == "reference_only" and "links" not in asset
             else:
+                assert asset["availability"] == "available"
                 original = (plan.parent / source["root"] / path).read_bytes()
                 link = asset["links"]["original"]
                 assert link == "/api/v1/files/" + asset["asset_id"] + "/original"
@@ -75,6 +88,8 @@ def evaluate(client, plan, *, mcp=False):
                     row["first_byte_ms"] = round(1000 * (time.monotonic() - download), 2)
                     data = first + b"".join(iterator)
                     assert hashlib.sha256(data).hexdigest() == entry["sha256"] == asset["sha256"]
+                    assert r.headers["x-content-sha256"] == asset["sha256"]
+                    assert r.headers["etag"] == '"' + asset["sha256"] + '"'
                     assert data == original and len(data) == asset["size_bytes"]
                     row.update(size_bytes=len(data), sha256=asset["sha256"])
             row.update(elapsed_ms=round(1000 * (time.monotonic() - start), 2))

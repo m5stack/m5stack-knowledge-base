@@ -11,6 +11,47 @@
 3. `expect.status` 是 HTTP 状态。成功时比较 `outcome`、`results` 中的修订 ID 集合（`asset_ids`）和含原件链接的 ID 集合（`original_link_asset_ids`），同时逐条比对 `kind`、`availability`、路径和版本。候选不得重复。对有链接的条目实际下载，校验字节数和 SHA-256。歧义只列可见候选，缺原件时可找到目录记录但不能给原件链接。
 4. 显式请求未授权集合或缺少文件权限时，HTTP 应拒绝请求且不返回文件信息。MCP 应隐藏无权限工具或返回相同权限拒绝。省略集合时只在可见范围内找，不能通过候选、总数、目录或下载暴露其他文件。记录协议、用例 ID、实际结果和差异，不留凭据与签名链接。
 
+## 服务试点复验
+
+从项目根目录执行。按[运行说明](../docs/OPERATIONS.md)准备试点、扩展产品和 UIFlow2 三份受控清单。以下命令访问 `BASE_URL`，使用 `KB_TOKEN_FILE` 中的个人身份与可选的 `KB_CA_FILE`。将运行结果存到仓库之外。合成测试和真实资料分别计分。
+
+| 检查 | 覆盖 |
+|---|---|
+| `uv run python -m benchmarks.replay_files --live` | 在回环新建临时库，按 HTTP 与 MCP 回放 18 例并实际下载。此处的 live 表示独立服务进程 |
+| `uv run python -m benchmarks.check_facts` | 对照 [30 个规格单元格](core-facts.json)，核对值、条件、单位、产品和出处 |
+| `uv run python -m benchmarks.check_questions` | 回放 13 + 7 题，单事实、比较、枚举、冲突、文档定位和缺证单列 |
+| `uv run python -m benchmarks.check_mcp` | SDK 握手、工具权限、检索一致性、原文引用和原件核验 |
+| `uv run python -m benchmarks.check_held_out --live` | [非 Core 30 题](held-out-products.json)的双协议逐项比较。不加 `--live` 时传文档检出目录，运行临时库 |
+| `uv run python -m benchmarks.check_identity OUT/plan.json MORE/plan.json` | 按可见产品名称和 SKU 验证范围、歧义与协议一致性，不能代替每个重量值的人工核准 |
+| `uv run python -m benchmarks.check_uiflow` | 验证 API 声明行、未知方法和缺证。加 `--mcp` 用另一入口重跑，不执行设备 API |
+| `uv run python -m benchmarks.check_handoff` | 回环临时库中模拟只写方与协作者，竞争同一版本后合并和回读 |
+| `uv run python -m benchmarks.check_history DOCS` | 两次 Git 快照、元数据更新、回滚、删除、重建与恢复的临时库回放 |
+
+### 原件逐件核对与恢复对照
+
+设置 `RESULTS`、`OUT`、`MORE`、`API_DOCS` 为对应的受控目录。确认服务身份只覆盖允许的集合。针对在用实例与恢复实例分别运行下列循环，切换实例时同时更换接入配置和结果目录。
+
+```sh
+umask 077
+mkdir -p "$RESULTS"
+for batch in files pages ui-files; do
+  case "$batch" in
+    files) plan="$OUT/plan.json" ;;
+    pages) plan="$MORE/plan.json" ;;
+    ui-files) plan="$API_DOCS/plan.json" ;;
+  esac
+  uv run python -m benchmarks.check_originals "$plan" > "$RESULTS/http-$batch.json" || exit 1
+  uv run python -m benchmarks.check_originals "$plan" --mcp > "$RESULTS/mcp-$batch.json" || exit 1
+done
+uv run python -m benchmarks.compare_originals "$RESULTS" --batch files --batch pages --batch ui-files
+```
+
+比较两次结果时在 `"$RESULTS"` 后追加另一个目录。比较器核对集合、来源修订、路径、文档、修订及资产的联合摘要，还比对状态、大小和内容摘要。它要求两个实例来自同一份清单。独立初始化的库会生成新标识。首块时间从原件 GET 开始，端到端时间含选择、取件和校验。MCP 查询后仍由受保护的 HTTP GET 传输字节。
+
+### 更新与负载
+
+[运行步骤](../docs/OPERATIONS.md)给出 `check_updates`、`check_idle` 和 `service_load` 的环境与参数。前者回放私有进度更新对可见检索的影响。后两者使用已部署的试验服务，先核对目标和测试时间。下载指标与检索负载分开统计。
+
 ## 历史实验
 
 | 材料 | 复用限制 |
