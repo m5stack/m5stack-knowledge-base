@@ -111,6 +111,7 @@ class Metadata(Model):
     evidence_collection: Collection | None = None
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
+    evidence_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 def metadata(collection, key, values):
@@ -127,6 +128,12 @@ def metadata(collection, key, values):
         m.path_in_repo = relative(m.path_in_repo)
     if m.evidence_path:
         m.evidence_path = relative(m.evidence_path)
+    if m.evidence_sha256:
+        check(
+            m.evidence_path and m.source_rev and m.evidence_line,
+            400,
+            "A source digest requires a path, line and revision",
+        )
     if collection == "daily-reports":
         check(
             m.report_date
@@ -355,6 +362,11 @@ def publish(
     key = document_key(key)
     policy = db.execute("SELECT channel FROM collections WHERE id=?", (collection,)).fetchone()
     check(policy, 403, "Unknown or forbidden collection")
+    check(
+        not values.get("evidence_sha256") or policy["channel"] == "sync",
+        400,
+        "Source fields reserved for connectors",
+    )
     if collection == "rules" or rule:
         check(
             collection == "rules"

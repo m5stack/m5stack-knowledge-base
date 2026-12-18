@@ -112,23 +112,44 @@ def link(asset_id):
     return {"original": f"/api/v1/files/{asset_id}/original"}
 
 
-def project(store, db, user, asset, *, links=True):
+def _evidence_page(db, collection, path, revision, sha):
+    # Legacy references did not pin bytes. A conflicting historical digest makes
+    # their line ambiguous, including when an old path is reused by another document.
+    # (collection, path) is unique, so only superseded revisions can conflict.
+    return db.execute(
+        """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.parse_status,a.indexed_version
+           FROM documents d JOIN assets a USING(doc_id)
+           JOIN collections c ON c.id=d.collection
+           WHERE d.collection=:collection AND c.channel='sync' AND d.path=:path AND d.deleted_at IS NULL
+             AND a.revision=d.current_revision AND a.availability='available'
+             AND json_extract(a.metadata,'$.source_rev')=:revision
+             AND CASE WHEN :sha IS NOT NULL THEN a.sha256=:sha ELSE NOT EXISTS (
+                 SELECT 1 FROM documents owner JOIN assets old USING(doc_id)
+                 WHERE owner.collection=:collection AND owner.current_revision>1
+                   AND old.revision<owner.current_revision AND old.sha256 IS NOT a.sha256
+                   AND json_extract(old.metadata,'$.path')=:path
+                   AND json_extract(old.metadata,'$.source_rev')=:revision
+             ) END""",
+        {"collection": collection, "path": path, "revision": revision, "sha": sha},
+    ).fetchone()
+
+
+def project(store, db, user, asset, *, links=True, pages=None):
     item = {k: v for k, v in asset.items() if k != "indexed_version"}
     # The initial pilot referenced product pages. Other connectors explicitly
     # identify a synchronized source at the same revision as the target.
     origin = item.pop("evidence_collection", "products-docs")
     path = item.pop("evidence_path", None)
     line = item.pop("evidence_line", None)
+    sha = item.pop("evidence_sha256", None)
     if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
-        ref = db.execute(
-            """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.parse_status,a.indexed_version
-               FROM documents d JOIN assets a USING(doc_id)
-               JOIN collections c ON c.id=d.collection
-               WHERE d.collection=? AND c.channel='sync' AND d.path=? AND d.deleted_at IS NULL
-               AND a.revision=d.current_revision AND a.availability='available'
-               AND json_extract(a.metadata,'$.source_rev')=?""",
-            (origin, path, item.get("source_rev")),
-        ).fetchone()
+        # Several leads often share a page. Deduplicate within this response only.
+        if pages is None:
+            pages = {}
+        key = (origin, path, item.get("source_rev"), sha)
+        if key not in pages:
+            pages[key] = _evidence_page(db, *key)
+        ref = pages[key]
         if ref:
             item["evidence_collection"] = origin
             if ref["show_path"]:
@@ -201,7 +222,10 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     rows = result["results"]
     result["total"] = len(rows)
     rows, result["next_cursor"] = page(db, user, query, generation, rows)
-    result["results"] = [project(store, db, user, a, links=result["outcome"] == "found") for a in rows]
+    pages = {}
+    result["results"] = [
+        project(store, db, user, a, links=result["outcome"] == "found", pages=pages) for a in rows
+    ]
     result["catalog_generation"] = generation
     return result
 
@@ -228,13 +252,14 @@ def directory(store, db, user: Identity, query: Directory, *, snapshot):
                 files.append(row)
     items = [{"name": n, "path": prefix + n} for n in sorted(folders)] + files
     results, cursor = page(db, user, query, generation, items)
+    pages = {}
     return {
         "catalog_generation": generation,
         "path": path,
         "collection": query.collection,
         "total": len(items),
         "directories": [r for r in results if "asset_id" not in r],
-        "results": [project(store, db, user, r) for r in results if "asset_id" in r],
+        "results": [project(store, db, user, r, pages=pages) for r in results if "asset_id" in r],
         "next_cursor": cursor,
     }
 
@@ -288,6 +313,7 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
                 "evidence_collection",
                 "evidence_path",
                 "evidence_line",
+                "evidence_sha256",
             },
             400,
             "Source fields reserved for connectors",

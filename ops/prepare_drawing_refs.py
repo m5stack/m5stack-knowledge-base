@@ -231,6 +231,8 @@ def review(pages):
         except Excluded as e:
             skipped.append({**row, "reason": str(e)})
             continue
+        # Pin the exact Git bytes, including a possible BOM or CRLF, not normalized text.
+        item["metadata"]["evidence_sha256"] = sha
         entries.append(item)
         accepted.append(
             {

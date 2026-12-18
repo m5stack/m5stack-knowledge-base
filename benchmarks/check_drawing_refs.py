@@ -38,7 +38,7 @@ from ops import product_sync
 from .replay_files import Difference, service
 
 # Canonical JSON digest of the reviewed reference-only plan. Formatting is immaterial.
-PLAN = "b379f431bf6f8a30a183090c818efa34b689a17ffc40bfc37927dfc8a0e2fa0d"
+PLAN = "dd72ae1654528ef95e9090de628eee2b552141e5ea3c93f6cc76f51dcc52bae9"
 API = "/api/v1"
 ERRORS = (Failure, httpx.HTTPError, LookupError, TypeError, ValueError, AttributeError)
 SETUP_ERRORS = ERRORS + (Difference, HTTPException, OSError, sqlite3.Error, subprocess.SubprocessError)
@@ -62,6 +62,8 @@ def evidence(entry, raw):
     meta = entry["metadata"]
     name, number = meta["product"], meta["evidence_line"]
     require(entry["reference_only"] is True and meta["kind"] == "schematic_pdf")
+    sha = hashlib.sha256(raw).hexdigest()
+    require(meta["evidence_sha256"] == sha)
     filename = Path(entry["path"]).name
     require(entry["path"] == meta["sku"] + "/" + filename and filename.endswith(".pdf"))
     text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
@@ -88,7 +90,7 @@ def evidence(entry, raw):
     offset = sum(len(s) + 1 for s in lines[: number - 1])
     return Case(
         entry,
-        hashlib.sha256(raw).hexdigest(),
+        sha,
         line + ("\n" if number < len(lines) else ""),
         offset,
         len(text),
@@ -155,6 +157,7 @@ def matches(row, case):
 def reference(row):
     return (
         row["availability"] == "reference_only"
+        and "evidence_sha256" not in row
         and row["sha256"] is None
         and row["size_bytes"] is None
         and row["parse_status"] == "skipped"

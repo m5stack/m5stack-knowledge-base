@@ -109,6 +109,24 @@ uv run kb verify
 
 后续产品目录换版使用[产品页增量更新](PRODUCT-SYNC.md)。先在开发环境从完整 Git 提交生成受控同步包，服务端先预览两组来源的差异，再用预览摘要有条件地发布。每个未修改页面保持原修订和来源行。其他集合继续单独管理。
 
+## 从产品页登记原理图线索
+
+先导入同一提交的 661 个产品页并完成解析。准备工具只读取本地 Git，不访问页面中的下载地址。冻结的中文目录为 `d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810`。新建一个受控输出目录，先查看准备报告，再导入已经核准的清单。报告与清单留在仓库外。
+
+```sh
+uv run python -m ops.prepare_drawing_refs DRAWINGS DOCS
+uv run python -m benchmarks.check_drawing_refs DRAWINGS/plan.json --docs DOCS --loopback
+uv run kb import DRAWINGS/plan.json
+uv run kb verify
+uv run python -m benchmarks.check_drawing_refs DRAWINGS/plan.json --docs DOCS --live
+```
+
+`report.json` 列出 110 项接纳和 551 项排除理由。只接受产品名、唯一 SKU、页面标题、明确的原理图链接、PDF 文件名和同名预览均能对应的条目。8 项主板、102 项模块，59 项有文件版号。版号不代表硬件版。现有 CoreS3 图纸仍走原件清单。每个新条目以 `evidence_sha256` 固定来源页面，`reference_only` 本身没有 PDF 原件摘要。当前生成的 `plan.json` 文件 SHA-256 为 `aaead1ce57a741284e8349382685b7ecf300b40f3d06c6c487e55f788117cf86`。
+
+`--loopback` 使用独立临时库和真实回环服务。`--live` 只读现有服务，身份需有 `schematics` 的原件权限和 `products-docs` 的正文权限。按产品、SKU、文件名和显式版本核对 HTTP 与 MCP，检查错误硬件版及文件版无匹配，逐项读回来源行并对照 Git。未归档时无下载链接，直接请求原件须返回 410。网页复测在 `--expanded` 之后增加 `--drawings`。
+
+本清单只适用于指定快照。产品页换版后，旧文件名不能证明链接仍有效。按[产品同步说明](PRODUCT-SYNC.md)检查受影响的引用，核对新正文、行号和摘要后再发布线索修订。若以后取得可分发的 PDF，需另行复核批准的来源、适用对象和原件字节。
+
 ## UIFlow2 文档和手册出处
 
 基础清单含 IMU。先建好 `licenses` 同步集合，指定本机的产品文档和 UIFlow MicroPython 检出目录。导入后等待 worker 处理完，授予相应的 `search` 与 `files.read` 权限，再分协议验证。

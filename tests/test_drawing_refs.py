@@ -162,6 +162,7 @@ def test_exclude_shared_or_ambiguous_catalog_links_even_on_unsupported_page(othe
 
 def test_plan_is_declarative_replayable_and_never_copies_bytes(tmp_path, store, monkeypatch):
     page, text = example()
+    raw = text.replace("\n", "\r\n").encode("utf-8-sig")
     row = {"name": NAME, "sku": SKU, "series": "传感器", "link": "/zh_CN/unit/" + SKU, "public": True}
     products = json.dumps({"Products": [row]}).encode()
     called = []
@@ -169,7 +170,7 @@ def test_plan_is_declarative_replayable_and_never_copies_bytes(tmp_path, store, 
     def read(root, rev, path, limit):
         assert root == tmp_path and rev == refs.DOCS
         called.append(path)
-        return {refs.CATALOG: products, page["path"]: text.encode()}[path]
+        return {refs.CATALOG: products, page["path"]: raw}[path]
 
     monkeypatch.setattr(refs, "read_git", read)
     monkeypatch.setattr(refs, "EXPECTED", 1)
@@ -180,6 +181,7 @@ def test_plan_is_declarative_replayable_and_never_copies_bytes(tmp_path, store, 
     plan = out / "plan.json"
     source = json.loads(plan.read_text())["sources"][0]
     assert source["connector"] == "references" and source["source_rev"] == refs.DOCS
+    assert source["entries"][0]["metadata"]["evidence_sha256"] == hashlib.sha256(raw).hexdigest()
     assert source["collection"] == "schematics" and "root" not in source
     assert all(
         "https://" not in p.read_text() and str(tmp_path) not in p.read_text() for p in out.iterdir()
@@ -213,5 +215,5 @@ def test_pinned_public_review(tmp_path):
     assert sum(report["excluded"].values()) == 551
     assert (
         hashlib.sha256((out / "plan.json").read_bytes()).hexdigest()
-        == "9c07c734689d4595ff92346c3003bac777e472c2ce86d3166b72bbd0a94a7e59"
+        == "aaead1ce57a741284e8349382685b7ecf300b40f3d06c6c487e55f788117cf86"
     )

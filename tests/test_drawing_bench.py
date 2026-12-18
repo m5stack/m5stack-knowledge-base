@@ -1,5 +1,6 @@
 """Exercise both transports with an isolated synthetic lead and its exact Markdown source."""
 
+import hashlib
 import json
 
 import httpx
@@ -26,7 +27,14 @@ RAW = (
     .encode()
 )
 PAGE = {"path": PATH, "metadata": {"product": NAME, "sku": SKU, "series": "传感器"}}
-ITEM, _ = refs.candidate(PAGE, RAW.decode())
+
+
+def reviewed(raw):
+    entries, _, _ = refs.review([(PAGE, raw.decode(), hashlib.sha256(raw).hexdigest())])
+    return entries[0]
+
+
+ITEM = reviewed(RAW)
 CASE = check.evidence(ITEM, RAW)
 
 
@@ -113,8 +121,17 @@ def test_live_option_only_reads_an_existing_library(reader, store, tmp_path, mon
     ],
 )
 def test_git_preflight_checks_the_actual_markdown_link(old, new):
+    raw = RAW.replace(old.encode(), new.encode())
+    changed = dict(
+        ITEM, metadata=dict(ITEM["metadata"], evidence_sha256=hashlib.sha256(raw).hexdigest())
+    )
     with pytest.raises(ValueError):
-        check.evidence(ITEM, RAW.replace(old.encode(), new.encode()))
+        check.evidence(changed, raw)
+
+
+def test_git_preflight_rejects_a_changed_page_even_if_the_link_still_matches():
+    with pytest.raises(ValueError):
+        check.evidence(ITEM, RAW.replace(b"\r\n", b"\n"))
 
 
 @pytest.mark.parametrize("field", ["text", "offset", "line_start", "sha256", "asset_id", "source_rev"])
@@ -229,7 +246,7 @@ def test_no_text_grant_cannot_pass_source_line_verification(reader, key):
 
 def test_unversioned_filenames_do_not_acquire_a_version():
     raw = RAW.replace(b"_V0.3", b"")
-    item, _ = refs.candidate(PAGE, raw.decode())
+    item = reviewed(raw)
     queries = dict(check.queries(check.evidence(item, raw)))
     assert "filename_version" not in queries
     assert set(queries["filename"]["filters"]) == {"filename"}
