@@ -122,11 +122,16 @@ def requested_keys(q: str, attribute: str) -> list[str]:
     return keys
 
 
+# A component identifier or a decimal can end in digits immediately
+# before a component name. Those digits are not a quantity.
+_COUNT_START = r"(?<![a-z0-9_./+-])"
 _MIC_COUNT = re.compile(
-    r"(双|单|[一二三四五六七八九\d]+[个颗路]?|dual|single|two|(?:\d+)\s*[x×]?)"
+    rf"(双|单|{_COUNT_START}(?:[一二三四五六七八九\d]+(?:\s*[个颗路])?|dual|single|two|\d+\s*[x×]?))"
     r"[\s-]*(?:模拟|数字|MEMS|PDM|I2S)?\s*(?:麦克风|microphones?|MIC\b)",
     re.IGNORECASE,
 )
+_KEY_COUNT = re.compile(_COUNT_START + r"\d+\s*(?:个?键(?:位|键盘)?|[- ]?keys?\b)", re.IGNORECASE)
+_BUTTON_COUNT = re.compile(_COUNT_START + r"\d+\s*个?(?:按键|buttons?\b)", re.IGNORECASE)
 _MODEL = re.compile(
     r"(?<![a-z0-9])(?=[a-z0-9-]*\d)[a-z]{1,12}[\w.-]*\d[\w.-]*", re.IGNORECASE | re.ASCII
 )
@@ -155,7 +160,9 @@ def _identity(item: dict):
         model = _MODEL.search(value.split("@")[0]) or _MODEL.search(value)
         return fold(model[0]) if model else None
     if key == "microphone_count":
-        count = _MIC_COUNT.search(value)
+        if item.get("_ask_condition") == "count":
+            return None
+        count = _MIC_COUNT.search(item.get("matched_condition") or value)
         if count:
             return {"双": "2", "单": "1", "dual": "2", "single": "1", "two": "2"}.get(
                 fold(count[1]), fold(count[1]).strip("颗个路 x×")
@@ -195,10 +202,8 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
         if key in {"keyboard", "buttons"} and "key_count" in keys:
             # A pin number, or a reset button beside a keyboard, is not
             # evidence of the number of keys on the keyboard itself.
-            pattern = r"(?<![a-z0-9])\d+\s*(?:个?键(?:位|键盘)?|[- ]?keys?\b)"
-            if key == "keyboard" or ("键盘" not in q and "keyboard" not in fold(q)):
-                pattern += r"|\d+\s*个?(?:按键|buttons?\b)"
-            if re.search(pattern, value, re.IGNORECASE):
+            buttons = key == "keyboard" or ("键盘" not in q and "keyboard" not in fold(q))
+            if _KEY_COUNT.search(value) or (buttons and _BUTTON_COUNT.search(value)):
                 key = "key_count"
         if (
             key == "current"

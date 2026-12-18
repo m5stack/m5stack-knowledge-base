@@ -11,10 +11,11 @@ from __future__ import annotations
 import re
 from collections import Counter
 from decimal import Decimal
+from itertools import pairwise
 
 from . import technical
 from .parsers import PARSER_VERSION
-from .parsers_facts import QUESTIONS, choose_facts, fold
+from .parsers_facts import _COUNT_START, QUESTIONS, choose_facts, fold
 
 _MAX_FACTS = 64
 _MAX_CHUNKS = 256
@@ -51,6 +52,15 @@ _CLAUSE = re.compile(r"(?<!饱)和|与|以及|还有(?!多少|几)|[、;；]")
 _FIELD_QUESTION = re.compile(r"多少|多大|多高|多宽|多长|几[个路档台瓦安伏米]")
 _FOCUS = re.compile(r"([\u3400-\u9fff]{2})(?:是|为|有|各|要)?(?:多少|多大|多长|多宽|多高)")
 _COUNT = re.compile(r"(?:几|多少)\s*([个路级档种台次])\s*([\u3400-\u9fff]{2})?")
+_COUNT_FIELD = re.compile(r"数量|个数|(?<![参系指常])数(?=[是为有]?(?:多少|几)|[?。!]|$)")
+_INTEGER = _COUNT_START + r"\d+"
+_COUNT_VALUE = re.compile(_INTEGER + r"\s*(?=$|[个组路条台次位档级件种枚只颗键]|按键)")
+_PER = re.compile(
+    r"(?:每一?|单)(?:通道|信道|端口|接口|模块|模组|节点|[路组排侧行列层次秒帧板]|"
+    r"(?:个|条|台|根|只)[\u3400-\u9fff]{1,8}?(?=有|含|的|上|内|能|可|支持|最多|最大|几|多少))"
+    r"|每(?:分钟|小时|天)|(?a:\b(?:per|each)[ -]+[a-z0-9_-]+\b)"
+)
+_COUNT_MODE = re.compile(r"低功耗|高功耗|低温|高温|常温|休眠|开机|断电|关机|省电|节能")
 _FEATURE = re.compile(
     r"间距|直径|厚度|宽度|高度|边长|阻抗|阻值|分辨率|采样率|刷新率|精度|误差|阈值|"
     r"时延|延迟|容量|错误率|灵敏度|截止频率"
@@ -97,7 +107,7 @@ _SPOKEN_UNITS = {
 }
 _SPOKEN = re.compile(r"(?:多少|几|单位[是为]?)\s*(" + "|".join(_SPOKEN_UNITS) + r")(?!时)")
 _PAIR = re.compile(r"(?<![a-z0-9.])(\d{2,5})\s*[x×*]\s*(\d{2,5})(?![a-z0-9.])")
-_MULTIPLE = re.compile(r"(?<![a-z0-9.])\d+\s*[x×](?![a-z0-9])")
+_MULTIPLE = re.compile(_INTEGER + r"\s*[x×](?![a-z0-9])")
 _CJK = re.compile(r"[\u3400-\u9fff]+")
 _BASIC = {
     "模块",
@@ -275,6 +285,54 @@ def _contains(text, label):
     return bool(re.search(before + re.escape(label) + after, text))
 
 
+def count_scopes(text):
+    """Constraints shared by typed counts, unfamiliar fields and source sentences."""
+    terms = {word.replace("每一", "每") for word in _PER.findall(text)}
+    terms.update(_COUNT_MODE.findall(text))
+    modes = list(_MODE.finditer(text))
+    terms.update(_NAMED_MODE.findall(text))
+    for state, target in _SWITCH.findall(text):
+        if match := re.match(r"(.+?)(?=的?情况下|时|后|下)", target):
+            terms.add(state + match[1])
+    # In a coordinated request each direction needs its own observation.
+    # Shared operating conditions remain mandatory for both directions.
+    points = set(technical._LEVEL.findall(_reading(text)))
+    alternatives = set()
+    if re.search("各|分别", text):
+        for left, right in pairwise(modes):
+            if _CLAUSE.fullmatch(text[left.end() : right.start()].strip()):
+                alternatives.update((left[0], right[0]))
+    terms.update(m[0] for m in modes if m[0] not in alternatives)
+    return [terms | {m} for m in alternatives] or [terms], points
+
+
+def in_count_scope(evidence, terms, points):
+    text = evidence.replace("每一", "每")
+    return all(re.search(r"(?<![不未非无])" + re.escape(s), text) for s in terms) and (
+        not points or points <= set(technical._LEVEL.findall(evidence))
+    )
+
+
+def _counted(text, evidence, counts):
+    # A total elsewhere in the sentence cannot establish a per-unit count.
+    scopes, points = count_scopes(text)
+    parts = re.split("[,，;；。、\n]", evidence) if any(scopes) or points else [evidence]
+    amounts = []
+    for part in parts:
+        if not counts:
+            if _COUNT_VALUE.search(part):
+                amounts.append(part)
+            continue
+        if all(
+            re.search(_INTEGER + r"\s*" + classifier + r"\s*" + noun, part)
+            or (classifier == "个" and not noun and _MULTIPLE.search(part))
+            or (classifier == "个" and noun and re.search(_INTEGER + r"\s*" + noun, part))
+            for classifier, noun in counts
+        ):
+            amounts.append(part)
+    return all(any(in_count_scope(part, terms, points) for part in amounts) for terms in scopes)
+
+
 def _technical(text, evidence, units, *, exact_label=False, capacity=False):
     if not set(_PAIR.findall(text)) <= set(_PAIR.findall(evidence)):
         return False
@@ -297,12 +355,13 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
     ):
         return False
     counts = _COUNT.findall(text)
-    if any(
-        not re.search(r"\d\s*" + classifier + r"\s*" + noun, evidence)
-        and not (classifier == "个" and not noun and _MULTIPLE.search(evidence))
-        and not (classifier == "个" and noun and re.search(r"\d\s*" + noun, evidence))
-        for classifier, noun in counts
-    ):
+    scoped_field = _COUNT_FIELD.search(text) and (
+        _PER.search(text)
+        or _COUNT_MODE.search(text)
+        or _SWITCH.search(text)
+        or technical._LEVEL.search(text)
+    )
+    if (counts or scoped_field) and not _counted(text, evidence, counts):
         return False
     question = re.sub(r"分别|各自|的数值(?=[是为]?多少)", "", text)
     if not (exact_label or counts or units or capacity) and any(

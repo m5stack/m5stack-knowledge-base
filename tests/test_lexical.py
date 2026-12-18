@@ -611,3 +611,135 @@ def test_height_and_depth_do_not_get_mixed_with_travel_speeds(page):
         result = ask("Gauge9 导轨有多" + axis)
         assert result["outcome"] == "found" and result["total"] == 1
         assert result["results"][0]["citation"]["line_start"] == line
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_total_counts_do_not_answer_operating_point_or_per_group_questions(page, mode):
+    add, ask = page
+    add(SPEC + "|按键数量|24|\n|音频芯片|AB11，双麦克风输入|\n|待机电流|3mA|")
+    for question in (
+        "每行有几个键位",
+        "每个通道有几个按键",
+        "低功耗模式下有几个按键",
+        "4V 时有几个按键",
+        "输出有几个麦克风",
+        "每组有几个麦克风",
+    ):
+        result = ask("Gauge9 " + question, mode=mode)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    for question in ("有几个按键", "输入有几个麦克风", "待机电流和键位数量是多少"):
+        assert ask("Gauge9 " + question, mode=mode)["outcome"] == "found"
+    partial = ask("Gauge9 每路有几个麦克风，待机电流是多少", mode=mode)
+    assert partial["outcome"] == "insufficient_evidence"
+    assert [r["attribute"] for r in partial["results"]] == ["待机电流"]
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_count_and_condition_have_to_be_in_the_same_observation(page, mode):
+    add, ask = page
+    add(
+        SPEC
+        + "|键位数量|3.3V 12 键 / 5V 16 键 / 待机 3mA|\n"
+        + "|麦克风|未开启背光时单麦克风 / 连续模式双麦克风|"
+    )
+    for question, part in (
+        ("3.3 V 时有几个键位", "3.3V 12 键"),
+        ("5V 下有几个键位", "5V 16 键"),
+        ("连续模式下有几个麦克风", "连续模式双麦克风"),
+    ):
+        result = ask("Gauge9 " + question, mode=mode)
+        (row,) = result["results"]
+        assert result["outcome"] == "found" and row["unit"] is None
+        assert row["matched_condition"] == part and part in row["value"]
+    for wrong in ("待机时有几个键位", "3300 mV 时有几个键位", "开启背光时有几个麦克风"):
+        assert not ask("Gauge9 " + wrong, mode=mode)["results"]
+
+
+@pytest.mark.parametrize("mic", ["VX420 麦克风", "AB-901 Microphone", "2.5 Microphone"])
+def test_trailing_part_digits_are_not_component_counts(page, mic):
+    add, ask = page
+    add(SPEC + f"|麦克风|{mic}|\n|按键|P24 按键|")
+    for mode in ("facts", "search"):
+        for question in ("有几个麦克风", "有几个按键"):
+            result = ask("Gauge9 " + question, mode=mode)
+            assert result["outcome"] == "insufficient_evidence" and not result["results"]
+        assert ask("Gauge9 麦克风", mode=mode)["results"][0]["value"] == mic
+
+
+def test_count_conflicts_use_the_selected_condition_not_the_first_number(page):
+    add, ask = page
+    add(SPEC + "|麦克风|待机 单麦克风 / 连续 双麦克风|")
+    add(SPEC + "|麦克风|待机 单麦克风 / 连续 3 个麦克风|")
+    result = ask("Gauge9 连续模式下有几个麦克风")
+    assert result["outcome"] == "conflict" and result["total"] == 2
+    assert {r["matched_condition"] for r in result["results"]} == {"连续 双麦克风", "连续 3 个麦克风"}
+    assert ask("Gauge9 待机模式下有几个麦克风")["outcome"] == "found"
+
+
+def test_count_in_an_adjacent_clause_does_not_supply_the_requested_denominator(page):
+    add, ask = page
+    add(
+        SPEC + "|信道数量|每路供电 5V，整机 12 个信道|\n\n"
+        "每路有独立保险丝，整个系统有 20 个节点。\n\n每组支持 4 个节点。"
+    )
+    for question in ("每路有几个节点", "每路有几个信道", "每路信道数量是多少"):
+        result = ask("Gauge9 " + question)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert not ask("Gauge9 每路信道数量是多少", mode="facts")["results"]
+    (row,) = ask("Gauge9 每组有几个节点")["results"]
+    assert row["type"] == "passage" and row["citation"]["line_start"] == 8
+
+
+def test_a_field_naming_the_denominator_is_not_the_counted_object(page):
+    add, ask = page
+    add(SPEC + "|插槽|4 个插槽|")
+    for mode in ("facts", "search"):
+        result = ask("Gauge9 每个插槽有几个端子", mode=mode)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert ask("Gauge9 插槽", mode="facts")["results"][0]["value"] == "4 个插槽"
+
+
+@pytest.mark.parametrize(
+    "second, found", [("待机输出 3 路", True), ("工作输出 3 路", False), ("待机输出关闭", False)]
+)
+def test_coordinated_counts_require_a_quantity_for_each_direction(page, second, found):
+    add, ask = page
+    add(f"扩展端口，待机输入 4 路、{second}。")
+    result = ask("Gauge9 扩展端口待机时输入和输出各有几路")
+    assert result["outcome"] == ("found" if found else "insufficient_evidence")
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_counts_keep_implicit_channel_and_state_constraints(page, mode):
+    add, ask = page
+    add(SPEC + "|按键数量|24|\n|麦克风|双麦克风|\n|连接数量|10|")
+    for group in ("每通道", "每一个通道", "单路", "每秒", "每个模块", "低功耗时", "低温环境下"):
+        for q in ("有几个按键", "有几个麦克风", "连接数量是多少"):
+            result = ask("Gauge9 " + group + q, mode=mode)
+            assert result["outcome"] == "insufficient_evidence" and not result["results"], (group, q)
+    assert not ask("Gauge9 how many keys per channel", mode=mode)["results"]
+    assert ask("Gauge9 how many keys", mode=mode)["results"][0]["value"] == "24"
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_multiple_supported_counts_clarify_the_scope_before_picking_an_observation(page, mode):
+    add, ask = page
+    add(
+        SPEC + "|按键数量|每通道 8 键 / 每路 12 键|\n|麦克风|低温时双麦克风，高温时单麦克风|\n"
+        "|连接数量|待机 2 个 / 开启背光时 4 个|"
+    )
+    for q in ("按键数量", "有几个麦克风", "连接数量是多少"):
+        result = ask("Gauge9 " + q, mode=mode, limit=1)
+        assert result["outcome"] == "ambiguous" and "分组" in result["clarification"]
+        (row,) = result["results"]
+        assert "matched_condition" not in row and "_ask_condition" not in row
+    for q, target in (
+        ("每通道有几个按键", "每通道 8 键"),
+        ("每路有几个按键", "每路 12 键"),
+        ("低温时有几个麦克风", "低温时双麦克风"),
+        ("开启背光的情况下连接数量是多少", "开启背光时 4 个"),
+    ):
+        result = ask("Gauge9 " + q, mode=mode)
+        assert result["outcome"] == "found" and result["total"] == 1
+        (row,) = result["results"]
+        assert row["matched_condition"] == target and target in row["value"]

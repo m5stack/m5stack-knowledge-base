@@ -6,7 +6,8 @@ import re
 
 from . import lexical, technical
 from .parsers import PARSER_VERSION
-from .parsers_facts import QUESTIONS, fold
+from .parsers import _unit as _value_unit
+from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS, fold
 
 _PREFIX = re.compile(
     r"^(?:(?:请问|麻烦|请|帮我|帮忙|查一下|查下|查询|告诉我|它|这个产品|这个型号|的)\s*)+"
@@ -102,10 +103,101 @@ def component_measures(q, keys):
     return grouped
 
 
+_COUNTED = {
+    "key_count": {"key_count", "keyboard", "buttons"},
+    "microphone_count": {"microphone", "audio_codec"},
+    "command_count": {"command_count"},
+}
+
+
+def _count_query(q, keys, key):
+    # A standby current mentioned alongside a key count does not qualify
+    # that count. Preserve introductory conditions that name no property.
+    if len(keys) == 1:
+        return q
+    cues = {
+        k: technical.TERMS[k][0]
+        if k in technical.TERMS
+        else QUESTIONS.get("microphone" if k == "microphone_count" else k)
+        for k in keys
+    }
+    parts = re.split("[、，,;；和与及]", q)
+    return " ".join(
+        part
+        for part in parts
+        if (cues[key] and cues[key].search(part))
+        or not any(c and c.search(part) for c in cues.values())
+    )
+
+
+def _count_supported(item, text, keys):
+    if not keys and lexical._PER.search(text) and lexical._COUNT.search(text):
+        # A raw label can name the denominator ("per slot"), not what is
+        # counted. Apply the same single-observation test as scoped search.
+        return lexical._fact_support(item, text, *lexical._requirements(text)) and not item.pop(
+            "_ask_condition", False
+        )
+    name = item.get("matched_key", item["key"])
+    key = next((k for k in keys if name in _COUNTED.get(k, ())), None)
+    if key:
+        text = _count_query(text, keys, key)
+    elif not lexical._COUNT_FIELD.search(item["attribute"]):
+        return True
+    scopes, points = lexical.count_scopes(text)
+    scoped = any(scopes) or bool(points)
+    if key and _unit(item.get("unit") or ""):
+        # A leading test voltage can supply the parser's unit hint. Retain
+        # it in the verbatim reading, never as the unit of the count.
+        if item["unit"] != _value_unit(item["value"]):
+            return False
+        item["unit"] = None
+    # Qualifier and quantity must belong to the same original observation.
+    label = lexical._normalize(item["attribute"] + " " + (item.get("condition") or ""))
+    parts = re.split(r"[,，;；。、\n]|\s+/\s+", item["value"])
+    require_integer = name in {"key_count", "command_count"} and re.search(r"\d", item["value"])
+    if not scoped and not require_integer and len(parts) == 1:
+        return True
+    matched = set()
+    supported = set()
+    for part in parts:
+        evidence = label + " " + lexical._reading(part)
+        if key == "microphone_count":
+            amount = _MIC_COUNT.search(part)
+        elif key == "key_count":
+            amount = _KEY_COUNT.search(part) or _BUTTON_COUNT.search(part)
+            if name == "key_count" and not amount:
+                amount = lexical._COUNT_VALUE.search(lexical._reading(part))
+        else:
+            amount = lexical._COUNT_VALUE.search(lexical._reading(part))
+        if amount:
+            for i, terms in enumerate(scopes):
+                if lexical.in_count_scope(evidence, terms, points):
+                    matched.add(part.strip())
+                    supported.add(i)
+    if len(matched) > 1 and len(scopes) == 1:
+        # Multiple observations may be legitimate alternatives. Do not
+        # promote the first number or assign parts of a total to every group.
+        named = [lexical.count_scopes(lexical._reading(part)) for part in matched]
+        if any(any(groups) or levels for groups, levels in named):
+            item["_ask_condition"] = "count"
+    if scoped and len(parts) > 1 and len(matched) == 1:
+        item["matched_condition"] = matched.pop()
+    return (not scoped and not require_integer) or len(supported) == len(scopes)
+
+
 def reading_filter(q, keys):
     """Enforce explicit output units and the type of measurement on typed facts too."""
-    if not q or "supply" in keys:
+    if not q:
         return None
+    count_query = (
+        _PREFIX.sub("", lexical._normalize(q))
+        if set(keys) & _COUNTED.keys()
+        or lexical._COUNT_FIELD.search(q)
+        or (not keys and lexical._PER.search(q))
+        else ""
+    )
+    if "supply" in keys:
+        return (lambda item: _count_supported(item, count_query, keys)) if count_query else None
     metric = len(keys) <= 1 and _METRIC.search(q)
     suffix = len(keys) <= 1 and _EXPLICIT.search(fold(q))
     unit = suffix and _unit(suffix[1])
@@ -115,7 +207,7 @@ def reading_filter(q, keys):
     # same dimensional check to facts even when a schematic shares the scope
     # and the single-page refinement cannot run.
     measures = component_measures(q, keys)
-    if not (metric or unit or limits or measures):
+    if not (metric or unit or limits or measures or count_query):
         return None
     allowed = ()
     if unit:
@@ -127,6 +219,8 @@ def reading_filter(q, keys):
     )
 
     def supports(item):
+        if count_query and not _count_supported(item, count_query, keys):
+            return False
         actual = item.get("matched_condition") or item["value"]
         evidence = item["attribute"] + " " + actual + " " + (item["condition"] or "")
         # The general electrical value cannot answer questions about its

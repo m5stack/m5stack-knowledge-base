@@ -783,10 +783,12 @@ def query(
     response = {"resolved_filters": resolved}
     wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
     ask_condition = False
+    count_condition = False
     if items:
         for item in items:
-            if item.pop("_ask_condition", False):
+            if reason := item.pop("_ask_condition", False):
                 ask_condition = True
+                count_condition |= reason == "count"
         order = {name: i for i, name in enumerate(names)}
         items.sort(
             key=lambda x: (
@@ -942,7 +944,9 @@ def query(
         response["clarification"] = "有多款型号符合描述，请确认完整型号或 SKU。"
     elif response["outcome"] == "found" and ask_condition:
         response["outcome"] = "ambiguous"
-        if "load_point" in keys:
+        if count_condition:
+            response["clarification"] = "资料列出多组数量，请指定分组或工作条件。"
+        elif "load_point" in keys:
             response["clarification"] = "不同负载下的参数不同，请补充负载和供电电压。"
         elif "peak_duration" in keys:
             response["clarification"] = "资料列有多个峰值和持续时间，请确认所需的测试条件。"
