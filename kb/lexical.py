@@ -324,7 +324,10 @@ def in_count_scope(evidence, terms, points):
 
 
 def asks_count(text):
-    return bool(_QUANTITY.search(text) or _COUNT.search(text))
+    # Events per second can be reported as a frequency in prose. Keep
+    # those on the rate path, distinct from counting physical items.
+    match = _COUNT.search(text)
+    return bool(_QUANTITY.search(text) or (match and match[1] != "次"))
 
 
 def _printed_total(part, connector):

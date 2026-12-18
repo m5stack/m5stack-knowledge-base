@@ -816,3 +816,11 @@ def test_named_pin_does_not_override_an_instruction_or_api_lookup(page):
     add("# 使用说明\n操作之前先连接电源引脚。\n\n" + SPEC + "|电源引脚|G12|")
     for query in ("如何连接电源引脚", "电源引脚的用法", "电源引脚 API"):
         assert not any(row["type"] == "fact" for row in ask("Gauge9 " + query)["results"])
+
+
+def test_update_frequency_is_not_a_component_count(page):
+    add, ask = page
+    add("# 默认配置\n\n加速度和角速度输出数据率均为 125 Hz。")
+    answer = ask("Gauge9 默认的加速度和角速度每秒更新多少次？")
+    assert answer["outcome"] == "found"
+    assert "125 Hz" in answer["results"][0]["snippet"]
