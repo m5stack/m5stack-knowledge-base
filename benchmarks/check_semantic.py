@@ -2,6 +2,7 @@
 
     python -m benchmarks.check_semantic --verify-git ../nuxt-m5-docs
     python -m benchmarks.check_semantic --live
+    python -m benchmarks.check_semantic --suite field --live
 
 The live mode uses BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. Only q
 and limit are sent as search arguments. Offline, score({case_id: payload})
@@ -31,6 +32,8 @@ from .check_facts import run as run_service
 
 FIXTURE = Path(__file__).with_name("products-semantic-blind.json")
 LOCK = "02f12b1d78b1298b4c17989eff844776036f85c8f06c50cbc368a13bb2a24b27"
+FIELD = Path(__file__).with_name("products-field-blind.json")
+FIELD_LOCK = "b6644ccea3719e0e078f5c104b28e89563c3c6ad331b0b5c0190aed0e29fd085"
 LIMIT = 10
 POSITIVE = ("specification", "body_only")
 
@@ -44,15 +47,21 @@ def _require(condition):
         raise ValueError("Fixture, source or response verification failed")
 
 
-def load_fixture() -> dict:
-    raw = FIXTURE.read_bytes()
-    _require(_sha(raw) == LOCK)
+def fixture(suite):
+    _require(suite in {"semantic", "field"})
+    return (FIXTURE, LOCK) if suite == "semantic" else (FIELD, FIELD_LOCK)
+
+
+def load_fixture(suite="semantic") -> dict:
+    path, lock = fixture(suite)
+    raw = path.read_bytes()
+    _require(_sha(raw) == lock)
     return json.loads(raw)
 
 
-def verify_git(docs: Path) -> dict:
+def verify_git(docs: Path, suite="semantic") -> dict:
     """Recheck public catalog membership and immutable Git blobs, never the working tree."""
-    data = load_fixture()
+    data = load_fixture(suite)
 
     def blob(path):
         return subprocess.check_output(
@@ -99,7 +108,7 @@ def verify_git(docs: Path) -> dict:
             _require(all(key in line for key in e["key_values"]))
             checked += 1
     return {
-        "fixture_sha256": LOCK,
+        "fixture_sha256": fixture(suite)[1],
         "source_rev": data["source_rev"],
         "pages": len(pages),
         "evidence": checked,
@@ -289,9 +298,9 @@ def _assess(data, case, response):
     return report
 
 
-def score(responses: dict[str, dict]) -> dict:
+def score(responses: dict[str, dict], suite="semantic") -> dict:
     """Score the full locked set. A missing case always fails."""
-    data = load_fixture()
+    data = load_fixture(suite)
     cases = [_assess(data, case, responses.get(case["id"])) for case in data["cases"]]
     by_expect = {}
     for key in data["counts"]["expect"]:
@@ -307,7 +316,7 @@ def score(responses: dict[str, dict]) -> dict:
                 stats["passage_fallback_" + rank] = stats[rank + "_complete"] - structured
         by_expect[key] = stats
     return {
-        "fixture_sha256": LOCK,
+        "fixture_sha256": fixture(suite)[1],
         "source_rev": data["source_rev"],
         "total": len(cases),
         "passed": sum(c["passed"] for c in cases),
@@ -321,10 +330,10 @@ def score(responses: dict[str, dict]) -> dict:
     }
 
 
-def compare(http_responses: dict[str, dict], mcp_responses: dict[str, dict]) -> dict:
+def compare(http_responses: dict[str, dict], mcp_responses: dict[str, dict], suite="semantic") -> dict:
     """Count a pass only when both protocols agree on the full payload and pass."""
-    http = score(http_responses)
-    mcp = score(mcp_responses)
+    http = score(http_responses, suite)
+    mcp = score(mcp_responses, suite)
     mismatches = []
     passed = 0
     for left, right in zip(http["cases"], mcp["cases"]):
@@ -335,7 +344,7 @@ def compare(http_responses: dict[str, dict], mcp_responses: dict[str, dict]) -> 
         elif left["passed"] and right["passed"]:
             passed += 1
     return {
-        "fixture_sha256": LOCK,
+        "fixture_sha256": fixture(suite)[1],
         "source_rev": http["source_rev"],
         "total": http["total"],
         "passed": passed,
@@ -372,16 +381,16 @@ def _request(client, protocol, number, query):
     return body
 
 
-def evaluate(client: httpx.Client) -> dict:
+def evaluate(client: httpx.Client, suite="semantic") -> dict:
     captures = {"http": {}, "mcp": {}}
     errors = []
-    for number, case in enumerate(load_fixture()["cases"], 1):
+    for number, case in enumerate(load_fixture(suite)["cases"], 1):
         for protocol, results in captures.items():
             try:
                 results[case["id"]] = _request(client, protocol, number, case["q"])
             except (httpx.HTTPError, ValueError, LookupError, TypeError):
                 errors.append({"id": case["id"], "protocol": protocol})
-    return {**compare(captures["http"], captures["mcp"]), "request_errors": errors}
+    return {**compare(captures["http"], captures["mcp"], suite), "request_errors": errors}
 
 
 def main(argv=None) -> int:
@@ -389,11 +398,12 @@ def main(argv=None) -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--live", action="store_true")
     action.add_argument("--verify-git", type=Path, metavar="DOCS")
+    parser.add_argument("--suite", choices=("semantic", "field"), default="semantic")
     args = parser.parse_args(argv)
     if args.live:
-        return run_service(lambda client, _: evaluate(client))
+        return run_service(lambda client, _: evaluate(client, args.suite))
     try:
-        print(json.dumps(verify_git(args.verify_git), indent=2))
+        print(json.dumps(verify_git(args.verify_git, args.suite), indent=2))
     except (ValueError, LookupError, OSError, subprocess.SubprocessError):
         print(json.dumps({"error": "Frozen source verification failed"}))
         return 2

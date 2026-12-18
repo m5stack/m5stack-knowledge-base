@@ -1,0 +1,574 @@
+{
+  "schema_version": 1,
+  "source_rev": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "collection": "products-docs",
+  "catalog": {
+    "path": "static/json/product_collection_cn.json",
+    "sha256": "fd3c8ad494666f1961c998f8e7a5d24c7accc02754fde411dd82bf86c69da3a6",
+    "public": true
+  },
+  "instructions": "仅 q 是检索输入。所有期望内容仅供离线核对。证据数组列出需覆盖的公开文献位置。反例中的证据用于说明条件或适用边界，不代表可以据此给出唯一数值。",
+  "coordinates": "路径相对于公开文档仓库，行号和表格列均从 1 开始。整页摘要按原始文件字节计算。行摘要按 UTF-8 去掉行尾换行符后计算，单元格摘要按保留原标记、去掉首尾空白的单元格计算。",
+  "counts": {
+    "questions": 16,
+    "products": 18,
+    "series": 11,
+    "expect": {
+      "specification": 9,
+      "body_only": 4,
+      "insufficient_evidence": 2,
+      "clarify": 1
+    },
+    "anchors": {
+      "sku": 8,
+      "name": 7,
+      "ambiguous": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "field-01",
+      "q": "准备给 A153 换一套图标，塞在键帽里面的贴纸该裁多大？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "每张 12 × 12 mm。",
+      "reason": "设计稿按内贴尺寸出图，外壳的长宽会偏大。",
+      "evidence": [
+        {
+          "product": "KeyCap",
+          "sku": "A153",
+          "series": "其他",
+          "path": "static/zh_CN/accessory/KeyCap.md",
+          "title": "KeyCap",
+          "sha256": "bdb9634ded5f2ba60b5af5a92299bb8497a37ec07c99e412b43e975382ce59d7",
+          "section": "规格参数",
+          "section_line": 37,
+          "line": 42,
+          "line_sha256": "6722de172408f3afac4e5904d90915f688a52438509a2dbc74694339b8ef2381",
+          "key_values": [
+            "12 x 12mm"
+          ],
+          "attribute": "内部贴纸大小",
+          "column": 2,
+          "raw_cell_sha256": "e1433f3e5b64f4aa6229be380655307cf86c88b8763c9793c2a3dcc9e668b3c3"
+        }
+      ]
+    },
+    {
+      "id": "field-02",
+      "q": "Module CC1101 说能传多远来着？测这个距离时用的频率和带宽各是多少？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "标注距离为 430 m，对应 868 MHz 和 58 kHz 带宽。",
+      "reason": "距离附有测试条件，不能外推到整个可用频段。",
+      "evidence": [
+        {
+          "product": "Module CC1101",
+          "sku": "M146",
+          "series": "Module",
+          "path": "static/zh_CN/module/Module_CC1101.md",
+          "title": "Module CC1101",
+          "sha256": "6e1d6b6d8eb03291cee3996c4fbe30068de7fa671a75c8bf894adb8e89421bd4",
+          "section": "规格参数",
+          "section_line": 57,
+          "line": 66,
+          "line_sha256": "c8c0e63f0994b025cd33395c5b600691feb5dced59c940bc1f530cf1254764d4",
+          "key_values": [
+            "430m",
+            "868MHz",
+            "58kHz"
+          ],
+          "attribute": "通讯距离",
+          "column": 2,
+          "raw_cell_sha256": "64b883bf2d62d70ebd5b8d3036f044dd3f083716db9da527c73bf21edbd3a171"
+        }
+      ]
+    },
+    {
+      "id": "field-03",
+      "q": "A134-V2 那个定位底座冷启动一般要等几秒？冷启动的灵敏度是哪一档？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "冷启动标为 23 秒，灵敏度为 −148 dBm。",
+      "reason": "计时和接收灵敏度分别列在两处，都需取冷启动栏。",
+      "evidence": [
+        {
+          "product": "Atomic GPS Base v2.0",
+          "sku": "A134-V2",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_GPS_Base_v2.0.md",
+          "title": "Atomic GPS Base v2.0",
+          "sha256": "9b93d9fccb864cf83ad23483a6aa8d4d8958ddf2b4a82171267866f3213d2f85",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 56,
+          "line_sha256": "43cd1210c0a0c48231ed00a211e47cd5a7617d3b51d9f1765249ddb8491559c9",
+          "key_values": [
+            "冷启动",
+            "23s"
+          ],
+          "attribute": "启动时间",
+          "column": 2,
+          "raw_cell_sha256": "d67af2fe0f4112f7a2db9cecb546a3cfb1c8512a80d5f52123eb77dc0285cac0"
+        },
+        {
+          "product": "Atomic GPS Base v2.0",
+          "sku": "A134-V2",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_GPS_Base_v2.0.md",
+          "title": "Atomic GPS Base v2.0",
+          "sha256": "9b93d9fccb864cf83ad23483a6aa8d4d8958ddf2b4a82171267866f3213d2f85",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 60,
+          "line_sha256": "9975d833f25425e9de8ce6d3f010a0da39bb9e6e444909196b68d2c1d857e72f",
+          "key_values": [
+            "冷启动",
+            "-148dBm"
+          ],
+          "attribute": "灵敏度",
+          "column": 2,
+          "raw_cell_sha256": "1c5b74d9f3dbffa3a037400ff0f26c49a4377b3b27f67031d672fb069a5d9c7c"
+        }
+      ]
+    },
+    {
+      "id": "field-04",
+      "q": "拿 A076-C 做小车，想让轮子停住，脉宽先给多少？每个舵机都能照抄这个值吗？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "先用约 1.5 ms。具体停止点因舵机而异，可能需要微调。",
+      "reason": "控制范围只说明可以输入多长的脉冲，停止点及差异见说明正文。",
+      "evidence": [
+        {
+          "product": "Servo Kit 360°",
+          "sku": "A076-C",
+          "series": "舵机",
+          "path": "static/zh_CN/accessory/Servo_Kit_360.md",
+          "title": "Servo Kit 360°",
+          "sha256": "679cdeb4d9d7434aab142256bb3ff4f49bf3a7b19b638d3e735bffe47d883e6d",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "63fcf0955f9afb19d7e484d77189b6710fd36067410a8ebe7f4122415001e3b1",
+          "key_values": [
+            "约 1.5 ms",
+            "停止",
+            "个体差异",
+            "微调"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "field-05",
+      "q": "Unit Step16 的数码管亮度开到六成时电流多少？要是把显示和 RGB 都开满呢？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "在 5 V 下，两种状态分别为 14.76 mA 和 29.91 mA。",
+      "reason": "两项都要对上灯的状态，单独点亮 RGB 的读数不适用。",
+      "evidence": [
+        {
+          "product": "Unit Step16",
+          "sku": "U198",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Step16.md",
+          "title": "Unit Step16",
+          "sha256": "dd885403df0e0700482bf83cd9000aec1cf12602af739233593e974d20d81827",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 61,
+          "line_sha256": "a500f23bc4acc4afd102e634d50ce0331dcf362ea50dda0a59b6315fcf33d3c9",
+          "key_values": [
+            "显示 LED 灯 60%",
+            "5V@14.76mA",
+            "显示 LED/RGB 全开",
+            "5V@29.91mA"
+          ],
+          "attribute": "工作功耗",
+          "column": 2,
+          "raw_cell_sha256": "27800a0b8e99aed9b0ae704a2d3da753e38a946340bc049f5c96cbc4972aeb00"
+        }
+      ]
+    },
+    {
+      "id": "field-06",
+      "q": "U231 这块地磁板睡着和一直读数时，实测分别吃多少电流？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "休眠 6.42 μA，连续读取 167.02 μA。",
+      "reason": "两种状态分别有实测记录。",
+      "evidence": [
+        {
+          "product": "Unit BMM350",
+          "sku": "U231",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_BMM350.md",
+          "title": "Unit BMM350",
+          "sha256": "275fdd8435bbf3e4b54b7833ade3e28698edc3c8fd9f4dfd8f883c5256890179",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 57,
+          "line_sha256": "ae7e18a0efa1d31ad76e207454d2b566d5659a7cc918bff9bf5a6e55f2958806",
+          "key_values": [
+            "实测",
+            "6.42 μA"
+          ],
+          "attribute": "休眠功耗",
+          "column": 2,
+          "raw_cell_sha256": "0a1872573aecdbb58d0072e2f5b517ca9b4c6287a7f1cb6cd050b3720d5ed1f5"
+        },
+        {
+          "product": "Unit BMM350",
+          "sku": "U231",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_BMM350.md",
+          "title": "Unit BMM350",
+          "sha256": "275fdd8435bbf3e4b54b7833ade3e28698edc3c8fd9f4dfd8f883c5256890179",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 58,
+          "line_sha256": "fa06c0c1a8030194127e6ea8b9830b90c858c57fa7a81f0731b2b4cf6eecf105",
+          "key_values": [
+            "实测",
+            "167.02 μA"
+          ],
+          "attribute": "连续读取功耗",
+          "column": 2,
+          "raw_cell_sha256": "1f583a7cdcca200fa315d0b1e1d7cc57571a82869cc5dcb979e27597a09429ea"
+        }
+      ]
+    },
+    {
+      "id": "field-07",
+      "q": "想给 Stamp UWB 做单边测距，资料里给的 SS-TWR 测距误差具体是多少？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "没有给出 SS-TWR 的误差。约 0.14 m 只对应 DS-TWR。",
+      "reason": "支持单边和双边两种模式，不足以证明两种模式误差相同。",
+      "evidence": [
+        {
+          "product": "Stamp UWB",
+          "sku": "S017",
+          "series": "无线通信",
+          "path": "static/zh_CN/stamp/Stamp_UWB.md",
+          "title": "Stamp UWB",
+          "sha256": "1b6e7c206de4399da0f408712d108e7f21c1fdaa96b2c46f3f5113211a7b726f",
+          "section": "规格参数",
+          "section_line": 55,
+          "line": 64,
+          "line_sha256": "941d6d19eeba95b4babd57d97ea95f6f1edb7db133e4f5739f18f64328f58536",
+          "key_values": [
+            "SS-TWR",
+            "DS-TWR"
+          ],
+          "attribute": "测距功能",
+          "column": 2,
+          "raw_cell_sha256": "2ae4c287fb6648e0141b3d9c9232a8776dcab426985fd135e53b7a99e80af674"
+        },
+        {
+          "product": "Stamp UWB",
+          "sku": "S017",
+          "series": "无线通信",
+          "path": "static/zh_CN/stamp/Stamp_UWB.md",
+          "title": "Stamp UWB",
+          "sha256": "1b6e7c206de4399da0f408712d108e7f21c1fdaa96b2c46f3f5113211a7b726f",
+          "section": "规格参数",
+          "section_line": 55,
+          "line": 67,
+          "line_sha256": "4921e6a295370e2a294b5216a2e65922fa2c041de0b7981d863c99837fe2718f",
+          "key_values": [
+            "DS-TWR",
+            "约 0.14m"
+          ],
+          "attribute": "测量误差",
+          "column": 2,
+          "raw_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0"
+        }
+      ]
+    },
+    {
+      "id": "field-08",
+      "q": "Unit ASR 到手就能认多少条内置命令？后面自己做词库，最多能放几条？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "出厂内置 42 条，支持的命令词上限为 300 条。",
+      "reason": "容量上限与预设数量分开回答，不能把两者相加。",
+      "evidence": [
+        {
+          "product": "Unit ASR",
+          "sku": "U194",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_ASR.md",
+          "title": "Unit ASR",
+          "sha256": "91f4038538bdc60679c31cf0f95f0bd93ad12b94236fddc4a6186d6cb0cf64c7",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 55,
+          "line_sha256": "ef7551f58c6e5cb319310e94bd0101210607ef0dcf626f1ed24c5e976c6698f5",
+          "key_values": [
+            "最多 300 条",
+            "出厂预设 42 条"
+          ],
+          "attribute": "命令词数量",
+          "column": 2,
+          "raw_cell_sha256": "261c946759abc00922081bff2a57a1a3facc2023ee568d0a29c42a83d5c4531d"
+        }
+      ]
+    },
+    {
+      "id": "field-09",
+      "q": "A154 和 A155 这两种 Chain 连接件各买一包，各能拿到几个？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "A154 每包 5 个，A155 每包 10 个。",
+      "reason": "两份包装清单分别记录了每包数量，连接器上的接口数另算。",
+      "evidence": [
+        {
+          "product": "Chain Return",
+          "sku": "A154",
+          "series": "连接器",
+          "path": "static/zh_CN/accessory/converter/Chain_Return.md",
+          "title": "Chain Return",
+          "sha256": "24bbcd6ec825aa3660512029984ee0d51cd7a0edb570cba65ae91d7992a34f96",
+          "section": "包装内容",
+          "section_line": 30,
+          "line": 32,
+          "line_sha256": "98e776b36856be07890c298c5ae18aec0d6b76cfafa9a80f32a6b9c6de5cecec",
+          "key_values": [
+            "5 x Chain Return"
+          ]
+        },
+        {
+          "product": "Chain Bridge",
+          "sku": "A155",
+          "series": "连接器",
+          "path": "static/zh_CN/accessory/converter/Chain_Bridge.md",
+          "title": "Chain Bridge",
+          "sha256": "d848f62aa22dcdeafca1f1dac0d6d015f65d7e51989c7c97e5ad5fd90a88ac68",
+          "section": "包装内容",
+          "section_line": 27,
+          "line": 29,
+          "line_sha256": "e5d873a5fe768f569929c72b3d7eb5f01d8a36bb107369b365aae355c8120ddb",
+          "key_values": [
+            "10 x Chain Bridge"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "field-10",
+      "q": "PoE Splitter 空载时输出多少伏？带满负载以后电压允许落在哪个区间？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "空载为 12.0 V，满载给出的范围为 11.7 至 12.3 V。",
+      "reason": "空载是单个标称值，满载要保留上下限。",
+      "evidence": [
+        {
+          "product": "PoE Splitter",
+          "sku": "A139",
+          "series": "线材",
+          "path": "static/zh_CN/accessory/PoE_Splitter.md",
+          "title": "PoE Splitter",
+          "sha256": "de17483a345b2926aeb4d1d258071a93ae8c9b40b75301223613652988c6a285",
+          "section": "规格参数",
+          "section_line": 30,
+          "line": 42,
+          "line_sha256": "901c3da0df20e8044a7dd3b0edbf0706dfa64aff9a3189e3147744d1b8141f7f",
+          "key_values": [
+            "12.0 V",
+            "空载",
+            "11.7–12.3 V",
+            "满载"
+          ],
+          "attribute": "输出电压（空载 / 满载）",
+          "column": 2,
+          "raw_cell_sha256": "2ca7f0c7be647594cf19b022586420e8cdcda1fd32442bf882566fac1f69b299"
+        }
+      ]
+    },
+    {
+      "id": "field-11",
+      "q": "U130 这个气压传感器标的精度是多少？这个精度是在什么温度范围里给的？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "标注精度为 ±1.5 kPa，适用温度为 0 至 85 °C。",
+      "reason": "精度一栏附有温度条件，测量压力的上下限不能替代。",
+      "evidence": [
+        {
+          "product": "Unit Tube Pressure",
+          "sku": "U130",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Tube_Pressure.md",
+          "title": "Unit Tube Pressure",
+          "sha256": "dcb481bd40951c06f56a4470b38b696f2e582ee6ba24bda9e4e5afac0c42a8b0",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 47,
+          "line_sha256": "5a37dfa982ffa27f986fbf1a610163073870a8cfa3bc245a1f57a018af60fdbc",
+          "key_values": [
+            "1.5Kpa",
+            "0 ~ 85°C"
+          ],
+          "attribute": "精度正负",
+          "column": 2,
+          "raw_cell_sha256": "523f12c96d876cd9d060dd035ef8d8fcd50cc2a80cb987506a900cceb4065faa"
+        }
+      ]
+    },
+    {
+      "id": "field-12",
+      "q": "我这只光电限位开关只看得清 Unit OP，后面的数字磨掉了。画安装槽要用的本体三围是多少？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "先确认是 OP90 还是 OP180。两款的尺寸分别为 32 × 24 × 12.8 mm 和 36 × 24 × 8.8 mm。",
+      "reason": "两个公开型号都符合残缺的铭牌信息，不能替用户任选一个。",
+      "evidence": [
+        {
+          "product": "Unit OP90",
+          "sku": "U057",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_OP90.md",
+          "title": "Unit OP90",
+          "sha256": "0f44bf1bfb8c716104120ce820b2e1a1ab5c3ff0a46c6bf822adb20d2c350206",
+          "section": "规格参数",
+          "section_line": 33,
+          "line": 37,
+          "line_sha256": "009004bd4210076f727a0ba9489a34ba084934aefdb4a7c39aee4237c8751de4",
+          "key_values": [
+            "32.0 x 24.0 x 12.8mm"
+          ],
+          "attribute": "产品尺寸",
+          "column": 2,
+          "raw_cell_sha256": "583f7a9a197094f0ea0201a536c1e65ce389eb2cc9d249a9989b288b075cf5f3"
+        },
+        {
+          "product": "Unit OP180",
+          "sku": "U058",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_OP180.md",
+          "title": "Unit OP180",
+          "sha256": "91724d6cf48af87ca033cd80fccd888bae622887544e16c926e49bedc4e07221",
+          "section": "规格参数",
+          "section_line": 34,
+          "line": 38,
+          "line_sha256": "9b75d175ed360aca6b8e527ad267dc10611cf5fb1456931ee8be2fea516c1c75",
+          "key_values": [
+            "36.0 x 24.0 x 8.8mm"
+          ],
+          "attribute": "产品尺寸",
+          "column": 2,
+          "raw_cell_sha256": "fa05c384b809ddea5063341987216d89aac065dba9595159afc0e311105c97ae"
+        }
+      ]
+    },
+    {
+      "id": "field-13",
+      "q": "给 Atom Printer 补一箱热敏纸，纸宽的公差和整卷的最大直径是多少？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "纸宽 58 mm，公差 ±0.05 mm，整卷直径不超过 40 mm。",
+      "reason": "采购需要确认纸卷规格，单独的打印宽度不含公差和卷径。",
+      "evidence": [
+        {
+          "product": "Atom Printer",
+          "sku": "K118",
+          "series": "其他",
+          "path": "static/zh_CN/atom/Atom_Printer.md",
+          "title": "Atom Printer",
+          "sha256": "d12ed70eafdd763c5780fa3f0df40f976a9a44be6115594ad6f25a346db3b6d3",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 63,
+          "line_sha256": "550424f632bee4fab18cec8257893091fb63a3b5e47ee2ffcf7dd6207df87ba7",
+          "key_values": [
+            "58mm±0.05mm",
+            "最大直径≤40mm"
+          ],
+          "attribute": "热敏纸卷规格",
+          "column": 2,
+          "raw_cell_sha256": "8994dba20eca1c1b71fdb038c4f773c0738c1b5910cf190f8a502c48f10e2cb7"
+        }
+      ]
+    },
+    {
+      "id": "field-14",
+      "q": "K028 这条直线模组里用的哪颗微处理器？主机跟它走什么总线？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "板上使用 Mega328，主机通过 RS485 通信。",
+      "reason": "这两项都在模组介绍中，尺寸表无法回答。",
+      "evidence": [
+        {
+          "product": "6060-Push",
+          "sku": "K028",
+          "series": "其他",
+          "path": "static/zh_CN/1515/6060-Push.md",
+          "title": "6060-Push",
+          "sha256": "0ed6a3351268aa2084e66cb0e583db827118ed4eee7d894569d22ee0fa0e5c3d",
+          "section": "描述",
+          "section_line": 10,
+          "line": 12,
+          "line_sha256": "eae3286d078df5e32f343cd233194528854626941b6223ec8e7a8973dcec3a50",
+          "key_values": [
+            "Mega328",
+            "RS485"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "field-15",
+      "q": "给 U063 装上我们自己的扇叶以后，满占空比能稳定跑到多少转每分？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "无法确定带这套扇叶时的稳定转速。资料给出的 8800 RPM 是空载数据。",
+      "reason": "装上扇叶后负载已改变，公开页面没有该负载的稳态转速。",
+      "evidence": [
+        {
+          "product": "Unit Fan",
+          "sku": "U063",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_Fan.md",
+          "title": "Unit Fan",
+          "sha256": "e710e4b8635f6a425a6dad6ac4b5df4f227eece862957d2542b81b2d8e39a85d",
+          "section": "产品特性",
+          "section_line": 18,
+          "line": 21,
+          "line_sha256": "38a10cfd1357f53f400756b57c6201fff5e4d08a8f5b58a7d867b55a5ed69733",
+          "key_values": [
+            "空载转速",
+            "8800 RPM"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "field-16",
+      "q": "TimerCamera-F 用自带电池，每小时拍一张，介绍里说能撑多久？配的是多大容量的电池？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "以每小时一张计，内置的 270 mAh 电池标称可用一个月以上。",
+      "reason": "续航结论要和拍摄间隔、电池容量一起核对。",
+      "evidence": [
+        {
+          "product": "TimerCamera-F",
+          "sku": "U082-F",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/TimerCamera-F.md",
+          "title": "TimerCamera-F",
+          "sha256": "e012adcab3c4902d9cac2fede845be9f6affdeacdc72e0e83cd3724beb1e53f0",
+          "section": "描述",
+          "section_line": 17,
+          "line": 19,
+          "line_sha256": "f7ceb390ca12d992f241745760f971831175a09e58100d4c80612c2f1555165b",
+          "key_values": [
+            "每小时一张",
+            "270mAh",
+            "一个月以上"
+          ]
+        }
+      ]
+    }
+  ]
+}

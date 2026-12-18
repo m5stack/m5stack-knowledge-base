@@ -22,6 +22,8 @@
 | `uv run python -m benchmarks.check_questions` | 回放 13 + 7 题，单事实、比较、枚举、冲突、文档定位和缺证单列 |
 | `uv run python -m benchmarks.check_mcp` | SDK 握手、工具权限、检索一致性、原文引用和原件核验 |
 | `uv run python -m benchmarks.check_held_out --live` | [非 Core 30 题](held-out-products.json)的双协议逐项比较。不加 `--live` 时传文档检出目录，运行临时库 |
+| `uv run python -m benchmarks.check_semantic --live` | 对比[口语 27 题](products-semantic-blind.json)的完整响应、证据顺序、原始单元格与正文。加 `--suite field` 换成[另 16 题](products-field-blind.json)。将 `--live` 换成 `--verify-git DOCS` 核对 Git 快照和公开目录 |
+| `uv run python -m benchmarks.model_trial DOCS` | 在固定公开题目和页面上记录本地候选。按[评估说明](../docs/EVALUATION.md)另行启用可计费的在线对照 |
 | `uv run python -m benchmarks.check_identity OUT/plan.json MORE/plan.json` | 按可见产品名称和 SKU 验证范围、歧义与协议一致性，不能代替每个重量值的人工核准 |
 | `uv run python -m benchmarks.check_uiflow` | 验证 API 声明行、未知方法和缺证。加 `--mcp` 用另一入口重跑，不执行设备 API |
 | `uv run python -m benchmarks.check_handoff` | 回环临时库中模拟只写方与协作者，竞争同一版本后合并和回读 |

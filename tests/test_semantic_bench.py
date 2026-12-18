@@ -108,7 +108,7 @@ def test_source_verification_uses_only_pinned_public_git_blobs(tmp_path, monkeyp
         assert rev == DATA["source_rev"]
         return blobs[path]
 
-    monkeypatch.setattr(bench, "load_fixture", lambda: data)
+    monkeypatch.setattr(bench, "load_fixture", lambda suite: data)
     monkeypatch.setattr(bench.subprocess, "check_output", read)
     for public in (True, False):
         product["public"] = public
@@ -309,3 +309,30 @@ def test_live_mock_sends_only_raw_query_and_limit_and_checks_both_mcp_views(monk
 
     monkeypatch.setattr(bench, "run_service", run)
     assert bench.main(["--live"]) == 1 and len(calls) == 54
+
+
+def test_field_set_is_independent_and_digest_locked(tmp_path, monkeypatch):
+    data = bench.load_fixture("field")
+    assert not {e["product"] for c in data["cases"] for e in c["evidence"]}.intersection(
+        e["product"] for c in DATA["cases"] for e in c["evidence"]
+    )
+    assert len(data["cases"]) == len({c["id"] for c in data["cases"]}) == 16
+    responses = {}
+    for case in data["cases"]:
+        outcome = {"clarify": "ambiguous", "insufficient_evidence": "insufficient_evidence"}.get(
+            case["expect"], "found"
+        )
+        responses[case["id"]] = {
+            "outcome": outcome,
+            "results": [row(e) for e in case["evidence"]] if outcome == "found" else [],
+            "clarification": "请确认型号" if outcome == "ambiguous" else "",
+        }
+    assert bench.compare(responses, responses, "field")["passed"] == 16
+    assert bench.score(responses)["passed"] == 0
+    damaged = tmp_path / "field.json"
+    damaged.write_bytes(bench.FIELD.read_bytes() + b" ")
+    monkeypatch.setattr(bench, "FIELD", damaged)
+    with pytest.raises(ValueError):
+        bench.load_fixture("field")
+    with pytest.raises(ValueError):
+        bench.load_fixture("unknown")
