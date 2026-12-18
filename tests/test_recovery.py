@@ -2,6 +2,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from kb.access import bootstrap
 from kb.app import create_app
 from kb.db import Store
 from kb.recovery import backup, restore, verify
@@ -81,3 +82,95 @@ def test_no_partial_or_silent_rollback(store, client, key, tmp_path):
         restore(store, fresh, target)
     assert not target.exists()
     assert verify(store)["objects"] == 2
+
+
+@pytest.mark.parametrize("state", ["missing", "migrated", "unrelated"])
+def test_restore_requires_current_authority(store, admin, tmp_path, state):
+    archive = tmp_path / "archive"
+    backup(store, archive)
+    unrelated = Store(tmp_path / "other")
+    target = tmp_path / "restored"
+    if state == "migrated":
+        unrelated.migrate()
+    elif state == "unrelated":
+        bootstrap(unrelated)
+    with pytest.raises(HTTPException) as blocked:
+        restore(unrelated, archive, target)
+    assert blocked.value.status_code == 409 and not target.exists()
+
+
+@pytest.mark.parametrize("previous_revision", [0, 1])
+def test_new_then_withdrawn_revision_still_requires_fresh_backup(
+    store, client, admin, key, tmp_path, previous_revision
+):
+    writer = key(scopes=["write"], write_collections=["progress"])
+    url = DOC + "withdrawn"
+    if previous_revision:
+        client.put(url, headers=writer, json={"markdown": "one"}).raise_for_status()
+    archive = tmp_path / "archive"
+    backup(store, archive)
+    item = (
+        client.put(
+            url, headers=writer, json={"markdown": "two", "expected_revision": previous_revision}
+        )
+        .raise_for_status()
+        .json()
+    )
+    client.delete(
+        URL + "/admin/docs/" + item["doc_id"],
+        headers={**admin, "If-Match": f'"{item["revision"]}"'},
+    ).raise_for_status()
+    assert client.put(url, headers=writer, json={"markdown": "retry"}).status_code == 409
+    target = tmp_path / "restored"
+    with pytest.raises(HTTPException, match="fresh backup"):
+        restore(store, archive, target)
+    assert not target.exists()
+    fresh = tmp_path / "fresh"
+    backup(store, fresh)
+    assert restore(store, fresh, target)["revisions"] == previous_revision + 1
+    with TestClient(create_app(Store(target))) as recovered:
+        assert recovered.put(url, headers=writer, json={"markdown": "retry"}).status_code == 409
+
+
+@pytest.mark.parametrize("divergent_revision", [False, True])
+def test_restore_rejects_divergent_withdrawal(store, client, admin, key, tmp_path, divergent_revision):
+    writer = key(scopes=["write"], write_collections=["progress"])
+    first = (
+        client.put(DOC + "same", headers=writer, json={"markdown": "base"}).raise_for_status().json()
+    )
+    initial = tmp_path / "initial"
+    backup(store, initial)
+    branch = Store(tmp_path / "branch")
+    restore(store, initial, branch.root)
+    with TestClient(create_app(branch)) as other:
+        for api, content in [(client, "A"), (other, "B")]:
+            if divergent_revision:
+                api.put(
+                    DOC + "same", headers=writer, json={"markdown": content, "expected_revision": 1}
+                ).raise_for_status()
+            if divergent_revision or api is other:
+                api.delete(
+                    URL + "/admin/docs/" + first["doc_id"],
+                    headers={**admin, "If-Match": '"2"' if divergent_revision else '"1"'},
+                ).raise_for_status()
+    backup(branch, tmp_path / "alternate")
+    with pytest.raises(HTTPException, match="Mismatched current assets"):
+        restore(store, tmp_path / "alternate", tmp_path / "rejected")
+    assert not (tmp_path / "rejected").exists()
+
+
+def test_older_authority_does_not_withdraw_a_document_it_never_knew(
+    store, client, admin, key, tmp_path
+):
+    writer = key(scopes=["write"], write_collections=["progress"])
+    original = tmp_path / "original"
+    backup(store, original)
+    older = Store(tmp_path / "older")
+    restore(store, original, older.root)
+    client.put(DOC + "later", headers=writer, json={"markdown": "later"}).raise_for_status()
+    latest = tmp_path / "latest"
+    backup(store, latest)
+    target = tmp_path / "rejected"
+    with pytest.raises(HTTPException, match="diverged"):
+        restore(older, latest, target)
+    assert not target.exists()

@@ -106,7 +106,8 @@ def sync(store, source: Source, base: Path):
                              ORDER BY rowid DESC LIMIT 1""",
             (source.source, source.collection),
         ).fetchone()
-    if start and source.source_rev != start["source_rev"] and source.expected_snapshot != start["id"]:
+    start_id = start["id"] if start else None
+    if start and source.source_rev != start["source_rev"] and source.expected_snapshot != start_id:
         check(False, 409, "Changing snapshots requires expected_snapshot")
     for entry in source.entries:
         path = relative(entry.path)
@@ -147,7 +148,7 @@ def sync(store, source: Source, base: Path):
             (source.source, source.collection),
         ).fetchone()
         check(
-            (latest[0] if latest else None) == (start[0] if start else None),
+            (latest[0] if latest else None) == start_id,
             409,
             "Concurrent source import",
         )
@@ -185,12 +186,24 @@ def sync(store, source: Source, base: Path):
                     now(),
                 ),
             )
+        head_changed = False
         if code and source.current_release:
-            cur = db.execute("""INSERT INTO settings VALUES(?,?) ON CONFLICT(k)
+            cur = db.execute(
+                """INSERT INTO settings VALUES(?,?) ON CONFLICT(k)
                 DO UPDATE SET v=excluded.v WHERE v<>excluded.v""",
-                ("head:"+source.collection,source.source_rev))
+                ("head:" + source.collection, source.source_rev),
+            )
             if cur.rowcount:
+                head_changed = True
                 advance(db)
+        # A retry of an already applied conditional plan may be a no-op. Never let a stale
+        # precondition replace a later correction or switch the active release.
+        if source.expected_snapshot is not None and source.expected_snapshot != start_id:
+            check(
+                snapshot == start_id and not head_changed,
+                409,
+                "Stale expected_snapshot",
+            )
         return {
             "snapshot": snapshot,
             "collection": source.collection,

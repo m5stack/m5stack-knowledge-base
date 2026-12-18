@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from kb import worker
-from kb.db import transaction
+from kb.db import Store, transaction
 from kb.importer import Source, sync
 from kb.originals import publish
 from ops import product_sync as ps
@@ -303,3 +303,22 @@ def test_checkout_dirty_data_and_git_replacements_not_used(tmp_path, store, admi
         ps.prepare(tmp_path / "reverse", repo, first, [second])
     with pytest.raises(HTTPException):
         ps.prepare(tmp_path / "branch", repo, "HEAD")
+
+
+def test_restore_cannot_rollback_no_change_product_snapshot(store, admin, tmp_path, monkeypatch):
+    from kb.recovery import backup, restore
+
+    apply(store, make(tmp_path, monkeypatch))
+    archive = tmp_path / "archive"
+    backup(store, archive)
+    assert apply(store, make(tmp_path, monkeypatch, rev="2", parents=["1"]))["published"] == 0
+    followup = make(tmp_path, monkeypatch, rev="3", parents=["2"])
+    assert not ps.refresh(store, followup)["blocked"]
+    target = tmp_path / "restored"
+    with pytest.raises(HTTPException, match="snapshots changed"):
+        restore(store, archive, target)
+    assert not target.exists()
+    fresh = tmp_path / "fresh"
+    backup(store, fresh)
+    restore(store, fresh, target)
+    assert not ps.refresh(Store(target), followup)["blocked"]

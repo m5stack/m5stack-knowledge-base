@@ -139,8 +139,8 @@ def _report(db, blobs):
     }
 
 
-def verify_backup(source: Path, *, expected: str | None = None):
-    """Inspect a closed backup on a second machine without creating a live library."""
+def _backup_inventory(source: Path, expected: str | None = None):
+    """Check the same closed manifest before either verification or restoration."""
     manifest = source / "snapshot.sqlite"
     info = source / "backup.json"
     check(
@@ -149,7 +149,7 @@ def verify_backup(source: Path, *, expected: str | None = None):
         "Unexpected backup link",
     )
     check(
-        not any((source / ("snapshot.sqlite" + ext)).exists() for ext in ("-wal", "-journal")),
+        not any((source / ("snapshot.sqlite" + ext)).exists() for ext in ("-wal", "-journal", "-shm")),
         409,
         "Expected a closed backup",
     )
@@ -172,18 +172,28 @@ def verify_backup(source: Path, *, expected: str | None = None):
             blobs = inventory(db)
             report = _report(db, blobs)
         check(all(meta.get(k) == v for k, v in report.items()), 409, "Invalid backup inventory")
-        store = Store(source)
-        for sha, size in blobs:
-            path = blob_path(store, sha)
-            check(
-                not path.parent.is_symlink() and valid_blob(path, sha, size),
-                409,
-                "Missing or damaged backup object",
-            )
-        check(checksum(manifest) == checksum_before, 409, "Backup changed during verification")
-        return {**report, "manifest_sha256": checksum_before, "pinned": expected is not None}
+        return {**report, "manifest_sha256": checksum_before}, blobs
     except (sqlite3.Error, ValueError, OSError, TypeError):
         check(False, 409, "Invalid or incomplete backup")
+
+
+def verify_backup(source: Path, *, expected: str | None = None):
+    """Inspect a closed backup on a second machine without creating a live library."""
+    report, blobs = _backup_inventory(source, expected)
+    store = Store(source)
+    for sha, size in blobs:
+        path = blob_path(store, sha)
+        check(
+            not path.parent.is_symlink() and valid_blob(path, sha, size),
+            409,
+            "Missing or damaged backup object",
+        )
+    try:
+        final = checksum(source / "snapshot.sqlite")
+    except OSError:
+        check(False, 409, "Invalid or incomplete backup")
+    check(final == report["manifest_sha256"], 409, "Backup changed during verification")
+    return {**report, "pinned": expected is not None}
 
 
 def copy_objects(db, source, dest):
@@ -191,7 +201,11 @@ def copy_objects(db, source, dest):
     for sha, size in blobs:
         src = blob_path(source, sha)
         dst = blob_path(dest, sha)
-        check(valid_blob(src, sha, size), 409, "Missing or damaged source object")
+        check(
+            not src.parent.is_symlink() and valid_blob(src, sha, size),
+            409,
+            "Missing or damaged source object",
+        )
         dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with src.open("rb") as read, dst.open("xb") as out:
             shutil.copyfileobj(read, out)
@@ -266,44 +280,59 @@ def rebuild(store):
 def reconcile(authority, db):
     """Fail closed if a newer release would be rolled back implicitly."""
     with authority.connect() as live, transaction(live), transaction(db):
+        check(live.execute("PRAGMA user_version").fetchone()[0] == 1, 409, "Invalid authority manifest")
+        origin = """SELECT s.v,k.id FROM settings s CROSS JOIN api_keys k
+                    WHERE s.k='initialized' ORDER BY k.rowid LIMIT 1"""
+        issuer = live.execute(origin).fetchone()
         check(
             setting(db, "cursor_secret") == setting(live, "cursor_secret")
-            or setting(db, "initialized") == setting(live, "initialized")
-            and db.execute("SELECT id FROM api_keys ORDER BY rowid LIMIT 1").fetchone()[0]
-            == live.execute("SELECT id FROM api_keys ORDER BY rowid LIMIT 1").fetchone()[0],
+            or issuer is not None
+            and issuer == db.execute(origin).fetchone(),
             409,
             "Authority belongs to a different library",
         )
-        docs = {r["doc_id"]: r for r in live.execute("SELECT * FROM documents")}
-        saved = db.execute("SELECT doc_id,current_revision FROM documents").fetchall()
+        # Withdrawn documents still reserve their keys and paths and retain every revision.
+        current_assets = """SELECT d.doc_id,d.current_revision,d.deleted_at,a.asset_id
+                            FROM documents d LEFT JOIN assets a
+                              ON d.doc_id=a.doc_id AND d.current_revision=a.revision"""
+        docs = {r["doc_id"]: r for r in live.execute(current_assets)}
+        saved = db.execute(current_assets).fetchall()
         check(
-            {k for k, v in docs.items() if not v["deleted_at"]} <= {r["doc_id"] for r in saved},
+            docs.keys() == {r["doc_id"] for r in saved},
             409,
-            "New documents exist, take a fresh backup",
+            "New documents exist or the authority has diverged, take a fresh backup",
         )
 
         def heads(conn):
             return dict(conn.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'"))
 
         check(heads(live) == heads(db), 409, "Code snapshots changed, take a fresh backup")
+        # A product refresh may advance a source without publishing any changed documents.
+        snapshots = "SELECT id FROM snapshots ORDER BY rowid"
+        check(
+            live.execute(snapshots).fetchall() == db.execute(snapshots).fetchall(),
+            409,
+            "Source snapshots changed, take a fresh backup",
+        )
         for item in saved:
-            current = docs.get(item["doc_id"])
-            if not current or current["deleted_at"]:
+            current = docs[item["doc_id"]]
+            check(
+                current["current_revision"] == item["current_revision"],
+                409,
+                "Newer revisions exist, take a fresh backup",
+            )
+            # Equal revision numbers can point to different assets in two restorations.
+            check(
+                current["asset_id"] == item["asset_id"]
+                and (current["deleted_at"] or not item["deleted_at"]),
+                409,
+                "Mismatched current assets",
+            )
+            if current["deleted_at"]:
                 db.execute(
                     "UPDATE documents SET deleted_at=? WHERE doc_id=?",
-                    (current["deleted_at"] if current else now(), item["doc_id"]),
+                    (current["deleted_at"], item["doc_id"]),
                 )
-            else:
-                check(
-                    current["current_revision"] == item["current_revision"],
-                    409,
-                    "Newer revisions exist, take a fresh backup",
-                )
-        # An equal revision number in two divergent restorations is not an identity.
-        pointers = "SELECT doc_id,asset_id FROM assets JOIN documents USING(doc_id) WHERE revision=current_revision AND deleted_at IS NULL"
-        check(
-            dict(live.execute(pointers)) == dict(db.execute(pointers)), 409, "Mismatched current assets"
-        )
         for row in live.execute("SELECT * FROM collections"):
             db.execute("INSERT OR REPLACE INTO collections VALUES(?,?,?)", tuple(row))
         db.execute("DELETE FROM sessions")
@@ -324,12 +353,14 @@ def reconcile(authority, db):
         audit(db, "local", "restore", 200)
 
 
-def restore(authority: Store, source: Path, target: Path):
-    source = source.resolve()
-    meta = json.loads((source / "backup.json").read_text())
-    check(checksum(source / "snapshot.sqlite") == meta["manifest_sha256"], 409, "Invalid backup digest")
+def restore(authority: Store, source: Path, target: Path, *, expected: str | None = None):
+    check((authority.root / "manifest.sqlite").is_file(), 409, "Current authority manifest required")
+    check(not target.resolve().is_relative_to(source.resolve()), 409, "Restore outside the backup")
+    meta, _ = _backup_inventory(source, expected)
     with new_directory(target) as dest:
-        shutil.copyfile(source / "snapshot.sqlite", dest.root / "manifest.sqlite")
+        manifest = dest.root / "manifest.sqlite"
+        shutil.copyfile(source / "snapshot.sqlite", manifest)
+        check(checksum(manifest) == meta["manifest_sha256"], 409, "Backup changed during restore")
         dest.migrate()
         with dest.connect() as db:
             report = copy_objects(db, Store(source), dest)
@@ -339,7 +370,7 @@ def restore(authority: Store, source: Path, target: Path):
             reconcile(authority, db)
             inventory(db)
             report["catalog_generation"] = int(setting(db, "catalog_generation"))
-    return report
+    return {**report, "manifest_sha256": meta["manifest_sha256"], "pinned": expected is not None}
 
 
 def verify(store: Store):

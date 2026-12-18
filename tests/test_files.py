@@ -147,3 +147,32 @@ def test_reports(client, key):
     assert client.get(BASE + "/files?collection=daily-reports", headers=user).status_code == 400
     del request["filters"]["doc_date"]
     assert client.post(FIND, headers=user, json=request).status_code == 400
+
+
+def test_same_revision_replay_cannot_override_newer_import(store, admin, tmp_path):
+    from fastapi import HTTPException
+
+    page = tmp_path / "one.md"
+
+    def load(rev, expected, text):
+        page.write_text(text)
+        source = Source(
+            collection="products-docs",
+            source="scan",
+            source_rev=rev,
+            expected_snapshot=expected,
+            root=".",
+            entries=[{"path": page.name}],
+        )
+        return sync(store, source, tmp_path)
+
+    first = load("one", None, "initial")["snapshot"]
+    second = load("two", first, "release")["snapshot"]
+    assert load("two", first, "release")["snapshot"] == second
+    third = load("two", second, "correction")["snapshot"]
+    with pytest.raises(HTTPException, match="expected_snapshot"):
+        load("two", first, "release")
+    assert load("two", second, "correction")["snapshot"] == third
+    with store.connect() as db:
+        assert db.execute("SELECT current_revision FROM documents").fetchone()[0] == 3
+        assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 3

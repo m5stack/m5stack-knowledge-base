@@ -48,6 +48,7 @@ def main():
     recovery = commands.add_parser("restore")
     recovery.add_argument("snapshot", type=Path)
     recovery.add_argument("target", type=Path)
+    recovery.add_argument("--manifest-sha256", help="Expected digest from a trusted backup receipt")
     worker = commands.add_parser("worker")
     worker.add_argument("--once", action="store_true")
     ingest = commands.add_parser("import")
@@ -92,7 +93,7 @@ def main():
             elif args.action == "verify-backup":
                 report = verify_backup(args.snapshot, expected=args.manifest_sha256)
             elif args.action == "restore":
-                report = restore(store, args.snapshot, args.target)
+                report = restore(store, args.snapshot, args.target, expected=args.manifest_sha256)
             elif args.action == "incidents":
                 report = incidents(store)
             elif args.action == "repair":

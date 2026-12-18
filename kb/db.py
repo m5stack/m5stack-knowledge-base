@@ -147,6 +147,11 @@ class Store:
             db.close()
 
     def migrate(self):
+        check(
+            not any((self.root / name).exists() for name in ("snapshot.sqlite", "backup.json")),
+            409,
+            "KB_HOME is a backup. Restore to an unused directory first",
+        )
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         for name in ("sources", "staging"):
             (self.root / name).mkdir(mode=0o700, exist_ok=True)
