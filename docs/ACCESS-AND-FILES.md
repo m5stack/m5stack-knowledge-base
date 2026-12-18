@@ -155,7 +155,9 @@ HTTP 使用 Bearer 身份，Web 使用登录会话，MCP 透传或绑定调用�
 | 权限 | 规划接口 |
 |---|---|
 | `admin.read` | `GET /api/v1/admin/status`、`/api/v1/admin/jobs`、`/api/v1/admin/audit`、`/api/v1/admin/logs`、`/api/v1/admin/usage`、`/api/v1/admin/keys`、`/api/v1/admin/collections` |
-| `admin.write` | `POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/revoke`、`POST /api/v1/admin/keys/{id}/rotate`、`POST /api/v1/admin/reindex`、`POST /api/v1/admin/collections`、`PATCH /api/v1/admin/collections/{id}`、`DELETE /api/v1/admin/docs/{doc_id}` |
+| `admin.write` | `POST /api/v1/admin/keys`、`POST /api/v1/admin/keys/{id}/revoke`、`POST /api/v1/admin/keys/{id}/rotate`、`POST /api/v1/admin/reindex`、`POST /api/v1/admin/jobs/{job_id}/retry`、`POST /api/v1/admin/collections`、`PATCH /api/v1/admin/collections/{id}`、`DELETE /api/v1/admin/docs/{doc_id}` |
+
+任务列表用 `retryable` 标识当前修订中可重试的最近一次失败。重试时按任务标识再次核对原件、修订和任务状态。若目标已变化，返回 409，保留现有索引。手工重建仍使用 `/admin/reindex`。
 
 记录时间、调用身份标识、操作、目标集合与文档修订、结果、字节数及任务标识。查询只存 `query_hash`，不记明文凭据、签名链接、文件内容或原始查询。下载、拒绝和管理操作均记录。按身份限制请求速率和深度查询预算，超限返回 429。
 

@@ -94,3 +94,51 @@ def test_admin_and_collection(client, admin, key):
         ).status_code
         == 400
     )
+
+
+def test_retry_only_current_failed_job(client, admin, key, store):
+    from unittest.mock import patch
+
+    from kb.worker import run
+
+    jobs = "/api/v1/admin/jobs"
+    source = "/api/v1/collections/progress/docs/report"
+    reader = key(scopes=["admin.read"])
+    author = key(
+        scopes=["write", "text.read"], write_collections=["progress"], text_collections=["progress"]
+    )
+
+    def listing():
+        return client.get(jobs, headers=reader).json()["results"]
+
+    first = client.put(source, json={"markdown": "draft"}, headers=author).json()
+    retry = f"{jobs}/{first['job_id']}/retry"
+    with patch("kb.knowledge.parse", side_effect=ValueError):
+        assert run(store, once=True) == {"failed": 1}
+        assert listing()[0]["retryable"] is True
+        assert client.post(retry, headers=reader).status_code == 403
+        accepted = client.post(retry, headers=admin)
+        assert accepted.status_code == 202 and accepted.json() == {"queued": 1}
+        assert client.post(retry, headers=admin).status_code == 409
+        assert run(store, once=True) == {"failed": 1}
+
+    # Both jobs refer to the same failed asset. Only the latest attempt is eligible.
+    latest, old = listing()
+    assert latest["retryable"] and not old["retryable"]
+    assert client.post(retry, headers=admin).status_code == 409
+    retry = f"{jobs}/{latest['job_id']}/retry"
+
+    # A colleague publishes a new revision while the confirmation is open.
+    headers = {**author, "If-Match": '"1"'}
+    second = client.put(source, json={"markdown": "published"}, headers=headers).json()
+    assert run(store, once=True) == {"ready": 1}
+    assert client.post(retry, headers=admin).status_code == 409
+    assert not any(job["retryable"] for job in listing())
+    assert run(store, once=True) == {}
+    text = f"/api/v1/docs/{second['doc_id']}/revisions/2/text"
+    assert client.get(text, headers=author).json()["text"] == "published"
+    with store.connect() as db:
+        audit = db.execute(
+            "SELECT result,revision FROM audit WHERE job_id=? ORDER BY id DESC", (latest["job_id"],)
+        ).fetchone()
+    assert tuple(audit) == (409, 1)

@@ -219,6 +219,8 @@ def create_app(store: Store | None = None):
 
 
 def register_admin(app, store):
+    from .worker import reindex
+
     base = BASE + "/admin"
 
     @app.get(base + "/status")
@@ -291,6 +293,29 @@ def register_admin(app, store):
             req.state.audit["collection"] = collection
             return {"id": collection, **body.model_dump()}
 
+    # A later attempt for the same asset can fail too. Only the latest one may be retried.
+    jobs = """SELECT j.*,a.doc_id,a.revision,a.parse_status,d.collection,
+                     (j.status='failed' AND a.parse_status='failed' AND a.availability='available'
+                      AND d.deleted_at IS NULL AND a.revision=d.current_revision
+                      AND j.rowid=(SELECT max(rowid) FROM jobs WHERE asset_id=j.asset_id)) AS retryable
+              FROM jobs j JOIN assets a USING(asset_id) JOIN documents d USING(doc_id)"""
+
+    @app.post(base + "/jobs/{job_id}/retry", status_code=202)
+    def retry_job(req: Request, job_id: Short):
+        user = req.state.identity
+        user.require("admin.write")
+        with store.connect() as db, transaction(db):
+            user.recheck(db)
+            job = db.execute(jobs + " WHERE j.job_id=?", (job_id,)).fetchone()
+            if job:
+                req.state.audit.update(
+                    {k: job[k] for k in ("collection", "doc_id", "revision", "asset_id", "job_id")}
+                )
+            check(job and job["retryable"], 409, "任务已失效或原件不可用，请刷新任务列表。")
+            count = reindex(db, user.id, doc_id=job["doc_id"])
+            check(count == 1, 409, "此原件不支持重新解析。")
+            return {"queued": count}
+
     listings = {
         "keys": """SELECT id,prefix,policy,version,created_at,expires_at,revoked_at
                    FROM api_keys ORDER BY created_at DESC""",
@@ -300,8 +325,7 @@ def register_admin(app, store):
                     FROM audit GROUP BY action ORDER BY requests DESC""",
         "collections": "SELECT * FROM collections ORDER BY id",
         "snapshots": "SELECT * FROM snapshots ORDER BY created_at DESC",
-        "jobs": """SELECT j.*,a.doc_id,a.revision,a.parse_status,d.collection FROM jobs j JOIN assets a
-                   USING(asset_id) JOIN documents d USING(doc_id) ORDER BY j.updated_at DESC""",
+        "jobs": jobs + " ORDER BY j.updated_at DESC,j.rowid DESC",
     }
 
     @app.get(base + "/{section}")
@@ -318,6 +342,8 @@ def register_admin(app, store):
             ]
             for row in results:
                 row.pop("claim", None)
+                if section == "jobs":
+                    row["retryable"] = bool(row["retryable"])
                 if "policy" in row:
                     policy = json.loads(row.pop("policy"))
                     row.update(policy)

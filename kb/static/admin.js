@@ -113,10 +113,9 @@ function addCollection(done) {
   }), done);
 }
 
-function reindex(done, documentId = '') {
+function reindex(done) {
   const collection = input('collection');
   const doc = input('doc_id');
-  doc.value = documentId;
   const all = input('all', '', 'checkbox');
   adminForm('重建索引', '填写一个目标，或明确选择重建全部。原件保持不变。', [
     field('集合标识', collection), field('文档标识', doc), field('全部文档', all),
@@ -200,8 +199,10 @@ function listing(section, records, done) {
     if (actions) {
       const cell = el('td');
       if (section === 'keys') cell.append(button('查看', () => keyDetails(item, done), 'text'));
-      if (section === 'jobs' && item.parse_status === 'failed') {
-        cell.append(button('重试', () => reindex(done, item.doc_id), 'text'));
+      if (section === 'jobs' && item.retryable) {
+        cell.append(button('重试', () => operation('重试解析',
+          `将重新解析“${collectionName(item.collection)}”中文档 ${item.doc_id} 的修订 ${item.revision}。原件保持不变。`,
+          '确认重试', () => api(`/admin/jobs/${idPart(item.job_id)}/retry`, { method: 'POST' }), done, false), 'text'));
       }
       if (section === 'collections') {
         const verb = item.show_path ? '隐藏路径' : '显示路径';
