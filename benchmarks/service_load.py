@@ -1,0 +1,481 @@
+"""Open-loop pilot benchmark. No file downloads, parsing work or model calls.
+
+Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. Run
+`python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8`.
+Progress is JSON Lines on stderr. The final redacted JSON goes to stdout.
+
+Each request gets a fixed arrival deadline independent of previous responses.
+Durations use the monotonic client clock. "service" measures the entire HTTP
+exchange including transport. "end_to_end" starts at the planned arrival and
+includes scheduling and queue delay. Response validation is outside both.
+Each group's error and degradation rates are fractions of planned requests.
+Wrong file versions count toward wrong files. All rates use the same window
+including the final queue drain, except sent_qps which ends at the deadline.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import os
+import ssl
+import sys
+from collections import Counter
+from pathlib import Path
+from time import perf_counter
+from typing import NamedTuple
+
+import httpx
+
+if __package__:
+    from .check_facts import assess
+else:
+    from check_facts import assess
+
+DATA = json.loads(Path(__file__).with_name("core-facts.json").read_text(encoding="utf-8"))
+CELLS = {case["id"]: case for case in DATA["cases"]}
+FILES = {
+    "mainboard": {
+        "filename": "Sch_M5_CoreS3_v1.0.pdf",
+        "product": "CoreS3",
+        "version": "v1.0",
+        "collection": "schematics",
+        "kind": "schematic_pdf",
+        "sku": "K128",
+        "sha256": "58a15454eccb11d2668e1a9a3ad85943b9a58b104c5f1ed137b790192ec27c04",
+    },
+    "base": {
+        "filename": "SCH_DinBase_V1.1.pdf",
+        "product": "Base DIN",
+        "version": "v1.1",
+        "collection": "schematics",
+        "kind": "schematic_pdf",
+        "sha256": "91298e0fbfb2b73b92f8d53a6f24dd68f543e40adba93f3be1b686b515515af2",
+    },
+    "mechanical": {
+        "filename": "CoreS3.stl",
+        "product": "CoreS3",
+        "sku": "K128",
+        "collection": "design-sources",
+        "kind": "design_source",
+        "sha256": "e113f76db8d829b8737cfcc79c1835fa98274a9fc828ef5df5173b1c9c58e585",
+    },
+}
+
+
+class Case(NamedTuple):
+    name: str
+    protocol: str
+    operation: str
+    args: dict
+
+
+CASES = (
+    Case("directory", "http", "files", {"collection": "schematics", "path": "K128", "limit": 100}),
+    Case("weight", "mcp", "search", {"q": "CoreS3 机身有多沉", "limit": 1}),
+    Case(
+        "schematic",
+        "http",
+        "files/search",
+        {
+            "q": "找一下 K128 的原理图",
+            "filters": {"sku": "K128", "kind": "schematic_pdf", "role": "mainboard"},
+        },
+    ),
+    Case(
+        "power_manual",
+        "mcp",
+        "find_files",
+        {
+            "q": "找 CoreS3 管供电的芯片手册",
+            "collections": ["datasheets"],
+            "evidence_collections": ["products-docs"],
+        },
+    ),
+    Case(
+        "passage",
+        "http",
+        "search",
+        {"q": "CoreS3 BUS_OUT_EN", "collections": ["products-docs"], "limit": 5},
+    ),
+    Case("structure", "mcp", "find_files", {"q": "找一下 CoreS3 的结构文件"}),
+    Case("flash", "http", "facts", {"q": "CoreS3 的 Flash 有多大", "limit": 1}),
+    Case(
+        "abstention",
+        "mcp",
+        "search",
+        {"q": "CoreS3 一次充电能撑多久", "collections": ["products-docs"]},
+    ),
+)
+
+
+def bound(item):
+    return (
+        item.get("asset_id")
+        and item.get("doc_id")
+        and type(item.get("revision")) is int
+        and item["revision"] > 0
+    )
+
+
+def correct_file(row, role):
+    return (
+        bound(row)
+        and row["role"] == role
+        and all(row.get(k) == v for k, v in FILES[role].items())
+        and row["availability"] == "available"
+        and row["size_bytes"] > 0
+        and row["links"]["original"] == f"/api/v1/files/{row['asset_id']}/original"
+    )
+
+
+def file_error(row, role):
+    expected = FILES[role]
+    if (
+        row.get("product") == expected["product"]
+        and row.get("role") == role
+        and row.get("filename") == expected["filename"]
+        and any(
+            row.get(key) and row[key] != expected[key]
+            for key in ("version", "sha256")
+            if key in expected
+        )
+    ):
+        return "wrong_file_version"
+    return None if correct_file(row, role) else "wrong_file"
+
+
+def validate(name, body):
+    """Return a fixed failure category, or None. Never save server-supplied text."""
+    if body.get("degraded"):
+        return "degraded"
+    rows = body["results"]
+    if name == "directory":
+        for role in ("mainboard", "base"):
+            matches = [r for r in rows if r["filename"] == FILES[role]["filename"]]
+            if not matches:
+                return "missing_file"
+            if len(matches) != 1:
+                return "wrong_file"
+            if failure := file_error(matches[0], role):
+                return failure
+        return None if body["collection"] == "schematics" and body["path"] == "K128" else "wrong_file"
+    if name == "abstention":
+        ok = (
+            body["outcome"] == "insufficient_evidence"
+            and rows == []
+            and body["resolved_filters"].get("product") == "CoreS3"
+            and body["index_status"].get("ready")
+        )
+        return None if ok else "wrong_abstention"
+    if body["outcome"] != "found" or not rows:
+        return (
+            "missing_file" if name in {"schematic", "structure", "power_manual"} else "missing_evidence"
+        )
+    row = rows[0]
+    if name in {"schematic", "structure"}:
+        role = "mainboard" if name == "schematic" else "mechanical"
+        return file_error(row, role) if len(rows) == 1 else "wrong_file"
+    if name == "power_manual":
+        if not (
+            len(rows) == 1
+            and bound(row)
+            and row["subject"] == "AXP2101"
+            and row["product"] == "CoreS3"
+            and row["filename"] == "AXP2101_Datasheet_V1.0_en.pdf"
+            and row["kind"] == "datasheet"
+            and row["collection"] == "datasheets"
+            and row["availability"] == "reference_only"
+            and not row.get("links")
+            and row["evidence_line"] == 319
+        ):
+            return "wrong_file"
+        trace = [(s["step"], s["outcome"]) for s in body["trace"]]
+        if trace != [("catalog", "not_found"), ("facts", "found"), ("component", "found")]:
+            return "wrong_route"
+        evidence = {"outcome": "found", "results": body["evidence"]}
+        return "wrong_evidence" if assess(DATA, CELLS["f07"], evidence) else None
+    if name == "passage":
+        cite = row["citation"]
+        ok = (
+            row["type"] == "passage"
+            and row["product"] == "CoreS3"
+            and bound(cite)
+            and cite["collection"] == DATA["collection"]
+            and cite["source_rev"] == DATA["source_rev"]
+            and cite["sha256"] == DATA["sources"]["CoreS3"]["sha256"]
+            and cite["line_start"] <= 109 <= cite["line_end"]
+            and "BUS_OUT_EN" in row["snippet"]
+            and "USB_OTG_EN" in row["snippet"]
+        )
+        return None if ok else "wrong_evidence"
+    cell = CELLS[{"flash": "f02", "weight": "f10"}[name]]
+    return "wrong_evidence" if row["type"] != "fact" or assess(DATA, cell, body) else None
+
+
+async def request(client, case, seq):
+    if case.protocol == "mcp":
+        return await client.post(
+            "/mcp",
+            headers={"Accept": "application/json, text/event-stream"},
+            json={
+                "jsonrpc": "2.0",
+                "id": seq,
+                "method": "tools/call",
+                "params": {"name": case.operation, "arguments": case.args},
+            },
+        )
+    url = "/api/v1/" + case.operation
+    if case.operation == "files":
+        return await client.get(url, params=case.args)
+    return await client.post(url, json=case.args)
+
+
+def check(case, seq, response):
+    if response.status_code != 200:
+        return f"http_{response.status_code}"
+    try:
+        body = response.json()
+        if case.protocol == "mcp":
+            if body["jsonrpc"] != "2.0" or body.get("id") != seq or "error" in body:
+                return "rpc_error"
+            result = body["result"]
+            body = result["structuredContent"]
+            if result.get("isError"):
+                code = body.get("status")
+                return f"tool_{code}" if type(code) is int and 400 <= code <= 599 else "tool_error"
+        return validate(case.name, body)
+    except (LookupError, TypeError, ValueError, AttributeError):
+        return "response_schema"
+
+
+class Sample(NamedTuple):
+    name: str
+    due: float
+    enqueued: float
+    sent: float
+    received: float
+    error: str | None
+
+
+def percentiles(seconds):
+    values = sorted(seconds)
+    if not values:
+        return None
+    return {
+        "p" + str(rank): round(values[math.ceil(len(values) * rank / 100) - 1] * 1000, 3)
+        for rank in (50, 95, 99, 100)
+    }
+
+
+def summary(samples, dropped, elapsed):
+    errors = Counter(s.error for s in samples if s.error)
+    if dropped:
+        errors["client_overflow"] = dropped
+    planned = len(samples) + dropped
+    correct = planned - errors.total()
+    return {
+        "planned": planned,
+        "completed": len(samples),
+        "completed_qps": round(len(samples) / elapsed, 3),
+        "correct": correct,
+        "correct_qps": round(correct / elapsed, 3),
+        "errors": errors.total(),
+        "error_rate": round(errors.total() / planned, 8) if planned else None,
+        "degraded": errors["degraded"],
+        "degraded_rate": round(errors["degraded"] / planned, 8) if planned else None,
+        "wrong_files": errors["wrong_file"] + errors["wrong_file_version"],
+        "wrong_file_versions": errors["wrong_file_version"],
+        "failures": dict(errors),
+        "scheduler_ms": percentiles(s.enqueued - s.due for s in samples),
+        "queue_ms": percentiles(s.sent - s.enqueued for s in samples),
+        "dispatch_ms": percentiles(s.sent - s.due for s in samples),
+        "service_ms": percentiles(s.received - s.sent for s in samples),
+        "end_to_end_ms": percentiles(s.received - s.due for s in samples),
+    }
+
+
+def progress(**values):
+    print(json.dumps(values), file=sys.stderr, flush=True)
+
+
+async def phase(client, seconds, qps, concurrency, name):
+    count = math.ceil(seconds * qps)
+    # Never slow the arrival clock or silently skip arrivals on overload.
+    # Bound the pending queue at one second of demand or two worker batches.
+    queue = asyncio.Queue(maxsize=max(math.ceil(qps), 2 * concurrency))
+    samples = []
+    dropped = Counter()
+    inflight = peak = peak_queue = sent = 0
+    start = perf_counter()
+    stop = start + seconds
+
+    async def worker():
+        nonlocal sent, inflight, peak
+        while (job := await queue.get()) is not None:
+            seq, due, enqueued = job
+            case = CASES[seq % len(CASES)]
+            sent += 1
+            inflight += 1
+            peak = max(peak, inflight)
+            before = perf_counter()
+            try:
+                async with asyncio.timeout(10):
+                    response = await request(client, case, seq)
+                after = perf_counter()
+                error = check(case, seq, response)
+            except (httpx.TimeoutException, TimeoutError):
+                after, error = perf_counter(), "timeout"
+            except (httpx.HTTPError, OSError):
+                after, error = perf_counter(), "transport"
+            samples.append(Sample(case.name, due, enqueued, before, after, error))
+            inflight -= 1
+
+    marker = 60
+    offset = 0
+    previous_dropped = 0
+    async with asyncio.TaskGroup() as group:
+        for _ in range(concurrency):
+            group.create_task(worker())
+        for seq in range(count + 1):
+            due = start + seq / qps if seq < count else stop
+            await asyncio.sleep(max(0.0, due - perf_counter()))
+            while marker <= seconds and perf_counter() - start >= marker:
+                recent = samples[offset:]
+                progress(
+                    phase=name,
+                    seconds=marker,
+                    scheduled=seq,
+                    sent=sent,
+                    completed=len(samples),
+                    dropped=dropped.total(),
+                    inflight=inflight,
+                    queued=queue.qsize(),
+                    interval_errors=sum(bool(s.error) for s in recent)
+                    + dropped.total()
+                    - previous_dropped,
+                    interval_wrong_files=sum(
+                        s.error in {"wrong_file", "wrong_file_version"} for s in recent
+                    ),
+                    interval_end_to_end_ms=percentiles(s.received - s.due for s in recent),
+                )
+                offset = len(samples)
+                previous_dropped = dropped.total()
+                marker += 60
+            if seq == count:
+                break
+            try:
+                queue.put_nowait((seq, due, perf_counter()))
+                peak_queue = max(peak_queue, queue.qsize())
+            except asyncio.QueueFull:
+                dropped[CASES[seq % len(CASES)].name] += 1
+        for _ in range(concurrency):
+            await queue.put(None)
+    elapsed = perf_counter() - start
+
+    def group_stats(cases):
+        selected = {case.name for case in cases}
+        return summary(
+            [s for s in samples if s.name in selected], sum(dropped[c] for c in selected), elapsed
+        )
+
+    stats = summary(samples, dropped.total(), elapsed)
+    return {
+        "seconds": seconds,
+        "elapsed_s": round(elapsed, 3),
+        "planned": count,
+        "sent": sent,
+        "dropped": dropped.total(),
+        "queue_capacity": queue.maxsize,
+        "peak_queue": peak_queue,
+        "peak_inflight": peak,
+        "offered_qps": round(count / seconds, 3),
+        "sent_qps": round(sum(s.sent < stop for s in samples) / seconds, 3),
+        "completed_qps": stats["completed_qps"],
+        "correct_qps": stats["correct_qps"],
+        "total": stats,
+        "fast": group_stats(c for c in CASES if c.name != "power_manual"),
+        "protocols": {p: group_stats(c for c in CASES if c.protocol == p) for p in ("http", "mcp")},
+        "scenarios": {case.name: group_stats([case]) for case in CASES},
+    }
+
+
+async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5):
+    report = {
+        "profile": "pilot-v1",
+        "target_qps": qps,
+        "concurrency": concurrency,
+        "source_rev": DATA["source_rev"],
+        "warmup_seconds": warmup,
+        "passed": False,
+    }
+    if warmup:
+        warm = await phase(client, warmup, qps, concurrency, "warmup")
+        report["warmup"] = warm["total"]
+        progress(
+            phase="warmup_done", errors=warm["total"]["errors"], completed=warm["total"]["completed"]
+        )
+        if warm["total"]["errors"] and not warm["total"]["correct"]:
+            report["error"] = "warmup_failed"
+            report["warmup_scenarios"] = warm["scenarios"]
+            return report
+    result = await phase(client, seconds, qps, concurrency, "measurement")
+    report.update(result)
+    report["covered"] = all(s["completed"] for s in result["scenarios"].values())
+    fast = result["fast"]["end_to_end_ms"]
+    report["fast_below_200ms"] = bool(fast and fast["p99"] < 200)
+    report["passed"] = (
+        report["covered"] and report["fast_below_200ms"] and result["total"]["errors"] == 0
+    )
+    return report
+
+
+async def main(args):
+    url = httpx.URL(os.environ["BASE_URL"])
+    if url.username or url.password or url.query or url.fragment or not url.host:
+        raise ValueError
+    if url.scheme != "https" and not (
+        url.scheme == "http" and url.host in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError
+    token = Path(os.environ["KB_TOKEN_FILE"]).read_text().strip()
+    if not token or not token.isascii() or not token.isprintable():
+        raise ValueError
+    tls = ssl.create_default_context(cafile=os.getenv("KB_CA_FILE") or None)
+    limits = httpx.Limits(max_connections=args.concurrency, max_keepalive_connections=args.concurrency)
+    async with httpx.AsyncClient(
+        base_url=url,
+        trust_env=False,
+        follow_redirects=False,
+        verify=tls,
+        headers={"Authorization": "Bearer " + token},
+        limits=limits,
+        timeout=10,
+    ) as client:
+        return await evaluate(client, **vars(args))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seconds", type=float, default=30)
+    parser.add_argument("--qps", type=float, default=50)
+    parser.add_argument("--concurrency", type=int, default=8)
+    parser.add_argument("--warmup", type=float, default=5, help="warmup duration in seconds")
+    options = parser.parse_args()
+    if not all(
+        math.isfinite(x) and x > 0 for x in (options.seconds, options.qps, options.concurrency)
+    ) or not (math.isfinite(options.warmup) and options.warmup >= 0):
+        parser.error("Use positive duration, rate and concurrency, and nonnegative warmup")
+    try:
+        result = asyncio.run(main(options))
+    except (KeyError, ValueError, httpx.InvalidURL, OSError, ExceptionGroup):
+        print(
+            json.dumps(
+                {"passed": False, "error": "Check configuration, fixture and service availability"}
+            )
+        )
+        sys.exit(2)
+    print(json.dumps(result, indent=2))
+    sys.exit(0 if result["passed"] else 1)

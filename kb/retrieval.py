@@ -60,9 +60,11 @@ def search(store, db, user, body: ContentQuery, mode):
     )
     generation = setting(db, "catalog_generation")
     index_generation = setting(db, "index_generation")
-    rows = filter_assets(by_collection(db, allowed), body.filters, body.include_history)
-    names = names_in_query(rows, body.q)
-    if names:
+    rows = filter_assets(by_collection(store, db, allowed), body.filters, body.include_history)
+    series = knowledge.series_in_query(rows, body.q)
+    if series:
+        rows = filter_assets(rows, {"series": series}, body.include_history)
+    elif names := names_in_query(rows, body.q):
         rows = [
             a
             for a in rows

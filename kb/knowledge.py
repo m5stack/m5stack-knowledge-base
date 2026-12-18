@@ -18,7 +18,7 @@ from .catalog import names_in_query
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
-__all__ = ["PARSER_VERSION", "init_index", "parse", "publish", "query", "read_text"]
+__all__ = ["PARSER_VERSION", "init_index", "parse", "publish", "query", "read_text", "series_in_query"]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS extracted(
@@ -343,6 +343,29 @@ def _terms(q, scope, names):
     return text.strip()
 
 
+def series_in_query(assets: list[dict], q: str) -> str | None:
+    """Find explicit series before product matching can narrow a same-named series."""
+    if "系列" not in q:
+        return None
+    before = " ".join(q.partition("系列")[0].split())
+    if not before:
+        return None
+    # Keep the entire ASCII phrase. A hidden or unrecognized "Atomic Base"
+    # must never silently fall back to the unrelated "Base" series.
+    phrase = re.search(r"[a-z0-9_.+-]+(?: [a-z0-9_.+-]+)*$", before, re.IGNORECASE | re.ASCII)
+    labels = {a["series"] for a in assets if a.get("series")}
+    if phrase:
+        return next((s for s in labels if fold(s) == fold(phrase[0])), phrase[0])
+    match = max((s for s in labels if fold(before).endswith(fold(s))), key=len, default=None)
+    if match:
+        return match
+    # Unknown named series are still constraints. Generic quantifiers are not.
+    cjk = re.search(r"[\u3400-\u9fff]+$", before)
+    if cjk and not cjk[0].endswith(("全", "各", "所有", "同一", "哪些", "哪个", "全部")):
+        return cjk[0]
+    return None
+
+
 def _scope(assets, q, resolved, members):
     # Only visible identifiers participate. A new lookup must never widen a
     # caller-supplied scope, even when that scope produced zero candidates.
@@ -359,17 +382,18 @@ def _scope(assets, q, resolved, members):
         and a.get("availability", "available") == "available"
         and a.get("indexed_revision", a["revision"]) == a["revision"]
     ]
-    names = names_in_query(
-        [a if _owner(a) == a.get("product") else {**a, "product": _owner(a)} for a in catalog], q
-    )
-    series = re.search(r"([A-Za-z][\w-]*)\s*系列", q, flags=re.ASCII)
-    series_name = series[1] if series else (resolved.get("series") if not names else None)
-    if not series_name and "系列" in q:
-        series_name = max(
-            (s for s in {a.get("series") for a in catalog} if s and s + "系列" in q.replace(" ", "")),
-            key=len,
-            default=None,
+    series_name = series_in_query(catalog, q)
+    names = []
+    if series_name:
+        # A series such as "摄像头" must not introduce an extra requested fact.
+        pattern = r"\s+".join(re.escape(word) for word in series_name.split())
+        q = re.sub(pattern + r"\s*系列", " ", q, count=1, flags=re.IGNORECASE).strip()
+    else:
+        names = names_in_query(
+            [a if _owner(a) == a.get("product") else {**a, "product": _owner(a)} for a in catalog], q
         )
+        if not names:
+            series_name = resolved.get("series")
     if series_name:
         catalog = [a for a in catalog if fold(a.get("series")) == fold(series_name)]
         assets = [a for a in assets if fold(a.get("series")) == fold(series_name)]

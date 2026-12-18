@@ -7,8 +7,9 @@ import json
 import os
 import secrets
 import sqlite3
+import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -114,6 +115,9 @@ def transaction(db):
 class Store:
     root: Path
     max_bytes: int = 64 * 1024**2
+    # Metadata only. Never retain identities, links, query rankings, snippets or file bytes.
+    catalog: dict = field(default_factory=dict, repr=False, compare=False)
+    catalog_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @classmethod
     def from_env(cls):

@@ -418,6 +418,27 @@ def test_non_latin_series_and_no_authorized_members(db):
     assert knowledge.query(db, [a, b], {"q": "主控"}, "facts", members=[])["results"] == []
 
 
+def test_qualified_series_never_uses_a_shorter_name_or_an_unrelated_fact(db):
+    first = add(db, SPEC + "| SoC | A21 |", "a", "Scout", series="Scout")
+    second = add(db, SPEC + "| SoC | B12 |", "b", "Scout Mini", series="Scout")
+    third = add(db, SPEC + "| SoC | C33 |", "c", "Other", series="Nano Scout")
+    fourth = add(db, SPEC + "| SoC | D44 |\n| 摄像头 | Z902 |", "d", "Vision", series="摄像头")
+    docs = [first, second, third, fourth]
+    assert knowledge.series_in_query(docs, "看看 nano   scout 系列主控") == "Nano Scout"
+    assert knowledge.series_in_query(docs, "Scout 主控") is None
+    for q, values in (
+        ("Scout 系列主控", ["A21", "B12"]),
+        ("看看 nano   scout 系列主控", ["C33"]),
+        ("摄像头系列的主控", ["D44"]),
+        ("请问摄像头 系列的主控", ["D44"]),
+    ):
+        assert [x["value"] for x in ask(db, docs, q)["results"]] == values
+    for q in ["Nano Scout 系列主控", "不存在系列主控", "Unknown 系列主控"]:
+        result = ask(db, [first, second], q)
+        assert result["results"] == []
+        assert result["outcome"] == "insufficient_evidence"
+
+
 @pytest.mark.parametrize("mode", ["search", "facts"])
 @pytest.mark.parametrize(
     "q",

@@ -63,21 +63,46 @@ class Rollback(Model):
     expected_revision: int = Field(ge=1)
 
 
-def by_collection(db, allowed):
+def by_collection(store, db, allowed):
+    """Decode each authorized collection once per manifest/index generation.
+
+    The caller has already computed a fresh allowlist. Only the raw rows for
+    those collections participate. All projections and grants stay request-local.
+    """
     if not allowed:
         return []
-    sql = (
-        ASSET
-        + """ AND revision=current_revision
-                      AND collection IN (SELECT value FROM json_each(?))
-                      ORDER BY collection,d.path,asset_id"""
-    )
-    heads = {r[0][5:]: r[1] for r in db.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'")}
-    assets = [as_asset(r) for r in db.execute(sql, (canonical(allowed),))]
-    for row in assets:
-        if row["collection"] in heads:
-            row["is_current"] = row.get("commit") == heads[row["collection"]]
-    return assets
+    with store.catalog_lock:
+        version = tuple(
+            db.execute("""SELECT
+          (SELECT v FROM settings WHERE k='catalog_generation'),
+          (SELECT v FROM settings WHERE k='index_generation'),
+          (SELECT v FROM settings WHERE k='cursor_secret')""").fetchone()
+        )
+        if store.catalog.get("version") != version:
+            store.catalog.clear()
+            store.catalog.update(version=version, collections={})
+        sections = store.catalog["collections"]
+        missing = [c for c in allowed if c not in sections]
+        if missing:
+            sql = (
+                ASSET
+                + """ AND revision=current_revision
+                          AND collection IN (SELECT value FROM json_each(?))
+                          ORDER BY collection,d.path,asset_id"""
+            )
+            groups = {name: [] for name in missing}
+            heads = {
+                r[0][5:]: r[1]
+                for r in db.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'")
+            }
+            for row in db.execute(sql, (canonical(missing),)):
+                asset = as_asset(row)
+                collection = asset["collection"]
+                if collection in heads:
+                    asset["is_current"] = asset.get("commit") == heads[collection]
+                groups[collection].append(asset)
+            sections.update(groups)
+        return [item for name in allowed for item in sections[name]]
 
 
 def link(asset_id):
@@ -124,7 +149,7 @@ def find_files(store, db, user: Identity, query: FileQuery):
     allowed = user.restrict("files.read", query.collections, query.filters)
     check(query.q.strip() or query.filters, 400, "Provide q or filters")
     generation = int(setting(db, "catalog_generation"))
-    assets = by_collection(db, allowed)
+    assets = by_collection(store, db, allowed)
     raw = query.model_dump(exclude_none=True)
     if query.evidence_collections:
         user.restrict("search", query.evidence_collections)
@@ -151,7 +176,7 @@ def directory(store, db, user: Identity, query: Directory):
     prefix = path + "/" if path else ""
     if query.commit:
         filters["commit"] = query.commit
-    rows = filter_assets(by_collection(db, allowed), filters)
+    rows = filter_assets(by_collection(store, db, allowed), filters)
     folders = set()
     files = []
     for row in rows:
@@ -163,6 +188,8 @@ def directory(store, db, user: Identity, query: Directory):
             else:
                 files.append(row)
     items = [{"name": n, "path": prefix + n} for n in sorted(folders)] + files
+    user.recheck(db)
+    check(generation == int(setting(db, "catalog_generation")), 409, "Catalog changed, repeat query")
     results, cursor = page(db, user, query, generation, items)
     return {
         "catalog_generation": generation,
