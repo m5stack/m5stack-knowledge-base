@@ -20,6 +20,7 @@ import httpx
 FILES = "/api/v1/files"
 ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 SHA = re.compile(r"[a-f0-9]{64}")
+NOTICES = {"license": "license", "attribution": "generated_attribution"}
 FIELDS = (
     "asset_id",
     "revision",
@@ -140,9 +141,9 @@ def shared_sources(row):
     return result
 
 
-def license_file(row):
-    """Only accept a separately addressable, same-revision license."""
-    item = row.get("license_file")
+def notice_file(row, name):
+    """Pin an upstream license to its commit, or generated credits to their digest."""
+    item = row.get(name + "_file")
     if item is None:
         return None
     if (
@@ -156,7 +157,7 @@ def license_file(row):
         or type(item["revision"]) is not int
         or item["revision"] < 1
         or not item["source_rev"]
-        or item["source_rev"] != row["source_rev"]
+        or item["source_rev"] != (row["source_rev"] if name == "license" else item["sha256"])
     ):
         raise Failure("invalid_response")
     return {
@@ -203,8 +204,9 @@ def find(http, args):
             item["source_citation"] = citation_source(row["source_citation"])
         if sources := shared_sources(row):
             item["source_citations"] = sources
-        if license_record := license_file(row):
-            item["license_file"] = license_record
+        for name in NOTICES:
+            if pin := notice_file(row, name):
+                item[name + "_file"] = pin
         result["results"].append(item)
     return result
 
@@ -254,27 +256,30 @@ def deliver(http, asset, output):
 
 
 def get(http, args):
-    notice = getattr(args, "license_output", None)
-    if os.path.lexists(args.output) or (notice and os.path.lexists(notice)):
+    outputs = {name: getattr(args, name + "_output", None) for name in NOTICES}
+    if any(path and os.path.lexists(path) for path in [args.output, *outputs.values()]):
         raise Failure("output_exists")
     asset = original(http, args.mcp, args.asset_id, args.sha256)
-    if notice:
-        pin = license_file(asset)
+    notices = {}
+    for name, output in outputs.items():
+        if not output:
+            continue
+        pin = notice_file(asset, name)
         if not pin:
-            raise Failure("license_unavailable")
+            raise Failure(name + "_unavailable")
         document = original(http, args.mcp, pin["asset_id"], pin["sha256"])
         if (
-            document.get("role") != "license"
+            document.get("role") != NOTICES[name]
             or document["revision"] != document["current_revision"]
             or any(document.get(k) != v for k, v in pin.items())
         ):
-            raise Failure("license_mismatch")
-        # Each verified file is published without overwriting prior output.
-        # An interrupted pair may leave only the verified license on disk.
-        receipt = deliver(http, document, notice)
+            raise Failure(name + "_mismatch")
+        notices[name] = document
+    # Preflight every requested notice before creating the first file. Each
+    # download rechecks access, so a later failure may leave verified notices.
+    receipts = {name + "_file": deliver(http, doc, outputs[name]) for name, doc in notices.items()}
     result = deliver(http, asset, args.output)
-    if notice:
-        result["license_file"] = receipt
+    result.update(receipts)
     return result
 
 
@@ -308,6 +313,7 @@ def parse(argv):
     fetch.add_argument("--sha256", "--expected-sha256", required=True, type=str.lower)
     fetch.add_argument("--output", required=True)
     fetch.add_argument("--license-output", help="First save the linked license at a separate new path")
+    fetch.add_argument("--attribution-output", help="Save the linked credits at a separate new path")
     args = parser.parse_args(argv)
     args.mcp = getattr(args, "mcp", False)
     if args.command == "find":
@@ -316,19 +322,22 @@ def parse(argv):
     else:
         if not ID.fullmatch(args.asset_id) or not SHA.fullmatch(args.sha256):
             parser.error("Provide the asset ID and full SHA-256")
-        if os.path.basename(args.output) in {"", ".", ".."}:
-            parser.error("Provide an output filename")
-        args.output = Path(args.output)
-        if args.license_output is not None:
-            if os.path.basename(args.license_output) in {"", ".", ".."}:
-                parser.error("Provide a license filename")
-            args.license_output = Path(args.license_output)
+        paths = set()
+        for key in ("output", "license_output", "attribution_output"):
+            raw = getattr(args, key)
+            if raw is None:
+                continue
+            if os.path.basename(raw) in {"", ".", ".."}:
+                parser.error("Provide an output filename")
+            path = Path(raw)
+            setattr(args, key, path)
             try:
-                same = args.license_output.resolve() == args.output.resolve()
+                resolved = path.resolve()
             except (OSError, RuntimeError):
                 parser.error("Invalid output paths")
-            if same:
+            if resolved in paths:
                 parser.error("Choose separate output paths")
+            paths.add(resolved)
     return args
 
 

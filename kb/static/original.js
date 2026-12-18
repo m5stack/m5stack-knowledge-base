@@ -9,7 +9,7 @@ export const availability = {
 const roles = {
   mainboard: '主板', accessory: '配件', base: '底座', example: '示例',
   pcb: 'PCB 工程', mechanical: '结构设计', template: '模板', footprint: '封装', firmware: '固件', guide: '使用指南',
-  library: '库文件', license: '许可证', component: '元器件', rule: '规则',
+  library: '库文件', license: '许可证', generated_attribution: '署名说明（生成）', component: '元器件', rule: '规则',
   api_reference: 'API 参考', manifest: '发布清单', rebuild: '重建说明',
 };
 export const parseStates = {
@@ -183,8 +183,8 @@ function productSources(asset, selection) {
   return group;
 }
 
-export function openAsset(id, navigate, selection, license) {
-  const { panel, content, signal } = dialog(license ? '许可文件' : '原件详情');
+export function openAsset(id, navigate, selection, expected) {
+  const { panel, content, signal } = dialog(expected?.title || '原件详情');
   const message = status();
   const actions = el('div', 'actions');
   content.append(message);
@@ -193,11 +193,11 @@ export function openAsset(id, navigate, selection, license) {
     try {
       const asset = await api('/files/' + idPart(id), { signal });
       if (asset.asset_id !== id) throw new Error('返回的原件与选择不一致。');
-      if (license && (asset.role !== 'license' || !canDownload(asset)
+      if (expected && (asset.role !== expected.role || !canDownload(asset)
         || asset.current_revision !== asset.revision
         || !['collection', 'asset_id', 'revision', 'source_rev', 'size_bytes', 'sha256']
-          .every(field => asset[field] === license[field]))) {
-        throw new Error('许可文件已变更或不可用，请重新查询原件。');
+          .every(field => asset[field] === expected.pin[field]))) {
+        throw new Error(expected.title + '已变更或不可用，请重新查询原件。');
       }
       notify(message);
       const shared = Boolean(selection) || Array.isArray(asset.source_citations);
@@ -237,10 +237,18 @@ export function openAsset(id, navigate, selection, license) {
         actions.append(button('读正文', () => readText(asset), 'outline', 'book'));
       }
       const source = asset.source_citation;
-      const notice = asset.license_file;
-      if (!license && notice?.collection === 'licenses' && canReadFile('licenses')
-        && notice.source_rev === asset.source_rev && notice.asset_id && notice.asset_id !== id) {
-        actions.append(button('查看许可证', () => openAsset(notice.asset_id, navigate, null, notice), 'outline', 'file'));
+      if (!expected && canReadFile('licenses')) {
+        const related = [
+          [asset.license_file, 'license', '许可文件', '查看许可证', asset.source_rev],
+          [asset.attribution_file, 'generated_attribution', '署名说明', '查看署名', asset.attribution_file?.sha256],
+        ];
+        for (const [pin, role, title, label, revision] of related) {
+          if (pin?.collection === 'licenses' && pin.asset_id && pin.asset_id !== id
+            && revision && pin.source_rev === revision) {
+            const show = () => openAsset(pin.asset_id, navigate, null, { pin, role, title });
+            actions.append(button(label, show, 'outline', 'file'));
+          }
+        }
       }
       if (!shared && source?.doc_id && canReadText(source.collection)) {
         actions.append(button('定位来源行', () => readText(source), 'outline', 'book'));

@@ -24,8 +24,9 @@ from .originals import (
     document_key,
     lookup,
     metadata,
+    notices,
     publish,
-    source_license,
+    source_notice,
     stage,
     unavailable,
     verified_bytes,
@@ -193,14 +194,17 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     line = item.pop("evidence_line", None)
     sha = item.pop("evidence_sha256", None)
     revision = item.pop("evidence_source_rev", None)
-    license_ref = item.pop("license_ref", None)
-    if license_ref and "licenses" in user.allowed("files.read"):
-        document = source_license(db, license_ref, item["source_rev"])
-        if document:
-            item["license_file"] = {
+    item.pop("license_ref", None)
+    item.pop("attribution_ref", None)
+    if "licenses" in user.allowed("files.read"):
+        for name, role, ref, notice_revision in notices(asset):
+            document = source_notice(db, role, ref, notice_revision)
+            if not document:
+                continue
+            item[name + "_file"] = {
                 "collection": "licenses",
-                "filename": license_ref["path"].rsplit("/", 1)[-1],
-                "source_rev": item["source_rev"],
+                "filename": ref["path"].rsplit("/", 1)[-1],
+                "source_rev": notice_revision,
                 **dict(document),
             }
     sources = item.pop("product_sources", None)
@@ -385,6 +389,7 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
                 "evidence_sha256",
                 "evidence_source_rev",
                 "license_ref",
+                "attribution_ref",
                 "product_sources",
             },
             400,

@@ -18,6 +18,8 @@ LICENSE = b"Fixture license\n"
 PAGE = b"# Alpha\nReference to Alpha.stl\n"
 EVIDENCE = "docs/alpha.md"
 NOTICE = "Hardware/LICENSE"
+ATTRIBUTION = b"Generated credits for the unmodified fixture\n"
+CREDIT_PATH = "Hardware/ATTRIBUTION.txt"
 DOCS = "a" * 40
 SOURCE = "b" * 40
 PRODUCT = {"product": "Unit Alpha", "sku": "T450"}
@@ -206,13 +208,13 @@ def test_explicit_revision_cannot_be_unbound(change):
         metadata("design-sources", "x", original(**change))
 
 
-@pytest.mark.parametrize("name", ["license_ref", "evidence_source_rev"])
+@pytest.mark.parametrize("name", ["license_ref", "attribution_ref", "evidence_source_rev"])
 def test_non_connector_cannot_supply_related_revision(client, key, name):
     auth = key(scopes=["write"], write_collections=["progress"])
     response = client.put(
         "/api/v1/collections/progress/docs/item",
         headers=auth,
-        json={"markdown": "# Report", "metadata": {name: original()[name]}},
+        json={"markdown": "# Report", "metadata": {name: original().get(name, {})}},
     )
     assert response.status_code == 400 and "reserved" in response.text
 
@@ -270,3 +272,112 @@ def test_revocation_between_license_and_original(store, roles, tmp_path, monkeyp
             cli.get(http, args)
         assert denied.value.report["status"] == 401
         assert notice.read_bytes() == LICENSE and not out.exists()
+
+
+def credits(store, data=ATTRIBUTION, expected=0, **changes):
+    with store.connect() as db, transaction(db):
+        return publish(
+            db,
+            "licenses",
+            "credit",
+            {"path": CREDIT_PATH, "role": "generated_attribution", "source_rev": sha(data), **changes},
+            stage(store, CREDIT_PATH, data),
+            expected=expected,
+        )
+
+
+def linked(store, **changes):
+    with store.connect() as db, transaction(db):
+        ref = {"path": CREDIT_PATH, "sha256": sha(ATTRIBUTION)}
+        meta = original(attribution_ref=ref, **changes)
+        return publish(db, "design-sources", "body", meta, stage(store, "Alpha.stl", SHAPE))
+
+
+@pytest.mark.parametrize("mcp", [False, True])
+def test_generated_credits_are_pinned_separately_and_preflighted_before_any_file(
+    store, roles, tmp_path, mcp
+):
+    terms(store)
+    credit = credits(store)
+    design = linked(store)
+    out, notice, by = (tmp_path / f for f in ("out", "notice", "credits"))
+    flags = ["--mcp"] if mcp else []
+    args = cli.parse(
+        [
+            "get",
+            "--asset-id",
+            design["asset_id"],
+            "--sha256",
+            sha(SHAPE),
+            "--output",
+            str(out),
+            "--license-output",
+            str(notice),
+            "--attribution-output",
+            str(by),
+            *flags,
+        ]
+    )
+    with service(store, True) as http:
+        for i, actor in enumerate(roles):
+            http.headers.update(actor)
+            row = cli.metadata(http, mcp, "get_original_file", {"asset_id": design["asset_id"]})
+            summary = cli.find(http, cli.parse(["find", "--q", "Alpha.stl", *flags]))["results"][0]
+            for result in (row, summary):
+                assert "attribution_ref" not in result and CREDIT_PATH not in json.dumps(result)
+                if i < 2:
+                    assert all(
+                        value not in json.dumps(result)
+                        for value in (sha(ATTRIBUTION), credit["asset_id"], "attribution_file")
+                    )
+                else:
+                    pin = result["attribution_file"]
+                    assert pin["source_rev"] == pin["sha256"] == sha(ATTRIBUTION)
+                    assert pin["asset_id"] == credit["asset_id"]
+                    assert result["license_file"]["source_rev"] == SOURCE
+        by.write_bytes(b"existing")
+        with pytest.raises(cli.Failure, match="output_exists"):
+            cli.get(http, args)
+        assert not out.exists() and not notice.exists() and by.read_bytes() == b"existing"
+        by.unlink()
+        receipt = cli.get(http, args)
+        assert receipt["attribution_file"]["sha256"] == sha(ATTRIBUTION)
+        assert [p.read_bytes() for p in (notice, by, out)] == [LICENSE, ATTRIBUTION, SHAPE]
+        for path in (out, notice, by):
+            path.unlink()
+        credits(store, data=b"new credits", expected=1)
+        with pytest.raises(cli.Failure, match="attribution_unavailable"):
+            cli.get(http, args)
+        assert not any(p.exists() for p in (notice, by, out))
+
+
+@pytest.mark.parametrize(
+    "change", [None, {"role": "license"}, {"source_rev": SOURCE}, {"data": b"wrong"}]
+)
+def test_credits_require_their_own_generated_role_snapshot_and_content(store, roles, change):
+    terms(store)
+    if change:
+        credits(store, **change)
+    with pytest.raises(HTTPException, match="Missing attribution"):
+        linked(store)
+    with pytest.raises(HTTPException, match="separate license"):
+        linked(store, license_ref=None)
+
+
+def test_credits_cannot_share_an_output_path():
+    with pytest.raises(SystemExit, match="2"):
+        cli.parse(
+            [
+                "get",
+                "--asset-id",
+                "a",
+                "--sha256",
+                sha(SHAPE),
+                "--output",
+                "out",
+                "--license-output",
+                "notice",
+                "--attribution-output",
+                "other/../notice",
+            ]
+        )

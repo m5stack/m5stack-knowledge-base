@@ -88,7 +88,7 @@ PARSED = {"md", "txt", "rst", "pdf"}
 
 
 class LicenseRef(Model):
-    """An explicit same-snapshot record in the independently granted licenses collection."""
+    """One pinned record in the independently granted licenses collection."""
 
     path: str
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -133,6 +133,7 @@ class Metadata(Model):
     evidence_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     evidence_source_rev: Short | None = None
     license_ref: LicenseRef | None = None
+    attribution_ref: LicenseRef | None = None
     product_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
 
 
@@ -207,6 +208,13 @@ def metadata(collection, key, values):
             collection != "licenses" and m.source_rev and m.role != "license",
             400,
             "A license reference requires an original with a source revision",
+        )
+    if m.attribution_ref:
+        m.attribution_ref.path = relative(m.attribution_ref.path)
+        check(
+            m.license_ref is not None and m.attribution_ref.path != m.license_ref.path,
+            400,
+            "Attribution requires a separate license",
         )
     if m.product_sources:
         _shared_manual(collection, m)
@@ -419,16 +427,24 @@ def document_key(key):
     return key
 
 
-def source_license(db, ref, revision):
-    """Resolve only a current, approved license at the pinned revision and digest."""
+def notices(values):
+    """Upstream terms belong to the source commit. Generated credits have their own digest."""
+    if ref := values.get("license_ref"):
+        yield "license", "license", ref, values["source_rev"]
+    if ref := values.get("attribution_ref"):
+        yield "attribution", "generated_attribution", ref, ref["sha256"]
+
+
+def source_notice(db, role, ref, revision):
+    """Resolve only the exact current file. Do not reuse an older or differently typed notice."""
     return db.execute(
         """SELECT a.asset_id,a.revision,a.sha256,a.size_bytes
            FROM documents d JOIN assets a USING(doc_id)
            JOIN collections c ON c.id=d.collection
            WHERE d.collection='licenses' AND c.channel='sync' AND d.path=? AND d.deleted_at IS NULL
              AND a.revision=d.current_revision AND a.availability='available' AND a.sha256=?
-             AND json_extract(a.metadata,'$.source_rev')=? AND json_extract(a.metadata,'$.role')='license'""",
-        (ref["path"], ref["sha256"], revision),
+             AND json_extract(a.metadata,'$.source_rev')=? AND json_extract(a.metadata,'$.role')=?""",
+        (ref["path"], ref["sha256"], revision, role),
     ).fetchone()
 
 
@@ -454,7 +470,13 @@ def publish(
     check(
         not any(
             values.get(field)
-            for field in ("evidence_sha256", "product_sources", "evidence_source_rev", "license_ref")
+            for field in (
+                "evidence_sha256",
+                "product_sources",
+                "evidence_source_rev",
+                "license_ref",
+                "attribution_ref",
+            )
         )
         or policy["channel"] == "sync",
         400,
@@ -490,11 +512,11 @@ def publish(
         check(policy["channel"] == "sync", 403, "Wrong source channel")
     check_revision(before, expected, create)
     values = metadata(collection, key, values)
-    if ref := values.get("license_ref"):
+    for name, role, ref, revision in notices(values):
         check(
-            source_license(db, ref, values["source_rev"]),
+            source_notice(db, role, ref, revision),
             409,
-            "Missing license for this source revision",
+            f"Missing {name} for this source revision",
         )
     meta = canonical(values)
     sha = blob.sha256 if blob else None
