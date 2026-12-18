@@ -214,6 +214,11 @@ def test_separate_passage_fallback_and_structured_rank():
     assert stats["first_complete"] == stats["passage_fallback_first"] == stats["structured_top10"] == 1
     assert stats["structured_first"] == stats["passage_fallback_top10"] == 0
     assert report["cases"][0]["ranks"] == [{"line": 47, "fact": [2], "passage": [1]}]
+    assert report["first_with_review"] == 0
+    body["results"][0]["review_required"] = True
+    reviewed = bench.score({"blind-01": body})
+    assert reviewed["first_with_review"] == reviewed["passed"] == 1
+    assert reviewed["by_expect"] == report["by_expect"]
     body["results"][0]["snippet"] = "包装尺寸 | 128.0 x 24.0 x 23.0mm"
     assert not assess(1, body)["first_complete"]
     body = capture(19)

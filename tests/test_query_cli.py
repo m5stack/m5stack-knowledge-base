@@ -64,6 +64,7 @@ def live(request):
                     SPEC + f"| Flash | {size}MB | 标准配置 |\n"
                     "| 待机电流 | USB 5V@23mA / Grove 3V@12mA | 待机 |\n"
                     "\n## 引脚\n信号 CTRL_ENABLE 控制输出。\n"
+                    "\n## 规格参数\n|项目|参数|\n|---|---|\n| 机械端子间距 | 2.8 mm |\n"
                 )
                 publish(
                     db,
@@ -192,6 +193,19 @@ def test_two_authorized_queries_are_scoped_independently(live):
     hit = only["content"]["results"][0]
     assert hit["type"] == "passage" and "CTRL_ENABLE" in hit["snippet"]
     assert hit["citation"]["line_start"] <= 7 <= hit["citation"]["line_end"]
+
+
+def test_related_source_only_is_preserved_by_the_client(live):
+    invoke, *_ = live
+    content = invoke("DemoBoard 接线端子之间的间距是多少毫米", "--collection", "products-docs")[
+        "content"
+    ]
+    assert content["outcome"] == "found"
+    (row,) = content["results"]
+    assert row["type"] == "passage" and row["review_required"] is True
+    assert "2.8 mm" in row["snippet"]
+    assert "value" not in row and "matched_condition" not in row
+    assert row["citation"]["line_start"] == row["citation"]["line_end"] == 13
 
 
 def test_one_denied_side_does_not_drop_or_widen_the_other(live):

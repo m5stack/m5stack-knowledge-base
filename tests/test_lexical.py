@@ -339,6 +339,30 @@ def test_partial_suffix_needs_an_unambiguous_label_and_compatible_range(page):
         assert answer["results"][0]["value"] == expected
     for q in ("隔离电压是多少 mV", "发射频率范围是多少", "接口阻抗是多少"):
         assert ask("Gauge9 " + q)["outcome"] != "found"
+    choice = ask("Gauge9 接口阻抗是多少", limit=1)
+    assert choice["outcome"] == "ambiguous" and choice["clarification"]
+    assert choice["total"] == 2 and len(choice["results"]) == 1
+
+
+def test_paraphrased_measurement_returns_a_source_not_a_new_fact(page):
+    add, ask = page
+    add(
+        SPEC
+        + "|机械端子间距|2.8 mm|\n|感应线圈直径|8.8 mm|\n"
+        + "\n## 版本记录\n|项目|参数|\n|---|---|\n|机械端子间距|9.9 mm|"
+    )
+    q = "Gauge9 接线端子之间的间距是多少毫米"
+    for limit in [1, 10, 100]:
+        body = ask(q, limit=limit)
+        assert body["outcome"] == "found" and body["total"] == 1
+        (row,) = body["results"]
+        assert row["type"] == "passage" and row["review_required"] is True
+        assert row["citation"]["line_start"] == 4 and "2.8 mm" in row["snippet"]
+        assert all(k not in row for k in ("value", "matched_keys", "matched_condition"))
+    for wrong in ("接线端子之间的间距是多少厘米", "线圈的工作频率多少", "端子电压有几伏"):
+        assert ask("Gauge9 " + wrong)["outcome"] == "insufficient_evidence"
+    assert not ask(q, mode="facts")["results"]
+    assert not ask(q, visible=[])["results"]
 
 
 @pytest.mark.parametrize("unit", ["uA", "µA", "μA"])

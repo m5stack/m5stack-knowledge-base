@@ -15,6 +15,9 @@ export function evidence(result, openAsset) {
     ? compact([result.product, result.attribute || result.key])
     : compact([result.product, result.heading || result.title || result.section || c.filename || collectionName(c.collection)]);
   const body = el('article', 'evidence', el('h3', '', title || '原文证据'));
+  if (result.type === 'passage' && result.review_required === true) {
+    body.append(el('p', 'sub', '相关规格原文，请核对字段和适用条件。'));
+  }
   if (result.matched_condition) {
     const values = el('dl', 'condition-values',
       el('dt', '', '匹配条件与数值'), el('dd', 'fact-value', result.matched_condition));

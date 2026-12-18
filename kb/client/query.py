@@ -65,6 +65,10 @@ def evidence(row):
         item.update(strings(row, ("heading", "snippet")))
         if not item.get("snippet"):
             raise Failure("invalid_response")
+        if "review_required" in row:
+            if type(row["review_required"]) is not bool:
+                raise Failure("invalid_response")
+            item["review_required"] = row["review_required"]
     else:
         raise Failure("invalid_response")
     cite = row["citation"]

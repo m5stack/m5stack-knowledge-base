@@ -305,6 +305,7 @@ def _assess(data, case, response):
         "ranks": ranks,
         "matched_ranks": matched,
         "wrong_model_ranks": wrong,
+        "review_ranks": [i for i, row in enumerate(rows, 1) if row.get("review_required") is True],
         "first_checks": [labels[0] for labels in matrix if labels],
     }
     if positive:
@@ -342,6 +343,10 @@ def score(responses: dict[str, dict], suite="semantic") -> dict:
         "total": len(cases),
         "passed": sum(c["passed"] for c in cases),
         "positive_total": sum(c["expected"] in POSITIVE for c in cases),
+        "first_with_review": sum(
+            c.get("first_complete", False) and bool(set(c["matched_ranks"]) & set(c["review_ranks"]))
+            for c in cases
+        ),
         "first_complete": sum(c.get("first_complete", False) for c in cases),
         "top10_complete": sum(c.get("top10_complete", False) for c in cases),
         "wrong_model_first": sum(1 in c["wrong_model_ranks"] for c in cases),

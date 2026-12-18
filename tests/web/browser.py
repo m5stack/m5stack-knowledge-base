@@ -21,7 +21,10 @@ from kb.worker import run
 
 WIDTHS = (1440, 1024, 768, 390, 320)
 BODY = b"# Progress\r\n\r\nHardware team\r\n"
-PRODUCT = "# DemoChip\n\n## 规格参数\n\n| 规格 | 参数 |\n| --- | --- |\n| Flash | 24 MB |\n"
+PRODUCT = (
+    "# DemoChip\n\n## 规格参数\n\n| 规格 | 参数 |\n| --- | --- |\n| Flash | 24 MB |\n"
+    "| 机械端子间距 | 2.8 mm |\n"
+)
 NAME = "note-" + ("example-" * 12) + "测试.md"
 
 
@@ -635,6 +638,14 @@ def knowledge(page, output, limited=False):
     q.press("Enter")
     expect(page.locator(".results:visible .notice.warn")).to_have_text("DemoChip 缺少续航时间的证据。")
     btn(page, "内容").click()
+    page.get_by_role("searchbox").fill("DemoChip 接线端子之间的间距是多少毫米")
+    page.get_by_role("searchbox").press("Enter")
+    expect(row).to_contain_text("相关规格原文，请核对字段和适用条件。")
+    expect(row.locator("blockquote")).to_contain_text("2.8 mm")
+    expect(row.locator(".fact-value")).to_have_count(0)
+    btn(row, "读正文").click()
+    expect(page.locator(".marked")).to_contain_text("机械端子间距")
+    page.keyboard.press("Escape")
     page.get_by_role("searchbox").fill("DemoChip")
     page.get_by_role("searchbox").press("Enter")
     expect(page.locator(".results:visible .evidence").first).to_contain_text("DemoChip")

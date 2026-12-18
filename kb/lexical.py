@@ -535,6 +535,7 @@ def _labels(db, scope, text, keys):
         [selected[coord] for coord in sorted(selected)],
         missing,
         ambiguous,
+        facts,
     )
 
 
@@ -609,6 +610,39 @@ def _passage_score(query, rows, units, quantitative, keys):
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
+def _table_excerpts(query, pool, facts, units):
+    """Preserve relevant FTS hits when the question paraphrases a field.
+
+    A measurement in a two-column specification can be worth reading
+    without establishing a unique attribute mapping. Do not use arbitrary
+    Markdown or comparison columns as a surrogate for a product spec.
+    """
+    by_line = {
+        (row["citation"]["asset_id"], row["citation"]["line_start"]): row
+        for row in facts
+        if row["origin"] == "spec" and row["citation"]["column"] == 2
+    }
+    wanted = _words(_FILL.sub(" ", query)) - _subjects(query)
+    candidates = []
+    for hit in pool:
+        loc = hit["citation"]
+        if hit["type"] != "passage" or loc["line_start"] != loc["line_end"]:
+            continue
+        row = by_line.get((loc["asset_id"], loc["line_start"]))
+        if not row or row["attribute"] not in hit["snippet"] or row["value"] not in hit["snippet"]:
+            continue
+        label = _normalize(row["attribute"])
+        shared = wanted & _words(label)
+        # A mode alone ("输入", "空载", etc.) is not the requested property.
+        if not any(not _MODE.fullmatch(w) for w in shared):
+            continue
+        check = dict(row)
+        if not _fact_support(check, query, units, True) or check.get("_ask_condition"):
+            continue
+        candidates.append({**hit, "review_required": True})
+    return candidates
+
+
 def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     """Refine only unambiguous product-page searches, before returning a page.
 
@@ -661,7 +695,7 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
         ).fetchone()
     ):
         return response
-    labels, missing, ambiguous = _labels(db, scope, text, keys)
+    labels, missing, ambiguous, source = _labels(db, scope, text, keys)
     if labels:
         facts, conflict = choose_facts(labels, [], rest)
         if required and not {fold(word) for word in required} <= {
@@ -702,6 +736,16 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
             "results": ordered,
         }
     if quantitative:
+        if not keys and not _CLAUSE.search(text):
+            nearby = _table_excerpts(text, pool[:_POOL], source, units)
+            if nearby:
+                result = {**response, "outcome": "found", "total": len(nearby), "results": nearby}
+                if len(nearby) > 1:
+                    result.update(
+                        outcome="ambiguous",
+                        clarification="有多行相关规格，请确认所需的字段和适用条件。",
+                    )
+                return result
         return {**response, "outcome": "insufficient_evidence", "total": 0, "results": []}
     if _subjects(text) or (
         _parts(text) and not any(_parts(text) <= _parts(fold(row["snippet"])) for row in pool[:_POOL])

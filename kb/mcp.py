@@ -60,7 +60,11 @@ TOOLS = {
     "search": (
         "search",
         ContentQuery,
-        "Search visible evidence. Cite immutable revisions. On ambiguous, ask for clarification. Respect missing evidence and conflicts.",
+        (
+            "Search visible evidence. Cite immutable revisions. On ambiguous, ask for clarification. "
+            "Respect missing evidence and conflicts. A review_required passage is a reading lead. "
+            "Check its field and conditions before using a value."
+        ),
     ),
     "facts": (
         "search",
