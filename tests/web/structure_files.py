@@ -234,7 +234,7 @@ def journey(page, case, allowed, stage, shots):
     return notice
 
 
-def run(browser, width, origin, shots, stage):
+def run(browser, width, origin, shots, stage, cases):
     context = browser.new_context(
         viewport={"width": width, "height": 844 if width == 320 else 940},
         service_workers="block",
@@ -278,7 +278,7 @@ def run(browser, width, origin, shots, stage):
         assert "kb_session" not in page.evaluate("document.cookie")
         button(page.locator("#sections"), "文件").click()
         notices = []
-        for case in CASES:
+        for case in cases:
             try:
                 notices.append(journey(page, case, allowed, stage, shots))
             except Exception:
@@ -292,7 +292,7 @@ def run(browser, width, origin, shots, stage):
         expect(page.locator("#login")).to_be_visible()
         stage[0] = "request-boundary"
         assert not blocked and not allowed
-        assert downloads == ["license-download", "structure-download"] * len(CASES)
+        assert downloads == ["license-download", "structure-download"] * len(cases)
         return {
             "engine": engine,
             "version": browser.version,
@@ -308,7 +308,7 @@ def run(browser, width, origin, shots, stage):
                     "source_line": t.line,
                     "source_page_sha256": t.page_sha,
                 }
-                for t in CASES
+                for t in cases
             ],
             "license": {
                 "type": "MIT",
@@ -331,6 +331,7 @@ def main(args, stage):
     if not __debug__:
         raise RuntimeError("Assertions required")
     origin = origin_for(args)
+    cases = tuple(t._replace(revision=args.core_revision) if t.sku == "K128" else t for t in CASES)
     engines = args.browser or (
         ["chromium"] if os.environ.get("KB_CA_FILE") else ["chromium", "firefox", "webkit"]
     )
@@ -343,7 +344,7 @@ def main(args, stage):
                 for width in args.width or (320, 1440):
                     stage[0] = "start"
                     try:
-                        reports.append(run(browser, width, origin, args.screenshots, stage))
+                        reports.append(run(browser, width, origin, args.screenshots, stage, cases))
                     except Exception:
                         stage[0] = f"{engine}-{width}-{stage[0]}"
                         raise
@@ -358,6 +359,13 @@ if __name__ == "__main__":
     parser.add_argument("--browser", action="append", choices=("chromium", "firefox", "webkit"))
     parser.add_argument("--width", action="append", type=int, choices=(320, 1440))
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument(
+        "--core-revision",
+        type=int,
+        choices=(1, 2),
+        default=2,
+        help="Expected CoreS3 STL revision. Use 1 for a new library, 2 for an upgraded pilot.",
+    )
     options = parser.parse_args()
     stage = ["setup"]
     try:

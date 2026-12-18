@@ -141,6 +141,15 @@ def sweep(browser, args, origin, entries, stage):
     page.set_default_timeout(12000)
     page.on("download", lambda _: blocked.append("download"))
     page.on("pageerror", lambda _: blocked.append("javascript"))
+    # A shared reader quota can also block the recovery or logout request.
+    # Keep the first failed journey visible without recording URLs or tokens.
+    limited = []
+
+    def on_response(response):
+        if response.status == 429 and not limited:
+            limited.append(stage[0])
+
+    page.on("response", on_response)
     failures = []
     sizes = []
     try:
@@ -156,7 +165,7 @@ def sweep(browser, args, origin, entries, stage):
         for index, target in enumerate(entries, 1):
             try:
                 sizes.append(preview(page, target, stage, allowed))
-            except Exception as exc:  # noqa: BLE001 - report only a fixed stage and digest, never session data
+            except Exception as exc:
                 failures.append(
                     {
                         "index": index,
@@ -166,6 +175,8 @@ def sweep(browser, args, origin, entries, stage):
                     }
                 )
                 allowed.clear()
+                if limited:
+                    raise
                 stage[0] = "recover"
                 page.goto(origin + "/")
                 expect(page.locator("#work")).to_be_visible()
@@ -176,7 +187,7 @@ def sweep(browser, args, origin, entries, stage):
         page.locator("#account").click()
         button(page, "退出登录").click()
         expect(page.locator("#login")).to_be_visible()
-        assert not blocked
+        assert not blocked and not limited
         return {
             "status": "passed" if not failures else "failed",
             "browser": args.browser,
@@ -192,6 +203,20 @@ def sweep(browser, args, origin, entries, stage):
             "by_stage": Counter(f["stage"] for f in failures),
             "failures": failures,
         }
+    except Exception:
+        if limited:
+            stage[0] = "rate-limit"
+            return {
+                "status": "error",
+                "error": "rate_limit",
+                "stage": limited[0],
+                "browser": args.browser,
+                "width": args.width,
+                "total": len(entries),
+                "passed": len(sizes),
+                "failures": failures,
+            }
+        raise
     finally:
         try:
             if page.url.startswith(origin + "/") and page.locator("#work").is_visible():
@@ -215,7 +240,7 @@ def main(args, stage):
         finally:
             browser.close()
     print(json.dumps(report, indent=2))
-    return bool(report["failures"])
+    return {"passed": 0, "failed": 1, "error": 2}[report["status"]]
 
 
 if __name__ == "__main__":
