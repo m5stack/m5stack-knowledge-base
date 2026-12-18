@@ -1,0 +1,299 @@
+"""Combined content/file client against real loopback HTTP and MCP endpoints."""
+
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+from benchmarks.replay_files import FIXTURE, seed, service
+from kb.access import Policy, issue, revoke
+from kb.db import Store, transaction
+from kb.originals import publish, stage
+from kb.worker import run
+from ops import query
+
+QUESTION = "DemoBoard 的 Flash 多大"
+MIXED = [
+    QUESTION,
+    "--facts",
+    "--collection",
+    "products-docs",
+    "--filters",
+    '{"sku":"TEST-B"}',
+    "--files",
+    "找一下 TEST-B 的原理图",
+    "--file-collection",
+    "schematics",
+    "--file-filters",
+    '{"hardware_version":"v2.0"}',
+]
+SPEC = "## 规格参数\n| 项目 | 参数 | 条件 |\n| --- | --- | --- |\n"
+
+
+@pytest.fixture(params=[False, True], ids=["http", "mcp"])
+def live(request):
+    mcp = request.param
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        store = Store(root / "store")
+        fixture = json.loads(FIXTURE.read_text())
+        keys, assets = seed(store, fixture)
+        with store.connect() as db, transaction(db):
+            keys["both"] = issue(
+                db,
+                Policy(
+                    name="both",
+                    scopes=["files.read", "search"],
+                    files_collections=["products-docs", "schematics", "firmware", "datasheets"],
+                    search_collections=["products-docs"],
+                ),
+                actor="fixture",
+            )
+            for key, product, sku, size in (
+                ("base", "DemoBoard", "TEST-B", 12),
+                ("older", "Clash7", "CL7", 3),
+                ("other", "Clash7", "CL7", 6),
+            ):
+                page = f"hidden-folder/{key}.md"
+                body = (
+                    SPEC + f"| Flash | {size}MB | 标准配置 |\n\n## 引脚\n信号 CTRL_ENABLE 控制输出。\n"
+                )
+                publish(
+                    db,
+                    "products-docs",
+                    key,
+                    {"path": page, "product": product, "sku": sku},
+                    stage(store, page, body.encode()),
+                )
+            db.execute("UPDATE collections SET show_path=1")
+        run(store, once=True)
+        token_file = root / "token"
+        with service(store, live=True) as svc:
+
+            def invoke(*args, who="both", code=0):
+                token_file.write_text(keys[who]["token"])
+                result = subprocess.run(
+                    [sys.executable, "-m", "ops.query", *args, *(["--mcp"] if mcp else [])],
+                    env={"BASE_URL": str(svc.base_url), "KB_TOKEN_FILE": str(token_file)},
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                text = result.stdout + result.stderr
+                for private in (
+                    keys[who]["token"],
+                    str(root),
+                    str(svc.base_url),
+                    "/api/",
+                    "links",
+                    "next_cursor",
+                    "hidden-folder",
+                    "resolved_filters",
+                    "doc_key",
+                    "traceback",
+                ):
+                    assert private not in text
+                assert result.returncode == code and not result.stderr
+                return json.loads(result.stdout)
+
+            yield invoke, store, assets, keys, mcp
+        with store.connect() as db:
+            # A missing blob emits original.unavailable without any download.
+            assert not db.execute(
+                "SELECT 1 FROM audit WHERE action LIKE '%/original' OR action='mcp.get_original_file'"
+            ).fetchone()
+
+
+def test_two_authorized_queries_are_scoped_independently(live):
+    invoke, store, assets, _, mcp = live
+    both = invoke(*MIXED)
+    assert both["content"]["outcome"] == both["files"]["outcome"] == "found"
+    (fact,) = both["content"]["results"]
+    assert fact["type"] == "fact" and fact["value"] == "12MB" and fact["unit"] == "MB"
+    assert fact["condition"] == "标准配置" and "snippet" not in fact
+    cite = fact["citation"]
+    assert cite["collection"] == "products-docs"
+    assert cite["revision"] == 1 and cite["doc_id"] and cite["asset_id"]
+    assert cite["line_start"] == cite["line_end"] == 4 and cite["column"] == 2
+    _, receipt, data = assets["a02"]
+    (row,) = both["files"]["results"]
+    assert row["asset_id"] == receipt["asset_id"] and row["hardware_version"] == "v2.0"
+    assert row["sha256"] == hashlib.sha256(data).hexdigest()
+    with store.connect() as db:
+        actions = [r[0] for r in db.execute("SELECT action FROM audit ORDER BY id")]
+        assert actions[-2:] == (
+            ["mcp.facts", "mcp.find_files"]
+            if mcp
+            else ["POST /api/v1/facts", "POST /api/v1/files/search"]
+        )
+
+    only = invoke("DemoBoard CTRL_ENABLE", "--collection", "products-docs")
+    assert set(only) == {"content"} and only["content"]["outcome"] == "found"
+    hit = only["content"]["results"][0]
+    assert hit["type"] == "passage" and "CTRL_ENABLE" in hit["snippet"]
+    assert hit["citation"]["line_start"] <= 7 <= hit["citation"]["line_end"]
+
+
+def test_one_denied_side_does_not_drop_or_widen_the_other(live):
+    invoke, _, _, _, _ = live
+    for actor, denied, ok in (
+        ("text_reader", "files", "content"),
+        ("schematic_reader", "content", "files"),
+    ):
+        body = invoke(*MIXED, who=actor, code=1)
+        assert body[denied]["status"] == 403 and body[denied]["outcome"] == "denied"
+        assert set(body[denied]) == {"outcome", "error", "status"}
+        assert body[ok]["outcome"] == "found" and body[ok]["total"] == 1
+    bad = invoke(QUESTION, "--filters", '{"unsupported":"x"}', "--files", "TEST-M 原理图", code=1)
+    assert bad["content"]["status"] == 400 and bad["files"]["outcome"] == "found"
+    other = invoke(QUESTION, "--files", "TEST-M 原理图", "--file-collection", "rules", code=1)
+    assert other["content"]["outcome"] == "found" and other["files"]["status"] == 403
+
+
+def test_insufficient_conflict_ambiguity_and_missing_originals(live):
+    invoke, _, _, _, _ = live
+    partial = invoke("DemoBoard 的 Flash 和续航", "--files", "DemoBoard 原理图", "--limit", "1")
+    content, files = partial["content"], partial["files"]
+    assert content["outcome"] == "insufficient_evidence" and content["results"][0]["value"] == "12MB"
+    assert content["coverage"]["missing_attributes"] == {"DemoBoard": ["runtime"]}
+    assert files["outcome"] == "ambiguous" and files["clarification"]
+    assert len(files["results"]) == 1 and files["total"] == 2 and files["truncated"] is True
+    conflict = invoke("Clash7 的 Flash 多大", "--facts", "--files", "DemoSensor 数据手册")
+    assert conflict["content"]["outcome"] == "conflict"
+    assert {r["value"] for r in conflict["content"]["results"]} == {"3MB", "6MB"}
+    assert len({r["citation"]["asset_id"] for r in conflict["content"]["results"]}) == 2
+    assert conflict["files"]["results"][0]["availability"] == "reference_only"
+    limited = invoke("Clash7 Flash", "--limit", "1", "--files", "DemoBoard 固件")
+    assert limited["content"]["outcome"] == "conflict" and limited["content"]["truncated"] is True
+    assert limited["files"]["results"][0]["availability"] == "unavailable"
+    empty = invoke("DemoBoard 的续航", "--files", "ghost123.bin")
+    assert empty["content"]["outcome"] == "insufficient_evidence"
+    assert empty["files"] == {"outcome": "not_found", "results": [], "total": 0}
+
+
+def test_revocation_is_checked_on_both_branches(live):
+    invoke, store, _, keys, _ = live
+    assert invoke(*MIXED)["content"]["outcome"] == "found"
+    with store.connect() as db, transaction(db):
+        revoke(db, "fixture", keys["both"]["id"])
+    denied = invoke(*MIXED, code=1)
+    assert set(denied) == {"content", "files"}
+    assert all(
+        result == {"outcome": "denied", "status": 401, "error": "http_error"}
+        for result in denied.values()
+    )
+
+
+@pytest.mark.parametrize("mcp", [False, True])
+@pytest.mark.parametrize("problem", ["diagnostic", "token", "bad_location", "timeout", "rejected"])
+def test_untrusted_diagnostics_never_reach_output(monkeypatch, capsys, mcp, problem):
+    token = "ephemeral-test-identity"
+    private = "server-note-not-for-display"
+    calls = []
+
+    def reply(request):
+        calls.append(request.url.path)
+        file_side = len(calls) == 2
+        assert request.method == "POST" and "original" not in request.url.path
+        if file_side:
+            body = {"outcome": "not_found", "results": [], "total": 0, "debug": private}
+        elif problem == "timeout":
+            raise httpx.ReadTimeout(token + private, request=request)
+        elif problem == "rejected":
+            if not mcp:
+                return httpx.Response(403, json={"detail": token + private})
+            body = {"status": 403, "detail": token + private}
+        else:
+            cite = {
+                "doc_id": "d_doc",
+                "asset_id": "a_file",
+                "revision": 2,
+                "collection": "source",
+                "line_start": 0 if problem == "bad_location" else 2,
+                "line_end": 6,
+                "page": 7,
+                "links": {"original": private},
+                "path": private,
+            }
+            body = {
+                "outcome": "found",
+                "total": 1,
+                "detail": private,
+                "results": [
+                    {
+                        "type": "passage",
+                        "snippet": token if problem == "token" else "sample",
+                        "citation": cite,
+                        "trace": private,
+                    }
+                ],
+            }
+        if mcp:
+            body = {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "structuredContent": body,
+                    "content": [{"type": "text", "text": private}],
+                    "isError": not file_side and problem == "rejected",
+                },
+            }
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(
+        query,
+        "client",
+        lambda: httpx.Client(
+            base_url="http://localhost",
+            transport=httpx.MockTransport(reply),
+            headers={"Authorization": "Bearer " + token},
+            trust_env=False,
+        ),
+    )
+    assert query.main([*MIXED, *(["--mcp"] if mcp else [])]) == int(problem != "diagnostic")
+    stream = capsys.readouterr()
+    assert not stream.err and token not in stream.out and private not in stream.out
+    result = json.loads(stream.out)
+    assert len(calls) == 2 and result["files"]["outcome"] == "not_found"
+    if problem == "diagnostic":
+        assert result["content"]["results"][0]["citation"]["page"] == 7
+    elif problem == "rejected":
+        assert result["content"]["outcome"] == "denied" and result["content"]["status"] == 403
+    else:
+        assert result["content"]["outcome"] == "error"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["  "],
+        ["q", "--files", ""],
+        ["q", "--file-filters", "{}"],
+        ["q", "--file-collection", "test"],
+        ["q", "--limit", "101"],
+        ["q", "--limit", "0"],
+        ["q", "--filters", "[]"],
+        ["q", "--files", "f", "--file-filters", "null"],
+        ["q", "--filters", "invalid"],
+        ["q", "--token", "sensitive-value"],
+    ],
+)
+def test_options_rejected_before_access(args, capsys):
+    with pytest.raises(SystemExit) as err:
+        query.parse(args)
+    assert err.value.code == 2 and "sensitive-value" not in capsys.readouterr().err
+
+
+def test_bad_configuration_is_local_and_redacted(monkeypatch, capsys):
+    monkeypatch.setenv("BASE_URL", "http://never-used.invalid")
+    monkeypatch.setenv("KB_TOKEN_FILE", "private")
+    assert query.main(MIXED) == 2
+    stream = capsys.readouterr()
+    assert not stream.out and json.loads(stream.err) == {"error": "invalid_configuration"}

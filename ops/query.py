@@ -1,0 +1,179 @@
+"""Look up cited evidence and, optionally, independent file candidates.
+
+Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. See docs/QUERY.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import httpx
+
+from .fetch_original import ID, Failure, Parser, checked, client, find, metadata
+
+
+def filters(text):
+    values = json.loads(text)
+    if not isinstance(values, dict):
+        raise argparse.ArgumentTypeError("Expected a JSON object")
+    return values
+
+
+def parse(argv):
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("question", help="Question for search or facts")
+    parser.add_argument("--facts", action="store_true", help="Request structured facts")
+    parser.add_argument("--mcp", action="store_true", help="Use MCP tools for both queries")
+    parser.add_argument("--collection", action="append", help="Content collection, repeatable")
+    parser.add_argument("--filters", type=filters, default={}, metavar="JSON")
+    parser.add_argument("--files", metavar="QUESTION", help="Separate file question, no download")
+    parser.add_argument("--file-collection", action="append", help="File collection, repeatable")
+    parser.add_argument("--file-filters", type=filters, metavar="JSON")
+    parser.add_argument("--limit", type=int, default=5, help="Results per branch, 1–100 (default 5)")
+    args = parser.parse_args(argv)
+    if (
+        not args.question.strip()
+        or not 1 <= args.limit <= 100
+        or (args.files is not None and not args.files.strip())
+        or (args.files is None and (args.file_collection or args.file_filters is not None))
+    ):
+        parser.error("Invalid question, limit or filters")
+    return args
+
+
+def strings(row, fields):
+    values = {k: row[k] for k in fields if row.get(k) is not None}
+    if not all(isinstance(v, str) for v in values.values()):
+        raise Failure("invalid_response")
+    return values
+
+
+def evidence(row):
+    """Only return a fact or excerpt with a revision-bound location."""
+    item = strings(row, ("type", "product", "sku", "hardware_version", "version"))
+    if item["type"] == "fact":
+        item.update(strings(row, ("attribute", "value", "unit", "condition")))
+        if not item.get("attribute") or not item.get("value"):
+            raise Failure("invalid_response")
+    elif item["type"] == "passage":
+        item.update(strings(row, ("heading", "snippet")))
+        if not item.get("snippet"):
+            raise Failure("invalid_response")
+    else:
+        raise Failure("invalid_response")
+    cite = row["citation"]
+    location = strings(cite, ("collection", "doc_id", "asset_id", "refdes"))
+    if not location["collection"] or not all(ID.fullmatch(location[k]) for k in ("doc_id", "asset_id")):
+        raise Failure("invalid_response")
+    for key in ("revision", "line_start", "line_end", "column", "page"):
+        if key in {"column", "page"} and cite.get(key) is None:
+            continue
+        if type(cite[key]) is not int or cite[key] < 1:
+            raise Failure("invalid_response")
+        location[key] = cite[key]
+    if location["line_start"] > location["line_end"]:
+        raise Failure("invalid_response")
+    item["citation"] = location
+    return item
+
+
+def string_list(items):
+    if not isinstance(items, list) or not all(isinstance(v, str) for v in items):
+        raise Failure("invalid_response")
+    return items
+
+
+def content(http, args):
+    mode = "facts" if args.facts else "search"
+    query = {"q": args.question, "filters": args.filters, "limit": args.limit}
+    if args.collection:
+        query["collections"] = args.collection
+    if args.mcp:
+        body = metadata(http, True, mode, query)
+    else:
+        body = checked(http.post("/api/v1/" + mode, json=query)).json()
+    if (
+        body["outcome"] not in {"found", "not_found", "insufficient_evidence", "conflict"}
+        or type(body["total"]) is not int
+        or not isinstance(body["results"], list)
+        or body["total"] < len(body["results"])
+        or (body["outcome"] in {"found", "conflict"} and not body["results"])
+    ):
+        raise Failure("invalid_response")
+    result = {
+        "outcome": body["outcome"],
+        "total": body["total"],
+        "results": [evidence(row) for row in body["results"]],
+    }
+    if body.get("degraded"):
+        result["degraded"] = True
+    coverage = body.get("coverage", {})
+    missing = {
+        k: string_list(coverage[k])
+        for k in ("missing_products", "unindexed_products")
+        if coverage.get(k)
+    }
+    if coverage.get("missing_attributes"):
+        missing["missing_attributes"] = {
+            product: string_list(names) for product, names in coverage["missing_attributes"].items()
+        }
+    if missing:
+        result["coverage"] = missing
+    return result
+
+
+def files(http, args):
+    return find(
+        http,
+        argparse.Namespace(
+            mcp=args.mcp,
+            q=args.files,
+            collections=args.file_collection,
+            filters=args.file_filters or {},
+            limit=args.limit,
+        ),
+    )
+
+
+def branch(http, args, operation):
+    """Failure on either side must not suppress or broaden the other query."""
+    try:
+        result = operation(http, args)
+        result.pop("next_cursor", None)
+        if len(result["results"]) > args.limit:
+            raise Failure("invalid_response")
+        if len(result["results"]) < result["total"]:
+            result["truncated"] = True
+        # Reject reflected authorization even in a normally displayable field.
+        token = http.headers["Authorization"].removeprefix("Bearer ")
+        if json.dumps(token)[1:-1] in json.dumps(result, ensure_ascii=False):
+            raise Failure("invalid_response")
+        return result
+    except Failure as exc:
+        outcome = "denied" if exc.report.get("status") in {401, 403} else "error"
+        return {"outcome": outcome, **exc.report}
+    except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError, OSError):
+        return {"outcome": "error", "error": "transport_error"}
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return {"outcome": "error", "error": "invalid_response"}
+
+
+def main(argv=None):
+    args = parse(argv)
+    try:
+        http = client()
+    except (KeyError, ValueError, OSError, httpx.InvalidURL):
+        print(json.dumps({"error": "invalid_configuration"}), file=sys.stderr)
+        return 2
+    with http:
+        result = {"content": branch(http, args, content)}
+        if args.files is not None:
+            result["files"] = branch(http, args, files)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return int(any("error" in part for part in result.values()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

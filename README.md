@@ -6,7 +6,7 @@ M5Stack 自建的中央文件库与知识检索服务。首版先让同事和 Ag
 
 ## 开发环境
 
-[部署、导入与回归步骤](docs/OPERATIONS.md)
+[同时查规格和找文件](docs/QUERY.md) · [按 SHA-256 领取原件](docs/FETCH.md) · [部署、导入与回归步骤](docs/OPERATIONS.md) · [发布和查询规则](docs/RULES.md)
 
 使用 Python 3.12 和 uv，在项目根目录运行。引导凭据保存在受限文件中，只在首次初始化时签发。请将文件存放在仓库外。
 
