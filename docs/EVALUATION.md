@@ -192,7 +192,7 @@
 
 ## 5. FTS5 并发基准（2026-12-18）
 
-脚本：[`benchmarks/fts_bench.py`](../benchmarks/fts_bench.py)
+运行 [`uv run python -m benchmarks.fts_bench COPY`](../benchmarks/fts_bench.py)，`COPY` 是旧 SAG-Wiki 数据库的只读副本。当前服务的全文索引与此脚本所需的表结构不同。
 
 - 对象：现有 SAG-Wiki `sag.sqlite` 的 `chunk_fts`（213k chunks）；
 - 查询：13 条查询循环，`SELECT rowid, bm25(chunk_fts,2,2,1) AS s FROM chunk_fts WHERE chunk_fts MATCH ? ORDER BY s LIMIT 5`；

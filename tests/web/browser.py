@@ -778,7 +778,9 @@ def clarifications(page, output, limited=False):
     page.set_viewport_size({"width": 1440, "height": 900})
 
     submit(
-        "facts", [fact], clarification="请确认完整型号。",
+        "facts",
+        [fact],
+        clarification="请确认完整型号。",
         candidate_products=["DemoBoard", "DemoBoard-B"],
         coverage={"missing_products": ["DemoBoard-B"]},
     )

@@ -376,7 +376,11 @@ def test_previews_use_the_document_commit_for_external_structures(store, admin, 
     product = BASE[0]
     location = path(product)
     candidate = make(
-        tmp_path, monkeypatch, rev="2", parents=["1"], extra={location: b"# Point\nRevised structure.\n"}
+        tmp_path,
+        monkeypatch,
+        rev="2",
+        parents=["1"],
+        extra={location: b"# Point\nRevised structure.\n"},
     )
     preview = ps.refresh(store, candidate)
     assert preview["changes"][0]["citations_to_review"] == 0

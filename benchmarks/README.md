@@ -67,6 +67,6 @@ uv run python -m benchmarks.compare_originals "$RESULTS" --batch files --batch p
 |---|---|
 | [主评测 13 题](queries-13.json) | 只发送原始 `query`，独立复核评分依据。`local` 含提示，部分 `expect` 与快照冲突或缺少具体值 |
 | [口语 7 题](synonym-queries.json) | 全部针对 CoreS3，缺少逐题标注。需补可答性、产品版本和引用 |
-| [FTS5 脚本](fts_bench.py) | 依赖既有 SAG-Wiki 数据库和固定路径，需配置本地副本。仅测重复短词的 SQLite 只读吞吐，未验证命中或端到端延迟 |
+| [FTS5 脚本](fts_bench.py) | 在仓库根目录运行 `uv run python -m benchmarks.fts_bench COPY`，传入获准使用的旧 SAG-Wiki 数据库副本。仅测重复短词的 SQLite 只读吞吐，未验证命中或端到端延迟 |
 
 原始逐题结果未收录。不要将历史数字与新版服务的验收结果合并。
