@@ -152,6 +152,10 @@ _TERMS = {
         r"(?<!高)精度|准确度|测量误差",
         r"(?:检测|测量|压力|气压|传感器|定位|温度|湿度|电流|电压)?(?:相对|绝对)?(?:精度|准确度|误差)(?:正负|范围)?",
     ),
+    "sensitivity": (
+        r"灵敏度|\bsensitivity\b",
+        r"(?:(?:GPS|GNSS|LoRa|BLE|FSK|麦克风|红外)\s*)?(?:典型|最小|最大)?(?:接收端?)?灵敏度|sensitivity",
+    ),
     "command_count": (
         r"(?:命令词|内置命令|语音命令|词库).{0,20}(?:上限|容量|多少|几条|数量)|(?:多少|几)条.{0,6}命令",
         r"(?:语音|内置|支持)?(?:命令词|指令词|命令|词库)(?:上限|数量|容量|条数)",
@@ -334,6 +338,7 @@ def _measured(key, q, item):
 def properties(q, keys):
     """Add specific technical requests and remove words merely qualifying them."""
     text = fold(q)
+    keys = list(keys)
     # An example peripheral attached to a host is not itself a requested part.
     # Require a named connector and an explicit port question after the setup.
     setup = re.search(r"(?:连接|插上|接入|要接|准备接|外接)[^。？!?]{0,48}[，,；;]", text)
@@ -358,6 +363,21 @@ def properties(q, keys):
     for code, (cue, _) in TERMS.items():
         if cue.search(text):
             keys.append(code)
+    # A wiring or coexistence question mentions a property without asking
+    # for the product's own numeric value. Retain any separately requested
+    # capacity or address. Descriptive retrieval must check the original terms.
+    if (
+        "bus_address" in keys
+        and re.search(r"(?:同一?|相同|相似|一样)地址|地址(?:相同|一样|重复|冲突)", text)
+        and not re.search(r"默认地址|地址(?:是|为|有|多少|范围|是多少)|十六进制", text)
+    ):
+        keys.remove("bus_address")
+    if (
+        "battery_capacity" in keys
+        and re.search(r"充电.{0,12}(?:接口|端口|接头|插口)|(?:接口|端口|接头|插口).{0,12}充电", text)
+        and not re.search(r"容量|多少|多大|毫安时|mah|续航|多久", text)
+    ):
+        keys.remove("battery_capacity")
     supersedes = {
         "payload": {"product_weight", "gross_weight"},
         "force": {"product_weight", "gross_weight"},
@@ -412,7 +432,14 @@ def label_key(item, keys, q):
             continue
         if key == "accuracy":
             # Never replace a scoped relative or absolute metric by another.
-            if any(qualifier in q and qualifier not in label for qualifier in ("定位", "相对", "绝对")):
+            modes = {term for term in ("相对", "绝对") if term in q}
+            if (modes and not any(m in label for m in modes)) or ("定位" in q and "定位" not in label):
+                continue
+            if (
+                modes
+                and "典型" in q
+                and "典型" not in label + item["value"] + (item.get("condition") or "")
+            ):
                 continue
             quantities = r"压力|气压|温度|湿度|电流|电压"
             if (subject := re.match(quantities, label)) and subject[0] not in q:
@@ -587,8 +614,47 @@ def _percentages(text):
     return values
 
 
+_SENSITIVITY_MODE = re.compile(
+    r"(?<![a-z0-9])(?:gps|gnss|lora|ble|fsk)(?![a-z0-9])|麦克风|红外|接收|"
+    r"高(?:速率|速)模式|低(?:速率|速)模式|最小|最大|典型",
+    FLAGS,
+)
+
+
+_SIGNAL_STATE = re.compile(r"[冷热温]启动|跟踪|重?捕捉")
+
+
+def _sensitivity(row, q):
+    """A signal and its operating point must occur in the same measurement."""
+    qualifiers = set(_SENSITIVITY_MODE.findall(fold(q)))
+    states = set(_SIGNAL_STATE.findall(q))
+    common = fold(row["attribute"] + " " + (row.get("condition") or ""))
+    segments = [
+        part
+        for point in _segments(row["value"])
+        for part in re.split(r"[,，]\s*(?=(?:[冷热温]启动|跟踪|重?捕捉|[高低]速率模式)\s*[:：])", point)
+    ]
+    matches, found = [], set()
+    for part in segments:
+        evidence = common + " " + fold(part)
+        if not qualifiers <= set(_SENSITIVITY_MODE.findall(evidence)):
+            continue
+        available = set(_SIGNAL_STATE.findall(evidence))
+        if states and not states & available:
+            continue
+        found.update(available)
+        matches.append(part)
+    if not matches or not states <= found:
+        return False, False
+    if len(segments) > 1 and len(matches) == 1:
+        row["matched_condition"] = matches[0].strip()
+    return True, len(matches) > max(1, len(states))
+
+
 def state_condition(row, q, key):
     """Require every stated mode in this row, preserving one or several matches."""
+    if key == "sensitivity":
+        return _sensitivity(row, q)
     modes = [state for state in ("冷启动", "热启动", "温启动", "跟踪", "重捕捉") if state in q]
     if key == "mode_current":
         modes = [("brightness", value) for value in _percentages(q)]
@@ -678,6 +744,8 @@ def conditioned(row, q):
 def scoped_identifiers(unknown, keys):
     """Only relax a token if the corresponding typed match will require it again."""
     accepted = set()
+    if "sensitivity" in keys:
+        accepted.update(("lora", "gps", "gnss", "fsk", "ble"))
     if "bus_address" in keys:
         accepted.update(("i2c", "iic"))
     if "connector" in keys:

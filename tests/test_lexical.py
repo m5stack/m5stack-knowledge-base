@@ -475,3 +475,36 @@ def test_spoken_prefix_is_literal_only_when_asked(page, label, unit, name, misma
         assert answer["outcome"] == "found" and answer["results"][0]["value"] == "24" + unit
     missing = ask(f"Gauge9 {label}多少{mismatch}")
     assert missing["outcome"] == "insufficient_evidence" and not missing["results"]
+
+
+def test_counting_noun_and_measurement_must_appear_together(page):
+    add, ask = page
+    add(SPEC + "|转轴脉冲数|18 脉冲 / 转|\n|传动比|30:1|")
+    result = ask("Gauge9 转轴每转会有几个脉冲")
+    assert result["outcome"] == "found"
+    row = result["results"][0]
+    assert row["citation"]["line_start"] == 4 and "18 脉冲" in row["snippet"]
+    assert ask("Gauge9 转轴每转能送几个字节")["outcome"] == "insufficient_evidence"
+
+
+def test_compound_bus_question_and_versions_do_not_inherit_another_protocol(page):
+    add, ask = page
+    add(SPEC + "|MAC-PHY 接口类型|RMII|\n|网络接口|Thread 1.2，Zigbee 3.0，Matter|")
+    for q, value in [("MAC 和 PHY 之间的接口", "RMII"), ("支持哪个版本的 Thread？", "Thread 1.2")]:
+        reply = ask("Gauge9 " + q)
+        assert reply["outcome"] == "found"
+        row = reply["results"][0]
+        assert row["type"] == "passage" and row["review_required"]
+        assert value in row["snippet"] and "value" not in row
+    for q in ("MAC 和 UART 之间的接口", "支持哪个版本的 Matter？", "PHY 地址有几个"):
+        assert not ask("Gauge9 " + q)["results"]
+
+
+def test_explicit_ceiling_can_use_a_cited_warning_but_not_a_neighboring_measurement(page):
+    add, ask = page
+    add(r"\#> 注意 | 请使用平衡底板，底板边长不应超过 43cm。" + "\n\n固定件厚度 4mm。")
+    response = ask("Gauge9 我自己做平衡底板，边长最多能做多大？")
+    assert response["outcome"] == "found"
+    row = response["results"][0]
+    assert row["type"] == "passage" and "不应超过 43cm" in row["snippet"]
+    assert not ask("Gauge9 平衡底板的边长下限为多少")["results"]

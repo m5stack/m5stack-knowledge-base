@@ -585,9 +585,13 @@ def _scope(assets, q, resolved, members):
 def _missing_attributes(items, names, keys, rest):
     """Measure coverage across all authorized evidence, before applying the result limit."""
     answered = {name: set() for name in names}
+    accuracy = {name: set() for name in names}
     for item in items:
         if item["type"] == "fact" and item["product"] in answered:
-            answered[item["product"]].add(item.get("matched_key", item["key"]))
+            key = item.get("matched_key", item["key"])
+            answered[item["product"]].add(key)
+            if key == "accuracy":
+                accuracy[item["product"]].update(re.findall("绝对|相对", item["attribute"]))
         if item["type"] == "passage" and item["product"] in answered:
             answered[item["product"]].update(item.get("matched_keys", ()))
     # "无线连接" asks for documented wireless options. It does not independently
@@ -598,6 +602,8 @@ def _missing_attributes(items, names, keys, rest):
     )
     absent = {}
     for name, present in answered.items():
+        if "accuracy" in present and not set(re.findall("绝对|相对", rest)) <= accuracy[name]:
+            present.discard("accuracy")
         missing = [k for k in keys if k not in present]
         if one_radio and present.intersection(alternatives):
             missing = [k for k in missing if k not in alternatives]

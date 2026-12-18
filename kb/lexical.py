@@ -33,6 +33,8 @@ _SAME = (
     (r"(?:测量|检测|采集)(?:的)?(?:量程|范围)|量程", "量程"),
     (r"最快|最高|最多", "最大"),
     (r"最慢|最低|最少", "最小"),
+    (r"(?:不应|不得|不能|不宜|不)超过|至多", "≤"),
+    (r"(?:不应|不得|不能|不宜|不)低于|至少", "≥"),
     (r"发射时|发送时", "发射"),
     (r"接收时", "接收"),
     (r"充电时|放电时|输出时|输入时", lambda m: m[0][:-1]),
@@ -49,6 +51,12 @@ _CLAUSE = re.compile(r"(?<!饱)和|与|以及|还有(?!多少|几)|[、;；]")
 _FIELD_QUESTION = re.compile(r"多少|多大|多高|多宽|多长|几[个路档台瓦安伏米]")
 _FOCUS = re.compile(r"([\u3400-\u9fff]{2})(?:是|为|有|各|要)?(?:多少|多大|多长|多宽|多高)")
 _COUNT = re.compile(r"(?:几|多少)\s*([个路级档种台次])\s*([\u3400-\u9fff]{2})?")
+_FEATURE = re.compile(
+    r"间距|直径|厚度|宽度|高度|边长|阻抗|阻值|分辨率|采样率|刷新率|精度|误差|阈值|"
+    r"时延|延迟|容量|错误率|灵敏度|截止频率"
+)
+_DIMENSION = re.compile(r"边长|厚度|中心距|宽度|直径|半径|周长|间距|孔径|长度")
+_VERSION = re.compile(r"哪(?:个|一|种)?版本|版本(?:号|是|为|多少|几|$|\?)|(?:多少|几)\s*(?:代|版)")
 _MODE = re.compile(
     "空载|满载|额定|峰值|平均|典型|连续|瞬时|待机|休眠|深睡|发射|接收|充电|放电|输入|输出|"
     "相对|绝对|开路|短路|关断|存储温度|工作温度|温度|湿度|气压|海拔|上行|下行|内部|外部"
@@ -126,7 +134,7 @@ _UNITS = [
         (r"电流|微安|毫安(?!时)|几安", r"[mμn]?a|毫安(?!时)|微安|安培"),
         (r"功率|几瓦|多少瓦(?!时)", r"[kmμ]?w|dbm|[微毫千]?瓦(?!时)"),
         (r"阻值|阻抗|欧姆", r"[km]?ω|[km]?ohms?|千欧|欧姆|k"),
-        (r"距离|间距|长度|直径|多长|多宽|厘米|毫米|几米", r"(?:k|c|m|μ)?m|[厘毫千]?米"),
+        (rf"距离|{_DIMENSION.pattern}|多长|多宽|厘米|毫米|几米", r"(?:k|c|m|μ)?m|[厘毫千]?米"),
         (r"脉宽|延迟时间|响应时间|时延|计时周期|毫秒|微秒", r"[mμn]?s|[毫微纳]?秒"),
         (r"温度|摄氏度|°c", r"°[cf]|度"),
         (r"湿度", r"%(?:\s*rh)?"),
@@ -210,12 +218,43 @@ def _parts(text):
     }
 
 
+def _has_parts(text, evidence):
+    """Two named interfaces may be joined in the source, e.g. A-B.
+
+    A single identifier must still match as a whole. A source naming
+    USB-C therefore does not prove USB-A or an unspecified USB revision.
+    """
+    wanted = _parts(text)
+    actual = _parts(evidence)
+    if wanted <= actual:
+        return True
+    if len(wanted) < 2:
+        return False
+    for term in tuple(actual):
+        pair = term.split("-")
+        if len(pair) == 2 and all(p in wanted for p in pair):
+            actual.update(pair)
+    return wanted <= actual
+
+
 def _subjects(query):
     """An acronym is a subject, not evidence of the requested behavior."""
     identifiers = _parts(query)
     if identifiers and len(_words(_compact(query)) - identifiers) > 1:
         return identifiers
     return set()
+
+
+def _versioned(parts, evidence):
+    """Require the named interface and its actual version next to one another."""
+    return bool(parts) and all(
+        re.search(
+            r"(?<![a-z0-9_.+-])" + re.escape(part) + r"\s*(?:v(?:ersion)?\s*)?\d+(?:\.\d+)+\b",
+            evidence,
+            re.ASCII,
+        )
+        for part in parts
+    )
 
 
 def _contains(text, label):
@@ -234,14 +273,16 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
         return False
     if any(mode not in evidence for mode in _NAMED_MODE.findall(text)):
         return False
-    if not _parts(text) <= _parts(evidence):
+    if not _has_parts(text, evidence):
+        return False
+    if _VERSION.search(text) and _parts(text) and not _versioned(_parts(text), evidence):
         return False
     if not all(pattern.search(evidence) for pattern in units):
         return False
     # Several measurements use Hz. A clock speed by itself doesn't document
     # a requested rate of events, even when the device name is an exact hit.
     if re.search(r"[kmg]?hz|赫兹", evidence) and any(
-        metric not in evidence
+        metric not in evidence and metric.removesuffix("率") + "速率" not in evidence
         for metric in re.findall(r"(?:刷新率|帧率|[\u3400-\u9fff]{2}率)", text)
         if not metric.endswith(("频率", "功率"))
     ):
@@ -250,6 +291,7 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
     if any(
         not re.search(r"\d\s*" + classifier + r"\s*" + noun, evidence)
         and not (classifier == "个" and not noun and _MULTIPLE.search(evidence))
+        and not (classifier == "个" and noun and re.search(r"\d\s*" + noun, evidence))
         for classifier, noun in counts
     ):
         return False
@@ -258,18 +300,19 @@ def _technical(text, evidence, units, *, exact_label=False, capacity=False):
         focus not in evidence for focus in _FOCUS.findall(question)
     ):
         return False
-    if any(term in text and term not in evidence for term in ("阈值", "误差", "精度", "上限", "下限")):
+    if any(term not in evidence for term in re.findall("阈值|误差|精度", text)):
         return False
     if ("范围" in text or "量程" in text) and not re.search(
         r"范围|量程|\d.{0,10}(?:[~–—至-]|\.\.).{0,5}\d", evidence
     ):
         return False
-    for bound, acceptable in (("最大", r"上限|[≤<]"), ("最小", r"下限|[≥>]")):
+    for bound, synonym, sign in (("最大", "上限", "≤<"), ("最小", "下限", "≥>")):
         if (
-            bound in text
+            (bound in text or synonym in text)
             and bound not in evidence
+            and synonym not in evidence
             and not (capacity and bound == "最大" and not re.search("平均|典型|最小", evidence))
-            and not re.search(acceptable + r"|\d.{0,5}[~–至].{0,5}\d", evidence)
+            and not re.search(f"[{sign}]" + r"|\d.{0,5}[~–至].{0,5}\d", evidence)
         ):
             return False
     return True
@@ -356,7 +399,13 @@ def _fact_support(row, text, units, quantitative, *, exact_label=False):
         if quantitative and not _VALUE.search(value):
             continue
         evidence = context + " " + value
-        if subjects and not _COUNT.search(text) and (_words(text) & _words(evidence)) <= subjects:
+        if (
+            subjects
+            and not _COUNT.search(text)
+            and (_words(text) & _words(evidence)) <= subjects
+            and not (_VERSION.search(text) and _versioned(subjects, value))
+            and not (len(subjects) >= 2 and _has_parts(text, label) and "接口" in label)
+        ):
             continue
         if _technical(
             text, evidence, units, exact_label=exact_label, capacity=_capacity(text, label, value)
@@ -553,6 +602,8 @@ _CONTINUATION = re.compile(r"^\s*(?:约为?|大约|为|相当于|达到|低至|�
 
 def _statements(snippet, quantitative):
     for sentence in re.split(r"[。！？；;\n]", snippet):
+        if re.match(r"^\\?#[>!?+]", sentence):
+            sentence = sentence.partition("|")[2] or sentence
         if not sentence or "|" in sentence or sentence.startswith("#"):
             continue
         # Don't borrow a measurement from the next interface or operating
@@ -632,7 +683,8 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         if row["origin"] == "spec" and row["citation"]["column"] == 2
     }
     wanted = _words(_FILL.sub(" ", query)) - _subjects(query)
-    if not wanted:
+    parts = _parts(query)
+    if not wanted and len(parts) < 2 and not _VERSION.search(query):
         return []
     # If the request names a component documented by a different row,
     # a shared measurement name must not silently change that component.
@@ -640,7 +692,9 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         word
         for row in by_line.values()
         for word in wanted & _words(_normalize(row["attribute"]))
-        if len(word) == 2 and _CJK.fullmatch(word) and not _MODE.fullmatch(word)
+        if len(word) == 2
+        and _CJK.fullmatch(word)
+        and not (_MODE.fullmatch(word) or _FEATURE.fullmatch(word))
     }
     candidates = []
     for hit in pool:
@@ -657,18 +711,27 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         if not anchors <= _words(label + " " + value):
             continue
         phrases = {word for word in wanted & _words(value) if len(word) >= 3}
-        if any(
-            axis in query and axis not in label + value
-            for axis in ("间距", "直径", "厚度", "宽度", "高度", "阻抗", "阻值", "分辨率", "采样率")
-        ):
+        if not all(axis in label + value for axis in _FEATURE.findall(query)):
             continue
         # A mode alone ("输入", "空载", etc.) is not the requested property.
-        if not any(not _MODE.fullmatch(w) for w in shared | phrases):
+        distinct = any(not _MODE.fullmatch(w) for w in shared | phrases)
+        if not distinct and not (
+            (len(parts) > 1 and _has_parts(query, label))
+            or (_VERSION.search(query) and _versioned(parts, value))
+            or (units and set(_MODE.findall(query)) & set(_MODE.findall(value)))
+        ):
             continue
         check = dict(row)
-        if not _fact_support(
-            check, query, units, quantitative, exact_label=_contains(_compact(query), _compact(label))
-        ) or check.get("_ask_condition"):
+        # In a free-text request the words next to 多少 can be discourse
+        # rather than the attribute. A complete field, or a distinct field
+        # phrase with a licensed quantity, is enough to *show the row*.
+        # Retain literal identifiers, dimensions and state checks per value.
+        focus = _contains(_compact(query), _compact(label)) or (
+            distinct and any(len(w) >= 3 for w in shared | phrases)
+        )
+        if not _fact_support(check, query, units, quantitative, exact_label=focus) or check.get(
+            "_ask_condition"
+        ):
             continue
         candidates.append({**hit, "review_required": True})
     return candidates
@@ -793,7 +856,7 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     # Evaluate the leading table excerpt and the best sentence before
     # pagination. A row retrieved by FTS is not an inferred fact.
     nearby = []
-    if not keys and groups == 1:
+    if not keys and (groups == 1 or len(_parts(text)) >= 2):
         nearby = _table_excerpts(text, pool[:_POOL], source, units, quantitative)
     matched = _passage_score(text, pool[:_POOL], units, quantitative, keys)
     if nearby and (not matched or nearby[0]["citation"] == pool[0]["citation"]):

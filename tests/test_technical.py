@@ -412,3 +412,55 @@ def test_sleep_current_in_microamps_preserves_port_and_voltage(sandbox, symbol):
             assert answer["results"][0]["matched_condition"] == expected
         for context in ["USB 5V", "Grove 5V", "GPIO 3.3V", "3.4V"]:
             absent(ask(f"Probe7 {context} 休眠电流", mode=mode))
+
+
+def test_relative_and_absolute_accuracy_require_both_before_pagination(sandbox):
+    add, ask = sandbox
+    valid = add(SPEC + "|气压相对精度|典型 ±0.15 hPa|\n|气压绝对精度|典型 ±0.9 hPa|")
+    question = "Probe7 气压计的相对和绝对精度典型值是多少"
+    answer = ask(question, [valid], limit=1)
+    assert answer["outcome"] == "found" and answer["total"] == 2
+    assert len(answer["results"]) == 1
+    partial = add(SPEC + "|气压相对精度|典型 ±0.15 hPa|\n|湿度绝对精度|典型 ±1%|")
+    answer = ask(question, [partial])
+    assert answer["outcome"] == "insufficient_evidence"
+    assert [r["attribute"] for r in answer["results"]] == ["气压相对精度"]
+    assert answer["coverage"]["missing_attributes"]["Probe7"] == ["accuracy"]
+
+
+def test_sensitivity_preserves_exact_signal_state_and_power_unit(sandbox):
+    add, ask = sandbox
+    add(
+        SPEC + "|LoRa 接收灵敏度|-117dBm（低速率模式）|\n"
+        "|GPS 灵敏度|跟踪：-140dBm，重捕捉：-136dBm，冷启动：-128dBm|\n"
+        "|红外灵敏度|1800 LSB/°C|"
+    )
+    selected = ask("Probe7 LoRa 低速率模式接收灵敏度是多少 dBm")
+    assert selected["outcome"] == "found" and selected["total"] == 1
+    assert selected["results"][0]["value"] == "-117dBm（低速率模式）"
+    cold = ask("Probe7 GPS 冷启动灵敏度")
+    assert cold["results"][0]["matched_condition"] == "冷启动：-128dBm"
+    assert ask("Probe7 GPS 灵敏度")["outcome"] == "ambiguous"
+    for missing in (
+        "LoRa 高速率模式接收灵敏度",
+        "LoRa 低速率模式接收灵敏度是多少 dB",
+        "GPS 捕捉灵敏度",
+        "GPS 温启动灵敏度",
+        "麦克风灵敏度",
+        "LoRa 冷启动灵敏度",
+    ):
+        absent(ask("Probe7 " + missing))
+
+
+def test_wiring_and_address_coexistence_are_searchable_without_claiming_a_value(sandbox):
+    add, ask = sandbox
+    add(
+        "这里的 I2C 端口直接相连，可使用不同地址的传感器。\n\n"
+        "使用板载充电接口给电池充电。\n\n" + SPEC + "|电池容量|210mAh|"
+    )
+    for request in ("两个 I2C 传感器地址一样，接入后能区分吗", "电池充电用什么接口"):
+        result = ask("Probe7 " + request)
+        assert result["outcome"] == "found"
+        assert result["results"][0]["type"] == "passage"
+    absent(ask("Probe7 默认 I2C 地址是多少"))
+    assert ask("Probe7 电池容量是多少")["results"][0]["value"] == "210mAh"
