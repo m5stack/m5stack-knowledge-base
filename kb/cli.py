@@ -29,6 +29,9 @@ def main():
     repair.add_argument("sha256", help="Object digest reported by 'kb incidents'")
     repair.add_argument("source", type=Path, help="Trusted replacement with the exact original bytes")
     commands.add_parser("backup").add_argument("target", type=Path)
+    inspect = commands.add_parser("verify-backup")
+    inspect.add_argument("snapshot", type=Path)
+    inspect.add_argument("--manifest-sha256", help="Expected digest from a trusted backup receipt")
     recovery = commands.add_parser("restore")
     recovery.add_argument("snapshot", type=Path)
     recovery.add_argument("target", type=Path)
@@ -67,12 +70,14 @@ def main():
                     store, args.source, previous=args.save_current, parser=args.for_parser
                 )
             print(canonical(report))
-        elif args.action in ("backup", "restore", "verify", "incidents", "repair"):
+        elif args.action in ("backup", "restore", "verify", "incidents", "repair", "verify-backup"):
             from .db import canonical
-            from .recovery import backup, incidents, repair_original, restore, verify
+            from .recovery import backup, incidents, repair_original, restore, verify, verify_backup
 
             if args.action == "backup":
                 report = backup(store, args.target)
+            elif args.action == "verify-backup":
+                report = verify_backup(args.snapshot, expected=args.manifest_sha256)
             elif args.action == "restore":
                 report = restore(store, args.snapshot, args.target)
             elif args.action == "incidents":

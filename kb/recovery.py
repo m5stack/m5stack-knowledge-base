@@ -7,8 +7,9 @@ import json
 import os
 import secrets
 import shutil
+import sqlite3
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import knowledge
@@ -129,8 +130,63 @@ def inventory(db):
                        WHERE sha256 IS NOT NULL ORDER BY sha256""").fetchall()
 
 
+def _report(db, blobs):
+    return {
+        "unique_blobs": len(blobs),
+        "bytes": sum(size for _, size in blobs),
+        "catalog_generation": int(setting(db, "catalog_generation")),
+        "revisions": db.execute("SELECT count(*) FROM assets").fetchone()[0],
+    }
+
+
+def verify_backup(source: Path, *, expected: str | None = None):
+    """Inspect a closed backup on a second machine without creating a live library."""
+    manifest = source / "snapshot.sqlite"
+    info = source / "backup.json"
+    check(
+        not any(p.is_symlink() for p in (source, manifest, info, source / "sources")),
+        409,
+        "Unexpected backup link",
+    )
+    check(
+        not any((source / ("snapshot.sqlite" + ext)).exists() for ext in ("-wal", "-journal")),
+        409,
+        "Expected a closed backup",
+    )
+    try:
+        meta = json.loads(info.read_text(encoding="utf-8"))
+        checksum_before = checksum(manifest)
+        check(
+            isinstance(meta, dict) and meta.get("manifest_sha256") == checksum_before,
+            409,
+            "Invalid backup digest",
+        )
+        check(expected is None or expected == checksum_before, 409, "Unexpected backup digest")
+        # An immutable read prevents SQLite creating sidecar files on archival media.
+        uri = manifest.resolve().as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            check(
+                db.execute("PRAGMA user_version").fetchone()[0] == 1, 409, "Unsupported backup manifest"
+            )
+            blobs = inventory(db)
+            report = _report(db, blobs)
+        check(all(meta.get(k) == v for k, v in report.items()), 409, "Invalid backup inventory")
+        store = Store(source)
+        for sha, size in blobs:
+            path = blob_path(store, sha)
+            check(
+                not path.parent.is_symlink() and valid_blob(path, sha, size),
+                409,
+                "Missing or damaged backup object",
+            )
+        check(checksum(manifest) == checksum_before, 409, "Backup changed during verification")
+        return {**report, "manifest_sha256": checksum_before, "pinned": expected is not None}
+    except (sqlite3.Error, ValueError, OSError, TypeError):
+        check(False, 409, "Invalid or incomplete backup")
+
+
 def copy_objects(db, source, dest):
-    total = 0
     blobs = inventory(db)
     for sha, size in blobs:
         src = blob_path(source, sha)
@@ -143,16 +199,10 @@ def copy_objects(db, source, dest):
             os.fsync(out.fileno())
             os.fchmod(out.fileno(), 0o400)
         check(valid_blob(dst, sha, size), 409, "Copy verification failed")
-        total += size
         sync_dir(dst.parent)
     if blobs:
         sync_dir(dest.root / "sources")
-    return {
-        "unique_blobs": len(blobs),
-        "bytes": total,
-        "catalog_generation": int(setting(db, "catalog_generation")),
-        "revisions": db.execute("SELECT count(*) FROM assets").fetchone()[0],
-    }
+    return _report(db, blobs)
 
 
 def backup(store, target):
