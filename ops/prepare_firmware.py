@@ -155,7 +155,6 @@ def prepare(out: Path, archive: Path = ARCHIVE):
             "sku": "K128",
             "role": "example",
             "subject": "Arduino Display 显示例程重建镜像",
-            "version": "archive-" + REV[:12],
             "evidence_collection": "licenses",
             "evidence_path": PREFIX + MANIFEST,
             "evidence_line": line,
