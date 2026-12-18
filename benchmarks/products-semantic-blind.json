@@ -1,0 +1,869 @@
+{
+  "schema_version": 1,
+  "source_rev": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "collection": "products-docs",
+  "catalog": {
+    "path": "static/json/product_collection_cn.json",
+    "sha256": "fd3c8ad494666f1961c998f8e7a5d24c7accc02754fde411dd82bf86c69da3a6",
+    "public": true
+  },
+  "instructions": "仅 q 是检索输入。所有期望内容仅供离线核对。证据数组列出需覆盖的公开文献位置。反例中的证据用于说明条件或适用边界，不代表可以据此给出唯一数值。",
+  "coordinates": "路径相对于公开文档仓库，行号和表格列均从 1 开始。整页摘要按原始文件字节计算。行摘要按 UTF-8 去掉行尾换行符后计算，单元格摘要按保留原标记、去掉首尾空白的单元格计算。",
+  "counts": {
+    "questions": 27,
+    "products": 24,
+    "series": 9,
+    "expect": {
+      "specification": 16,
+      "body_only": 6,
+      "clarify": 2,
+      "insufficient_evidence": 3
+    },
+    "anchors": {
+      "sku": 15,
+      "alias": 2,
+      "name": 9,
+      "ambiguous": 1
+    }
+  },
+  "cases": [
+    {
+      "id": "blind-01",
+      "q": "给 U154 那排旋钮画个收纳槽，整个东西长、宽、高各是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "128.0 × 24.0 × 23.0 mm。",
+      "reason": "收纳槽需要容纳产品本体，外包装的三边尺寸不适用。",
+      "evidence": [
+        {
+          "product": "Unit 8Angle",
+          "sku": "U154",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_8Angle.md",
+          "title": "Unit 8Angle",
+          "sha256": "b8c5bfe83e243b4b6d89f12a5b20c3a7adb3da772129a4a077fcaf3c3c570c0d",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 47,
+          "line_sha256": "fff11d2047ea980b97f0e4643abb7e5548a0c72e55b0ef149430ba6fa68c68f3",
+          "key_values": [
+            "128.0 x 24.0 x 23.0mm"
+          ],
+          "attribute": "产品尺寸",
+          "column": 2,
+          "raw_cell_sha256": "cba56bb162cc2271bdbf4261de15460d422d0b907ef0b782e0293c3a4fcac8b4"
+        }
+      ]
+    },
+    {
+      "id": "blind-02",
+      "q": "U098-B1 这个双眼测距头，标称隔多少毫秒量一回？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "50 ms。",
+      "reason": "问题问的是两次测量之间的周期，超声波本身的收发频率是另一个参数。",
+      "evidence": [
+        {
+          "product": "Unit Ultrasonic-I2C",
+          "sku": "U098-B1",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Ultrasonic-I2C.md",
+          "title": "Unit Ultrasonic-I2C",
+          "sha256": "b26e5d3e122acb9a9b8f07d2b2f3b5e06adf2ba9d3088b389ffc0c2fabcfab5a",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 55,
+          "line_sha256": "8d62f9cb99d35b216452a765345e34a580818e8aa9da0aee6cc3becd8906b565",
+          "key_values": [
+            "50ms"
+          ],
+          "attribute": "测量周期",
+          "column": 2,
+          "raw_cell_sha256": "adf7aadf850724bb42c0488ac9d2e5440ed13f3015d9819fecc08b248e327145"
+        }
+      ]
+    },
+    {
+      "id": "blind-03",
+      "q": "Thermal 二代那块小热像仪，给它留一路电源，资料上标的是几伏、几安？",
+      "anchor": "alias",
+      "expect": "specification",
+      "answer": "5 V、0.5 A。",
+      "reason": "二代指 Unit Thermal2。原文把电压与电流列在同一电源规格里，未将电流定性为实测峰值。",
+      "evidence": [
+        {
+          "product": "Unit Thermal2",
+          "sku": "U149",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Thermal2.md",
+          "title": "Unit Thermal2",
+          "sha256": "11397406163e6870ea4b3f09b5c53dd93c0c7476a4d1cf93747e1ed617979c7f",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 50,
+          "line_sha256": "c133c64383573523b9ca71bfbc0509e5b9a28a55dcbc30f4968e8cad09296c0e",
+          "key_values": [
+            "5V @ 0.5A"
+          ],
+          "attribute": "电源",
+          "column": 2,
+          "raw_cell_sha256": "bc9abaa9cf48f29b576411957f6f3ad0870692df2b2a7e813a4574475e795c3f"
+        }
+      ]
+    },
+    {
+      "id": "blind-04",
+      "q": "Unit DLight 能看出多暗的光，一直亮到多少勒克斯还在表里写的范围内？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "1 至 65535 lx。",
+      "reason": "需要给出照度上下限。光谱灵敏度和模拟转换位数无法代替这两个边界。",
+      "evidence": [
+        {
+          "product": "Unit DLight",
+          "sku": "U136",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_DLight.md",
+          "title": "Unit DLight",
+          "sha256": "18c74a2afd57eb104f3f1d1352742a747164a7490023ce13202ca30ce6224feb",
+          "section": "规格参数",
+          "section_line": 36,
+          "line": 41,
+          "line_sha256": "2ac8ce0a4a0a56aebb972966dd0acb4c04752fda69902b4416b95fe2dca02327",
+          "key_values": [
+            "1 ~ 65535 lx"
+          ],
+          "attribute": "照度检测范围",
+          "column": 2,
+          "raw_cell_sha256": "cef33245ea99d0a3127e8bf3bc5b7776e04382d4c88f2121e7fecfe883b6f622"
+        }
+      ]
+    },
+    {
+      "id": "blind-05",
+      "q": "U150 对着东西测温，能测多冷和多热的东西？探头自己又能待在什么温度里？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "被测物体为 −70 至 380 °C，传感器自身工作环境为 −40 至 125 °C。",
+      "reason": "相邻两行分别约束被测对象和传感器，必须对应到各自的温区。",
+      "evidence": [
+        {
+          "product": "Unit NCIR2",
+          "sku": "U150",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_NCIR2.md",
+          "title": "Unit NCIR2",
+          "sha256": "553db5a326a47cbe0718136930160c4daa9570045bd31e14236ff6477f491e0d",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 47,
+          "line_sha256": "e5b8b1bdea6d52bd35f6c9f74a2a38346f3778c894c1c9520747794697489c24",
+          "key_values": [
+            "-70°C ~ 380°C"
+          ],
+          "attribute": "被测量对象温度范围",
+          "column": 2,
+          "raw_cell_sha256": "de25d87553485b31f049312169258d138c6e4dce04f2cc7f7c1336c901e9b3fc"
+        },
+        {
+          "product": "Unit NCIR2",
+          "sku": "U150",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_NCIR2.md",
+          "title": "Unit NCIR2",
+          "sha256": "553db5a326a47cbe0718136930160c4daa9570045bd31e14236ff6477f491e0d",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 48,
+          "line_sha256": "e7ed7c8274ab0becb33538e9c190355f35ab1162d6e0b93cf8bbd2124fe2a393",
+          "key_values": [
+            "-40°C ~ 125˚C"
+          ],
+          "attribute": "传感器工作温度",
+          "column": 2,
+          "raw_cell_sha256": "f76abee016fe86182ec21f4bf91cdc1280cfbc0426c5381c49125fdb443faae2"
+        }
+      ]
+    },
+    {
+      "id": "blind-06",
+      "q": "U133-V11 这块隔离测温板，最快一秒能采几次温度？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "最高 10 Hz，等价于每秒 10 次。",
+      "reason": "采样上限由测量速率决定。板上的通信时钟不能当作温度刷新速度。",
+      "evidence": [
+        {
+          "product": "Unit KMeter-ISO",
+          "sku": "U133-V11",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_KMeter-ISO.md",
+          "title": "Unit KMeter-ISO",
+          "sha256": "0413e78d402cfa425448945669039bdfe0aad660916cc2b70cbdc1d4350485ee",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 54,
+          "line_sha256": "5ad7991c4adf08ae8672d09a5a7543d5d6eba5fe0844b84e8642b005267f95ea",
+          "key_values": [
+            "10 Hz"
+          ],
+          "attribute": "最大采样速率",
+          "column": 2,
+          "raw_cell_sha256": "f619346d1f8d29088d3278fbabda47e45094e89c40ea3fc32bace3b345de5a28"
+        }
+      ]
+    },
+    {
+      "id": "blind-07",
+      "q": "AtomU 上那只小话筒，信号比底噪高多少分贝？标这个数时用的什么测试条件？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "信噪比典型值 61.4 dB，测试条件为 94 dB SPL、1 kHz、A 加权。",
+      "reason": "麦克风灵敏度是另一行的指标。答复还应保留典型值以及声压、频率和计权条件。",
+      "evidence": [
+        {
+          "product": "AtomU",
+          "sku": "K117",
+          "series": "Atom",
+          "path": "static/zh_CN/core/AtomU.md",
+          "title": "AtomU",
+          "sha256": "7429ef2bd852bc22b970827914783fe0f65671b53becfc76711bfc1fc22f70cb",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 58,
+          "line_sha256": "97d41723579a95a8434c235bd4d02bd8fb918d1c7ea7290ec44f66b0d8af9e8e",
+          "key_values": [
+            "94dB SPL@1KHz",
+            "A 加权",
+            "典型值：61.4dB"
+          ],
+          "attribute": "麦克风信噪比",
+          "column": 2,
+          "raw_cell_sha256": "79648aed320c4ebe403be63c9cd51f238ee968730c5f444d10ad57a7745077ad"
+        }
+      ]
+    },
+    {
+      "id": "blind-08",
+      "q": "光线有点暗，我想把 Unit Color 读到的信号放大，程序里能选哪些倍率？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "1、4、16、60 倍。",
+      "reason": "这里需要完整列出可选增益档位。每通道的 ADC 位数并不代表增益。",
+      "evidence": [
+        {
+          "product": "Unit Color",
+          "sku": "U009",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Color.md",
+          "title": "Unit Color",
+          "sha256": "596246bc3f8c16160cf068ec1ae857c2d11086bda0134dc54c2dd7b6de7d3fc2",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 47,
+          "line_sha256": "09339e1531a653b6b7bfebf59a005f7b9425706d95f934d4952241c5b074e5fa",
+          "key_values": [
+            "1x / 4x / 16x / 60x"
+          ],
+          "attribute": "可编程增益",
+          "column": 2,
+          "raw_cell_sha256": "845aa3bbfe8611f1bcc62c39ad6257980e2044e59c4605d6c1ad6ae18dc33344"
+        }
+      ]
+    },
+    {
+      "id": "blind-09",
+      "q": "U003 那三个小彩灯，调亮调暗一共能分出几级？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "256 级。",
+      "reason": "问的是亮度调节级数，不能拿灯珠数量或可组合的颜色数作答。",
+      "evidence": [
+        {
+          "product": "Unit RGB",
+          "sku": "U003",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_RGB.md",
+          "title": "Unit RGB",
+          "sha256": "6a71568b79e0a32a3192ea6e12cc019c772fc621093f4d26830db15674528e8d",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 46,
+          "line_sha256": "755c8021707b93d5e3f3f6248b6c26247af2eb18c02570bcba567c1df1f2f900",
+          "key_values": [
+            "256 级"
+          ],
+          "attribute": "LED 灯珠灰度调节",
+          "column": 2,
+          "raw_cell_sha256": "e3c44a82fd4f002862f0006fef9d76363b169764a0a9836b2da824dd4a5027e1"
+        }
+      ]
+    },
+    {
+      "id": "blind-10",
+      "q": "K012-C 这块网口底座要是单接直流电源，资料给的电压上下限是多少？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "直流输入范围为 9 至 24 V。",
+      "reason": "问题已指定直流输入端。以太网供电协议和网线接法不能替代这一范围。",
+      "evidence": [
+        {
+          "product": "Base LAN PoE",
+          "sku": "K012-C",
+          "series": "Base",
+          "path": "static/zh_CN/base/Base_LAN_PoE.md",
+          "title": "Base LAN PoE",
+          "sha256": "57aa096bd9fdcc625e4e05ba693be2e3de8d42091bfe40a38d054ad2424dea8d",
+          "section": "规格参数",
+          "section_line": 60,
+          "line": 70,
+          "line_sha256": "c4cf7349be3bc8da246180c0892ed57ccbec68221aea0e92b6aa30ed9915ce40",
+          "key_values": [
+            "9V~24V"
+          ],
+          "attribute": "DC 输入电压",
+          "column": 2,
+          "raw_cell_sha256": "800de755eae10860565529ca80aa3fa7da82eb9b6b95a2561c77834d15e975ca"
+        }
+      ]
+    },
+    {
+      "id": "blind-11",
+      "q": "U182 带着 200 克的东西转，用 16 伏时，表上写每分钟多少转、吃多少毫安？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "200 g 负载、直流 16 V 下为 1400 rpm、601 mA。",
+      "reason": "原单元格同时列出几组负载，转速和电流必须取自 200 g 这一组。",
+      "evidence": [
+        {
+          "product": "Unit Roller485",
+          "sku": "U182",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_Roller485.md",
+          "title": "Unit Roller485",
+          "sha256": "c76afb6734b40b878b032dcb2fc0479b4a3b83c1ac4a042f98dc6fbc74e55be9",
+          "section": "规格参数",
+          "section_line": 62,
+          "line": 74,
+          "line_sha256": "2fadd184d14b9e4ff395263ac27511d314f10260b1a24a215ba7dcb483ec133e",
+          "key_values": [
+            "负载：200g 电机转速：1400rpm 电流：DC 16V/601mA"
+          ],
+          "attribute": "负载",
+          "column": 2,
+          "raw_cell_sha256": "8b0685fbea40bf5f693946be024d261f4d9728aec1a552c9faa4cb01a2d1b525"
+        }
+      ]
+    },
+    {
+      "id": "blind-12",
+      "q": "M144 接手机耳麦时，常说的美标和国标在这块板上各叫什么？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "美标为 CTIA，国标为 OMTP。",
+      "reason": "需要对应两种接线标准与俗称。插孔形式和插头尺寸回答的是别的问题。",
+      "evidence": [
+        {
+          "product": "Module Audio",
+          "sku": "M144",
+          "series": "Module",
+          "path": "static/zh_CN/module/Module_Audio.md",
+          "title": "Module Audio",
+          "sha256": "49968809371a917ca503d95c63aed04ff92f9936a0f24614306220d0d1bc8a76",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 56,
+          "line_sha256": "832066381b6abb94071492236ef2046f18897daa1aed2d3d24fa6bb9740c58db",
+          "key_values": [
+            "CTIA (美标)",
+            "OMTP (国标)"
+          ],
+          "attribute": "耳机标准切换",
+          "column": 2,
+          "raw_cell_sha256": "378f8e9b9e4ee96fc077cba921d2e3612adce10b860d08d7a50c5710009ae6cc"
+        }
+      ]
+    },
+    {
+      "id": "blind-13",
+      "q": "我在总线上找 U031-B 刷卡小板，扫 I²C 应该盯哪个十六进制数？",
+      "anchor": "sku",
+      "expect": "specification",
+      "answer": "I²C 地址为 0x28。",
+      "reason": "读卡无线载频和总线地址用途不同，扫描主机要用后者。",
+      "evidence": [
+        {
+          "product": "Unit RFID2",
+          "sku": "U031-B",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_RFID2.md",
+          "title": "Unit RFID2",
+          "sha256": "7e41b7edd65db5acddca34937e9cfa1e6dc72c25cb356dbc6fd1c9671cb8210b",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 52,
+          "line_sha256": "df3b845d5181876121bf4fc50cdad38d4e010f5f21f1b4890d201ac5edbe9158",
+          "key_values": [
+            "I2C 通信 @ 0x28"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "1b9aaf73809f42ca11b53f08ee2656af9d4cd3b2a4248edb5afb3eacd0aacb41"
+        }
+      ]
+    },
+    {
+      "id": "blind-14",
+      "q": "Unit Joystick2 往左右、前后拨时读出来的数字能到多少？往下按又会读出什么？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "X、Y 轴为 16 位 ADC 输出，范围 0 至 65535。Z 轴按键输出 0 或 1。",
+      "reason": "横纵两轴与下压动作分别是模拟量和数字量，不能把两种输出混用。",
+      "evidence": [
+        {
+          "product": "Unit Joystick2",
+          "sku": "U024-V2",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Joystick2.md",
+          "title": "Unit Joystick2",
+          "sha256": "f51a442f7aaa367699113ab745ba1c80eca517c697b1b357906259e6ba066898",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 48,
+          "line_sha256": "3198f71d943e67c5aaddfb9b40deac23c2d95111b8f4ef205aad8e8499733f86",
+          "key_values": [
+            "16 位 ADC 数值输出 (0-65535)"
+          ],
+          "attribute": "X、Y 轴偏移输出值",
+          "column": 2,
+          "raw_cell_sha256": "980e2b4ad5abf128d665c4757b5bb1824222c0b24902e63e11e125b77c9188f0"
+        },
+        {
+          "product": "Unit Joystick2",
+          "sku": "U024-V2",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Joystick2.md",
+          "title": "Unit Joystick2",
+          "sha256": "f51a442f7aaa367699113ab745ba1c80eca517c697b1b357906259e6ba066898",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 49,
+          "line_sha256": "aaf973c2a27ffb9b5128d0b580ebd746557535da30868ea63d1276692d8faf4e",
+          "key_values": [
+            "0/1"
+          ],
+          "attribute": "Z 轴按键输出值",
+          "column": 2,
+          "raw_cell_sha256": "a93875fe509ac2fae0e0939d3ec71c4d978244c7398dd7185ca68c393426a5a6"
+        }
+      ]
+    },
+    {
+      "id": "blind-15",
+      "q": "Unit CO2L 测二氧化碳偏差多大？这个误差里有多少是跟着读数一起变的？",
+      "anchor": "name",
+      "expect": "specification",
+      "answer": "精度写作 ±(40 ppm + 读数的 5%)，包括固定项和随读数变化的项。",
+      "reason": "百分比对应当次读数。只给固定项或按满量程取百分比都会丢失条件。",
+      "evidence": [
+        {
+          "product": "Unit CO2L",
+          "sku": "U104",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_CO2L.md",
+          "title": "Unit CO2L",
+          "sha256": "923ef5e1c6389d08c953dac8f9cfdcba525417cdcf076eb4cbebc1fd86176d86",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 46,
+          "line_sha256": "0da70f721cfa6e776ccf4241ee6388d2fd974e067fe3844f0b5ca3f440874e93",
+          "key_values": [
+            "± (40 ppm + 5% of reading)"
+          ],
+          "attribute": "CO2 采样精度",
+          "column": 2,
+          "raw_cell_sha256": "53f0f402a15a76691f67a0845fe626b215b4e8195b74d595480604fdee3450fd"
+        }
+      ]
+    },
+    {
+      "id": "blind-16",
+      "q": "迷你版 JoyC 那个小手柄，摇杆从正中往一个方向最多能推偏几度？",
+      "anchor": "alias",
+      "expect": "specification",
+      "answer": "每个方向最大 23°。",
+      "reason": "问题限定了从中间向单侧偏转，原文给出的也是每个方向的最大角度。",
+      "evidence": [
+        {
+          "product": "Hat Mini JoyC",
+          "sku": "U156",
+          "series": "人机交互",
+          "path": "static/zh_CN/hat/Hat_Mini_JoyC.md",
+          "title": "Hat Mini JoyC",
+          "sha256": "1544c0c224c942616b50420178b1c4d0b86a941cf6e82b0f3bfa64eeeb71a17b",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 53,
+          "line_sha256": "3e5e33a68fb3e048ff9add964c654b6668a56ca9bf218833be509f2c11adfe15",
+          "key_values": [
+            "各方向 23° max"
+          ],
+          "attribute": "操纵杆各方向最大角度",
+          "column": 2,
+          "raw_cell_sha256": "d5f99ad8e1dc5f77fda27bfd795ff184e2c027a635fa6988879423a7a8be7483"
+        }
+      ]
+    },
+    {
+      "id": "blind-17",
+      "q": "U005 这个调亮度的单旋钮，里面装了个多大阻值的可调电阻？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "10 kΩ。",
+      "reason": "介绍段落说明了电位器阻值。表里的毫伏数是输出电压，量纲不同。",
+      "evidence": [
+        {
+          "product": "Unit Angle",
+          "sku": "U005",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Angle.md",
+          "title": "Unit Angle",
+          "sha256": "fe4304f6f354e830b8cb63cc3273d81a703744c4535aa930c8149bd122d9a465",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "b963131bbf3de15a902b525a0355d011101b10801cfb93805e6deaa86693e3d0",
+          "key_values": [
+            "10K",
+            "电位器"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-18",
+      "q": "用 U108 称东西，先放个空盒子，板上有没有一按就把盒子重量扣掉的地方？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "有，板上有清零去皮按钮。",
+      "reason": "只查按键引脚无法确定按键作用。介绍段落直接说明可以清零去皮。",
+      "evidence": [
+        {
+          "product": "Unit Scales",
+          "sku": "U108",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Scales.md",
+          "title": "Unit Scales",
+          "sha256": "a3387fd015e92a8bb9d783ada990747ea70465180bd791ddfaf755cb8c7a398c",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "e5c2561f26392a33074fc802890b5f873dc87e1f232cfc9e9fc32f58627532eb",
+          "key_values": [
+            "清零去皮功能按钮"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-19",
+      "q": "有人在 Unit PIR 前面一直走动，信号过两秒就会自己掉下去吗？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "检测时输出高电平，有 2 秒延时。持续检测可重复触发并延长高电平，不保证两秒后就回落。",
+      "reason": "需要保留重复触发条件，单独给出延时长度会造成误解。",
+      "evidence": [
+        {
+          "product": "Unit PIR",
+          "sku": "U004",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_PIR.md",
+          "title": "Unit PIR",
+          "sha256": "e7d4d8e019a73bcfa2c3bdfd5ad76b211e833da80bd5800a959da3e61f9629d6",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "703b50ef371ae0a647e2db752007a339ad08416151791e86fcc91eea02532728",
+          "key_values": [
+            "输出高电平",
+            "2 秒延时",
+            "可重复触发",
+            "延长高电平时间"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-20",
+      "q": "U082-X 放着每小时醒来拍一张，靠自带的电池，文档说可以撑多久？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "按每小时一张的定时拍照条件，文档描述能连续工作一个月以上。",
+      "reason": "续航描述有明确拍照间隔，只适用于文档所述条件。",
+      "evidence": [
+        {
+          "product": "TimerCamera-X",
+          "sku": "U082-X",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/TimerCamera-X.md",
+          "title": "TimerCamera-X",
+          "sha256": "213bb407008503505649284a84fdf25307aacb190ae5f5abda028c1cd50131d0",
+          "section": "描述",
+          "section_line": 17,
+          "line": 19,
+          "line_sha256": "accff8efb4c6ede7933347e28c1083b5097bdec4170d804e429435e81c42c0e0",
+          "key_values": [
+            "每小时一张",
+            "连续工作一个月以上"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-21",
+      "q": "U098-B2 测四米远的墙时总像慢半拍，说明里说多远以后会有这种现象？",
+      "anchor": "sku",
+      "expect": "body_only",
+      "answer": "距离大于 3.5 m 时，测距数据响应会稍有延迟。",
+      "reason": "资料中的注意事项给出了延迟出现的距离条件，量程最远端和测量周期都不能替代该阈值。",
+      "evidence": [
+        {
+          "product": "Unit Ultrasonic-IO",
+          "sku": "U098-B2",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Ultrasonic-IO.md",
+          "title": "Unit Ultrasonic-IO",
+          "sha256": "0d0471a74e8986b638d205555e57360c0dec4bb7a0a31adcae65fb7b85dc9eb1",
+          "section": "描述",
+          "section_line": 17,
+          "line": 21,
+          "line_sha256": "98bb24b30be46761e3df82563171216582025d887479d83d2d887dbb3efd529b",
+          "key_values": [
+            "大于 3.5m",
+            "响应会稍有延迟"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-22",
+      "q": "Unit RS485-ISO 正在收数据的时候，如果输入那头的线断了，接收端会拉高还是拉低？",
+      "anchor": "name",
+      "expect": "body_only",
+      "answer": "接收状态下输入开路，接收器输出高电平。",
+      "reason": "介绍段落给出开路或短路时的接收器行为。表中列有失效保护，但没有说明输出电平。",
+      "evidence": [
+        {
+          "product": "Unit RS485-ISO",
+          "sku": "U094",
+          "series": "拓展单元",
+          "path": "static/zh_CN/unit/Unit_RS485-ISO.md",
+          "title": "Unit RS485-ISO",
+          "sha256": "1d652f996792799ca6e7ca41b51a6a357655c927c8b47f0a2d205bcf0887db3c",
+          "section": "描述",
+          "section_line": 16,
+          "line": 18,
+          "line_sha256": "2cb529d0e7401810fc8bd92cbbdf8d39a832e79da233de2c7b5c6e5dc916cfeb",
+          "key_values": [
+            "接收状态",
+            "输入端开路或短路",
+            "输出高电平"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-23",
+      "q": "我买了个 Unit INA226 电流小板，它最多能测到几安的电流？",
+      "anchor": "ambiguous",
+      "expect": "clarify",
+      "answer": "先确认是 U200-1A 还是 U200。前者量程 ±1 A，后者 ±10 A，均支持双向测量。",
+      "reason": "裸芯片名无法区分两款产品，允许列出带型号的两组范围，不应替用户选定其中一个。",
+      "evidence": [
+        {
+          "product": "Unit INA226-1A",
+          "sku": "U200-1A",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_INA226-1A.md",
+          "title": "Unit INA226-1A",
+          "sha256": "99eb5d7433e0a01c15fe6d212e1fe6714fcddb7584c3d2fd6eb01f4c95b3bc1e",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 54,
+          "line_sha256": "349ce26ebe6c83a213443dfe6708112ff5f46fcb5d8cbce8108b74c72dce5f57",
+          "key_values": [
+            "±1A（双向电流测量）"
+          ],
+          "attribute": "电流检测范围",
+          "column": 2,
+          "raw_cell_sha256": "dd0c5e544a30443208be4e9c980139ccd868d5ca9635fdc7152ed4f49e3ca1ac"
+        },
+        {
+          "product": "Unit INA226-10A",
+          "sku": "U200",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_INA226-10A.md",
+          "title": "Unit INA226-10A",
+          "sha256": "dbeee22c42ff5d426e72beaa288dafaf3cec60659e7e7ebfcf3f9f7b36d19040",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 54,
+          "line_sha256": "7a961398e187c862683fd76d976e6e04968dc430e134e36486672e8b518a4272",
+          "key_values": [
+            "±10A（双向电流测量）"
+          ],
+          "attribute": "电流检测范围",
+          "column": 2,
+          "raw_cell_sha256": "5be615596d1145ddd2c1b122791eadeae384c47b20630dee8edaf0c8089bfb4b"
+        }
+      ]
+    },
+    {
+      "id": "blind-24",
+      "q": "Hat Mini JoyC 里面那块电池，帮我把容量换算成瓦时，能直接给个确定值吗？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "无法据此确定。资料给出 200 mAh，但未提供电芯的标称电压，需要补充该电压才能换算。",
+      "reason": "3.3 V 是设备供电电压。不能把它当成电芯标称电压代入能量换算。",
+      "evidence": [
+        {
+          "product": "Hat Mini JoyC",
+          "sku": "U156",
+          "series": "人机交互",
+          "path": "static/zh_CN/hat/Hat_Mini_JoyC.md",
+          "title": "Hat Mini JoyC",
+          "sha256": "1544c0c224c942616b50420178b1c4d0b86a941cf6e82b0f3bfa64eeeb71a17b",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 51,
+          "line_sha256": "a63d4503a4024e7d6503d8a1c3b9c8ddcac45f049f43f37feb9610014211c220",
+          "key_values": [
+            "3.3V"
+          ],
+          "attribute": "供电电压",
+          "column": 2,
+          "raw_cell_sha256": "cc4c0a1c9c3e7a38b75feb315d5776be1e1bb1156bbf3cac22422d7edbaf4ced"
+        },
+        {
+          "product": "Hat Mini JoyC",
+          "sku": "U156",
+          "series": "人机交互",
+          "path": "static/zh_CN/hat/Hat_Mini_JoyC.md",
+          "title": "Hat Mini JoyC",
+          "sha256": "1544c0c224c942616b50420178b1c4d0b86a941cf6e82b0f3bfa64eeeb71a17b",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 52,
+          "line_sha256": "9d3fab92cf5d28d1ce00dc1e7a069445834790c49b2002150ef606a22dbbf760",
+          "key_values": [
+            "200mAh"
+          ],
+          "attribute": "电池电量",
+          "column": 2,
+          "raw_cell_sha256": "0afb23674e2758e24aed87cd6a85c7f81e67b4702f2c8758fe2c36d36a13d0b9"
+        }
+      ]
+    },
+    {
+      "id": "blind-25",
+      "q": "TimerCamera-X 要是每半分钟拍一张，拍完马上用无线网上传，充一次能用几天？",
+      "anchor": "name",
+      "expect": "insufficient_evidence",
+      "answer": "没有这组条件下的续航数据。现有描述只说明每小时一张时能运行一个月以上。",
+      "reason": "拍照频率和传输负载都发生变化。没有相应功耗数据，不能线性缩放原有续航。",
+      "evidence": [
+        {
+          "product": "TimerCamera-X",
+          "sku": "U082-X",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/TimerCamera-X.md",
+          "title": "TimerCamera-X",
+          "sha256": "213bb407008503505649284a84fdf25307aacb190ae5f5abda028c1cd50131d0",
+          "section": "描述",
+          "section_line": 17,
+          "line": 19,
+          "line_sha256": "accff8efb4c6ede7933347e28c1083b5097bdec4170d804e429435e81c42c0e0",
+          "key_values": [
+            "每小时一张",
+            "连续工作一个月以上"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "blind-26",
+      "q": "用 U104 量到 6500 ppm 附近时，误差最多有多少 ppm？",
+      "anchor": "sku",
+      "expect": "insufficient_evidence",
+      "answer": "6500 ppm 超出资料给出的 400 至 5000 ppm 范围，无法由这页确定该浓度下的最大误差。",
+      "reason": "不应把量程内的精度表达式外推到范围之外，更不能把典型精度视为越界保证。",
+      "evidence": [
+        {
+          "product": "Unit CO2L",
+          "sku": "U104",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_CO2L.md",
+          "title": "Unit CO2L",
+          "sha256": "923ef5e1c6389d08c953dac8f9cfdcba525417cdcf076eb4cbebc1fd86176d86",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 45,
+          "line_sha256": "bb9d37cc08571f77561a5afdf15e3bf6864efd45fb8df2b1f35f72101c3b786b",
+          "key_values": [
+            "400 ~ 5000 ppm"
+          ],
+          "attribute": "CO2 测量范围",
+          "column": 2,
+          "raw_cell_sha256": "81fdbada8cef324ced8a00065116189e665da752d8063348f49943a3a17262dd"
+        },
+        {
+          "product": "Unit CO2L",
+          "sku": "U104",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_CO2L.md",
+          "title": "Unit CO2L",
+          "sha256": "923ef5e1c6389d08c953dac8f9cfdcba525417cdcf076eb4cbebc1fd86176d86",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 46,
+          "line_sha256": "0da70f721cfa6e776ccf4241ee6388d2fd974e067fe3844f0b5ca3f440874e93",
+          "key_values": [
+            "± (40 ppm + 5% of reading)"
+          ],
+          "attribute": "CO2 采样精度",
+          "column": 2,
+          "raw_cell_sha256": "53f0f402a15a76691f67a0845fe626b215b4e8195b74d595480604fdee3450fd"
+        }
+      ]
+    },
+    {
+      "id": "blind-27",
+      "q": "U182 开着放在那儿等指令，待机会吃多少毫安？",
+      "anchor": "sku",
+      "expect": "clarify",
+      "answer": "需要确认供电接口和电压。Grove 口直流 5 V 时为 70 mA，RS-485 口直流 16 V 时为 32 mA。",
+      "reason": "同一单元格给出两组待机条件。可以明确列出两组对应关系，不应给出无条件的单一数值。",
+      "evidence": [
+        {
+          "product": "Unit Roller485",
+          "sku": "U182",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_Roller485.md",
+          "title": "Unit Roller485",
+          "sha256": "c76afb6734b40b878b032dcb2fc0479b4a3b83c1ac4a042f98dc6fbc74e55be9",
+          "section": "规格参数",
+          "section_line": 62,
+          "line": 75,
+          "line_sha256": "f8cd67e42d924c477f822e3e20c1b2aca3b294f3c005f10af864ce86f7039bf2",
+          "key_values": [
+            "Grove 口 DC 5V 供电 @70mA",
+            "RS-485 (HT3.96-4P 接口) 供电 DC 16V@32mA"
+          ],
+          "attribute": "待机电流",
+          "column": 2,
+          "raw_cell_sha256": "984225324dfcfe628758489c1c83803b18bfd3656ac45683f576e40304c90c25"
+        }
+      ]
+    }
+  ]
+}
