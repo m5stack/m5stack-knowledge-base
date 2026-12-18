@@ -40,6 +40,17 @@ uv run kb find --q '找 CoreS3 管供电的芯片手册' --collection datasheets
 
 输出的 `source_for` 指向文件记录，`citation` 指向来源页。即使读到了手册链接，`reference_only` 仍表示手册本身尚未归档。客户端不会访问外部链接。
 
+**同一份手册可能有多个出处。** 例如 OV3660 手册被三款 TimerCamera 产品引用。按文件名找到的同一条记录可能返回 `source_citations`。先核对候选的 SKU，再选择要读的来源。直接按 SKU 和部件用途查询也能得到唯一来源。
+
+```sh
+uv run kb find --q 'OV3660_datasheet.pdf' |
+  uv run kb read --from-file 1 --source-sku U082-X --limit 240
+uv run kb find --q '找 U082-F 的图像传感器手册' --mcp |
+  uv run kb read --from-file 1 --limit 240 --mcp
+```
+
+当前快照中，U082、U082-F、U082-X 三个链接分别在第 121、134、141 行。没有指定唯一来源或 SKU 与候选不匹配时，客户端不会默认选第一款。`source_unavailable` 表示已登记的出处目前无法复核。产品换版后要重新确认关系。
+
 ## 3. 领取指定修订
 
 从同一条已确认记录中复制 `asset_id` 和完整的 64 位 `sha256`。以下示例在终端中分两行读取这两个值，文件名由领取人指定。
@@ -56,6 +67,23 @@ uv run kb get \
 目标目录须已存在且支持硬链接。文件先写入同目录的私有临时文件，刷盘后重新校验大小和 SHA-256。通过后原子创建目标文件。如果已有同名文件、目录或悬空符号链接，或下载期间目标被占用，客户端保留原有条目并退出。失败时不会自动改取其他版次。
 
 成功执行查询或取得 `outcome=verified` 的下载回执时退出码为 0。查询结果仍需检查 `outcome` 和 `availability`。请求、写入或核验失败时退出码为 1，参数或环境配置错误时为 2。诊断写入标准错误，避免把服务地址、响应正文或令牌带入日志。
+
+### 结构、扩展模板与封装
+
+查询“CoreS3 的源文件”会先要求确认用途。选择“结构设计”可取 STL，选择“扩展模板”可取 K128 对应的扩展模块 `.PcbDoc`。请求主板 PCB 工程时，扩展模板不符合条件。`S012 KiCad 封装库` 对应独立的 SMD `.kicad_mod`，没有 DIP 封装或整板布线。
+
+若结果有 `license_file` 或 `attribution_file`，可将相应文件一起保存到不同的新路径。以下例子针对同时提供两项声明的 S012。请先核对目标文件，再从同一条记录输入标识及摘要。
+
+```sh
+uv run kb find --q 'S012 KiCad 封装库'
+read -r asset_id
+read -r sha256
+uv run kb get --mcp --asset-id "$asset_id" --sha256 "$sha256" \
+  --output ./Stamp_C6LoRa_SMD.kicad_mod \
+  --license-output ./KiCad-LICENSE.txt --attribution-output ./KiCad-ATTRIBUTION.txt
+```
+
+`license_file` 保留上游许可原件。`attribution_file` 由知识库生成，独立记录摘要、来源与修订。二者均要求对应的文件权限。客户端先核实所有指定的声明，再逐项写入，最后领取设计文件。成功时回执含各自的摘要与大小。每个文件单独创建，若中途失败，已核验并写入的声明可能仍在磁盘上。重试请检查已有文件，选择新路径。仅需许可证的 STL 或扩展模板省略 `--attribution-output`。
 
 ## 4. 验证
 

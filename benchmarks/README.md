@@ -13,7 +13,7 @@
 
 ## 服务试点复验
 
-从项目根目录执行。按[运行说明](../docs/OPERATIONS.md)准备试点、扩展产品和 UIFlow2 三份受控清单。以下命令访问 `BASE_URL`，使用 `KB_TOKEN_FILE` 中的个人身份与可选的 `KB_CA_FILE`。将运行结果存到仓库之外。合成测试和真实资料分别计分。
+从项目根目录执行。按[运行说明](../docs/OPERATIONS.md)准备试点清单。图纸、手册、结构与封装检查需要各自的扩展批次。以下命令访问 `BASE_URL`，使用 `KB_TOKEN_FILE` 中的个人身份与可选的 `KB_CA_FILE`。将运行结果存到仓库之外。合成测试和真实资料分别计分。
 
 | 检查 | 覆盖 |
 |---|---|
@@ -28,6 +28,11 @@
 | `uv run python -m benchmarks.check_identity OUT/plan.json MORE/plan.json` | 按可见产品名称和 SKU 验证范围、歧义与协议一致性，不能代替每个重量值的人工核准 |
 | `uv run python -m benchmarks.check_cells BUNDLE` | 从[冻结的产品页目录](../docs/PRODUCT-SYNC.md)独立读取 656 页的 2,580 个规格单元格，核对重量、毛重、产品及包装尺寸和精确原文行。仅统计 661 页中有指定双列字段的页面，分别通过 HTTP、MCP 查询和回读 |
 | `uv run python -m benchmarks.check_labels BUNDLE` | 按“产品名的字段名是什么”机械生成 7,469 个问题，覆盖 660 页、1,466 种纯文本标签。固定以首条结构化单元格和双协议一致为通过条件，另列段落、迟到、歧义、缺证与冲突。每秒最多 30 对请求，可用 `--pairs-per-second` 调低或升至 40。需要独立的只读测试身份 |
+| `uv run python -m benchmarks.check_counts BUNDLE --live` | 20 条有原文行的正例和 35 条数量、料号与工况反例。`BUNDLE` 是冻结的产品同步目录，控制组还要实际回读原文 |
+| `uv run python -m benchmarks.check_drawing_refs DRAWINGS/plan.json --docs DOCS --live` | 110 份图纸线索，核对文件版、硬件版、来源与无原件链接 |
+| `uv run python -m benchmarks.check_manual_refs MANUAL_SINGLE/plan.json MANUAL_SHARED/plan.json --docs DOCS --live` | 46 份手册、83 组引用。两组线索测试也可用 `--loopback` 建隔离库 |
+| `uv run python -m benchmarks.check_structures STRUCTURES/plan.json CORE_MODEL/plan.json --docs DOCS --hardware HARDWARE --live` | 按 92 个实际文件的字节、许可与产品行验收。省略 `--live` 使用回环服务 |
+| `uv run python -m benchmarks.check_footprints --live --client .venv/bin/kb` | 两种协议下真实执行 CLI。核对模板、SMD 封装、两份许可证与一份生成署名，以及错误版次和错误类型 |
 | `uv run python -m benchmarks.check_uiflow` | 验证 API 声明行、未知方法和缺证。加 `--mcp` 用另一入口重跑，不执行设备 API |
 | `uv run python -m benchmarks.check_handoff` | 回环临时库中模拟只写方与协作者，竞争同一版本后合并和回读 |
 | `uv run python -m benchmarks.check_history DOCS` | 两次 Git 快照、元数据更新、回滚、删除、重建与恢复的临时库回放 |
@@ -38,21 +43,28 @@
 
 ### 原件逐件核对与恢复对照
 
-设置 `RESULTS`、`OUT`、`MORE`、`API_DOCS` 为对应的受控目录。确认服务身份只覆盖允许的集合。针对在用实例与恢复实例分别运行下列循环，切换实例时同时更换接入配置和结果目录。
+设置 `RESULTS` 为私有结果目录，以下八个输入变量分别指向[准备命令](../docs/OPERATIONS.md)生成的目录。`CORE_MODEL` 只用于补齐 CoreS3 的元数据，已包含在 `OUT` 的交付检查中。确认服务身份只覆盖允许的集合。针对在用实例与恢复实例分别运行下列循环，切换实例时同时更换接入配置和结果目录。
 
 ```sh
 umask 077
 mkdir -p "$RESULTS"
-for batch in files pages ui-files; do
+set --
+for batch in files pages ui-files drawing manual-singles manual-shared structures footprints; do
   case "$batch" in
     files) plan="$OUT/plan.json" ;;
     pages) plan="$MORE/plan.json" ;;
     ui-files) plan="$API_DOCS/plan.json" ;;
+    drawing) plan="$DRAWINGS/plan.json" ;;
+    manual-singles) plan="$MANUAL_SINGLE/plan.json" ;;
+    manual-shared) plan="$MANUAL_SHARED/plan.json" ;;
+    structures) plan="$STRUCTURES/plan.json" ;;
+    footprints) plan="$FOOTPRINTS/plan.json" ;;
   esac
+  set -- "$@" --batch "$batch"
   uv run python -m benchmarks.check_originals "$plan" > "$RESULTS/http-$batch.json" || exit 1
   uv run python -m benchmarks.check_originals "$plan" --mcp > "$RESULTS/mcp-$batch.json" || exit 1
 done
-uv run python -m benchmarks.compare_originals "$RESULTS" --batch files --batch pages --batch ui-files
+uv run python -m benchmarks.compare_originals "$RESULTS" "$@"
 ```
 
 比较两次结果时在 `"$RESULTS"` 后追加另一个目录。比较器核对集合、来源修订、路径、文档、修订及资产的联合摘要，还比对状态、大小和内容摘要。它要求两个实例来自同一份清单。独立初始化的库会生成新标识。首块时间从原件 GET 开始，端到端时间含选择、取件和校验。MCP 查询后仍由受保护的 HTTP GET 传输字节。

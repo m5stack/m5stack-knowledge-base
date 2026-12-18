@@ -52,6 +52,17 @@ uv run kb query 'CoreS3 用了哪颗电源管理芯片' \
 
 退出码 0 表示所有请求正常返回，包括缺证、冲突、歧义和无匹配。退出码 1 表示至少一项请求失败，应分别读取标准输出中的两项状态。退出码 2 表示调用参数或本地配置错误，诊断写入标准错误。客户端省略服务端错误正文、原始请求、下载链接和来源路径。返回的证据和候选仍属于已授权资料，分享前须核对接收人的可见范围。
 
+### 数量和使用条件
+
+```sh
+uv run kb query 'Unit CardKB 有几个键位' --collection products-docs
+uv run kb query 'Unit CardKB 每通道有几个键位' --collection products-docs
+uv run kb query 'AI Pyramid-Pro 麦克风' --facts --collection products-docs
+uv run kb query 'AI Pyramid-Pro 有几个麦克风' --facts --collection products-docs
+```
+
+CardKB 原文写有 50 个键位，未提供每通道的键位数量。AI Pyramid-Pro 的 `ES7210` 一行能定位音频输入信息，料号里的数字不能用来推算麦克风数量。相同原则适用于待机、低温、供电电压、负载和量程等限制。只采用明确支持所问条件的原文，未写出的逐通道值不能用总数填充。
+
 ## 补充条件后重查
 
 如果标签只露出型号的一部分，可以把这个情况一并写明。例如下面的第一条查询按可见产品目录列出 `Unit EXT.IO` 和 `Unit EXT.IO2`。第二条通过已确认的 SKU 选定目标。即使当前页只出现一个规格值，也要先查看 `candidate_products`。遇到跨产品线重名、未知后缀或多个无法对应的型号，建议直接补充完整名称。

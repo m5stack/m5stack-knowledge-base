@@ -53,4 +53,25 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --plan "$PL
 
 `PLAN` 指向获准试点包的 `plan.json`。提供此参数会将 4 次实际下载的摘要与输入清单逐一比对，分别核对主机图、机械设计和两个固定提交的源文件。可追加 `--preview`，将两份代码的网页预览内容与下载原件逐字符对照。另查 Flash、供电芯片与手册线索。输出不含访问密钥。可追加 `--screenshots "$PRIVATE_OUTPUT"` 留存私有证据。截图可能含查询结果、路径与修订标识，请放在受控目录，勿提交到公开仓库。
 
-在扩展试点上使用 `--expanded`，复验两个原件的批量取回、工作条件、型号澄清及缺证判断。屏幕刷新率和闪存容量联合提问时只应给出容量。窄屏上从 CoreS3 麦克风灵敏度缺证进入相关原文，查看第 81 行的音频输入说明，返回后仍保持缺证。导入受控图纸线索后追加 `--drawings`，检查 U104 原理图未归档、没有下载按钮，且来源定位到产品页第 57 行。
+在扩展试点上使用 `--expanded`，复验两个原件的批量取回、工作条件、型号澄清及缺证判断。屏幕刷新率和闪存容量联合提问时只应给出容量。窄屏上从 CoreS3 麦克风灵敏度缺证进入相关原文，查看第 81 行的音频输入说明，返回后仍保持缺证。导入受控图纸线索后追加 `--drawings`，检查 U104 原理图未归档、没有下载按钮，且来源定位到产品页第 57 行。导入扩展模板后加 `--templates`。
+
+## 共用手册、结构和扩展件
+
+完成[扩展清单导入](../../docs/OPERATIONS.md)并等待解析结束后，按顺序使用只读身份复验。`STRUCTURES` 和 `CORE_MODEL` 是两份模型清单的受控目录。以下命令以升级库为例。初次建库时给 `structure_files` 增加 `--core-revision 1`。
+
+```sh
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.manuals --width 320 --width 1440
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.structure_files
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.footprints
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.stl --live --browser chromium
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.stl --live --browser chromium --cardputer
+for width in 320 1440; do
+  uv run --no-sync --with playwright==1.64.1 python -m tests.web.stl_collection \
+    --plan "$STRUCTURES/plan.json" --plan "$CORE_MODEL/plan.json" --width "$width" || exit 1
+done
+```
+
+- `manuals` 核对多产品共用的 OV3660 手册和各自的来源行，返回时恢复焦点。
+- `structure_files` 核对 U104、K128 的产品页、许可和原件下载。`footprints` 检查 K128 模板及 S012 的 SMD 封装、上游许可、生成署名，同时排除错误类型和版次。浏览器下载只用于验收，验完删除。
+- `stl` 不带 `--live` 使用离线样例和异常字节。实际预览须由用户发起，按清单核对大小与摘要后才解析二进制三角面。上限为 8 MiB。`stl_collection` 对 92 件逐一检索、开详情、预览、旋转、复位、返回并释放画布。输出只包含摘要和检查阶段。遇到 `rate_limit` 时退出码为 2，先等测试身份的配额恢复再重跑。
+- 320 和 1440 表示模拟视口宽度。冒烟结果不能推断物理设备上的渲染速度或模型的实际装配精度。

@@ -93,7 +93,7 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview -
 
 浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。模型、外部 OCR 和向量服务默认无调用。
 
-导入下一节的全部扩展产品后，可给 `tests.web.pilot` 追加 `--expanded`，以只读身份实际核对主机原理图和结构件两件下载，复验按供电工况确认电流、超出量程时缺证，以及按候选型号重查。此检查要求受控样本中的 15 条 CoreS3 记录保持不变。
+导入下一节的全部扩展产品后，可给 `tests.web.pilot` 追加 `--expanded`，以只读身份实际核对主机原理图和结构件两件下载，复验按供电工况确认电流、超出量程时缺证，以及按候选型号重查。若已同时导入扩展模板和封装，再加 `--templates`。
 
 ## 产品扩容
 
@@ -143,6 +143,52 @@ uv run python benchmarks/check_originals.py API_DOCS/plan.json --mcp
 清单先登记版权声明和许可，随后是 24 篇 Git 文档与一份由 SHA-256 固定的 USB Host 文档。脚本同时核对这份生成件对应的 RST 源文件。文档提交不表示固件发行版。API 查询如 `UIFlow2 Speaker.setVolume`，命中须回到原始声明行。测试包含不存在的方法与缺少无线协议规格的反例。
 
 文件详情中的“定位来源行”需要来源集合的 `text.read`。来源文档必须仍然有效、来源修订一致且解析就绪。手册状态为 `reference_only` 时只说明产品页引用过这份资料。可用[命令行客户端](FETCH.md)按摘要领取已归档文件。
+
+## 从产品页补充手册出处
+
+基础清单已含 11 份 CoreS3 手册线索。沿用上文产品提交，先生成两个独立的私有目录。确认清单和排除原因后再导入。准备脚本和测试只访问本地仓库及指定服务，不下载文档中的外部 PDF。
+
+```sh
+uv run python -m ops.expand_manual_references MANUAL_SINGLE DOCS
+uv run python -m ops.expand_shared_manuals MANUAL_SHARED DOCS
+uv run python -m benchmarks.check_manual_refs MANUAL_SINGLE/plan.json MANUAL_SHARED/plan.json \
+  --docs DOCS --loopback
+uv run kb import MANUAL_SINGLE/plan.json
+uv run kb import MANUAL_SHARED/plan.json
+uv run kb verify
+uv run python -m benchmarks.check_manual_refs MANUAL_SINGLE/plan.json MANUAL_SHARED/plan.json \
+  --docs DOCS --live
+```
+
+新增 21 条单产品和 14 条多产品线索。共 46 份手册，覆盖 68 个产品的 83 组来源。读者需要 `datasheets` 的文件权限，及 `products-docs` 的检索和正文权限。检查项包括文档版本、产品与部件、来源行、HTTP 和 MCP 一致性，以及每份未归档手册都不能下载。若后续按授权补齐 PDF，先更新对应的验收清单。
+
+## 登记结构设计、扩展模板和封装
+
+沿用产品页快照。下列命令中的 `HARDWARE` 指本地 `M5_Hardware` 仓库，需要提交 `1f54026e3fa736d183f0f625e8ee3f4015b672d3` 中实际使用的文件。`SAMPLES/CoreS3.stl` 与基础清单使用同一原件。已导入基础清单的根许可证后，按下面的顺序生成并检查清单。输出目录需要是新目录，位置在代码仓库之外。
+
+```sh
+uv run python -m ops.pin_core_structure CORE_MODEL DOCS SAMPLES/CoreS3.stl
+uv run python -m ops.prepare_structures STRUCTURES DOCS HARDWARE
+uv run python -m ops.prepare_footprints FOOTPRINTS DOCS HARDWARE
+uv run python -m benchmarks.check_structures STRUCTURES/plan.json CORE_MODEL/plan.json \
+  --docs DOCS --hardware HARDWARE
+uv run kb import CORE_MODEL/plan.json
+uv run kb import STRUCTURES/plan.json
+uv run kb import FOOTPRINTS/plan.json
+uv run kb verify
+```
+
+- 新库的基础清单已包含 CoreS3 产品页第 307 行及许可，`CORE_MODEL` 重放应为零变更。只有缺少这两项的旧试点会产生新修订，原始 STL 摘要保持不变。另 91 个 STL 各有独立的 SKU、产品页与行号。不要在统计交付数时重复计算 CoreS3。
+- `FOOTPRINTS` 先导入 KiCad 目录的上游许可和单独生成的署名，再导入 K128 扩展模块模板与 S012 SMD 封装。模板沿用仓库根许可。对其他硬件版本、封装形式或外部依赖不明确的文件保留排除结果。
+- 领取原件需 `design-sources` 的 `files.read`，许可与署名单独要求 `licenses` 的 `files.read`。检查产品页出处还需 `products-docs` 的正文和检索权限。部署端与受控验收端可以分开，以下命令在备有源仓库、清单和只读客户端的验收端运行。
+
+```sh
+uv run python -m benchmarks.check_structures STRUCTURES/plan.json CORE_MODEL/plan.json \
+  --docs DOCS --hardware HARDWARE --live
+uv run python -m benchmarks.check_footprints --live --client .venv/bin/kb
+```
+
+按[网页复验](../tests/web/README.md)逐件检查模型预览。按[全量下载对照](../benchmarks/README.md#原件逐件核对与恢复对照)核对全部八批当前记录。每个身份的请求配额是共享的。逐批执行大型检查，遇到 HTTP 429 先等配额恢复，保留失败记录后重新执行。
 
 ## 隔离固件样本
 
