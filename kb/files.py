@@ -109,8 +109,28 @@ def link(asset_id):
     return {"original": f"/api/v1/files/{asset_id}/original"}
 
 
-def project(store, db, asset, *, links=True):
+def project(store, db, user, asset, *, links=True):
     item = {k: v for k, v in asset.items() if k != "indexed_version"}
+    # Pilot evidence_path names the product page at the asset's source_rev.
+    # Access to the drawing or manual is independent of access to the page.
+    path = item.pop("evidence_path", None)
+    line = item.pop("evidence_line", None)
+    if path and any(
+        "products-docs" in user.allowed(scope) for scope in ("files.read", "search", "text.read")
+    ):
+        ref = db.execute(
+            """SELECT c.show_path FROM documents d JOIN assets a USING(doc_id)
+               JOIN collections c ON c.id=d.collection
+               WHERE d.collection='products-docs' AND d.path=? AND d.deleted_at IS NULL
+               AND a.revision=d.current_revision AND a.availability='available'
+               AND json_extract(a.metadata,'$.source_rev')=?""",
+            (path, item.get("source_rev")),
+        ).fetchone()
+        if ref:
+            if ref["show_path"]:
+                item["evidence_path"] = path
+            if line is not None:
+                item["evidence_line"] = line
     if item["availability"] == "available":
         p = blob_path(store, item["sha256"])
         try:
@@ -163,7 +183,7 @@ def find_files(store, db, user: Identity, query: FileQuery):
     rows = result["results"]
     result["total"] = len(rows)
     rows, result["next_cursor"] = page(db, user, query, generation, rows)
-    result["results"] = [project(store, db, a, links=result["outcome"] == "found") for a in rows]
+    result["results"] = [project(store, db, user, a, links=result["outcome"] == "found") for a in rows]
     result["catalog_generation"] = generation
     return result
 
@@ -197,7 +217,7 @@ def directory(store, db, user: Identity, query: Directory):
         "collection": query.collection,
         "total": len(items),
         "directories": [r for r in results if "asset_id" not in r],
-        "results": [project(store, db, r) for r in results if "asset_id" in r],
+        "results": [project(store, db, user, r) for r in results if "asset_id" in r],
         "next_cursor": cursor,
     }
 
@@ -223,6 +243,13 @@ def write(store, user, collection, key, values, data, *, expected=None, create=F
     with store.connect() as db:
         if not isinstance(key, str) or ("path" in values and not isinstance(values["path"], str)):
             raise ValueError("Invalid key or path")
+        check(
+            db.execute(
+                "SELECT 1 FROM collections WHERE id=? AND channel='upload'", (collection,)
+            ).fetchone(),
+            403,
+            "Read-only source",
+        )
         before = current(db, collection, key)
         old = json.loads(before["metadata"]) if before else {}
         path = relative(values.get("path") or old.get("path") or (key.replace(":", "_") + ".md"))
@@ -294,7 +321,7 @@ def register_files(app, store):
         with store.connect() as db:
             asset = authorize_asset(db, req.state.identity, asset_id)
             req.state.audit.update(asset)
-            return project(store, db, asset)
+            return project(store, db, req.state.identity, asset)
 
     @router.get("/files/{asset_id}/original")
     def original(req: Request, asset_id: str):

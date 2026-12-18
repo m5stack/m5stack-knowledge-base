@@ -61,7 +61,7 @@ def invoke(store, db, user, name, arguments, req):
     if name == "get_original_file":
         asset = authorize_asset(db, user, body.asset_id)
         req.state.audit.update(asset)
-        return project(store, db, asset)
+        return project(store, db, user, asset)
     if name == "read":
         result = read(store, db, user, body)
         req.state.audit.update(result["citation"])
