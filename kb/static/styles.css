@@ -508,6 +508,7 @@ td:not(:has(button)) { min-width: 132px; }
   .batch-bar button { padding-inline: 5px; }
 }
 @media (max-height: 540px) {
+  :root { scroll-padding-top: 8px; }
   .mast { position: static; }
   #auth { padding-block: 16px; }
   .illustration img { max-height: 160px; }

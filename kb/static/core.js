@@ -183,6 +183,18 @@ export function dialog(title, css = '') {
   }, { once: true });
   document.body.append(panel);
   panel.showModal();
+  // Keep URLs and history free of queries, document IDs and dialog contents.
+  const depth = document.querySelectorAll('dialog[open]').length;
+  const state = { page: history.state?.page, panel: heading.id };
+  const previous = history.state?.panel;
+  if (previous && !document.getElementById(previous)?.closest('dialog[open]')) history.replaceState(state, '');
+  else history.pushState(state, '');
+  panel.addEventListener('close', () => {
+    if (history.state?.panel !== heading.id) return;
+    // Two Escapes can close nested dialogs before either close event runs.
+    const remaining = document.querySelectorAll('dialog[open]').length;
+    history.go(-Math.max(1, depth - remaining));
+  }, { once: true });
   return { panel, content, signal: controller.signal };
 }
 dialog.count = 0;

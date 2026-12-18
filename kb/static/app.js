@@ -1,4 +1,4 @@
-import { $, api, button, dialog, el, has, info, notify, person, run, scopes, status } from './core.js';
+import { $, api, button, collectionName, dialog, el, has, info, notify, person, run, scopes, status } from './core.js';
 import { explorer } from './explorer.js';
 import { openAsset } from './original.js';
 import { readerForm } from './evidence.js';
@@ -17,6 +17,7 @@ const work = $('#work');
 const navigation = $('#sections');
 const account = $('#account');
 const pages = new Map();
+let currentPage;
 
 function resetSecret() {
   accessKey.value = '';
@@ -58,12 +59,12 @@ function accountInfo() {
   }));
   content.append(info([
     ['名称', person.name], ['权限', person.scopes.map(id => scopes[id]).join('、') || '未分配'],
-    ['原件', has('files.read') && person.files_collections.join('、') || ''],
-    ['检索', has('search') && person.search_collections.join('、') || ''],
-    ['正文', has('text.read') && person.text_collections.join('、') || ''],
-    ['可写集合', has('write') && person.write_collections.join('、') || ''],
-    ['可写文档', has('write') && person.write_docs.map(d => d.collection + ' / ' + d.doc_key).join('、') || ''],
-    ['可写目录', has('write') && person.write_prefixes.map(d => d.collection + ' / ' + d.prefix).join('、') || ''],
+    ['原件', has('files.read') && person.files_collections.map(collectionName).join('、') || ''],
+    ['检索', has('search') && person.search_collections.map(collectionName).join('、') || ''],
+    ['正文', has('text.read') && person.text_collections.map(collectionName).join('、') || ''],
+    ['可写集合', has('write') && person.write_collections.map(collectionName).join('、') || ''],
+    ['可写文档', has('write') && person.write_docs.map(d => collectionName(d.collection) + ' / ' + d.doc_key).join('、') || ''],
+    ['可写目录', has('write') && person.write_prefixes.map(d => collectionName(d.collection) + ' / ' + d.prefix).join('、') || ''],
   ]), el('div', 'actions', logout), message);
 }
 account.addEventListener('click', accountInfo);
@@ -74,9 +75,17 @@ reveal.addEventListener('click', () => {
   reveal.setAttribute('aria-pressed', String(visible));
 });
 
-function navigate(id, options) {
+function navigate(id, options, restoring = false) {
   const page = pages.get(id);
   if (!page) return;
+  if (!currentPage) history.scrollRestoration = 'manual';
+  else if (currentPage !== id) pages.get(currentPage).scroll = window.scrollY;
+  if (!restoring && id !== currentPage) {
+    // Replace the initial entry, or a detail dialog that just opened its editor.
+    if (!currentPage || history.state?.panel) history.replaceState({ page: id }, '');
+    else history.pushState({ page: id }, '');
+  }
+  currentPage = id;
   if (!page.view) {
     page.view = page.create();
     work.append(page.view.root);
@@ -88,8 +97,18 @@ function navigate(id, options) {
   }
   page.view.show?.(options);
   document.title = page.label + ' · M5Stack 企业知识库';
-  window.scrollTo(0, 0);
+  if (restoring) page.button.focus({ preventScroll: true });
+  window.scrollTo(0, restoring ? page.scroll || 0 : 0);
 }
+
+window.addEventListener('popstate', ({ state }) => {
+  for (const panel of [...document.querySelectorAll('dialog[open]')].reverse()) {
+    if (panel.getAttribute('aria-labelledby') === state?.panel) break;
+    panel.close();
+  }
+  // Restore only views already opened in this session. Never replay a request.
+  if (state?.page !== currentPage && pages.get(state?.page)?.view) navigate(state.page, null, true);
+});
 
 function addPage(id, label, create) {
   const tab = button(label, () => navigate(id), 'section-button');
@@ -100,7 +119,7 @@ function addPage(id, label, create) {
 function openShared() {
   const match = location.hash.match(/^#file\/([A-Za-z0-9_-]+)$/);
   if (!match || !person.scopes) return;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState({ page: currentPage }, '', location.pathname);
   if (has('files.read')) openAsset(match[1], navigate);
   else dialog('查看原件').content.append('此账户没有原件权限。请用获准访问该集合的账户登录。');
 }
@@ -139,6 +158,7 @@ login.addEventListener('submit', event => {
     channel?.postMessage('login');
     try {
       start(await api('/me'));
+      pages.get(currentPage)?.button.focus();
     } catch (error) {
       if (error.status === 401) throw new Error('无法建立登录会话。请检查浏览器是否允许本站 Cookie。');
       throw error;

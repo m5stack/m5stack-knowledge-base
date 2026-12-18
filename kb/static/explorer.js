@@ -116,7 +116,9 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const source = asset.commit ? '提交 ' + asset.commit.slice(0, 9) : '';
   const actions = el('div', 'actions');
   if (!ambiguous && canDownload(asset)) actions.append(downloadButton(asset, message));
-  actions.append(button(ambiguous ? '选定' : '详情', () => showDetail(asset.asset_id), ambiguous ? 'outline' : 'quiet'));
+  const detail = button(ambiguous ? '选定' : '详情', () => showDetail(asset.asset_id), ambiguous ? 'outline' : 'quiet');
+  detail.setAttribute('aria-description', compact([asset.filename, hardware, version, `修订 ${asset.revision}`]));
+  actions.append(detail);
   const row = el('article', 'file-row',
     el('div', 'identity', checkbox, name, el('div', 'sub', location)),
     el('div', 'target', el('strong', '', subject || '—'), el('div', 'sub', target)),
@@ -188,7 +190,7 @@ export function explorer(mode, navigate) {
   const toolbar = el('div', 'toolbar', breadcrumb, resultCount, refresh);
   const body = el('div', 'matches');
   const batch = files ? batchActions(body) : null;
-  const more = button('加载更多', () => load(current, next));
+  const more = button('加载更多', () => load(current, { cursor: next }));
   const pager = el('div', 'pager', more);
   const results = el('section', 'results', toolbar, message, outcome, body, pager, batch?.bar);
   const pane = el('div', files ? 'split' : '', files && directory.tree, results);
@@ -247,7 +249,7 @@ export function explorer(mode, navigate) {
     }
     if (files && !request.q && request.collections?.[0] === 'daily-reports'
       && Object.keys(request.filters).length === 2) return browse('daily-reports');
-    load({ request });
+    load({ request }, { submitted: true });
   }
 
   function showHeader(target, data, count) {
@@ -303,7 +305,7 @@ export function explorer(mode, navigate) {
     }
   }
 
-  async function load(target, cursor) {
+  async function load(target, { cursor, submitted = false } = {}) {
     if (!target) return;
     const signature = JSON.stringify([target, cursor]);
     if (loading === signature) return;
@@ -324,6 +326,9 @@ export function explorer(mode, navigate) {
       rows.clear();
     }
     notify(message, '正在读取…');
+    // Starting a new search may have removed the previous clarification button.
+    const focus = document.activeElement;
+    const question = form.q.value;
     try {
       const options = { signal };
       let path = paths[mode];
@@ -385,6 +390,16 @@ export function explorer(mode, navigate) {
       });
       while (body.childElementCount > children.length) body.lastElementChild.remove();
       batch?.sync();
+      if (submitted && !root.hidden && document.activeElement === focus && form.q.value === question) {
+        const choices = outcome.querySelector('select');
+        const title = breadcrumb.firstElementChild;
+        title.tabIndex = -1;
+        (choices || title).focus({ preventScroll: true });
+        const first = choices ? outcome : body.querySelector('article') || body;
+        if (toolbar.getBoundingClientRect().top < 0 || first.getBoundingClientRect().bottom > window.innerHeight) {
+          toolbar.scrollIntoView({ block: 'start' });
+        }
+      }
       if (cursor && pager.hidden && document.activeElement === more) refresh.focus({ preventScroll: true });
     } catch (error) {
       if (signal.aborted) return;
@@ -396,7 +411,8 @@ export function explorer(mode, navigate) {
         pager.hidden = toolbar.hidden = true;
       }
       const retryCursor = error.status === 409 ? null : cursor;
-      notify(message, error.message, 'error', button(error.status === 409 ? '重新查询' : '重试', () => load(target, retryCursor)));
+      notify(message, error.message, 'error', button(error.status === 409 ? '重新查询' : '重试',
+        () => load(target, { cursor: retryCursor, submitted })));
     } finally {
       if (!signal.aborted) {
         results.setAttribute('aria-busy', 'false');

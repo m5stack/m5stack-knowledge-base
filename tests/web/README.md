@@ -22,6 +22,16 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.browser --browser
 
 “预览原件”使用 `files.read`。在用户点击时按固定资产标识重新取件，校验长度，在支持 Web Crypto 的环境中同时检查 SHA-256。仅支持白名单内不超过 1 MiB 的 UTF-8 文本文件，最多显示前 64 KiB 的完整字符，HTML 等标记按原样显示。“读正文”独立检查 `text.read`，读取已解析的指定修订。回归覆盖单独授权、超限、截断处的多字节字符、点击前无取件请求以及撤权后预览拒绝。
 
+## 导航、窄屏与键盘操作
+
+另用合成响应检查页面行为，无需启动服务。默认在 Chromium、Firefox 和 WebKit 上复跑，单独运行可加 `--browser chromium`。
+
+```sh
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.usability
+```
+
+覆盖两种竖屏、手机横屏、桌面、只授予检索的身份及延迟响应。检查型号澄清后的首条结果、阅读与原件选择、关闭嵌套弹窗的焦点、浏览器后退和连续两次 Escape。后退恢复当前会话已打开的栏目，不重新提交旧请求。该组用例不计入真实原件下载的验收。
+
 ## 已部署试点的只读验收
 
 `tests.web.pilot` 使用 [试点清单](../../ops/prepare_pilot.py) 中的 CoreS3 样本。先在受控环境配置 `BASE_URL` 与 `KB_TOKEN_FILE`，分别指向服务源站与仅本用户可读的个人访问密钥文件。需要原理图、结构设计、M5Unified 源码、手册的原件权限和产品文档的检索权限。有产品正文权限时也会校验高亮行。
