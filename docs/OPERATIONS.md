@@ -44,6 +44,13 @@ uv run kb serve
 
 `connector: git` 使用本地受控仓库和完整提交号，拒绝符号链接、子模块和 LFS 指针。代码集合使用 `code:<repo>`。同一路径在不同快照独立登记，目录以仓库相对路径浏览，`commit` 可指定历史提交。当前版本由已发布快照指针确定。选中的单个源文件不表示完整构建包。
 
+### 切换代码提交
+
+- 代码来源默认发布为当前版本。仅登记历史材料时设 `current_release: false`。首次发布新提交可带 `expected_head` 固定仓库当前提交，避免依据过期状态发布。若已有当前提交，切回曾登记的提交必须填写 `expected_head`，值为切换前的完整 40 或 64 位小写提交号，可在当前代码查找结果的 `commit` 核对。
+- `expected_snapshot` 仍只约束同一来源。该来源换版时同时遵守原快照条件。仓库只有历史记录、从未发布时，首次启用已登记提交需用对应来源的最新 `expected_snapshot` 确认。
+- 切换时需重新提供目标提交在该集合已登记的全部路径和原件。未提供全部路径、版本中有撤回记录、仅有线索或故障未修复时拒绝切换。清单外的仓库内容仍由接入方审核。不同提交使用独立文档键。
+- `changed` 统计文件修订，`head_changed` 表示是否切换提交，`active_commit` 返回切换后的当前提交。指针切换与文件登记在同一事务中完成，生成 `code.release` 审计记录。若返回 409，先核对当前提交和来源快照再决定是否重试。
+
 [试点准备脚本](../ops/prepare_pilot.py)接受新输出目录、产品文档检出目录、已获准的 CoreS3 样本目录与 M5Unified Git 仓库。使用 `uv run python ops/prepare_pilot.py OUT DOCS SAMPLES UNIFIED`，只读取脚本中固定的清单。样本目录包括两份原理图 PDF、CoreS3.stl 和 M5_Hardware 的 LICENSE。生成物须在受控位置保存。需先新增 `code:M5Unified` 和 `licenses` 两个同步集合。授权使用代码时同时提供对应许可证。
 
 ## 文件接口和回归

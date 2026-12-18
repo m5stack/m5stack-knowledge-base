@@ -13,8 +13,8 @@ from typing import Literal
 from pydantic import Field
 
 from .access import Collection, Model, Short, relative
-from .db import advance, canonical, check, digest, now, transaction, uid
-from .originals import current, metadata, publish, stage
+from .db import advance, audit, canonical, check, digest, now, transaction, uid
+from .originals import code_head, current, metadata, publish, stage
 
 
 class Entry(Model):
@@ -34,6 +34,7 @@ class Source(Model):
     entries: list[Entry] = Field(min_length=1)
     expected_snapshot: Short | None = None
     current_release: bool = True
+    expected_head: str | None = Field(default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
 def read_local(root, path, max_bytes):
@@ -95,12 +96,46 @@ def read_git(root, commit, path, max_bytes):
     return data
 
 
+def _activate(db, source, previous, reports):
+    # Count archived paths too. Old custom keys could move across commits,
+    # leaving their earlier approved paths absent from the current directory.
+    retained, ready = db.execute(
+        """SELECT count(DISTINCT json_extract(a.metadata,'$.path')),
+                  sum(d.current_revision=a.revision AND d.deleted_at IS NULL
+                      AND a.availability='available' AND i.sha256 IS NULL)
+             FROM documents d JOIN assets a USING(doc_id)
+             LEFT JOIN incidents i ON i.sha256=a.sha256 AND i.resolved_at IS NULL
+            WHERE d.collection=? AND (d.path GLOB ? OR d.current_revision>1)
+              AND json_extract(a.metadata,'$.commit')=?""",
+        (source.collection, source.source_rev + "/*", source.source_rev),
+    ).fetchone()
+    check(retained == ready == len(reports), 409, "Incomplete code release")
+    db.execute(
+        """INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v""",
+        ("head:" + source.collection, source.source_rev),
+    )
+    advance(db)
+    audit(
+        db,
+        "local",
+        "code.release",
+        200,
+        collection=source.collection,
+        query_hash=digest(canonical([previous, source.source_rev])),
+        **reports[0],
+    )
+
+
 def sync(store, source: Source, base: Path):
     root = base / (source.root or ".")
     code = source.collection.startswith("code:")
+    releasing = code and source.current_release
+    check(releasing or source.expected_head is None, 400, "expected_head requires a code release")
     seen = set()
     entries = []
     with store.connect() as db:
+        db.execute("BEGIN")
+        head = code_head(db, source.collection) if releasing else None
         start = db.execute(
             """SELECT id,source_rev FROM snapshots WHERE source=? AND collection=?
                              ORDER BY rowid DESC LIMIT 1""",
@@ -152,15 +187,36 @@ def sync(store, source: Source, base: Path):
             409,
             "Concurrent source import",
         )
+        head_changed = releasing and head != source.source_rev
+        if releasing:
+            check(code_head(db, source.collection) == head, 409, "Concurrent code release")
+        if (
+            head_changed
+            and db.execute(
+                "SELECT 1 FROM snapshots WHERE collection=? AND source_rev=? LIMIT 1",
+                (source.collection, source.source_rev),
+            ).fetchone()
+        ):
+            # Source checkpoints are independent. A replay of release A cannot
+            # take over a repository now served by release B's source.
+            if head is not None:
+                check(source.expected_head == head, 409, "Reactivation requires expected_head")
+            else:
+                check(
+                    start_id and source.expected_snapshot == start_id,
+                    409,
+                    "Activating historical code requires expected_snapshot",
+                )
         reports = []
         for key, values, blob in entries:
             old = current(db, source.collection, key)
             if old:
-                check(
-                    json.loads(old["metadata"])["source"] == source.source,
-                    409,
-                    "Independent source owns key",
-                )
+                prior = json.loads(old["metadata"])
+                check(prior["source"] == source.source, 409, "Independent source owns key")
+                if code:
+                    check(prior["path"] == values["path"], 409, "Code key belongs to another path")
+                    # Changing the collection head alone preserves the stored revision.
+                    values["is_current"] = prior.get("is_current")
                 check(blob or not old["sha256"], 409, "Cannot replace an original with a reference")
             reports.append(
                 publish(
@@ -186,16 +242,6 @@ def sync(store, source: Source, base: Path):
                     now(),
                 ),
             )
-        head_changed = False
-        if code and source.current_release:
-            cur = db.execute(
-                """INSERT INTO settings VALUES(?,?) ON CONFLICT(k)
-                DO UPDATE SET v=excluded.v WHERE v<>excluded.v""",
-                ("head:" + source.collection, source.source_rev),
-            )
-            if cur.rowcount:
-                head_changed = True
-                advance(db)
         # A retry of an already applied conditional plan may be a no-op. Never let a stale
         # precondition replace a later correction or switch the active release.
         if source.expected_snapshot is not None and source.expected_snapshot != start_id:
@@ -204,12 +250,17 @@ def sync(store, source: Source, base: Path):
                 409,
                 "Stale expected_snapshot",
             )
+        if source.expected_head is not None and source.expected_head != head:
+            check(snapshot == start_id and not head_changed, 409, "Stale expected_head")
+        if head_changed:
+            _activate(db, source, head, reports)
         return {
             "snapshot": snapshot,
             "collection": source.collection,
             "registered": len(entries),
             "changed": changed,
             "references": sum(b is None for _, _, b in entries),
+            **({"head_changed": head_changed, "active_commit": source.source_rev} if releasing else {}),
         }
 
 

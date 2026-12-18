@@ -388,8 +388,19 @@ def as_asset(row):
     return item
 
 
+def code_head(db, collection):
+    row = db.execute("SELECT v FROM settings WHERE k=?", ("head:" + collection,)).fetchone()
+    return row[0] if row else None
+
+
 def lookup(db, asset_id):
-    return as_asset(db.execute(ASSET + "AND asset_id=?", (asset_id,)).fetchone())
+    item = as_asset(db.execute(ASSET + "AND asset_id=?", (asset_id,)).fetchone())
+    if item and item["collection"].startswith("code:"):
+        # As in by_collection(), the stored flag predates any later release switch.
+        head = code_head(db, item["collection"])
+        if head is not None:
+            item["is_current"] = item["commit"] == head
+    return item
 
 
 def current(db, collection, key):
