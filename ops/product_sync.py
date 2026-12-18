@@ -23,7 +23,7 @@ from pydantic import Field
 from kb.access import Model, Short
 from kb.db import Store, canonical, check, digest, now, transaction, uid
 from kb.importer import read_git, read_local
-from kb.originals import publish, stage, validate_file
+from kb.originals import blob_path, publish, stage, valid_blob, validate_file
 from ops.expand_products import CATALOG, PILOT_NAMES, SOURCE, _placeholder, _public_path, select
 from ops.prepare_pilot import LIMIT, PRODUCT_SOURCE
 
@@ -157,7 +157,8 @@ def _heads(db):
 def _state(db, bundle):
     heads = _heads(db)
     docs = db.execute(
-        """SELECT d.path,d.doc_key,d.deleted_at,a.asset_id,a.revision,a.sha256,a.metadata,a.availability
+        """SELECT d.path,d.doc_key,d.deleted_at,a.asset_id,a.revision,a.sha256,
+                  a.size_bytes,a.metadata,a.availability
            FROM documents d JOIN assets a USING(doc_id)
            WHERE d.collection=? AND a.revision=d.current_revision ORDER BY d.path""",
         (COLLECTION,),
@@ -192,7 +193,12 @@ def _state(db, bundle):
     return heads, current, dependencies, approval
 
 
-def _changes(bundle, heads, current, dependencies, approval):
+def _original_ok(store, record):
+    sha = record["sha256"]
+    return bool(sha) and valid_blob(blob_path(store, sha), sha, record["size_bytes"])
+
+
+def _changes(store, bundle, heads, current, dependencies, approval):
     blocked = []
     for name, row in heads.items():
         if row["source_rev"] not in [bundle.target, *bundle.parents]:
@@ -215,6 +221,11 @@ def _changes(bundle, heads, current, dependencies, approval):
                 else "unavailable"
             )
             blocked.append({"path": path, "reason": reason})
+            continue
+        # A healthy incoming bundle does not prove the retained bytes are
+        # still present. Preview must remain read-only, even on corruption.
+        if old and not _original_ok(store, old):
+            blocked.append({"path": path, "reason": "original_needs_repair"})
             continue
         ownership[owner].append(path)
         values = dict(
@@ -287,19 +298,27 @@ def refresh(store, folder, *, expected=None):
     with store.connect() as db:
         db.execute("BEGIN")
         state = _state(db, bundle)
-        report, writes, ownership = _changes(bundle, *state)
+        report, writes, ownership = _changes(store, bundle, *state)
     if expected is None:
         return report
     check(expected == report["preview_sha256"], 409, "Preview is blocked or no longer current")
-    # Slow byte verification and staging precede the single manifest transaction.
+    # Stage incoming bytes before acquiring the publication lock.
     blobs = {
         p.path: stage(store, p.path, _bytes(folder, p, store.max_bytes))
         for p in bundle.pages
         if p.path in writes
     }
     with store.connect() as db, transaction(db):
-        heads, _, _, actual = _state(db, bundle)
+        heads, current, _, actual = _state(db, bundle)
         check(actual == expected, 409, "Products changed after preview")
+        # Staging can race with a storage failure. Retain both the previous
+        # revision for history and the staged object for the new revision.
+        check(
+            all(_original_ok(store, current[path]) for path in seen if path in current)
+            and all(valid_blob(blob_path(store, b.sha256), b.sha256, b.size) for b in blobs.values()),
+            409,
+            "Originals changed during publication. Run kb verify",
+        )
         for path, (key, values, prev) in writes.items():
             publish(db, COLLECTION, key, values, blobs[path], expected=prev)
         for name, paths in ownership.items():

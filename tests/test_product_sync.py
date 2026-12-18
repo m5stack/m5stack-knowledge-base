@@ -409,3 +409,73 @@ def test_previews_use_the_document_commit_for_external_structures(store, admin, 
         updated["changes"][0]["citations_to_review"] == 1
         and updated["preview_sha256"] != preview["preview_sha256"]
     )
+
+
+@pytest.mark.parametrize("damage", ["missing", "short", "same_size", "link"])
+@pytest.mark.parametrize("change", ["unchanged", "other_group", "same_page"])
+def test_missing_current_original_blocks_preview_and_both_sources(
+    store, admin, tmp_path, monkeypatch, damage, change
+):
+    from kb import recovery
+
+    a = make(tmp_path, monkeypatch)
+    apply(store, a)
+    worker.run(store, once=True)
+    name = path(BASE[0])
+    before = rows(store)
+    sha = before[name]["sha256"]
+    current = ps.blob_path(store, sha)
+    source = a / "pages" / name
+    extra = {}
+    if change != "unchanged":
+        other = BASE[1] if change == "other_group" else BASE[0]
+        extra[path(other)] = b"# New\nAn updated product.\n"
+    b = make(tmp_path, monkeypatch, rev="2", parents=["1"], extra=extra)
+    original_preview = ps.refresh(store, b)["preview_sha256"]
+    assert original_preview
+    current.unlink()
+    if damage == "short":
+        current.write_bytes(b"?")
+    elif damage == "same_size":
+        current.write_bytes(b"?" * source.stat().st_size)
+    elif damage == "link":
+        current.symlink_to(source)
+
+    prior = counts(store)
+    report = ps.refresh(store, b)
+    assert report["blocked"] == [{"path": name, "reason": "original_needs_repair"}]
+    assert report["preview_sha256"] is None
+    with pytest.raises(HTTPException) as failure:
+        ps.refresh(store, b, expected=original_preview)
+    assert failure.value.status_code == 409
+    assert counts(store) == prior and rows(store) == before
+    assert not recovery.incidents(store)
+    with pytest.raises(HTTPException, match="Originals need repair"):
+        recovery.verify(store)
+    assert ps.refresh(store, b)["blocked"] == [{"path": name, "reason": "unavailable"}]
+    recovery.repair_original(store, sha, source)
+    assert apply(store, b)["published"] == len(extra)
+    recovery.verify(store)
+
+
+@pytest.mark.parametrize("victim", ["unchanged", "history", "staged"])
+def test_storage_failure_during_staging_cannot_advance_snapshots(
+    store, admin, tmp_path, monkeypatch, victim
+):
+    apply(store, make(tmp_path, monkeypatch))
+    before, prior = rows(store), counts(store)
+    b = make(tmp_path, monkeypatch, rev="2", parents=["1"], extra={path(BASE[1]): b"Changed product"})
+    approval = ps.refresh(store, b)["preview_sha256"]
+    stage = ps.stage
+
+    def lose_original(*args):
+        blob = stage(*args)
+        previous = BASE[1] if victim == "history" else BASE[0]
+        sha = blob.sha256 if victim == "staged" else before[path(previous)]["sha256"]
+        ps.blob_path(store, sha).unlink()
+        return blob
+
+    monkeypatch.setattr(ps, "stage", lose_original)
+    with pytest.raises(HTTPException, match="Originals changed during publication"):
+        ps.refresh(store, b, expected=approval)
+    assert counts(store) == prior and rows(store) == before
