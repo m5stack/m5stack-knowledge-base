@@ -508,3 +508,17 @@ def test_explicit_ceiling_can_use_a_cited_warning_but_not_a_neighboring_measurem
     row = response["results"][0]
     assert row["type"] == "passage" and "不应超过 43cm" in row["snippet"]
     assert not ask("Gauge9 平衡底板的边长下限为多少")["results"]
+
+
+@pytest.mark.parametrize("limit", [1, 20])
+def test_extra_words_must_distinguish_a_single_original_row_before_limiting(page, limit):
+    add, ask = page
+    add(SPEC + "|机械端子间距|2.8 mm (精密接头)|\n|备用端子间距|4 mm (普通)|")
+    first = ask("Gauge9 精密接头端子之间的间距是多少", limit=limit)
+    assert first["outcome"] == "found" and first["total"] == 1
+    (row,) = first["results"]
+    assert row["type"] == "passage" and row["review_required"] and "value" not in row
+    assert row["citation"]["line_start"] == 4 and "2.8 mm" in row["snippet"]
+    both = ask("Gauge9 端子之间的间距是多少", limit=limit)
+    assert both["outcome"] == "ambiguous" and both["total"] == 2
+    assert all(r["review_required"] for r in both["results"])

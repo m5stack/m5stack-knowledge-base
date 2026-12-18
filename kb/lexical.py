@@ -697,9 +697,14 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         and not (_MODE.fullmatch(word) or _FEATURE.fullmatch(word))
     }
     candidates = []
+    cues = []
     for hit in pool:
         loc = hit["citation"]
-        if hit["type"] != "passage" or loc["line_start"] != loc["line_end"]:
+        if (
+            hit["type"] != "passage"
+            or loc["line_start"] != loc["line_end"]
+            or _SKIP.search(fold(hit["heading"]))
+        ):
             continue
         row = by_line.get((loc["asset_id"], loc["line_start"]))
         if not row or row["attribute"] not in hit["snippet"] or row["value"] not in hit["snippet"]:
@@ -710,11 +715,11 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         value = _reading(row["value"])
         if not anchors <= _words(label + " " + value):
             continue
-        phrases = {word for word in wanted & _words(value) if len(word) >= 3}
+        phrases = wanted & _words(value)
         if not all(axis in label + value for axis in _FEATURE.findall(query)):
             continue
         # A mode alone ("输入", "空载", etc.) is not the requested property.
-        distinct = any(not _MODE.fullmatch(w) for w in shared | phrases)
+        distinct = any(not _MODE.fullmatch(w) for w in shared | {w for w in phrases if len(w) >= 3})
         if not distinct and not (
             (len(parts) > 1 and _has_parts(query, label))
             or (_VERSION.search(query) and _versioned(parts, value))
@@ -724,16 +729,24 @@ def _table_excerpts(query, pool, facts, units, quantitative):
         check = dict(row)
         # In a free-text request the words next to 多少 can be discourse
         # rather than the attribute. A complete field, or a distinct field
-        # phrase with a licensed quantity, is enough to *show the row*.
+        # phrase with a compatible quantity, is enough to show the row.
         # Retain literal identifiers, dimensions and state checks per value.
         focus = _contains(_compact(query), _compact(label)) or (
-            distinct and any(len(w) >= 3 for w in shared | phrases)
+            distinct and (len(shared | phrases) > 1 or any(len(w) >= 3 for w in shared | phrases))
         )
         if not _fact_support(check, query, units, quantitative, exact_label=focus) or check.get(
             "_ask_condition"
         ):
             continue
         candidates.append({**hit, "review_required": True})
+        cues.append(shared | phrases)
+    if quantitative and len(cues) > 1:
+        # Show a single row only when it covers every phrase matched by
+        # the others plus some additional words from this question. Two
+        # equal or incomparable matches still require clarification.
+        for i, words in enumerate(cues):
+            if all(other < words for j, other in enumerate(cues) if i != j):
+                return [candidates[i]]
     return candidates
 
 
