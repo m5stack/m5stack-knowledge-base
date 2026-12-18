@@ -4,6 +4,14 @@ M5Stack 自建的中央文件库与知识检索服务。首版先让同事和 Ag
 
 > **v1.3 规划稿 · 2026-12-18**　当前仓库包含设计、验收样例和历史基准脚本，尚未实现服务。这个公开 Git 仓库用于协作开发，企业原件存放在单独授权的文件库中。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
+## 存储、检索与权限
+
+[![M5Stack 企业知识库首版架构。原件先登记，文件按清单取回，知识从事实表和全文索引检索。右侧列出五种授权示例。](docs/assets/knowledge-base-architecture.png)](docs/assets/knowledge-base-architecture.svg)
+
+[放大查看架构图](docs/assets/knowledge-base-architecture.svg) · [存储与检索设计](docs/ARCHITECTURE.md) · [权限示例与边界](docs/ACCESS-AND-FILES.md)
+
+同事可以在 Codex、DSH 等工具里让 Agent 代查或更新资料。每次请求都按调用者的身份、操作和资源范围授权。例如，同一个 Agent 可以查产品规格、更新指定的进度文档，却没有下载图纸或回读进度的权限。
+
 ## 同事会怎样用
 
 | 请求 | 首版应该怎样处理 |
