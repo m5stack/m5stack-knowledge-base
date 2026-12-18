@@ -95,7 +95,7 @@
 <text x="740" y="307" font-size="19" font-weight="680" fill="#102942" text-anchor="start" letter-spacing="0">按条件查 SQLite 清单</text>
 <text x="1228" y="306" font-size="15" font-weight="620" fill="#006BAF" text-anchor="end" letter-spacing="0" class="mono">find_files</text>
 <text x="740" y="333" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">按 K128、主机和原理图筛选，底座图另列。</text>
-<text x="740" y="355" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">多个版次无法确定时先请用户选择，不自动取第一份。</text>
+<text x="740" y="355" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">未命中可继续找线索。版次有歧义时请用户选择。</text>
 <path d="M708 424 V482" fill="none" stroke="#006BAF" stroke-width="1.8" />
 <path d="M703 476l5 6 5-6" fill="none" stroke="#006BAF" stroke-width="1.8" />
 <path d="M740 464H1224" fill="none" stroke="#C3D4E1" stroke-width="1" />
@@ -119,6 +119,6 @@
 <text x="696" y="634" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">主机原理图   ·   7 页   ·   1,537,792 字节</text>
 <path d="M32 672H1248" fill="none" stroke="#C3D4E1" stroke-width="1" />
 <text x="32" y="702" font-size="16" font-weight="650" fill="#102942" text-anchor="start" letter-spacing="0">规划示例</text>
-<text x="132" y="702" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">虚线为可选模型步骤。查目录和下载无需模型。</text>
+<text x="132" y="702" font-size="16" font-weight="400" fill="#425C72" text-anchor="start" letter-spacing="0">虚线为可选模型步骤。文件直查未命中时，可按第 3 页继续查。</text>
 <text x="1248" y="702" font-size="16" font-weight="550" fill="#006BAF" text-anchor="end" letter-spacing="0">两项分别返回，只有知识权限时不给原件链接。</text>
 </svg>
