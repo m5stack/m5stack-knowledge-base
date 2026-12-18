@@ -177,6 +177,10 @@ def _shared_sources(db, pages, sources, item, filters):
         # even when just one page is currently readable.
         if (product or sku) and len(citations) == 1:
             item["source_citation"] = citations[0]["citation"]
+    elif product or sku:
+        # A product was requested but its own page is no longer eligible.
+        # A later, unfiltered detail lookup must not offer a sibling instead.
+        item["source_unavailable"] = True
 
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None):

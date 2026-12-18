@@ -123,6 +123,8 @@ def test_shared_lookup_read_each_line_and_recheck_every_grant(store, shared, mon
             assert [s["sku"] for s in detail["source_citations"]] == ["B340"]
             stale = lookup(product="Scope Alpha")["results"][0]
             assert "source_citation" not in stale and "source_citations" not in stale
+            assert stale["source_unavailable"] is True
+            assert "source_unavailable" not in detail
             with pytest.raises(Failure, match="source_changed"):
                 read.request(http, before)
             assert read.request(http, choose(neutral, "--source-sku", "B340"))["source_sku"] == "B340"

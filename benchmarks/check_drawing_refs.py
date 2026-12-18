@@ -361,7 +361,8 @@ def evaluate(http, cases, *, rpm=0):
     }
 
 
-def isolated(docs, plan, cases, *, loopback=False, rpm=0):
+def isolated(docs, plan, cases, *, loopback=False, rpm=0, check_cases=evaluate, with_search=False):
+    """Replay a preflighted reference plan in a fresh public product library."""
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp).resolve()
         store = Store(folder / "state")
@@ -376,20 +377,22 @@ def isolated(docs, plan, cases, *, loopback=False, rpm=0):
         # Use the exact reviewed plan, independent of later changes to the input file.
         pinned = folder / "plan.json"
         pinned.write_text(canonical(plan), encoding="utf-8")
-        (imported,) = import_plan(store, pinned)
-        require(imported["changed"] == imported["references"] == len(cases))
+        imported = list(import_plan(store, pinned))
+        require(sum(row["references"] for row in imported) == len(cases))
+        require(all(row["changed"] == row["references"] for row in imported))
         require(worker.run(store, once=True) == {"ready": 661})
         policy = Policy(
-            name="drawing verification",
-            scopes=["files.read", "text.read"],
-            files_collections=["products-docs", "schematics"],
+            name="reference verification",
+            scopes=["files.read", "text.read"] + (["search"] if with_search else []),
+            search_collections=["products-docs"] if with_search else [],
+            files_collections=["products-docs", *sorted({r["collection"] for r in imported})],
             text_collections=["products-docs"],
         )
         with store.connect() as db, transaction(db):
             token = issue(db, policy, actor="local")["token"]
         with service(store, loopback) as http:
             http.headers["Authorization"] = "Bearer " + token
-            return evaluate(http, cases, rpm=rpm)
+            return check_cases(http, cases, rpm=rpm)
 
 
 def main(argv=None):

@@ -74,7 +74,7 @@ export function readerForm() {
   return { root: el('section', '', heading('阅读正文', '按引用中的文档标识和修订号阅读指定版本。'), form) };
 }
 
-export function readText(citation) {
+export function readText(citation, productLabel = '') {
   const { panel, content, signal } = dialog('阅读正文', 'reader');
   const message = status();
   const text = el('div', 'reading');
@@ -87,7 +87,8 @@ export function readText(citation) {
   let pending = false;
   controls.hidden = true;
   jump.hidden = !citation.line_start;
-  content.append(el('p', 'sub', compact([citation.path || citation.filename || citation.doc_id, `修订 ${citation.revision}`, position(citation)])),
+  content.append(el('p', 'sub', compact([productLabel || citation.path || citation.filename || citation.doc_id,
+    `修订 ${citation.revision}`, position(citation)])),
     controls, message, text);
 
   async function load(offset, direction) {

@@ -102,7 +102,51 @@ export function downloadButton(asset, message, css = 'text', signal) {
   return btn;
 }
 
-export function openAsset(id, navigate) {
+function sameSource(a, b) {
+  return a && b && ['collection', 'doc_id', 'asset_id', 'revision', 'line_start', 'line_end',
+    'sha256', 'source_rev', 'parser_version'].every(key => a[key] === b[key]);
+}
+
+function productSources(asset, selection) {
+  const entries = Array.isArray(asset.source_citations) ? asset.source_citations : [];
+  let sources = entries.filter(entry => {
+    const c = entry?.citation;
+    return typeof entry?.product === 'string' && entry.product.trim()
+      && c?.doc_id && c.asset_id && canReadText(c.collection)
+      && Number.isInteger(c.revision) && c.revision > 0 && Number.isInteger(c.line_start) && c.line_start > 0
+      && Number.isInteger(c.line_end) && c.line_end >= c.line_start;
+  });
+  if (selection) {
+    const [chosen] = selection.entries;
+    // A search result can constrain the choice, but only the newly authorized
+    // detail response can supply the citation that the reader will open.
+    sources = sources.filter(entry => selection.entries.length === 1 && entry.product === chosen?.product
+      && entry.sku === chosen.sku && sameSource(chosen.citation, selection.citation)
+      && sameSource(entry.citation, selection.citation));
+    if (sources.length !== 1) {
+      const warning = status();
+      notify(warning, '所选型号的来源已变更或不可用，请重新查询。', 'warn');
+      return warning;
+    }
+  }
+  if (!sources.length) return;
+  const group = el('section', 'product-sources', el('h3', '', selection ? '本次查询的来源' : '按型号查看来源'));
+  group.setAttribute('aria-label', '产品来源');
+  for (const { product, sku, citation } of sources) {
+    const label = compact([product, sku && 'SKU ' + sku]);
+    const range = citation.line_end === citation.line_start ? '' : '–' + citation.line_end;
+    const location = compact([collectionName(citation.collection), '修订 ' + citation.revision,
+      `第 ${citation.line_start}${range} 行`]);
+    const locate = button('定位来源行', () => readText(citation, label), 'text', 'book');
+    if (sources.length > 1) locate.setAttribute('aria-label', '定位来源行 · ' + label);
+    locate.setAttribute('aria-description', sources.length > 1 ? location : compact([label, location]));
+    group.append(el('div', 'product-source', el('div', '', el('strong', '', label),
+      el('div', 'sub', location)), locate));
+  }
+  return group;
+}
+
+export function openAsset(id, navigate, selection) {
   const { panel, content, signal } = dialog('原件详情');
   const message = status();
   const actions = el('div', 'actions');
@@ -113,6 +157,7 @@ export function openAsset(id, navigate) {
       const asset = await api('/files/' + idPart(id), { signal });
       if (asset.asset_id !== id) throw new Error('返回的原件与选择不一致。');
       notify(message);
+      const shared = Boolean(selection) || Array.isArray(asset.source_citations);
       const meta = info([
         ['所属集合', collectionName(asset.collection)], ['相对路径', asset.path],
         ['资料类型', compact([kindName(asset.kind), roleName(asset.role)])],
@@ -121,7 +166,7 @@ export function openAsset(id, navigate) {
         ['硬件版本', asset.hardware_version || '未标明'], ['资料版本', asset.version || '未标明'],
         ['内部修订', asset.revision], ['更新日期', dateTime(asset.created_at)], ['来源', asset.source === 'upload' ? '授权上传' : asset.source],
         ['快照', asset.source_rev !== asset.commit && asset.source_rev || ''],
-        ['出处', asset.evidence_line && compact([collectionName(asset.evidence_collection),
+        ['出处', shared ? null : asset.evidence_line && compact([collectionName(asset.evidence_collection),
           asset.evidence_path, '第 ' + asset.evidence_line + ' 行'])],
         ['仓库', asset.repo], ['提交', asset.commit], ['仓库内路径', asset.path_in_repo],
         ['内容日期', asset.doc_date || asset.report_date], ['作者', asset.author_id],
@@ -143,7 +188,7 @@ export function openAsset(id, navigate) {
         actions.append(button('读正文', () => readText(asset), 'outline', 'book'));
       }
       const source = asset.source_citation;
-      if (source?.doc_id && canReadText(source.collection)) {
+      if (!shared && source?.doc_id && canReadText(source.collection)) {
         actions.append(button('定位来源行', () => readText(source), 'outline', 'book'));
       }
       if (canEdit(asset) && canDownload(asset)) {
@@ -157,7 +202,7 @@ export function openAsset(id, navigate) {
         : textFile && asset.size_bytes > previewLimit ? '超过 1 MiB 的文本请下载后查看。' : '';
       content.replaceChildren(
         el('div', 'object-heading', icon(iconFor(asset)), el('h3', '', asset.filename), stateLabel(asset)),
-        note && el('p', 'sub', note), actions, message, meta,
+        note && el('p', 'sub', note), actions, message, productSources(asset, selection) || '', meta,
       );
     } catch (error) {
       if (signal.aborted) return;

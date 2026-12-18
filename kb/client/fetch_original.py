@@ -167,6 +167,14 @@ def find(http, args):
             or (item["availability"] == "available" and not SHA.fullmatch(item["sha256"]))
         ):
             raise Failure("invalid_response")
+        if "source_unavailable" in row:
+            if (
+                row["source_unavailable"] is not True
+                or "source_citation" in row
+                or row.get("source_citations")
+            ):
+                raise Failure("invalid_response")
+            item["source_unavailable"] = True
         if "source_citation" in row:
             item["source_citation"] = citation_source(row["source_citation"])
         if sources := shared_sources(row):

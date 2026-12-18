@@ -105,8 +105,12 @@ function breadcrumbs(target, browse) {
   return nav;
 }
 
+// A shared manual keeps its asset ID even when the selected product source changes.
+const sourceSelections = new WeakMap();
+
 function fileRow(asset, ambiguous, showDetail, message, checkbox) {
-  const name = button(el('span', '', asset.filename), () => showDetail(asset.asset_id), 'filename', iconFor(asset));
+  const inspect = () => showDetail(asset.asset_id, sourceSelections.get(row));
+  const name = button(el('span', '', asset.filename), inspect, 'filename', iconFor(asset));
   const path = asset.path_in_repo || asset.path;
   const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
   const subject = compact([asset.subject || asset.product, asset.sku]);
@@ -116,7 +120,7 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const source = asset.commit ? '提交 ' + asset.commit.slice(0, 9) : '';
   const actions = el('div', 'actions');
   if (!ambiguous && canDownload(asset)) actions.append(downloadButton(asset, message));
-  const detail = button(ambiguous ? '选定' : '详情', () => showDetail(asset.asset_id), ambiguous ? 'outline' : 'quiet');
+  const detail = button(ambiguous ? '选定' : '详情', inspect, ambiguous ? 'outline' : 'quiet');
   detail.setAttribute('aria-description', compact([asset.filename, hardware, version, `修订 ${asset.revision}`]));
   actions.append(detail);
   const row = el('article', 'file-row',
@@ -128,6 +132,11 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
       ['pending', 'processing', 'failed'].includes(asset.parse_status)
         && el('div', 'sub', '内容' + parseStates[asset.parse_status])), actions);
   row.dataset.assetId = asset.asset_id;
+  if (asset.source_unavailable === true) {
+    sourceSelections.set(row, { citation: null, entries: [] });
+  } else if (asset.source_citation && Array.isArray(asset.source_citations)) {
+    sourceSelections.set(row, { citation: asset.source_citation, entries: asset.source_citations });
+  }
   return row;
 }
 
@@ -208,7 +217,7 @@ export function explorer(mode, navigate) {
   root.append(el('div', 'panel', form.form, pane));
   let current, lastDirectory, next, loading, inFlight;
   const rows = new Map();
-  const showDetail = id => openAsset(id, navigate);
+  const showDetail = (id, selection) => openAsset(id, navigate, selection);
   let clearReview;
   if (review) {
     review.id = 'related-passages';
@@ -477,6 +486,7 @@ export function explorer(mode, navigate) {
       children.forEach((node, index) => {
         const existing = previous.get(node.dataset.assetId);
         if (existing?.isEqualNode(node)) {
+          sourceSelections.set(existing, sourceSelections.get(node));
           node = existing;
           rows.set('file:' + node.dataset.assetId, node);
         }
