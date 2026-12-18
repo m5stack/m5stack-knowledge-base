@@ -587,8 +587,11 @@ def query(
     keys = requested_keys(rest, attribute)
     if attribute:
         resolved["attribute"] = keys[0]
+    # An interrogative ending ("精度如何？") still asks for a value.
+    # Instructional questions ("如何读取…") need procedure or API evidence.
+    intent = re.sub(r"如何(?:呢|啊|呀)?\s*[?？。!！]*$", "", rest.strip())
     api_question = api_scope or re.search(
-        r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", rest, re.IGNORECASE
+        r"如何|怎么|用法|步骤|引脚|加速度|教程|API|驱动程序", intent, re.IGNORECASE
     )
     if not api_scope and (has_spoken_label(rest) or technical.incomplete_name(rest)):
         return {

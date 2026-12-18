@@ -132,8 +132,10 @@ def test_only_the_matching_document_range_supports_concentration(sandbox, value)
     result = ask("Probe7 量到 " + question + " 的 CO2 误差")
     assert result["outcome"] == "found"
     assert [r["citation"]["asset_id"] for r in result["results"]] == [good["asset_id"]]
+    assert ask(f"Probe7 浓度 {question} 时精度如何呢？")["outcome"] == "found"
     for test in ["-1", "299.99", "1200.1", "1,300", "1500", "2000-3000"]:
         absent(ask(f"Probe7 在 {test} ppm 时精度多少"))
+        absent(ask(f"Probe7 在 {test} ppm 时精度如何？"))
 
 
 def test_only_cited_values_supply_units_or_addresses(sandbox):
