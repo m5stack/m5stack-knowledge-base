@@ -49,6 +49,7 @@ TEXT_TYPES = frozenset(
         "dxf",
         "kicad_pcb",
         "kicad_sch",
+        "kicad_mod",
     ]
 )
 BINARY_TYPES = frozenset(

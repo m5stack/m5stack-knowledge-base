@@ -477,6 +477,8 @@ _MODEL_3D = re.compile(
     r"(?:三维|(?a:\b3[ -]?d\b))\s*(?:结构|机械)?\s*(?:模型|文件|(?a:\b(?:models?|files?)\b))"
 )
 _SHAPE_EXT = {"stl", "step", "stp", "iges", "igs", "obj", "x_t", "sldprt", "sldasm", "fcstd"}
+_FOOTPRINT = r"封装库?|(?a:\bfootprints?(?:\s+library)?\b)"
+_BOARD = r"主板|主机|(?a:\b(?:main ?board|motherboard)\b)"
 
 # Put specific intents before more general forms ("firmware source" vs firmware).
 _KIND_WORDS = (
@@ -484,7 +486,7 @@ _KIND_WORDS = (
     (
         "design_source",
         (
-            r"硬件(?:设计|工程|源文件)|电路设计|原理图(?:源文件|工程)|结构|机械|封装|设计源文件|"
+            rf"硬件(?:设计|工程|源文件)|电路设计|原理图(?:源文件|工程)|结构|机械|{_FOOTPRINT}|设计源文件|"
             r"(?a:\b(?:pcb|hardware (?:design|source|project)|mechanical|cad)\b)"
         ),
     ),
@@ -501,12 +503,14 @@ _KIND_WORDS = (
 _PURPOSE_WORDS = (
     ("description", _KIND_WORDS[0][1]),
     ("base", r"底座|(?a:\bbase\b)"),
-    ("adapter", r"转接板|适配板|模板|封装|(?a:\b(?:adapter|template|footprint)\b)"),
+    ("footprint", _FOOTPRINT),
+    ("template", r"模板|(?a:\btemplates?\b)"),
+    ("adapter", r"转接板|适配板|(?a:\badapter\b)"),
     ("mechanical", r"结构|机械|(?a:\b(?:mechanical|cad)\b)"),
     ("pcb", r"(?a:\bpcb\b)"),
     ("schematic_source", r"原理图(?:源文件|工程)"),
     ("electronics", r"硬件(?:设计|工程|源文件)|电路设计|(?a:\bhardware (?:design|source|project)\b)"),
-    ("mainboard", r"主板|主机|(?a:\b(?:main ?board|motherboard)\b)"),
+    ("mainboard", _BOARD),
     ("module", r"模块|(?a:\bmodule\b)"),
     ("example", r"示例|(?a:\bexamples?\b)"),
 )
@@ -658,9 +662,15 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         if re.search(pattern, text):
             intent.purpose = purpose
             break
+    if intent.purpose in {"footprint", "template", "adapter"} and re.search(_BOARD, text):
+        # A template for an expansion board is not the host's own PCB.
+        intent.inconsistent = True
+    if intent.purpose == "footprint" and re.search(r"(?a:\bkicad\b)", text):
+        intent.add("ext", "kicad_mod")
+        text = re.sub(r"(?a:\bkicad\b)", " ", text)
     if "kind" not in intent.filters and re.search(r"源文件|源工程|(?a:\bsources?\b)", text):
         intent.source = True
-    ext_word = r"(?<![a-z0-9_])\.([a-z][a-z0-9_]*)|(?a:\b(pdf|stl|step|stp|obj|iges|igs|dxf)\b)"
+    ext_word = r"(?<![a-z0-9_])\.([a-z][a-z0-9_]*)|(?a:\b(pdf|stl|step|stp|obj|iges|igs|dxf|pcbdoc|kicad_mod)\b)"
     for ext in re.findall(ext_word, text):
         intent.add("ext", ext[0] or ext[1])
     text = re.sub(ext_word, " ", text)
@@ -691,8 +701,10 @@ def _purpose_match(row: dict, purpose: str, product: str, related: bool) -> bool
         return row.get("collection") == "schematic-desc" or role in {"schematic_desc", "schematic-desc"}
     if purpose == "mechanical":
         return role in {"mechanical", "structure", "cad"} or ext in _CAD_EXT
+    if purpose in {"template", "footprint"}:
+        return role == purpose
     if purpose == "adapter":
-        return role in {"template", "adapter", "footprint"}
+        return role in {"template", "adapter"}
     if purpose == "base":
         return role in {"base", "dock"}
     if purpose == "example":
@@ -760,7 +772,18 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             products.update(row.get("related_products") or [])
         if not intent.products.intersection(products):
             return False
-    if not _purpose_match(row, intent.purpose, _fold(filters.get("product")), related):
+    # An explicit design format can identify a template or footprint. Do
+    # not broaden product identity, or override "PCB" or "mainboard".
+    named_design = (
+        row.get("role") in {"template", "footprint"}
+        and not intent.purpose
+        and not intent.source
+        and (
+            _fold(filters.get("ext")) in {"pcbdoc", "kicad_mod"}
+            or bool({"filename", "path", "asset_id"}.intersection(filters))
+        )
+    )
+    if not _purpose_match(row, intent.purpose, _fold(filters.get("product")), related or named_design):
         return False
     for version in intent.versions:
         if not any(_equal(k, _value(row, k), version) for k in ("version", "hardware_version")):
@@ -843,7 +866,7 @@ def select_files(assets: list[dict], request: dict) -> dict:
         raise ValueError("selection must be one or list")
     _merge_hints(assets, filters, intent)
     related = (
-        intent.purpose in {"base", "adapter"}
+        intent.purpose in {"base", "adapter", "template", "footprint"}
         or _fold(filters.get("role")) in _AUXILIARY
         or (selection == "list" and "kind" not in filters)
     )

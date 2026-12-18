@@ -8,7 +8,7 @@ export const availability = {
 };
 const roles = {
   mainboard: '主板', accessory: '配件', base: '底座', example: '示例',
-  pcb: 'PCB 工程', mechanical: '结构设计', template: '模板', firmware: '固件', guide: '使用指南',
+  pcb: 'PCB 工程', mechanical: '结构设计', template: '模板', footprint: '封装', firmware: '固件', guide: '使用指南',
   library: '库文件', license: '许可证', component: '元器件', rule: '规则',
   api_reference: 'API 参考', manifest: '发布清单', rebuild: '重建说明',
 };
@@ -37,7 +37,7 @@ const downloadPath = asset => `/files/${idPart(asset.asset_id)}/original`;
 const previewLimit = 1024 * 1024;
 const stlMiB = 8; // At most 167,770 complete binary facets before allocation.
 const displayLimit = 64 * 1024;
-const plainText = /^(?:license|readme|makefile)$|\.(?:md|mdx|txt|csv|rst|json|yaml|yml|c|cc|cpp|cxx|h|hpp|py|js|ts|rs|ino|go|java|sh|xml|dxf|kicad_pcb|kicad_sch)$/i;
+const plainText = /^(?:license|readme|makefile)$|\.(?:md|mdx|txt|csv|rst|json|yaml|yml|c|cc|cpp|cxx|h|hpp|py|js|ts|rs|ino|go|java|sh|xml|dxf|kicad_pcb|kicad_sch|kicad_mod)$/i;
 const textOriginal = asset => canDownload(asset) && plainText.test(asset.filename)
   && Number.isSafeInteger(asset.size_bytes) && asset.size_bytes >= 0;
 

@@ -731,3 +731,82 @@ def test_firmware_requires_each_group_but_preserves_coordinated_targets():
         "wrong",
     }
     assert not select_files(rows, {"q": "PanelX T002 固件"})["results"]
+
+
+def test_extension_templates_and_component_footprints_have_distinct_purposes():
+    def design(name, path, role, subject, **kw):
+        return record(
+            name,
+            collection="design-sources",
+            kind="design_source",
+            family=name,
+            path=path,
+            role=role,
+            subject=subject,
+            **kw,
+        )
+
+    rows = [
+        design(
+            "bus", "Common/Module_Type_A_Bus.PcbDoc", "template", "Module Type A M5 Bus 扩展模块总线"
+        ),
+        design("smd", "KiCad/PanelX_SMD.kicad_mod", "footprint", "SMD 贴片"),
+        design("dip", "KiCad/PanelX_DIP.kicad_mod", "footprint", "DIP 直插"),
+        design("other", "Part/PanelX.Fp", "footprint", "other"),
+        design(
+            "sibling",
+            "KiCad/PanelX2_SMD.kicad_mod",
+            "footprint",
+            "SMD 贴片",
+            product="PanelX2",
+            sku="T043",
+        ),
+        design("mechanical", "PanelX.stl", "mechanical", "PanelX"),
+    ]
+    for q, targets in (
+        ("PanelX M5 Bus 总线模板", {"bus"}),
+        ("T042 PcbDoc", {"bus"}),
+        ("PanelX 的 .PcbDoc", {"bus"}),
+        ("PanelX 扩展模块 PCB 模板", {"bus"}),
+        ("PanelX Module Type A PCB 模板", {"bus"}),
+        ("PanelX KiCad Footprint Library", {"smd", "dip"}),
+        ("T042 KiCad 封装库", {"smd", "dip"}),
+        ("T042 封装", {"smd", "dip", "other"}),
+        ("T042 贴片封装", {"smd"}),
+        ("PanelX SMD 封装", {"smd"}),
+        ("PanelX DIP footprint", {"dip"}),
+        ("T042 .kicad_mod", {"smd", "dip"}),
+        ("T042 的结构文件", {"mechanical"}),
+        ("T042 的源文件", {"mechanical"}),
+    ):
+        result = select_files(rows, {"q": q})
+        assert ids(result["results"]) == targets, q
+        assert result["outcome"] == ("found" if len(targets) == 1 else "ambiguous")
+    for q in (
+        "PanelX PCB",
+        "T042 PCB 设计源文件",
+        "PanelX 主板 PCB 模板",
+        "T042 主板 PcbDoc",
+        "PanelX 硬件设计",
+        "PanelX 主板 PCB 工程",
+        "T042 的主板封装",
+        "PanelX KiCad 贴片封装 PcbDoc",
+        "PanelX KiCad 通孔封装",
+        "PanelX KiCad 封装 v8.0",
+        "PanelX2 PcbDoc",
+    ):
+        assert select_files(rows, {"q": q})["outcome"] == "not_found", q
+    for query, filters in (
+        ("PanelX KiCad 封装", {"ext": "pcbdoc"}),
+        ("T042 PcbDoc", {"role": "mainboard"}),
+        ("PanelX PCB", {"role": "template"}),
+        ("T042 的 PCB 模板", {"sku": "T043"}),
+        ("T042 贴片封装", {"subject": "DIP 直插"}),
+    ):
+        assert select_files(rows, {"q": query, "filters": filters})["outcome"] == "not_found"
+    # An explicit file format can name either use. Asking for a host
+    # project must still exclude the template even if they share a suffix.
+    rows.append(design("pcb", "PanelX.PcbDoc", "pcb", "PanelX"))
+    result = select_files(rows, {"q": "PanelX PcbDoc"})
+    assert result["outcome"] == "ambiguous" and ids(result["results"]) == {"pcb", "bus"}
+    assert ids(select_files(rows, {"q": "PanelX 主板 PCB 工程"})["results"]) == {"pcb"}
