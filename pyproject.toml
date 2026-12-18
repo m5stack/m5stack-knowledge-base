@@ -22,7 +22,12 @@ build-backend = "hatchling.build"
 packages = ["kb"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.12", "mcp>=1.22,<2"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.12",
+    "mcp>=1.22,<2",
+    "httpx2>=2.18,<3",
+]
 
 [tool.ruff]
 line-length = 104
