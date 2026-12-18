@@ -49,6 +49,11 @@ def init_index(db: sqlite3.Connection) -> None:
 _WORD = re.compile(
     r"[a-z0-9]+(?:[-._+][a-z0-9]+)*|[\u3400-\u9fff\u3040-\u30ff]+", re.IGNORECASE | re.ASCII
 )
+_UNIT = r"(?:kb|mb|gb|mg|g|kg|mv|v|ghz|mhz|khz|hz|mah|ma|mm|cm)"
+_QUANTITY = re.compile(
+    rf"(?<![a-z0-9_.+-])([+-]?\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z0-9_+-]|\.[a-z0-9])",
+    re.ASCII,
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -232,12 +237,22 @@ def _passages(db, assets, q, limit, *, only_first=False, required=()):
         ranked = [(0, row) for row in rows]
         total = len(ranked)
     else:
-        terms = list(dict.fromkeys(_tokens(q)))[:48]
+        # A dotted quantity is indexed both as a whole and as parts. Its
+        # suffix alone (7g from 72.7g) is never sufficient evidence. Support
+        # both "16MB" and "16 MB" without changing stored token positions.
+        quantities = list(dict.fromkeys(_QUANTITY.findall(fold(q))))
+        if len(quantities) > 32:
+            raise ValueError("Too many quantities")
+        spellings = " ".join(f"{n}{u} {n} {u}" for n, u in quantities)
+        terms = list(dict.fromkeys(_tokens(q + " " + spellings)))[:48]
         if not terms:
             return [], 0
         # All FTS syntax comes from tokenization, never from the request.
         expr = "(" + " OR ".join(f'"{term}"' for term in terms) + ")"
-        identifiers = []
+        identifiers = [
+            re.compile(r"(?<![a-z0-9_.+-])" + re.escape(n) + r"\s*" + u + r"(?![a-z0-9_+-]|\.[a-z0-9])")
+            for n, u in quantities
+        ]
         for identifier in required:
             expr += f' AND {{heading body}} : "{_tokens(identifier)[0]}"'
             identifiers.append(
@@ -429,7 +444,7 @@ def _scope(assets, q, resolved, members):
         and re.search("[a-z]", w)
         and (re.search("[0-9]", w) or w in {"se", "lite", "mini", "pro", "ultra", "plus"})
         and w not in identifiers
-        and not re.fullmatch(r"\d+(?:\.\d+)?(?:mb|gb|kb|g|kg|v|ghz|mhz|mah)", w)
+        and not _QUANTITY.fullmatch(w)
     ]
     # Do not drop an unknown product simply because its name has no digits.
     for name in re.findall(

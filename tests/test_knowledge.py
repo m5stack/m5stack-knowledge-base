@@ -48,6 +48,24 @@ def ask(db, assets, q="", *, mode="search", **kwargs):
 SPEC = "## 规格参数\n| 规格 | 参数 |\n| --- | --- |\n"
 
 
+def test_literal_quantities_do_not_match_decimal_suffixes(db):
+    a = add(
+        db,
+        SPEC + "| 产品重量 | 78.2g |\n| 毛重 | 100.7g |\n| Flash | 16 MB |\n| 电池 | 500mAh |\n",
+    )
+    for value in ("72.7g", "7g", "00.7 g", "78.2kg", "500mA", "16GB", "50 mAh"):
+        assert not ask(db, [a], "Scout7 " + value)["results"]
+    for value, text in (
+        ("78.2 g", "78.2g"),
+        ("100.7g", "100.7g"),
+        ("16MB", "16 MB"),
+        ("16 mb", "16 MB"),
+        ("500 mAh", "500mAh"),
+    ):
+        result = ask(db, [a], "Scout7 " + value)
+        assert result["total"] == 1 and text in result["results"][0]["snippet"]
+
+
 def test_exact_owner_qualifiers_and_citation(db):
     a = add(
         db,
