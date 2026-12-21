@@ -706,6 +706,67 @@ def test_named_fields_can_have_text_values_and_incidental_component_names(db):
     assert ask(db, [a], "Scout7 电池容量")["results"][0]["value"] == "120mAh"
 
 
+@pytest.mark.parametrize("mode", ["search", "facts"])
+@pytest.mark.parametrize(
+    ("text", "labels"),
+    [
+        ("的外壳材质和输入电源分别是什么？", {"外壳材质", "输入电源"}),
+        ("请问电池接口、视频解码器与主控分别是什么", {"电池接口", "视频解码器", "主控"}),
+        ("的 MCU 和输入电源是多少？", {"MCU", "输入电源"}),
+        ("what are the enclosure and input supply?", {"Enclosure", "Input supply"}),
+        ("USB 集线器接口和高清视频接口芯片", {"USB 集线器接口", "高清视频接口芯片"}),
+    ],
+)
+def test_independent_printed_fields(db, mode, text, labels):
+    a = add(
+        db,
+        SPEC
+        + "| 外壳材质 | ABS |\n| 输入电源 | USB 5 V |\n| 主控 | ZX900 |\n"
+        + "| MCU | ZX800 |\n| 电池接口 | P2.0 |\n| 电池 | 120mAh |\n"
+        + "| 视频解码器 | JT300 |\n| USB 集线器接口 | 2xUSB-A |\n"
+        + "| 高清视频接口芯片 | YT900 |\n| Enclosure | acrylic |\n| Input supply | 9V |\n",
+    )
+    b = add(db, SPEC + "| 输入电源 | 240 V |\n| 外壳材质 | PVC |", "b", "Scout8")
+    for limit in (10, 1):
+        response = ask(db, [a, b], "Scout7 " + text, mode=mode, limit=limit)
+        assert response["outcome"] == "found"
+        assert response["total"] == len(labels)
+        rows = response["results"]
+        assert len(rows) == min(limit, len(labels))
+        assert {r["attribute"] for r in rows} <= labels
+        assert all(r["citation"]["asset_id"] == "a" for r in rows)
+        if limit == 10:
+            assert {r["attribute"] for r in rows} == labels
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_printed_fields_cannot_hide_a_missing_sibling(db, mode):
+    a = add(db, SPEC + "| 外壳材质 | ABS |\n| 输入电源 | USB 5V |\n| 发射频率 | 44mA |\n")
+    b = add(db, SPEC + "| 保护材料 | PC |\n| 发射频率 | 1 MHz |", "b", "Scout8")
+    for field in ("保护材料", "发射频率"):
+        result = ask(db, [a, b], f"Scout7 外壳材质和{field}分别是什么？", mode=mode)
+        assert result["outcome"] == "insufficient_evidence"
+        assert [r["value"] for r in result["results"]] == ["ABS"]
+        assert result["coverage"]["missing_attributes"] == {"Scout7": [field]}
+
+
+def test_compound_and_qualified_printed_fields(db):
+    a = add(
+        db,
+        SPEC
+        + "| 发射功率 | +21 dBm |\n| 接收灵敏度 | -112 dBm |\n"
+        + "| 电源及通信总线隔离芯片 | CP91 |\n| 电流放大器芯片 | CT200 |\n"
+        + "| 电源 | USB |\n| 通信接口 | RS485 |\n| 工作电流 | 500 mA |",
+    )
+    for q, expected in [
+        ("发射功率和接收灵敏度", ["+21 dBm", "-112 dBm"]),
+        ("电源及通信总线隔离芯片和电流放大器芯片", ["CP91", "CT200"]),
+    ]:
+        answer = ask(db, [a], "Scout7 " + q + "分别是什么？")
+        assert answer["outcome"] == "found"
+        assert [row["value"] for row in answer["results"]] == expected
+
+
 def test_literal_field_does_not_relax_extra_constraints_or_use_neighbors(db):
     a = add(db, SPEC + "| 最大功率 | 5W |\n| 发射频率 | 44mA |\n| SPI 通信速率 | 22Mbps |")
     b = add(db, SPEC + "| 发射频率 | 9MHz |\n| USB 模式 | 连接设备 |", "b", "Scout8")

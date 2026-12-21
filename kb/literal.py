@@ -8,7 +8,7 @@ from decimal import Decimal
 from . import lexical, technical
 from .parsers import PARSER_VERSION, _cells
 from .parsers import _unit as _value_unit
-from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS, fold
+from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS, fold, requested_keys
 
 _PREFIX = re.compile(
     r"^(?:(?:请问|麻烦|请|帮我|帮忙|查一下|查下|查询|告诉我|它|这个产品|这个型号|的)\s*)+"
@@ -388,26 +388,33 @@ def key(db, scope, rest, keys):
     """
     if len(scope) != 1 or not rest.strip() or len(rest) > 160 or technical.tare(rest):
         return None
-    sid, asset = next(iter(scope.items()))
-    if asset["collection"] != "products-docs" or not asset.get("product"):
-        return None
     if set(keys) & _QUALIFIED:
         return None
     wanted = dict.fromkeys(_candidates(rest))
     if not wanted:
         return None
+    return _resolve(_labels(db, scope), wanted)
+
+
+def _labels(db, scope):
+    sid, asset = next(iter(scope.items()))
+    if asset["collection"] != "products-docs" or not asset.get("product"):
+        return {}
     rows = db.execute(
         """SELECT f.attribute,f.key,f.value,f.unit FROM facts f JOIN extracted e USING(asset_id)
            WHERE f.asset_id=? AND e.parser=? AND f.origin='spec' LIMIT ?""",
         (sid, PARSER_VERSION, lexical._MAX_FACTS + 1),
     ).fetchall()
     if len(rows) > lexical._MAX_FACTS:
-        return None
+        return {}
     table = {}
     for row in rows:
         label = _name(row["attribute"])
-        if label in wanted:
-            table.setdefault(label, []).append(row)
+        table.setdefault(label, []).append(row)
+    return table
+
+
+def _resolve(table, wanted):
     for label in wanted:
         if label not in table:
             continue
@@ -431,3 +438,71 @@ def key(db, scope, rest, keys):
             return None
         return row["key"]
     return None
+
+
+_JOIN = re.compile(r"\s*(?:和|以及|及|与|、|&|\band\b)\s*", re.ASCII)
+_PLAIN_NAME = re.compile(r"[\u3400-\u9fff]{2,24}")
+
+
+def _parts(text, table):
+    """Keep conjunctions within a printed compound such as 电源及通信总线隔离芯片."""
+    joins = list(_JOIN.finditer(text))
+    if len(joins) > 6:
+        return []
+    parts = []
+    while joins:
+        if _name(text) in table:
+            break
+        split = next((j for j in reversed(joins) if _name(text[: j.start()]) in table), joins[0])
+        parts.append(text[: split.start()])
+        text = text[split.end() :]
+        joins = list(_JOIN.finditer(text))
+    return [*parts, text]
+
+
+def coordinated(db, scope, rest, keys, unknown):
+    """Bind whole, independently printed labels on the same authorized page.
+
+    A familiar word inside a label (电池 in 电池接口) cannot stand in for
+    the field. Keep the normal resolver for shared nouns, aliases, qualifiers
+    and conflict checking. Never infer a missing value from the other label.
+    """
+    if len(scope) != 1 or len(rest) > 200:
+        return None
+    text = _PREFIX.sub("", fold(rest).strip(" ,。?!"))
+    if not _JOIN.search(text) or technical.paired_currents(text):
+        return None
+    text = re.sub(r"^what are (?:the )?", "", text)
+    explicit = bool(re.search(r"分别(?:是什么|是多少|有哪些)$", text))
+    table = _labels(db, scope)
+    if not table:
+        return None
+    parts = _parts(_TAIL.sub("", text).strip(), table)
+    if not 2 <= len(parts) <= 4 or any(not p or _EXPLICIT.search(p) for p in parts):
+        return None
+    found, missing = {}, []
+    for part in parts:
+        terms = technical.properties(part, requested_keys(part, ""))
+        if name := _resolve(table, [_name(part)]):
+            # Always run the normal per-field qualification checks for
+            # operating points, sensitivity, addresses and similar quantities.
+            if qualified := set(terms) & _QUALIFIED:
+                if len(qualified) != 1:
+                    return None
+                (name,) = qualified
+                if name not in technical.TERMS or not technical.TERMS[name][1].fullmatch(part):
+                    return None
+            if name in found:
+                return None
+            found[name] = part
+        elif explicit and not unknown and not terms and _PLAIN_NAME.fullmatch(part):
+            # An explicit list can include a field with no usable observation.
+            # Do not try to look it up again via a looser substring match.
+            missing.append(part)
+        else:
+            return None
+    if not found or (missing and not set(keys).issubset(found)):
+        return None
+    if not missing and not unknown and set(found) == set(keys):
+        return None
+    return found, missing

@@ -854,18 +854,26 @@ def query(
             "total": 0,
             "results": [],
         }
-    literal_key = None
+    exact = False
+    fields = {}
     if scoped and not attribute and not procedure and not resolved.get("series"):
         if not api_question:
             keys = technical.properties(rest, keys)
             unknown = technical.scoped_identifiers(unknown, keys)
         if not assembly and not family and not resolved.get("products"):
-            literal_key = literal.key(db, scope, rest, keys)
-            if literal_key:
+            if literal_key := literal.key(db, scope, rest, keys):
                 # The entire request, including any acronyms, was a single
                 # printed label on this exact product. Keep the normal checks
                 # for alternative observations of the same attribute.
                 keys = [literal_key]
+                exact = True
+            elif not request.get("include_history") and (
+                printed := literal.coordinated(db, scope, rest, keys, unknown)
+            ):
+                fields, unavailable = printed
+                keys = [*fields, *unavailable]
+                exact = True
+            if exact:
                 unknown = []
                 api_question = False
     items = []
@@ -877,12 +885,20 @@ def query(
         and (keys or not technical.tare(rest))
         and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
     ):
-        items, conflict = _fact_results(db, scope, keys, rest.strip() or q, assembly=assembly)
+        if fields:
+            # Apply unit, component and condition checks independently. A
+            # quantity in one field must not qualify a neighboring column.
+            for name, part in fields.items():
+                observations, competing = _fact_results(db, scope, [name], part)
+                items.extend(observations)
+                conflict |= competing
+        else:
+            items, conflict = _fact_results(db, scope, keys, rest.strip() or q, assembly=assembly)
     if (
         mode == "search"
         and scoped
         and len(scope) == 1
-        and not (items or conflict or literal_key or unknown or attribute or family or api_question)
+        and not (items or conflict or exact or unknown or attribute or family or api_question)
         and not request.get("include_history")
         and not {"series", "products", "attribute"}.intersection(resolved)
         and (current := literal.current_request(rest, keys))
@@ -925,7 +941,7 @@ def query(
             items = list({item["product"]: item for item in reversed(items)}.values())[::-1]
     elif wants_fact and (
         mode == "facts"
-        or literal_key
+        or exact
         or unknown
         or attribute
         or literal.component_measures(rest, keys)
@@ -1051,13 +1067,13 @@ def query(
             api_scope=api_scope,
             scoped=scoped,
             unresolved=unresolved,
-            literal=bool(literal_key),
+            literal=exact,
             assembly=bool(assembly),
             raw_count=raw_count,
             procedure=bool(procedure),
         )
     if scoped and not (
-        unresolved or api_question or attribute or family or ask_condition or conflict or literal_key
+        unresolved or api_question or attribute or family or ask_condition or conflict or exact
     ):
         # Evaluate a complete product-local pool before limiting the displayed rows.
         # The coverage calculation below must see the evidence that actually won.
@@ -1079,7 +1095,7 @@ def query(
         or family
         or ask_condition
         or conflict
-        or literal_key
+        or exact
         or raw_count
     ):
         initial = dict(
