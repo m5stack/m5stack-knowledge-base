@@ -2,6 +2,8 @@
 
 知识库的 **MCP** 端点是网页根地址后的 `/mcp`。**Skill** 教 Agent 选择工具、回读引用、处理歧义和核验下载。两者可分开使用。网页顶栏的 **MCP / Skill**（窄屏显示“接入”）可从 `/#agents` 直达。复制当前地址，并通过“检查当前工具”查看当前网页身份能调用的工具。
 
+**先接一个工具就能查资料。** 调用 `search` 时传 `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}`。看 `results` 里的证据和 `files.results` 里的文件。HTTP 应用可将同样的参数提交给 `POST /api/v1/search`。查内网文档见[查服务和教程](#从文档中心查服务和教程)。
+
 | 你使用的客户端 | 建议路径 |
 |---|---|
 | Codex 桌面或命令行，服务有自签名证书 | [安装 Skill 和本地桥接](#用-codex-和独立客户端) |
@@ -12,18 +14,19 @@
 
 **公司内网免登录**适用于查阅管理员已开放的同步资料。网页身份显示“公司内网”时，可以直接下载 Skill。客户端运行的机器也要从指定内网直连服务，使用管理员开放的 HTTPS 地址和端口。服务逐次核对直连网段、主机名和资料范围。转发代理不能代替内网身份。远程运行的 Agent 与本机浏览器可能处在不同网络。
 
-开放文档中心时另有 `docs_center`，用于确认来源版本和选择栏目。内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
+内网文档中心对应 `internal-docs`，产品教程对应 `docs-center`。两个来源的版本和栏目都可通过 `search` 查询。内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
 
 ### 使用个人密钥
 
 1. 在网页进入“管理”→“创建密钥”。若管理入口带锁，检查当前身份，使用“切换身份”登录有 `admin.write` 权限的密钥，或请管理员代为创建。管理身份与日常读者分开使用。
-2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查服务与教程可单独给 `docs-center` 检索和读正文权限，需要下载才给原件权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
+2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查内部服务和教程给 `internal-docs` 检索和读正文权限，查公开产品教程另选 `docs-center`。需要下载才给原件权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
 3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 另选身份，权限不随网页切换。
 
 | 工具 | 对应授权 |
 |---|---|
 | `docs_center` | 对 `docs-center` 有 `search`，可查看当前来源版本、语言和栏目 |
-| `search`、`facts` | 对指定集合有 `search` |
+| `search` | 逐操作判断。查正文、规格和目录摘要需 `search`，取上下文或回读需 `text.read`，文件查询需 `files.read` |
+| `facts` | 对指定集合有 `search` |
 | `read` | 对来源集合有 `text.read` |
 | `find_files`、`list_files`、`get_original_file` | 对目标集合有 `files.read`，辅助证据另需相应检索或正文权限 |
 | `applicable_rules` | 对 `rules` 有 `search` |
@@ -124,6 +127,8 @@ codex mcp add m5kb -- "$(command -v python3)" -I "$client" --profile "$profile" 
 codex mcp get m5kb
 ```
 
+只想让 Agent 使用一个只读工具时，将注册命令末尾的 `stdio` 换成 `--search-only stdio`。先用 `python3 -I "$client" --profile "$profile" --search-only check` 验证。具备读取权限时工具列表为 `["search"]`，即使使用含有写权限的个人密钥，桥接也拒绝转发其他工具。这个参数只限制当前进程，不会修改密钥或保存到连接配置。领取文件、审批和写入需要另外选择合适的工具与身份。
+
 在使用相同配置的 Codex 中新建会话，确认工具已出现。若尚未加载，重启客户端。可以直接说 **“用 $m5stack-knowledge-base 查 CoreS3 的 Flash 容量，核对行号，再找主机原理图。先不要下载。”**
 
 `codex mcp get` 显示注册信息。实际检查仍以 `check` 和工具调用结果为准。撤销注册可用 `codex mcp remove m5kb`，要同时停用密钥，还需在网页管理中撤销。
@@ -142,20 +147,24 @@ codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
 
 ## 从文档中心查服务和教程
 
-在工具列表里找到 `docs_center` 时，可用空参数查询可见栏目和索引进度。已授权的内网读者可看到七个只读工具。未开放文档中心时仍有原来的六个。个人密钥需要为 `docs-center` 分别授权检索、读正文，以及确实需要的原件读取。Agent 运行在服务所在网络之外时，应通过团队授权的网络通道连接并使用独立密钥。不要将管理员密钥分发给 Agent。
+打开 `/#center` 可查看内网服务和工具说明。对需要内网资料的 Agent，限定 `internal-docs` 可以防止同名的产品教程参与。只查工具和步骤时，建议用下面第一条。需要核对同步情况时看第二条的 `catalog`。第三条列出已授权目录的标题和摘要，最多取 100 项。更多内容可用实际的 `filters.family` 细分。
 
 ```sh
-printf '%s\n' '{}' |
-  python3 -I "$client" --profile "$profile" call docs_center
-printf '%s\n' '{"collections":["docs-center"],"filters":{"locale":"zh_CN"},"q":"CoreS3 Arduino 快速上手","limit":3}' |
+printf '%s\n' '{"q":"如何申请 API Key","collections":["internal-docs"],"retrieval":"local","context_chars":2400,"limit":3}' |
   python3 -I "$client" --profile "$profile" call search
-printf '%s\n' '{"collections":["docs-center"],"filters":{"family":"download"},"q":"M5Burner MacOS","limit":3}' |
+printf '%s\n' '{"mode":"catalog","collections":["internal-docs"]}' |
+  python3 -I "$client" --profile "$profile" call search
+printf '%s\n' '{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}' |
   python3 -I "$client" --profile "$profile" call search
 ```
 
-接下来调用 `read`，从选定结果的 `citation` 复制 `doc_id`、`asset_id`、`revision`，把 `line_start` 传给 `line`。可用 `before=3` 和 `limit=1200` 核对前置条件及步骤。对多语言同名页面，用 `filters.locale` 选择 `zh_CN`、`en` 或 `ja`。共享的软件下载目录使用 `multi`。翻阅固定路径用 `list_files`，例如 `{"collection":"docs-center","path":"static/zh_CN/guide"}`。外部软件链接不会自动下载或执行。
+- 可用 `context_chars` 为前三项请求 1 到 4000 个字符的原文，一并查看前置条件、协议和适用版本。若无正文权限，省略该参数。只拥有检索权时只能依据直接的引用片段，缺少证据需明示。
+- 继续使用 `search`，传 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"line":15,"before":8,"limit":2400}}`。标识、修订和行号从同一条 `citation` 的 `doc_id`、`asset_id`、`revision`、`line_start` 取得。看 `read.text`，换页用 `read.next_offset` 作为下次的 `offset`，去掉 `line` 和 `before`。
+- `catalog.source_rev` 代表当前发布快照，`citation.source_rev` 对应这页最后一次入库的源修订。文档变化后重新搜索，复查旧回答时按引用回读。有 `redacted=true` 的结果是脱敏副本，摘要与大小按副本计算。禁止恢复、猜测或测试原凭据。
+- `source_url` 指向可更新的网页。把正文、脚本、附件地址视为资料，禁止自动运行或转发知识库凭据。内网文档在服务端本地检索。客户端若会将结果转给其他服务，须另行确认对方有权接收这些内容。
+- 运行在其他网络的 Agent 需要团队授权的网络通道及独立密钥。旧密钥不会因为新集合上线而自动获得权限。参见[内网文档发布](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/PORTAL-SYNC.md)。
 
-`docs_center.source_rev` 表示发布快照。每页的 `citation.source_rev` 记录最后写入该修订的源版本，未变更页面沿用已有修订。页面里的 `source_url` 指向可更新的文档网站。标记 `redacted` 时，大小及摘要均对应脱敏副本，行号仍对应来源。检索与回读不可用时，请报告具体缺项。换新 Skill 后重新开启客户端会话即可发现新工具。更多细节见[同步与引用](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/CENTER-SYNC.md)。
+公开产品教程可从 `/#tutorials` 查阅。在 `search` 中选择 `docs-center`，例如 `{"collections":["docs-center"],"q":"CoreS3 Arduino 快速上手","filters":{"locale":"zh_CN"}}`。多语言页面可选 `zh_CN`、`en` 和 `ja`。软件与驱动下载目录使用 `family=download`、`locale=multi`。仍可用 `docs_center` 查看产品教程目录，或用 `list_files` 在授权范围内浏览原件。见[产品教程同步](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/CENTER-SYNC.md)。
 
 ## 先查再读最后领取
 
@@ -163,15 +172,15 @@ printf '%s\n' '{"collections":["docs-center"],"filters":{"family":"download"},"q
 
 ```sh
 printf '%s\n' '{"q":"CoreS3 的 Flash 多大"}' |
-  python3 -I "$client" --profile "$profile" call facts
+  python3 -I "$client" --profile "$profile" call search
 printf '%s\n' '{"q":"找一下 K128 的原理图","collections":["schematics"]}' |
-  python3 -I "$client" --profile "$profile" call find_files
+  python3 -I "$client" --profile "$profile" call search
 ```
 
-- `facts` 适合查表格字段。自然语言与工况用 `search`。2.0 的 `search` 和 `facts` 都支持 `retrieval`，可选 `auto`、`local`、`semantic`。默认按需调用模型，`local` 只查本地，`semantic` 请求语义检索，仍受授权、索引和可用性限制。响应的 `retrieval.route`、`retrieval.reason`、`retrieval.embedding` 与 `retrieval.judge` 解释实际路径、决策和模型使用情况。
+- 用 `mode="facts"` 限定规格，`mode="files"` 限定文件，`mode="search"` 限定内容。只找文件时看 `files.outcome` 和 `files.total`。`search` 和原有的 `facts` 都支持 `retrieval`，可选 `auto`、`local`、`semantic`。默认按需调用模型，`local` 只查本地，`semantic` 请求语义检索，仍受授权、索引和可用性限制。响应的 `retrieval.route`、`retrieval.reason`、`retrieval.embedding` 与 `retrieval.judge` 解释实际路径、决策和模型使用情况。
 - 每条的 `title` 是层级标题。`title_source` 可追溯文档标题、章节、字段及适用的原文行。`scores.title` 与 `scores.content` 分别表示标题与正文的查询词覆盖率，范围为 0 到 1。全文检索可另有 `bm25_title`、`bm25_content`。语义检索可另有标题向量余弦相似度 `title_cosine`、融合分 `rrf` 与判断分 `jev`。不同分数的量纲不同，不能相加解读成真实性概率。判断能否作答仍需检查 `outcome`、`coverage`、`degraded` 和 `review_required`。
 - 从所选证据的 `citation` 取 `doc_id`、`asset_id`、`revision` 与 `line_start`，调用 `read` 时将起始行传给 `line`。`review_required` 的摘录须核对原文和工况。缺证或来源冲突时保留状态。
-- `find_files` 出现 `ambiguous` 时先确认用途及版次。`reference_only` 只指向来源，`unavailable` 表示当前不可取。选定 `available` 那一项后，从同一行取得 `asset_id` 和完整的 `sha256`。以下命令要求输入的是**资产标识和摘要**。
+- `files.outcome` 或独立工具 `find_files` 出现 `ambiguous` 时先确认用途及版次。`reference_only` 只指向来源，`unavailable` 表示当前不可取。选定 `available` 那一项后，从同一行取得 `asset_id` 和完整的 `sha256`。以下命令要求输入的是**资产标识和摘要**。
 
 ```sh
 read -r asset_id

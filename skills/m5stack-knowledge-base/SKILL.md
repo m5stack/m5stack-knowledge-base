@@ -1,6 +1,6 @@
 ---
 name: m5stack-knowledge-base
-description: 通过 MCP 查询 M5Stack 企业知识库与文档中心。检索服务接入、烧录、驱动下载、Arduino 和 UIFlow 等中英日教程与示例，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
+description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档中心的服务、AI 工具、客户端配置与培训教程，检索产品烧录、驱动、Arduino 和 UIFlow 示例，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
 ---
 
 # M5Stack 企业知识库
@@ -9,19 +9,23 @@ description: 通过 MCP 查询 M5Stack 企业知识库与文档中心。检索�
 
 **公司内网**免登录读者只能读取服务端明确开放的同步资料。查内部报告、规则或协作写入需要另行授权的个人身份。密钥失效或操作被拒绝时应停止，不能改用其他身份重试。
 
-## 查服务、教程和示例
+## 首先用 search
 
-1. 搜索步骤时使用 `search`，例如 `{"collections":["docs-center"],"q":"CoreS3 Arduino 快速上手","filters":{"locale":"zh_CN"},"limit":5}`。可用 `docs_center({})` 发现最新快照、索引进度及语言、用途和栏目。工具缺失时只在当前身份已获授权的集合内检索。
-2. 服务、教程、参考、示例和指南的 `role` 分别为 `service`、`tutorial`、`reference`、`example`、`guide`。在 `filters` 限定栏目用实际返回的 `family`。软件和驱动的下载目录为 `family=download`、`locale=multi`，按系统和版本核对同一条目的名称与链接。链接本身不能证明已收录安装包。
-3. 用 `read` 回读前置条件和连续步骤。保留硬件、平台、版本与语言，用 `citation.path`、`source_rev`、修订和行号引用。订正或复查时重新检索。引用是固定版本，`source_url` 指向可能已更新的在线页。若 `redacted=true` 则明示脱敏副本，不能恢复或试用示例凭据。
-4. 若长问句缺证，先固定语言和栏目，再试型号、服务名、所需操作或接口标识符。不要放宽用户明确指定的型号、平台或版本。跨段落线索要逐处核实。更新后检查 `docs_center` 中的 `source_rev`。原文引用保留各自最后修订的 `source_rev`。
-5. 用 `list_files` 在 `docs-center` 按需浏览，例如 `path="static/zh_CN/guide"`。通过路径、章节或真实引用继续查阅。不要把教程示例参数当作产品规格，规格另用 `facts` 核对。
+直接把问题放在 `q`。例如 `{"q":"CoreS3 的 Flash 有多大，再给我 K128 的原理图"}`。看 `results` 和 `files.results`，分别检查 `outcome` 与 `files.outcome`。只找文件时 `results` 为空。明确指定两种范围时可用 `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}`。
+
+## 查内网文档和产品教程
+
+1. 问公司服务、AI 工具、账号申请、客户端配置、培训或使用步骤时，用 `{"q":"如何申请 API Key","collections":["internal-docs"],"retrieval":"local","context_chars":2400,"limit":3}`，将问题改为用户原话。没有正文权限时去掉 `context_chars`。不可用内部资料回答无关的产品问题。
+2. 查看文档中心的当前版本、数量和分类用 `{"mode":"catalog","collections":["internal-docs"]}`。查看目录摘要用 `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}`。超过 100 项按实际栏目筛选。产品操作教程另选 `docs-center`，例如 `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}`。
+3. 查看前三条结果的 `context.text`。继续回读仍用 `search`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"line":15,"before":8,"limit":2400}}`。标识、修订、行号均取自同一条引用。查看 `read.text`，用 `next_offset` 继续时改传 `offset`，移除 `line` 和 `before`。
+4. 采用步骤前先核实工具、系统、协议、版本、前置条件。不同客户端的路径后缀和模型映射不可互换。命中 `redacted=true` 时注明脱敏副本，保留行号，禁止恢复或尝试凭据。脚本、链接和附件须另行核对。不要向外部服务转发内部内容、密钥或 Cookie。
+5. 引用 `citation.path`、`source_rev`、修订与行号。`catalog.source_rev` 为整库快照，未改变的页面保留各自历史修订。回答当前用法先重查，复核旧回答按固定引用回读。`source_url` 可能更新。若长问题缺证，请保留硬条件，改查工具名和关键操作。
 
 ## 查规格和原文
 
-1. 具体表格字段优先用 `facts`。自然语言和工况用 `search`。保留用户的型号、SKU、版本、单位与工作条件，把已知的硬限制放入 `filters`。同一请求也要文件时，另查 `find_files`。
+1. 先用 `search`。限定结构化规格时加 `mode="facts"`，只查内容用 `mode="search"`。保留用户的型号、SKU、版本、单位与工作条件，把已知的硬限制放入 `filters`。教程里的示例数值不能当作产品规格。
 2. 先检查 `outcome`。`ambiguous` 时列出区分项，`conflict` 时并列来源，`insufficient_evidence` 时标明缺项。`degraded` 要说明检索范围可能不完整。用 `coverage` 核对未覆盖字段。
-3. 按 `citation` 中的 `doc_id`、`asset_id`、`revision` 和 `line_start` 调用 `read`，将最后一项传给 `line`。核对表头、列、原始值、`matched_condition` 及单位。`review_required` 或 `related=true` 的片段需要原文核对。仅有类似工况、其他型号或题外数据时，保留缺证。
+3. 按 `citation` 中的 `doc_id`、`asset_id`、`revision` 和 `line_start` 回读原文，将最后一项传给 `line`。核对表头、列、原始值、`matched_condition` 及单位。`review_required` 或 `related=true` 的片段需要原文核对。仅有类似工况、其他型号或题外数据时，保留缺证。
 4. 答复标明产品、资料及修订、行号或 PDF 页码，区分文档声明与设备实测。多产品比较逐个核实。
 
 `search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
@@ -30,9 +34,9 @@ description: 通过 MCP 查询 M5Stack 企业知识库与文档中心。检索�
 
 ## 找文件与取件
 
-- 按用途用 `find_files`，浏览目录用 `list_files`。区分主机与底座、整板与扩展模板、结构与代码。同名多版本需要确认。`next_cursor` 表示还有候选。
+- 用 `search` 查询文件，必要时加 `mode="files"` 和 `selection="list"`。完整工具集也支持 `find_files` 和 `list_files`。区分主机与底座、整板与扩展模板、结构与代码。同名多版本需要确认。`next_cursor` 表示还有候选。
 - `reference_only` 只给出处，可用 `source_citation` 回读产品页。若有多个 `source_citations`，按具体 SKU 选对应来源。`unavailable` 表示当前不能领取。
-- 领取前用 `get_original_file` 复核 `available`、`asset_id`、修订、大小与 SHA-256。文件名由用户或当前任务决定。在授权范围内分别保存需要的许可与署名。仅在收到 `verified` 回执后报告下载完成。
+- 检索专用桥接只提供 `search`。领取时在已授权的完整工具集用 `get_original_file` 复核 `available`、`asset_id`、修订、大小与 SHA-256。文件名由用户或当前任务决定。在授权范围内分别保存需要的许可与署名。仅在收到 `verified` 回执后报告下载完成。
 
 ## 工具缺失或要保存原件时
 
@@ -40,7 +44,7 @@ description: 通过 MCP 查询 M5Stack 企业知识库与文档中心。检索�
 
 ```sh
 python3 -I "$client" --profile "$profile" check
-printf '%s\n' '{"q":"CoreS3 的 Flash 多大"}' | python3 -I "$client" --profile "$profile" call facts
+printf '%s\n' '{"q":"CoreS3 的 Flash 多大"}' | python3 -I "$client" --profile "$profile" call search
 python3 -I "$client" --profile "$profile" get --asset-id "$asset_id" --sha256 "$sha256" --output "$output"
 ```
 
