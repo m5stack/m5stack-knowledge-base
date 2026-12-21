@@ -1,0 +1,110 @@
+"""Title anchors and split lexical evidence are derived from the approved revision."""
+
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+from kb import knowledge, titles
+from kb.originals import metadata
+
+
+def page(**changes):
+    return dict(
+        {
+            "asset_id": "s1",
+            "doc_id": "d1",
+            "revision": 4,
+            "path": "group/Guide.md",
+            "collection": "products-docs",
+        },
+        **changes,
+    )
+
+
+DOC = """<!--
+# hidden heading
+-->
+~~~
+# not a title
+~~~
+# **Board Seven** <!-- editor only -->
+## Device
+### 规格参数
+| 规格 | 参数 |
+| --- | --- |
+| 产品重量 | 7.1g |
+| 毛重 | 12.2g |
+## Details
+This is prose, never a title.
+"""
+
+
+def test_no_values_body_paths_fences_or_comments_in_title_inputs():
+    asset = page()
+    anchors = list(titles.derive(asset, knowledge.parse(asset, DOC.encode())))
+    assert [r.label for r in anchors] == [
+        "Board Seven",
+        "Board Seven",
+        "Device",
+        "规格参数",
+        "Details",
+        "产品重量",
+        "毛重",
+    ]
+    assert anchors[0].line == 7 and anchors[3].breadcrumb == "Device › 规格参数"
+    assert anchors[4].breadcrumb == "Details" and anchors[-1].line == 13
+    assert len({titles.hash_label(t.label) for t in anchors}) == 6
+    assert metadata("products-docs", "x", {"title": "产品甲", "path": "x.md"})["title"] == "产品甲"
+
+
+@pytest.mark.parametrize(
+    "data,options,expected",
+    [
+        (DOC, {"title": "[Named](https://example.org/) **Guide**"}, "Named Guide"),
+        (DOC, {"product": "Model 1"}, "Board Seven"),
+        ("# [Overview](https://example.org)\nbody", {}, "Overview"),
+        ("Manual text", {"product": "Example U"}, "Example U"),
+        ("# heading in plain text", {"path": "notes.txt", "subject": "Sensor"}, "Sensor"),
+        ("## Chapter\nSome text", {"sku": "U099"}, "U099"),
+        ("A secret first sentence", {}, "Guide"),
+    ],
+)
+def test_title_precedence(data, options, expected):
+    asset = page(**options)
+    assert titles.document(asset, knowledge.parse(asset, data.encode())).label == expected
+
+
+def test_republish_drops_old_anchors_and_fields_are_scored_separately():
+    asset = page(product="Board Seven")
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        knowledge.init_index(db)
+        knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+        assert titles.valid(db, ["s1"])
+        rows = knowledge.query(db, [asset], {"q": "Board Seven 产品重量"}, "facts")["results"]
+        titles.score(db, "产品重量", rows, knowledge._tokens)
+        row = rows[0]
+        assert row["scores"] == {"title": 1.0, "content": 0.0}
+        assert row["title"] == "Board Seven › Device › 规格参数 › 产品重量"
+        assert row["title_source"]["section_line"] == 9
+        assert row["citation"]["line_start"] == 12
+        rows, _ = knowledge._passages(db, {"s1": asset}, "Details prose", 10)
+        both = next(r for r in rows if "never a title" in r["snippet"])
+        fields = both["scores"]
+        assert fields["bm25_content"] > 0 and fields["bm25_title"] > 0
+        assert sum(fields.values()) == pytest.approx(both["score"], abs=1.1e-6)
+        titles.score(db, "prose", rows, knowledge._tokens)
+        assert both["scores"]["content"] == 1 and both["scores"]["title"] == 0
+        knowledge.publish(db, asset, knowledge.parse(asset, b"# New\ntext"))
+        assert {r[0] for r in db.execute("SELECT label FROM titles")} == {"New"}
+        db.execute("UPDATE titles SET label='incorrect'")
+        assert not titles.valid(db, ["s1"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["https://example.invalid/a", "token=example", "abc@demo.test", "password: hidden", "Bearer xyz"],
+)
+def test_sensitive_title_not_exported(text):
+    assert not titles.public_text(text)

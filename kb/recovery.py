@@ -400,6 +400,9 @@ def verify(store: Store):
         if ready:
             with store.connect(index=True) as idx:
                 check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Invalid index")
+                from .titles import valid
+
+                check(valid(idx, [r["asset_id"] for r in ready]), 409, "Invalid title index")
                 for row in ready:
                     check(
                         idx.execute(

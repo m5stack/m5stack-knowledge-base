@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from time import monotonic
 
-from . import knowledge
+from . import knowledge, titles
 from .db import Store, advance, audit, canonical, check, digest, generation, transaction
 from .originals import ASSET, as_asset, verified_bytes
 from .recovery import checksum, new_directory
@@ -51,6 +51,8 @@ def validate(idx, rows, parser):
     check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Index integrity failure")
     versions = dict(idx.execute("SELECT asset_id,parser FROM extracted"))
     check(versions == dict.fromkeys(rows, parser), 409, "Index does not cover all ready revisions")
+    if parser not in {"local-1", "local-2", "local-3"}:
+        check(titles.valid(idx, rows, exact=True), 409, "Invalid title index")
     check(
         not idx.execute(
             """WITH bounds AS MATERIALIZED (
@@ -149,6 +151,8 @@ def save_current(live, target, rows):
         with saved.connect(index=True, create=True) as old:
             copy_index(live, old)
             with transaction(old):
+                # Rollback bundles may still be in the pre-title format.
+                knowledge.init_index(old)
                 # Withdrawn documents may still have entries in the running cache.
                 for (sid,) in old.execute("SELECT asset_id FROM extracted").fetchall():
                     if sid not in rows:

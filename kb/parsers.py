@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-PARSER_VERSION = "local-3"
+PARSER_VERSION = "local-4"
 # A fact must fit in a search snippet. Longer cells remain searchable as passages.
 MAX_SNIPPET = 400
 MAX_TEXT = 16 * 1024 * 1024
@@ -46,10 +46,13 @@ class Parsed:
     passages: list[Passage] = field(default_factory=list)
     facts: list[Fact] = field(default_factory=list)
     page_starts: list[int] = field(default_factory=list)
+    # Only syntax recognized outside fenced code can create a title anchor.
+    headings: list[tuple[int, int, str]] = field(default_factory=list)
 
 
 def _plain(s: str) -> str:
     """Keep visible labels, omit link targets and images from search projections."""
+    s = re.sub(r"<!--.*?(?:-->|$)", " ", s)
     s = re.sub(r"!\[[^]\n]*\]\([^)\n]*\)", "", s)
     s = re.sub(r"\[([^]\n]*)\]\([^)\n]*\)", r"\1", s)
     s = re.sub(r"<br\s*/?>", " / ", s, flags=re.IGNORECASE)
@@ -248,6 +251,7 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
     """Group short adjacent lines. Never cross page, heading or table row boundaries."""
     heading = ""
     fence = None
+    comment = False
     header = None
     header_line = 0
     buf: list[str] = []
@@ -263,6 +267,18 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
             raise ValueError("Document contains too many text records")
         n = start + i
         stripped = raw.strip()
+        if markdown and not fence:
+            # Editorial comments can contain literal headings. Preserve line
+            # numbers in the original, but keep them out of title generation.
+            if comment:
+                _, end, stripped = stripped.partition("-->")
+                comment = not end
+                stripped = stripped.strip()
+            if "<!--" in stripped:
+                stripped = re.sub(r"<!--.*?-->", " ", stripped).strip()
+                if "<!--" in stripped:
+                    comment = True
+                    stripped = stripped.partition("<!--")[0].strip()
         if not stripped:
             flush()
             header = None
@@ -275,11 +291,13 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
                 fence = None if fence else marker[1]
                 continue
             if not fence:
-                h = re.match(r"^#{1,6}\s+(.+)$", stripped)
+                h = re.match(r"^(#{1,6})\s+(.+)$", stripped)
                 if h:
                     flush()
                     header = None
-                    heading = _plain(h[1][:8192]).strip(" #")[:150]
+                    heading = _plain(h[2][:8192]).strip(" #")[:150]
+                    if heading:
+                        parsed.headings.append((n, len(h[1]), heading))
                 if "|" in stripped and len(raw) < 8192:
                     if header is None and i + 1 < len(lines):
                         sep = lines[i + 1].strip().strip("|")

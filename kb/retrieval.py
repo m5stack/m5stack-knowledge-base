@@ -9,7 +9,7 @@ from collections import Counter
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import knowledge, variants
+from . import knowledge, titles, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -121,6 +121,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             result = knowledge.query(
                 idx, list(candidates.values()), body.model_dump(), mode, members=rows
             )
+            titles.score(idx, body.q or body.attribute, result["results"], knowledge._tokens)
     except sqlite3.DatabaseError:
         return {
             **({"related": True} if related else {}),

@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import lexical, literal, prose, technical, variants
+from . import lexical, literal, prose, technical, titles, variants
 from .catalog import _BRAND, _skus, filter_assets, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS facts_asset ON facts(asset_id, key)
 
 
 def init_index(db: sqlite3.Connection) -> None:
-    for statement in _SCHEMA.split(";"):
+    for statement in [*_SCHEMA.split(";"), *titles.SCHEMA.split(";")]:
         db.execute(statement)
 
 
@@ -78,6 +78,7 @@ def _tokens(text: str) -> list[str]:
 
 
 def discard(db: sqlite3.Connection, sid: str) -> None:
+    db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM chunks WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM facts WHERE asset_id=?", (sid,))
@@ -88,9 +89,13 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
     """Replace only one immutable ID. The caller owns the transaction and freshness check."""
     sid = asset["asset_id"]
     discard(db, sid)
-    title = _tokens(
-        " ".join(asset.get(k) or "" for k in ("title", "path", "product", "sku", "subject"))
-    )
+    document = titles.publish(db, asset, parsed)
+    # Preserve the literal path channel for local matching of filenames and
+    # identifiers. Only the titles table can be a source for remote encoding.
+    identity = [asset.get(k) or "" for k in ("path", "product", "sku", "subject")]
+    if document.label not in identity:
+        identity.append(document.label)
+    title = _tokens(" ".join(identity))
     length = 0
     for passage in parsed.passages:
         cursor = db.execute(
@@ -329,7 +334,7 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
         """,
             bindings,
         )
-        ranked = [(0, row) for row in rows]
+        ranked = [(0, row, {}) for row in rows]
         total = len(ranked)
     else:
         # A dotted quantity is indexed both as a whole and as parts. Its
@@ -385,6 +390,7 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
                 if not all(pattern.search(content) for pattern in identifiers):
                     continue
             tf = Counter()
+            body_tf = Counter()
             size = 0
             for field, weight in (("title", 1), ("h_tokens", 2), ("body", 2)):
                 words = row[field].split()
@@ -392,23 +398,38 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
                 for word in words:
                     if word in wanted:
                         tf[word] += weight
+                        if field == "body":
+                            body_tf[word] += weight
             if tf:
                 df.update(tf.keys())
-                stats.append((tf, size, row))
+                stats.append((tf, body_tf, size, row))
         idf = {term: math.log(1 + (n - count + 0.5) / (count + 0.5)) for term, count in df.items()}
 
         def rank_candidate(entry):
-            tf, size, row = entry
+            tf, body_tf, size, row = entry
             norm = 1.2 * (0.25 + 0.75 * size / average)
-            score = sum(idf[t] * f * 2.2 / (f + norm) for t, f in tf.items())
-            return score, row
+            # Split each term's *saturated* BM25 contribution proportionally,
+            # so the fields add back to the actual ordering score.
+            score = body_score = 0.0
+            for t, f in tf.items():
+                factor = idf[t] * 2.2 / (f + norm)
+                score += factor * f
+                body_score += factor * body_tf[t]
+            return (
+                score,
+                row,
+                {
+                    "bm25_title": round(score - body_score, 6),
+                    "bm25_content": round(body_score, 6),
+                },
+            )
 
         total = len(stats)
         ranked = heapq.nsmallest(
             limit, map(rank_candidate, stats), key=lambda x: (-x[0], x[1]["asset_id"], x[1]["id"])
         )
     results = []
-    for score, row in ranked[:limit]:
+    for score, row, fields in ranked[:limit]:
         asset = assets[row["asset_id"]]
         results.append(
             {
@@ -419,6 +440,7 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
                 "heading": row["heading"],
                 "snippet": row["snippet"],
                 "score": round(score, 6),
+                **({"scores": fields} if fields else {}),
                 "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
             }
         )

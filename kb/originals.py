@@ -106,6 +106,7 @@ class ProductSource(Model):
 
 class Metadata(Model):
     path: str
+    title: Short | None = None
     kind: Kind = "document"
     role: Short | None = None
     subject: Short | None = None
