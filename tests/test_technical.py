@@ -335,6 +335,37 @@ def test_several_cold_start_attributes_require_independent_support(sandbox):
     assert both["outcome"] == "found" and "matched_condition" not in both["results"][0]
 
 
+@pytest.mark.parametrize("separator", [" / ", "，", "；"])
+def test_gps_startup_time_preserves_the_requested_mode(sandbox, separator):
+    add, ask = sandbox
+    add(SPEC + f"| GPS 启动时间 | 冷启动 16s{separator}热启动 2s |\n| 启动时间 | 8s |")
+    cold = ask("Probe7 GPS 冷启动时间")
+    assert cold["outcome"] == "found"
+    assert cold["results"][0]["matched_condition"] == "冷启动 16s"
+    for q in ["GPS 温启动时间", "GNSS 冷启动时间", "北斗启动时间"]:
+        absent(ask("Probe7 " + q))
+    generic = ask("Probe7 GPS 启动时间")
+    assert generic["outcome"] == "ambiguous"
+    assert "启动" in generic["clarification"] and "电流" not in generic["clarification"]
+
+
+def test_fields_with_multiple_units_and_attachment_qualifiers(sandbox):
+    add, ask = sandbox
+    add(
+        SPEC + "| 通信距离 (FSK 调制，48kbps) | 433MHz: 350m / 868MHz: 550m |\n"
+        "| 休眠电流 (电池供电的休眠电流) | DC 4.2V@1.9uA |\n"
+        "| IO 扩展芯片 I2C 地址 | 0x30 ~ 0x34，拨码开关控制 |\n"
+        "| I2C 地址 | 0x20 |\n| ADC110 分辨率 | 14-bit |\n"
+    )
+    distance = ask("Probe7 FSK 433MHz 通信距离")
+    assert distance["results"][0]["matched_condition"] == "433MHz: 350m"
+    absent(ask("Probe7 FSK 833MHz 通信距离"))
+    assert ask("Probe7 IO 扩展芯片 I2C 地址")["results"][0]["value"].startswith("0x30")
+    assert ask("Probe7 I2C 地址")["results"][0]["value"] == "0x20"
+    assert ask("Probe7 休眠电流 (电池供电的休眠电流)")["results"][0]["value"].endswith("1.9uA")
+    assert ask("Probe7 的 ADC110 分辨率是什么")["results"][0]["value"] == "14-bit"
+
+
 def test_current_needs_current_units_and_all_display_settings(sandbox):
     add, ask = sandbox
     add(

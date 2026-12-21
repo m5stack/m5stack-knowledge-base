@@ -97,7 +97,7 @@ _TERMS = {
     ),
     "bus_address": (
         r"(?:i2c|iic|总线).{0,18}(?:地址|十六进制|从机号)|(?:地址|十六进制).{0,12}(?:i2c|iic)",
-        r"通[信讯](?:接口|方式|协议)|(?:I2C|IIC)(?:\s*通[信讯])?\s*(?:从机)?地址(?:范围|配置)?|(?:通信|通讯)?地址(?:配置|范围)?|I2C address",
+        r"通[信讯](?:接口|方式|协议)|(?:I/?O\s*[拓扩]展芯片\s*)?(?:I2C|IIC)(?:\s*通[信讯])?\s*(?:从机)?地址(?:范围|配置)?|(?:通信|通讯)?地址(?:配置|范围)?|I2C address",
     ),
     "axis_output": (
         r"(?:左右.{0,5}前后|前后.{0,5}左右|[xy]\s*轴|摇杆).{0,15}(?:读|数值|输出|范围|量程)",
@@ -133,7 +133,7 @@ _TERMS = {
     ),
     "startup_time": (
         r"(?:启动|重捕捉|首次定位).{0,12}(?:时间|时长|多久|几秒|多少秒|多少毫秒)",
-        r"(?:首次定位|[冷热温]?启动|定位|捕获|重捕捉)(?:时间|时长)|time to first fix",
+        r"(?:(?:GPS|GNSS|北斗)\s*)?(?:首次定位|[冷热温]?启动|定位|捕获|重捕捉)(?:时间|时长)|time to first fix",
     ),
     "operating_power": (_POWER_LABEL, _POWER_LABEL),
     "mode_current": (
@@ -142,7 +142,7 @@ _TERMS = {
     ),
     "sleep_current": (
         r"(?:休眠|睡眠|睡着|深睡).{0,22}(?:电流|多少微安|多少毫安)",
-        r"(?:深度)?(?:休眠|睡眠|深睡)(?:模式|状态)?(?:功耗|电流)|sleep current",
+        r"(?:深度)?(?:休眠|睡眠|深睡)(?:模式|状态)?(?:功耗|电流)(?:\s*\([^)]{1,48}\))?|sleep current",
     ),
     "read_current": (
         r"(?:连续|持续|一直)(?:读取|读数|采样|测量).{0,20}(?:电流|多少微安|多少毫安)",
@@ -230,8 +230,12 @@ def _distance(row, q):
     matches = []
     for part in parts:
         evidence = context + " " + part
-        if not re.search(
-            r"\d\s*(?:[cmk]?m(?![a-z])|公里|千米|米)", part + (row.get("unit") or ""), FLAGS
+        # A cell can start with a frequency, so its inferred unit must not
+        # turn a printed distance such as "430m" into "430mMHz".
+        length = r"\d\s*(?:[cmk]?m(?![a-z])|公里|千米|米)"
+        if not re.search(length, part, FLAGS) and not (
+            re.fullmatch(r"\s*\d+(?:\.\d+)?\s*", part)
+            and re.search(length, part + (row.get("unit") or ""), FLAGS)
         ):
             continue
         if not all(pattern.search(evidence) for pattern in conditions):
@@ -247,6 +251,9 @@ def _distance(row, q):
 def _address(q, item):
     label = fold(item["attribute"])
     value = fold(item["value"])
+    chip = r"i/?o\s*[拓扩]展芯片"
+    if bool(re.search(chip, label)) != bool(re.search(chip, fold(q))):
+        return False
     if not re.search(r"\bi(?:2|i)c\b", label + " " + value, FLAGS):
         return False
     if "拨码" in q and "拨码" not in label + value:
@@ -502,6 +509,11 @@ def label_key(item, keys, q):
                 continue
         if key == "bus_type" and not _BUS.search(item["value"]):
             continue
+        if key == "startup_time":
+            # A device boot time cannot supply a receiver's time to first fix.
+            modes = set(re.findall(r"\b(?:gps|gnss)\b|北斗", fold(q), FLAGS))
+            if not modes.issubset(re.findall(r"\b(?:gps|gnss)\b|北斗", label, FLAGS)):
+                continue
         if key == "distance_error" and not protocol_matches(q, item):
             continue
         if key == "radio_distance" and not _distance(item, q):
@@ -760,6 +772,10 @@ def state_condition(row, q, key):
         if re.search("全开|都开满|全部开启", q):
             modes.append(("all", None))
     segments = list(_segments(row["value"]))
+    if key == "startup_time":
+        segments = [s for p in segments for s in re.split(r"[,，]\s*(?=[冷热温]启动|重捕捉)", p)]
+        if not modes and len(segments) > 1:
+            return True, True
     if not modes:
         if key == "mode_current" and has_operating_condition(q):
             return conditioned(row, q)
@@ -856,6 +872,8 @@ def scoped_identifiers(unknown, keys):
     accepted = set()
     if "sensitivity" in keys:
         accepted.update(("lora", "gps", "gnss", "fsk", "ble"))
+    if "startup_time" in keys:
+        accepted.update(("gps", "gnss"))
     if "bus_address" in keys:
         accepted.update(("i2c", "iic"))
     if "connector" in keys:

@@ -173,7 +173,7 @@ _UNITS = [
         (r"视场角|角度|几度", r"°|度"),
         (
             r"分辨率",
-            r"[x×*]\s*\d+|mp|megapixels?|dpi|像素|bits?|位|°c|[mμ]?[vatm]|%|[mhk]?pa|μg/m3",
+            r"[x×*]\s*\d+|mp|megapixels?|dpi|像素|-?bits?|位|°c|[mμ]?[vatm]|%|[mhk]?pa|μg/m3",
         ),
     )
 ]
