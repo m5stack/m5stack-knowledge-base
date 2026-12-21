@@ -80,11 +80,15 @@ export function makeQuery(mode, collections, search, reset) {
     if (daily) toggle(true);
   }
   range.addEventListener('change', updateRange);
-  const clear = button('重置', () => {
+  function resetFields(collection = '') {
     form.reset();
+    range.value = collection;
     toggle(false);
     updateRange();
     countExtra();
+  }
+  const clear = button('重置', () => {
+    resetFields();
     reset();
   }, 'quiet');
   if (unified) {
@@ -118,6 +122,11 @@ export function makeQuery(mode, collections, search, reset) {
   });
   return {
     form, q, submit, request,
+    example(question, collection) {
+      resetFields(collection);
+      q.value = question;
+      form.requestSubmit();
+    },
     leaveDaily() {
       if (range.value !== 'daily-reports') return;
       range.value = controls.author.value = controls.doc_date.value = '';

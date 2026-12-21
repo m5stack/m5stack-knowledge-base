@@ -39,18 +39,15 @@ const narrow = window.matchMedia('(max-width: 860px)');
 function suggestions(form) {
   const examples = [];
   const collections = person.search_collections;
-  if (collections.includes('internal-docs')) examples.push(['book', '内部文档', '新同事入职需要准备什么？']);
-  if (collections.includes('products-docs')) examples.push(['chip', '产品规格', 'CoreS3 的 Flash 有多大？']);
-  if (collections.includes('docs-center')) examples.push(['code', '公开教程', '如何用 M5Burner 烧录固件？']);
-  if (canReadFile('schematics')) examples.push(['file', '查找文件', '找一下 CoreS3 的原理图']);
-  else if (canReadFile('products-docs')) examples.push(['file', '查找文件', '下载 CoreS3 产品文档']);
+  if (collections.includes('internal-docs')) examples.push(['book', '内部文档', '如何申请 API Key？', 'internal-docs']);
+  if (collections.includes('products-docs')) examples.push(['chip', '产品规格', 'CoreS3 的 Flash 有多大？', 'products-docs']);
+  if (collections.includes('docs-center')) examples.push(['code', '产品教程', '如何用 M5Burner 烧录固件？', 'docs-center']);
+  if (canReadFile('schematics')) examples.push(['file', '查找文件', '找一下 CoreS3 的原理图', 'schematics']);
+  else if (canReadFile('products-docs')) examples.push(['file', '查找文件', '下载 CoreS3 产品文档', 'products-docs']);
   if (!examples.length) return empty('搜索授权资料', '输入问题或选择筛选条件后查询。');
   const list = el('div', 'suggestions', el('h2', '', '试试这样问'));
-  for (const [glyph, label, question] of examples) {
-    const ask = button(question, () => {
-      form.q.value = question;
-      form.form.requestSubmit();
-    }, 'quiet');
+  for (const [glyph, label, question, collection] of examples) {
+    const ask = button(question, () => form.example(question, collection), 'quiet');
     ask.prepend(icon(glyph), el('span', 'sub', label));
     ask.append(icon('right'));
     list.append(ask);

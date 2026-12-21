@@ -127,6 +127,28 @@ def journey(browser, width, shots, limited=False):
 
     capture("home")
     expect(form.locator(".filter-drawer")).to_be_hidden()
+    examples = page.locator(".suggestions button")
+    expect(examples).to_have_count(1 if limited else 4)
+    # A suggestion describes a complete query. Stale filters must not hide
+    # the answer or redirect the example into a different collection.
+    if not limited:
+        scope.select_option("schematics")
+        form.locator("button[aria-controls]").click()
+        form.locator("input[name=product]").fill("Unrelated")
+    example = examples.filter(has_text="如何申请 API Key？")
+    request = send(example, {**answer(PAGE), "retrieval": LOCAL})
+    assert request == {
+        "q": "如何申请 API Key？",
+        "collections": [INTERNAL],
+        "filters": {},
+        "include_history": False,
+        "limit": 20,
+    }
+    expect(q).to_have_value(request["q"])
+    expect(scope).to_have_value(INTERNAL)
+    expect(results.locator(".route-report")).to_contain_text("本地检索")
+    expect(results.locator("blockquote")).to_have_text(PAGE["snippet"])
+    button(form, "重置").click()
     if limited:
         for tab in ("文件", "服务与教程", "规格"):
             expect(button(page, tab)).to_have_count(0)

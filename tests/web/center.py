@@ -339,6 +339,8 @@ def journey(browser, origin, auth, width, output):
             login(page, principal)
 
         switch(auth["search"])
+        expect(btn(page, "搜索")).to_have_attribute("aria-current", "page")
+        entry.click()
         expect(entry).to_have_attribute("aria-current", "page")
         expect(btn(page, "规格")).to_have_count(0)
         btn(center, "EzData2 快速上手").click()
