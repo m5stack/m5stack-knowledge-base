@@ -218,6 +218,12 @@ def test_a_measured_value_and_a_file_in_either_order(site, q):
         "Magnolia 的产品重量是多少？请同时给我结构文件。",
         "查 Magnolia 的重量，能把它的结构文件也给我么？",
         "How much does Magnolia weigh and send the mechanical file",
+        "Magnolia 的产品重量是多少？请下载 STEP",
+        "Magnolia 多少克，给我 STEP 文件",
+        "Magnolia 的产品重量是多少？结构文件在哪儿？",
+        "Magnolia 的结构文件在哪里下载，产品重量是多少？",
+        "给我 Magnolia 的结构文件下载链接，还有产品重量",
+        "How much does Magnolia weigh? Where can I download the mechanical file?",
     ],
 )
 def test_composite_request_with_connective(site, q):
@@ -284,6 +290,31 @@ def test_file_verbs_in_a_procedure_do_not_request_a_second_result(site):
         assert "files" not in ask(site, q=q, collections=[INTERNAL])
 
 
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Magnolia 电压多少，可以部署本地模型",
+        "Magnolia 的 Flash 多大，结构文件中记录的值准确吗",
+        "Magnolia 有多重，是不是要先下载",
+        "Magnolia 适配了 v2.1 固件，容量和电压是多少",
+        "Magnolia 使用 v1.0 外壳结构，产品重量是多少",
+        "Magnolia 配套的 PDF 描述，尺寸多大",
+        "Magnolia 硬件设计，包含哪个控制器",
+        "Magnolia 固件支持哪些功能，开源吗",
+        "请核对 Magnolia 电路图纸，工作电压是多少？",
+        "帮我对照 Magnolia 手册，产品重量和包装重量各是多少？",
+        "查阅 Magnolia 原理图，可以确认产品重量吗？",
+        "Consult the Magnolia manual, what is the operating voltage?",
+        "According to the Magnolia schematic, what is the weight?",
+    ],
+)
+def test_contextual_file_words_do_not_split_an_ordinary_question(site, q):
+    # A version or file keyword in the premise does not request a separate download.
+    result = ask(site, q=q, retrieval="local")
+    assert "files" not in result
+    assert result == ask(site, q=q, retrieval="local", mode="search")
+
+
 def test_composite_requests_preserve_targets_and_respect_a_content_only_request(site):
     data = ask(site, q="Magnolia 的重量是多少，把 Jasmine 的结构文件发给我")
     assert data["results"][0]["value"] == "32g"
@@ -315,6 +346,25 @@ def test_composite_requests_preserve_targets_and_respect_a_content_only_request(
 )
 def test_explicit_files_use_the_catalog(site, q):
     assert ask(site, q=q)["files"] == tool(site, "find_files", q=q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Magnolia 结构文件在哪？",
+        "Magnolia 结构文件在哪个目录？",
+        "Magnolia 的结构文件在哪里下载？",
+        "给我 Magnolia 结构文件的下载地址",
+        "Where can I find the Magnolia mechanical file?",
+        "Where is the mechanical file for Magnolia?",
+    ],
+)
+def test_file_locations_use_the_same_catalog_and_preserve_unknown_terms(site, q):
+    files = ask(site, q=q)["files"]
+    assert files == tool(site, "find_files", q=q)
+    assert [r["path"] for r in files["results"]] == ["Magnolia.step"]
+    missing = q.replace("Magnolia", "Magnolia XL71")
+    assert not ask(site, q=missing)["files"]["results"]
 
 
 def test_one_request_includes_files_and_keeps_fact_conditions(site):

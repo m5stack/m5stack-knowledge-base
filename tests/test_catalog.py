@@ -66,6 +66,36 @@ def test_one_drawing_does_not_cover_two_independent_targets():
     )
 
 
+@pytest.mark.parametrize(
+    "q",
+    [
+        "PanelX 主机和底座的原理图",
+        "PanelX 的主机原理图和底座原理图",
+        "PanelX 的底座原理图和主机原理图",
+        "PanelX mainboard and base schematics",
+        "PanelX base schematic and mainboard schematic",
+    ],
+)
+def test_joint_roles_return_both_drawings_without_another_hosts_mainboard(q):
+    main = record("p")
+    dock = record("t", product="DockZ", sku="T013", role="base", related_products=["PanelX"])
+    other = record("x", product="Other", sku="T014", related_products=["PanelX"])
+    rows = [main, dock, other]
+    choices = select_files(rows, {"q": q})
+    assert choices["outcome"] == "ambiguous"
+    assert ids(choices["results"]) == {"p", "t"}
+    for args in [{"q": q, "selection": "list"}, {"q": q + " 都给我"}]:
+        listing = select_files(rows, args)
+        assert listing["outcome"] == "found"
+        assert ids(listing["results"]) == {"p", "t"}
+    for subset in [[main], [dock, other]]:
+        partial = select_files(subset, {"q": q + " 都给我"})
+        assert partial["outcome"] == "ambiguous" and partial["clarification"]
+        assert ids(partial["results"]) == {subset[0]["asset_id"]}
+    fixed = select_files(rows, {"q": q, "filters": {"asset_id": "p"}})
+    assert fixed["outcome"] == "found" and ids(fixed["results"]) == {"p"}
+
+
 def test_dotted_model_compact_spelling_and_shared_sku():
     rows = [
         record("p", product="Unit Example.IO", sku="SKU:XA01/XA02"),

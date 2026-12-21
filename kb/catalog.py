@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from . import identity
@@ -520,6 +520,14 @@ _MODEL_3D = re.compile(
 _SHAPE_EXT = {"stl", "step", "stp", "iges", "igs", "obj", "x_t", "sldprt", "sldasm", "fcstd"}
 _FOOTPRINT = r"封装库?|(?a:\bfootprints?(?:\s+library)?\b)"
 _BOARD = r"主板|主机|(?a:\b(?:main ?board|motherboard)\b)"
+_BASE = r"底座|(?a:\bbase\b)"
+_SCHEMATIC = r"原理图|(?a:\bschematics?\b)"
+_DRAWING_SUFFIX = rf"(?:\s*的?\s*(?:{_SCHEMATIC}))?"
+_AND = r"\s*(?:和|与|及|、|&|(?a:\band\b))\s*(?:the\s+)?"
+_JOINT_ROLES = re.compile(
+    rf"(?:(?:{_BOARD}){_DRAWING_SUFFIX}|{_SCHEMATIC}){_AND}(?:{_BASE})|"
+    rf"(?:{_BASE}){_DRAWING_SUFFIX}{_AND}(?:{_BOARD})"
+)
 
 # Put specific intents before more general forms ("firmware source" vs firmware).
 _KIND_WORDS = (
@@ -535,7 +543,7 @@ _KIND_WORDS = (
         "source_code",
         r"源码|源代码|代码|示例工程|(?a:\b(?:source code|code|firmware source|examples?)\b)",
     ),
-    ("schematic_pdf", r"原理图|(?a:\bschematics?\b)"),
+    ("schematic_pdf", _SCHEMATIC),
     ("datasheet", r"手册|规格书|(?a:\b(?:data[ -]?sheets?|manuals?)\b)"),
     ("firmware", r"固件|(?a:\bfirmware\b)"),
     ("document", r"说明书|说明文档|产品页|文档|(?a:\b(?:documents?|guides?)\b)"),
@@ -543,7 +551,7 @@ _KIND_WORDS = (
 
 _PURPOSE_WORDS = (
     ("description", _KIND_WORDS[0][1]),
-    ("base", r"底座|(?a:\bbase\b)"),
+    ("base", _BASE),
     ("footprint", _FOOTPRINT),
     ("template", r"模板|(?a:\btemplates?\b)"),
     ("adapter", r"转接板|适配板|(?a:\badapter\b)"),
@@ -557,6 +565,18 @@ _PURPOSE_WORDS = (
 )
 
 _LIST_WORDS = r"全部|所有|都给|列出|列表|列一下|\ball\b|\blist\b"
+_LOCATION = re.compile(
+    r"^where\s+(?:is|are|can\s+I\s+(?:find|get|download))\s+|"
+    r"(?:在哪[里儿]?(?:下载)?|在哪个(?:目录|文件夹)|哪里下载|的?下载(?:地址|链接))\s*[?？]?$",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def file_location_target(q: str) -> str:
+    """Drop only a request for the file's location, never its model or revision."""
+    return _LOCATION.sub("", q).strip() or q
+
+
 _FILLERS = re.compile(
     r"帮我|给我|找一找|发一下|查一下|找一下|搜一下|看一下|一下|请|把|给|需要|"
     r"有没有|帮忙|我要|想要|下载|领取|取回|拿到|查找|查询|搜索|发我|发来|"
@@ -687,7 +707,7 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
 
     # A dotted product name can look like an extension. Resolve the full
     # label first. Literal paths and exact basenames have already won above.
-    text = _identify(assets, text, intent)
+    text = _identify(assets, file_location_target(text), intent)
     if intent.products:
         text = _BRAND.sub(" ", text)
     text = _FILE_WORD.sub(file_word, text)
@@ -712,12 +732,7 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
             intent.purpose = purpose
             break
     if intent.purpose == "base" and intent.filters.get("kind") == "schematic_pdf":
-        intent.joint_roles = bool(
-            re.search(
-                rf"(?:{_BOARD}|原理图)\s*(?:和|与|及|、|and)\s*底座|底座\s*(?:和|与|及|、|and)\s*{_BOARD}",
-                text,
-            )
-        )
+        intent.joint_roles = bool(_JOINT_ROLES.search(text))
     if intent.purpose in {"footprint", "template", "adapter"} and re.search(_BOARD, text):
         # A template for an expansion board is not the host's own PCB.
         intent.inconsistent = True
@@ -951,6 +966,12 @@ def select_files(assets: list[dict], request: dict) -> dict:
     ):
         candidates = _filter(assets, filters, related=related, intent=intent)
         rows = [a for a in candidates if _matches(a, intent, filters, related)]
+        if intent.joint_roles:
+            # A dock may be related to its host. Another compatible host's
+            # primary drawing cannot satisfy the mainboard half of the query.
+            board = replace(intent, purpose="mainboard")
+            direct = _filter(assets, filters, intent=board)
+            rows.extend(a for a in direct if _matches(a, board, filters, False))
         # For an open-ended source request, clarify code vs design first.
         # Within one product's designs, also offer direct templates and
         # footprints for disambiguation. Never substitute them for a missing
@@ -1009,22 +1030,23 @@ def select_files(assets: list[dict], request: dict) -> dict:
         "not_found" if not rows else "found" if selection == "list" or len(rows) == 1 else "ambiguous"
     )
     response = {"outcome": outcome, "resolved_filters": filters, "results": rows}
-    if (
-        selection == "one"
-        and len(rows) == 1
-        and "asset_id" not in filters
-        and (intent.joint_targets or intent.joint_roles)
-    ):
+    if outcome == "ambiguous":
+        response["clarification"] = _clarify(rows)
+    if intent.joint_roles and rows and "asset_id" not in filters:
+        sides = {_purpose_match(row, "base", "", True) for row in rows}
+        if len(sides) < 2:
+            response.update(
+                outcome="ambiguous", clarification="只能确认部分目标，请分别确认主机和底座的原理图。"
+            )
+    if selection == "one" and len(rows) == 1 and "asset_id" not in filters and intent.joint_targets:
         # One common manual may cover all named products. A drawing for
-        # just one of the requested products or roles cannot stand for both.
+        # just one of the requested products cannot stand for both.
         row = rows[0]
         covered = {row.get("product"), *(r["product"] for r in row.get("product_sources") or [])}
         if related or row.get("kind") == "datasheet":
             covered.update(row.get("related_products") or [])
-        if intent.joint_roles or any(not covered.intersection(t) for t in intent.joint_targets):
+        if any(not covered.intersection(t) for t in intent.joint_targets):
             response.update(
                 outcome="ambiguous", clarification="只能确认部分目标，请分别指定所需的型号和文件用途。"
             )
-    if outcome == "ambiguous":
-        response["clarification"] = _clarify(rows)
     return response

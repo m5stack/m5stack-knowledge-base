@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from . import center, center_search, knowledge, portal, semantic
-from .catalog import names_in_query, resolve_query
+from .catalog import file_location_target, names_in_query, resolve_query
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, named_file
 from .originals import BINARY_TYPES, TEXT_TYPES
@@ -25,7 +25,9 @@ _INTRO = re.compile(
 )
 _DELIVER = re.compile(r"(?:也|一并)?(?:发一下|给我|发给我|发我|给我一份)[么吗]?$")
 _REFERENCE = re.compile(
-    r"^(?:根据|依据|按照|参考|通过|查看|阅读|从|according to\b|based on\b)", re.IGNORECASE
+    r"^(?:(?:请)?(?:帮我)?(?:根据|依据|按照|参考|通过|查看|阅读|从|核对|对照|查阅|查证)|"
+    r"(?:please\s+)?(?:according to|based on|consult|refer to|check|using)\b)",
+    re.IGNORECASE | re.ASCII,
 )
 _MANUAL = re.compile(
     r"(?:手册或数据手册|数据手册|手册|规格书|(?:the |its )?(?:datasheet|manual))", re.IGNORECASE
@@ -37,13 +39,22 @@ _FILE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _QUESTION = re.compile(
-    r"为什么|如何|怎么|多少|什么|是否|需要|哪个|支持|多大|规格(?!书)|尺寸|引脚|电流|电压|教程|示例|第几页|哪一?页|"
+    r"为什么|如何|怎么|多少|什么|是否|是不是|能否|需要|哪个|支持|多大|规格(?!书)|尺寸|引脚|电流|电压|教程|示例|第几页|哪一?页|"
     r"\b(?:why|how|what|does|requires?|specifications?|pinout|examples?|compatible|support\w*)\b",
     re.IGNORECASE | re.ASCII,
 )
 _FILE_TARGET = re.compile(
     r"(?:固件|手册|文件|模型|工程|图纸|结构件|封装|源码|硬件设计|"
-    r"\b(?:firmware|pcb|hardware design|source code|manuals?))\s*[?？]?$",
+    r"\b(?:firmware|pcb|hardware design|source code|manuals?|step|stp|stl|cad|pdf))\s*[?？]?$",
+    re.IGNORECASE | re.ASCII,
+)
+# A file topic in the premise ("uses version 1.0 firmware", "runs a model")
+# is weaker than a request for a deliverable. Without an explicit delivery
+# verb, only a concrete file noun or a named original can form a second arm.
+_DELIVERABLE = re.compile(
+    r"(?:原理图|回路図|图纸|手册|规格书|结构文件|源文件|源码|源代码|工程包|资料包|原件|固件镜像|封装库|"
+    r"\b(?:files?|schematics?|datasheets?|manuals?|source code))"
+    r"(?:\s+(?:pdf|v\d+(?:\.\d+)*))?$",
     re.IGNORECASE | re.ASCII,
 )
 _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
@@ -51,6 +62,9 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 def _file_request(q):
     if knowledge.PAGE_REQUEST.search(q):
+        return False
+    if _REFERENCE.match(q) and re.search(r"[，,；;。]\s*\S", q):
+        # A reference followed by a question still asks for the evidence.
         return False
     hints = resolve_query([], q)
     # Dotted API names and version numbers also look like filenames.
@@ -60,9 +74,10 @@ def _file_request(q):
         return False
     if hints.get("kind") == "document" and not re.search(r"下载|文件|原件", q):
         return False
-    if _QUESTION.search(q):
+    target = file_location_target(q)
+    if _QUESTION.search(target):
         return False
-    if _FILE.search(q) or _FILE_TARGET.search(q.strip()):
+    if _FILE.search(q) or _FILE_TARGET.search(target):
         return True
     # "PCB", "mechanical" and "firmware" describe subject matter as
     # well as files. A question about that subject still needs evidence.
@@ -92,7 +107,14 @@ def _implicit_file(store, db, user, scope, q):
 def _pair(q):
     """One question plus one independent deliverable, in either order."""
     q = q.strip("，,；;。?？ \t\r\n")
-    if not (_FILE.search(q) or _FILE_TARGET.search(q) or "结构文件" in q or "手册" in q or "." in q):
+    if not (
+        _FILE.search(q)
+        or _FILE_TARGET.search(q)
+        or _INTRO.match(q)
+        or "结构文件" in q
+        or "手册" in q
+        or ("." in q and named_file(q))
+    ):
         return None
     boundaries = list(_JOIN.finditer(q))
     if len(boundaries) > 8:
@@ -107,18 +129,19 @@ def _pair(q):
             if match[0].lower() in {"和", "与", "以及", "and"} and _PROCEDURE.search(question):
                 continue
             text = _INTRO.sub("", question).strip()
-            file = _DELIVER.sub("", _INTRO.sub("", target)).strip().removesuffix(".")
+            phrase = _DELIVER.sub("", _INTRO.sub("", target)).strip().removesuffix(".")
+            file = file_location_target(phrase)
+            direct = file != phrase or _INTRO.match(target) or _DELIVER.search(target)
             file = re.sub(r"^它的", "", file)
             if not text or not file or _REFERENCE.match(target) or not _file_request(file):
                 continue
             if _file_request(text):
                 continue
-            if (
-                _INTRO.match(target)
-                or _DELIVER.search(target)
-                or _QUESTION.search(text)
-                or requested_keys(text, "")
+            if not (
+                _DELIVERABLE.search(file) or named_file(file) or (direct and _FILE_TARGET.search(file))
             ):
+                continue
+            if direct or _QUESTION.search(text) or requested_keys(text, ""):
                 return text, file
     return None
 
