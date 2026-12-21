@@ -14,6 +14,40 @@ def fold(s: str | None) -> str:
     return unicodedata.normalize("NFKC", s or "").casefold().strip()
 
 
+# A bus such as I2S, an ESP32S3 or a component like WPN3012H2R2MT
+# contains digits and letters, but none states a running time.
+_DURATION = re.compile(
+    r"(?<![a-z0-9_.年月])(?!\d{1,2}S\s*(?:锂|电池|航模|LiPo|battery|pack|磷酸))"
+    r"(?:\d+(?:\.\d+)?|\.\d+|[一二两三四五六七八九十百千万半]{1,12}|数)\s*"
+    r"(?:个?小时|分钟|秒钟?|天|周|个月|日|"
+    r"(?:hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|days?|weeks?|months?)(?![a-z0-9_]))",
+    re.IGNORECASE | re.ASCII,
+)
+_OTHER_INTERVAL = re.compile(
+    r"充电|充满|按住|长按|按键|开机时间|启动时间|延时|间隔|超时|"
+    r"\b(?:charging|charge time|hold|press|timeout|delay|interval)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_RUNNING = re.compile(
+    r"续航|可用|可使用|能用|连续|工作|运行|待机|坚持|维持|撑|"
+    r"\b(?:battery life|run ?time|runs?|lasts?|standby|operat(?:e|es|ing))\b",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def has_duration(text, *, field=False):
+    """Reject unrelated intervals, including a bare heading with no reading."""
+    for clause in re.split(r"[\n。！？；;]|(?<!\d)\. ", text):
+        # A minute abbreviated "m" needs an explicit duration field.
+        if not _DURATION.search(clause) and not (
+            field and re.search(r"(?<![\w.])\d+(?:\.\d+)?\s*m\b", clause, re.ASCII)
+        ):
+            continue
+        if not _OTHER_INTERVAL.search(clause) or _RUNNING.search(clause):
+            return True
+    return False
+
+
 # A key is the meaning of a *cell*. A query can request more than one key.
 # Compound names before simpler ones. Neither synonyms nor the question can
 # populate a missing value.
@@ -238,11 +272,7 @@ def choose_facts(
             and not re.search(r"\d\s*[×xX*]\s*\d", value)
         ):
             continue
-        if key == "runtime" and not re.search(
-            r"\d\s*(?:[hm](?![a-z])|hours?|minutes?|小时|分钟|天|日|秒)",
-            value + (item["unit"] or ""),
-            re.IGNORECASE,
-        ):
+        if key == "runtime" and not has_duration(value + (item["unit"] or ""), field=True):
             continue
         # A frequency band alone cannot establish a requested protocol generation.
         if (

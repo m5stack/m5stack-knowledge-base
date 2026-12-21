@@ -215,6 +215,46 @@ def test_missing_duration_cannot_be_inferred_from_weight_or_power(live):
     assert not probe.requests
 
 
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "电池容量 500mAh，ESP32S3 芯片，I2S 功放，I2S_MCLK 引脚。",
+        "WPN3012H2R2MT 电感，SDA2S 引脚，ADC_5h_data，USB 2.0。",
+        "续航时间（小时）尚未公布。电池容量 500mAh。",
+        "充电时间为 2 小时。按住按键 3s 后关机。",
+        "2025年11月30日改用 2S 锂电池，不支持 4S LiPo。",
+    ],
+)
+def test_duration_needs_a_measurement_not_a_part_number_or_charging_interval(live, store, detail):
+    client, probe, rt = live
+    seed(store, SOURCE + "\n## 供电\n\n" + detail + "\n", expected=1)
+    vectors.refresh(store, rt)
+    probe.pick = detail[:3]
+    probe.requests.clear()
+    for mode in ("auto", "semantic"):
+        result = ask(client, "Board Seven 一次充电能撑多久", retrieval=mode)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+        assert result["retrieval"]["reason"] == "insufficient_support"
+    assert not probe.requests
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "I2S 音频播放时，满电能连续使用 3.5 小时。",
+        "充电需要 2 小时，电池续航可达六小时。",
+        "Battery life is about 40 min when running.",
+    ],
+)
+def test_duration_still_admits_readings_with_units(live, store, detail):
+    client, probe, rt = live
+    seed(store, SOURCE + "\n## 电池\n\n" + detail + "\n", expected=1)
+    vectors.refresh(store, rt)
+    probe.pick = detail[:4]
+    result = ask(client, "Board Seven 一次充电能撑多久")
+    assert result["outcome"] == "found" and detail in result["results"][0]["snippet"]
+
+
 def test_unsupported_operating_point_is_not_a_match_even_with_high_model_scores(live):
     client, probe, _ = live
     result = ask(client, Q.replace("5 V", "12 V"))

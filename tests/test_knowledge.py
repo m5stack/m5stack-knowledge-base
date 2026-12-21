@@ -587,6 +587,12 @@ def test_runtime_requires_duration_and_prompts_keep_conditions(db):
     assert answer["value"] == "约 3 小时（低亮度模式）"
 
 
+@pytest.mark.parametrize("value", ["WPN3012H2R2MT", "仅充电需 2 小时", "CLK_35m", "时长（小时）"])
+def test_runtime_field_does_not_convert_other_readings_into_durations(db, value):
+    a = add(db, SPEC + f"| 续航 | {value} |")
+    assert ask(db, [a], "Scout7 续航")["results"] == []
+
+
 def test_enumeration_does_not_hide_unindexed_members(db):
     a = add(db, SPEC + "| SoC | QX120 |", series="Atlas")
     pending = doc("b", "Scout8", series="Atlas", parse_status="pending")

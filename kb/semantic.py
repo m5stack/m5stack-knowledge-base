@@ -10,6 +10,7 @@ from . import constraints, discovery, knowledge, ranking, technical, titles, vec
 from .db import generation
 from .models import MAX_CANDIDATES, MAX_QUERY, Unavailable
 from .originals import verified_bytes
+from .parsers_facts import has_duration
 
 SUPPORT = 0.78
 COVERAGE = 0.80
@@ -19,21 +20,13 @@ _MEASURE = re.compile(
 )
 _PRIVATE = {"author", "doc_date", "path", "path_in_repo", "commit", "repo", "doc_id", "asset_id"}
 _SPECIAL = re.compile(r"\b[a-z_]+\.[a-z_]+\b|(?<!\w)[A-Z][A-Z0-9]+_[A-Z0-9_]+(?!\w)", re.ASCII)
-_DURATION = re.compile(
-    r"(?:[一二两三四五六七八九十百千万半\d.]+|数)\s*(?:个?小时|分钟|秒钟?|天|周|个月|日"
-    r"|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|days?|weeks?|months?)(?![a-z])"
-    r"|(?:续航|工作时长|运行时间|battery life|runtime)[^|\n]{0,20}(?:小时|分钟|秒|天|\b(?:h|s|min)\b)",
-    re.IGNORECASE,
-)
 
 
 def _requires(ctx):
     """Check only hard evidence requirements, never infer a value from the unit."""
     keys = ctx["keys"]
     if keys == ["runtime"]:
-        return lambda text: bool(
-            _DURATION.search(text) and technical.supports_runtime(ctx["rest"], text)
-        )
+        return lambda text: has_duration(text) and technical.supports_runtime(ctx["rest"], text)
     if (
         len(keys) == 1
         and keys[0] in constraints.CURRENT_KEYS
