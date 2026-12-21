@@ -2,6 +2,7 @@
 
 import json
 import sys
+from contextlib import ExitStack
 
 import pytest
 from fastapi import HTTPException
@@ -126,6 +127,37 @@ def test_missing_review_stops_title_cli_before_runtime(library, monkeypatch, fla
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("valid", [True, False])
+@pytest.mark.parametrize("bad_grant", [True, False])
+def test_locked_startup_rechecks_both_decisions_and_lan_before_use(
+    library, monkeypatch, valid, bad_grant
+):
+    store = library()
+    bind(store)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", "testserver")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "rules" if bad_grant else "products-docs")
+    if not valid:
+        monkeypatch.delenv(PDF)
+    with ExitStack() as locks:
+        writer = locks.enter_context(store.connect())
+        writer.execute("PRAGMA locking_mode=EXCLUSIVE")
+        writer.execute("BEGIN EXCLUSIVE")
+        with TestClient(create_app(), client=("127.0.0.1", 1357)) as client:
+            # A static route must not turn a database error into an unchecked startup.
+            for path in ("/healthz", "/", "/api/v1/me", "/mcp"):
+                assert client.get(path).status_code == 503
+            locks.close()
+            if valid and not bad_grant:
+                assert client.get("/healthz").status_code == 200
+                assert client.get("/api/v1/me").json()["guest"] is True
+            else:
+                for path in ("/api/v1/me", "/healthz", "/", "/mcp"):
+                    result = client.get(path)
+                    assert result.status_code == 503
+                    assert result.json() == {"detail": "Library unavailable"}
 
 
 @pytest.mark.parametrize("initial", [(None, "wrong_product"), ("source_only", None)])

@@ -50,7 +50,11 @@ def _save(db, history):
 def require(store: Store):
     """Check the immutable decisions actually used by this process, before serving."""
     with store.connect() as db:
-        history = _history(db)
+        require_loaded(store, db)
+
+
+def require_loaded(store: Store, db):
+    history = _history(db)
     if history:
         check(history[-1] == _loaded(store), 409, "Review policy mismatch. Check kb review-policy")
 

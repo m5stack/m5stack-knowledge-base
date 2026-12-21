@@ -68,16 +68,31 @@ def record(store, actor, action, code, fields):
 
 def create_app(store: Store | None = None):
     store = store or Store.from_env()
-    review_policy.require(store)
-    network = lan.Access.from_env(store)
+    network = lan.Access.from_env()
+
+    def check_access():
+        # A locked or missing manifest must not grant access. Keep the
+        # readiness probe available and retry before dispatching any route.
+        try:
+            with store.connect() as db:
+                db.execute("PRAGMA busy_timeout=0")
+                review_policy.require_loaded(store, db)
+                if network:
+                    network.reader.recheck(db)
+        except sqlite3.Error:
+            return False
+        return True
+
+    ready = check_access()
     if store.models is None:
         store = replace(store, models=models.Runtime(store.root, models.Settings.from_env()))
 
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal ready
         with closing(store.models), ExitStack() as idle:
             # An ASGI server can preload the factory before the final worker startup.
-            review_policy.require(store)
+            ready = check_access()
             # Avoid a last-close WAL checkpoint between auth, lookup and audit.
             # Finish the read immediately. No request ever uses this connection.
             try:
@@ -114,7 +129,22 @@ def create_app(store: Store | None = None):
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        nonlocal ready
         started = time.perf_counter()
+        if not ready:
+            try:
+                verified = await run_in_threadpool(check_access)
+            except HTTPException:
+                # The manifest became readable, but the policy or LAN grant
+                # failed validation. Never dispatch or claim readiness.
+                verified = False
+            if not verified:
+                return JSONResponse(
+                    {"detail": "Library unavailable"},
+                    status_code=503,
+                    headers={"Cache-Control": "private, no-store"},
+                )
+            ready = True
         path = request.url.path
         protected = path.startswith("/api/") or path.rstrip("/") == "/mcp"
         actor = "anonymous"

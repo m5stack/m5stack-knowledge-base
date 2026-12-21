@@ -66,7 +66,7 @@ class Access:
     reader: Reader
 
     @classmethod
-    def from_env(cls, store):
+    def from_env(cls):
         networks = tuple(ip_network(cidr, strict=True) for cidr in _values("KB_LAN_NETWORKS"))
         hosts = frozenset(_authority(h) for h in _values("KB_LAN_HOSTS"))
         collections = list(_values("KB_LAN_COLLECTIONS"))
@@ -87,8 +87,6 @@ class Access:
         )
         version = int(digest(canonical(collections))[:15], 16)
         reader = Reader("lan-reader", version, policy)
-        with store.connect() as db:
-            reader.recheck(db)
         return cls(networks, hosts, reader)
 
     def peer(self, request) -> IPv4Address | IPv6Address | None:
