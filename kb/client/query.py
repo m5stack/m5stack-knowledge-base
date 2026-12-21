@@ -23,6 +23,7 @@ from .fetch_original import (
     configuration_error,
     find,
     guard_output,
+    guide_fields,
     lan_option,
     metadata,
     verify_reader,
@@ -160,6 +161,7 @@ def evidence(row):
         item["review_required"] = row["review_required"]
     cite = row["citation"]
     location = strings(cite, ("collection", "doc_id", "asset_id", "refdes"))
+    location.update(guide_fields(cite))
     if not location["collection"] or not all(ID.fullmatch(location[k]) for k in ("doc_id", "asset_id")):
         raise Failure("invalid_response")
     for key in ("revision", "line_start", "line_end", "column", "header_line", "page"):

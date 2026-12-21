@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import knowledge, semantic, titles, variants
+from . import center, knowledge, semantic, titles, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -51,7 +51,12 @@ def enrich(db, user, citation, asset):
     for key in ("source_rev", "sha256", "version", "hardware_version", "repo", "commit", "sku"):
         if asset.get(key):
             citation[key] = asset[key]
-    if db.execute("SELECT show_path FROM collections WHERE id=?", (asset["collection"],)).fetchone()[0]:
+    show_path = db.execute(
+        "SELECT show_path FROM collections WHERE id=?", (asset["collection"],)
+    ).fetchone()[0]
+    if asset["collection"] == center.CENTER:
+        citation.update(center.public_details(asset, show_path=show_path))
+    if show_path:
         citation["path"] = asset.get("path_in_repo") or asset["path"]
     if asset["collection"] in user.allowed("files.read"):
         citation["links"] = link(asset["asset_id"])
@@ -63,6 +68,41 @@ def ready(asset):
         and asset["parse_status"] == "ready"
         and asset["indexed_version"] == knowledge.PARSER_VERSION
     )
+
+
+def _guides(store, db, user, body, snapshot):
+    from . import center_search
+
+    rows = filter_assets(by_collection(store, db, [center.CENTER]), body.filters, body.include_history)
+    candidates = {r["asset_id"]: r for r in rows if ready(r)}
+    try:
+        with store.connect(index=True) as idx:
+            result = center_search.search(idx, list(candidates.values()), body.q.strip(), body.limit)
+            titles.score(idx, body.q, result["results"], knowledge._tokens)
+    except sqlite3.DatabaseError:
+        result = {
+            "results": [],
+            "total": 0,
+            "outcome": "insufficient_evidence",
+            "degraded": "index_unavailable",
+        }
+    checked = set()
+    for row in result["results"]:
+        cite = row["citation"]
+        asset = candidates[cite["asset_id"]]
+        if asset["asset_id"] not in checked:
+            verified_bytes(store, db, asset)
+            checked.add(asset["asset_id"])
+        enrich(db, user, cite, asset)
+    result.update(
+        resolved_filters=body.filters,
+        retrieval=semantic.local(body.retrieval, "docs_center"),
+        index_status=Counter(
+            r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
+        ),
+        index_generation=snapshot.index,
+    )
+    return result
 
 
 @consistent_read
@@ -82,6 +122,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
     index_generation = snapshot.index
+    if center.CENTER in allowed:
+        # Tutorials are evidence for instructions. Code examples, sample
+        # credentials and threshold values cannot establish a hardware fact.
+        if (
+            mode == "search"
+            and not related
+            and not body.attribute.strip()
+            and center.preferred(store, db, allowed, body)
+        ):
+            guides = _guides(store, db, user, body, snapshot)
+            if len(allowed) == 1 or guides["results"] or guides.get("degraded"):
+                return guides
+        allowed = [name for name in allowed if name != center.CENTER]
     visible = by_collection(store, db, allowed)
     rows = filter_assets(visible, body.filters, body.include_history)
     series = knowledge.series_in_query(rows, body.q)
@@ -282,6 +335,12 @@ def follow_component(store, db, user, body, assets, direct):
 
 def register_retrieval(app, store):
     router = APIRouter(prefix="/api/v1")
+
+    @router.get("/center")
+    def center_overview(req: Request):
+        """Discover available service and tutorial languages, categories and snapshot."""
+        with store.connect() as db:
+            return center.overview(store, db, req.state.identity)
 
     def ask(req: Request, body: ContentQuery):
         mode = req.url.path.rsplit("/", 1)[1]

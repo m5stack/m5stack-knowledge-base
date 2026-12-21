@@ -11,6 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
+from . import center
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import _spelling, filter_assets, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
@@ -187,6 +188,12 @@ def _shared_sources(db, pages, sources, item, filters):
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     item = {k: v for k, v in asset.items() if k != "indexed_version"}
+    if asset["collection"] == center.CENTER:
+        show = db.execute("SELECT show_path FROM collections WHERE id=?", (center.CENTER,)).fetchone()[
+            0
+        ]
+        item.update(center.public_details(asset, show_path=show))
+        item.pop("original_sha256", None)
     # The initial pilot referenced product pages. Other connectors explicitly
     # identify a synchronized source at the same revision as the target.
     origin = item.pop("evidence_collection", "products-docs")
@@ -274,12 +281,31 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     allowed = user.restrict("files.read", query.collections, query.filters)
     check(query.q.strip() or query.filters, 400, "Provide q or filters")
     generation = snapshot.catalog
-    assets = by_collection(store, db, allowed)
     raw = query.model_dump(exclude_none=True)
     if query.evidence_collections:
         user.restrict("search", query.evidence_collections)
-    result = select_files(assets, raw)
-    if result["outcome"] == "not_found" and user.allowed("search"):
+    if center.preferred(store, db, allowed, query):
+        from .center_search import rank_files
+
+        assets = filter_assets(
+            by_collection(store, db, [center.CENTER]), query.filters, query.include_history
+        )
+        ranked = rank_files(assets, query.q.strip())
+        found = len(ranked) == 1 or query.selection == "list"
+        result = {
+            "results": ranked,
+            "resolved_filters": query.filters,
+            "outcome": "not_found" if not ranked else "found" if found else "ambiguous",
+        }
+        if result["outcome"] == "ambiguous":
+            result["clarification"] = "Choose a specific language, guide, or path."
+    else:
+        # Do not feed thousands of incidental tutorial aliases into hardware disambiguation.
+        if query.q.strip() and not query.filters.get("path"):
+            allowed = [name for name in allowed if name != center.CENTER]
+        assets = by_collection(store, db, allowed)
+        result = select_files(assets, raw)
+    if result["outcome"] == "not_found" and user.allowed("search") and allowed != [center.CENTER]:
         from .retrieval import follow_component
 
         result = follow_component(store, db, user, query, assets, result)

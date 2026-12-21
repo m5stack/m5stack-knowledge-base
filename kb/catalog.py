@@ -384,7 +384,9 @@ def _filter(
                 direct |= any(_fold(s["product"]) == product for s in row["product_sources"])
             if canonical and product and not canonical.isascii() and _spelling(canonical) == product:
                 names.add(canonical)
-            if product and (related or row.get("kind") == "datasheet"):
+            if product and (
+                related or row.get("kind") == "datasheet" or row.get("collection") == "docs-center"
+            ):
                 for model in row.get("related_products") or []:
                     if _spelling(model) == product:
                         names.add(_fold(model))
@@ -430,7 +432,7 @@ def _filter(
                 intent.bindings[row["asset_id"]] = matches
         elif product or sku:
             subjects = {_fold(row.get("product"))}
-            if related or row.get("kind") == "datasheet":
+            if related or row.get("kind") == "datasheet" or row.get("collection") == "docs-center":
                 subjects.update(_fold(p) for p in row.get("related_products") or [])
             if product and not legacy_names.intersection(subjects):
                 continue

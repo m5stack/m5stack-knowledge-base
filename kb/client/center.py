@@ -1,0 +1,79 @@
+"""Discover the current documentation center categories and synchronization status."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import httpx
+
+from .fetch_original import (
+    Failure,
+    Parser,
+    checked,
+    client,
+    configuration_error,
+    guard_output,
+    lan_option,
+    metadata,
+    verify_reader,
+)
+
+
+def directory(data):
+    if data["collection"] != "docs-center":
+        raise Failure("invalid_response")
+    result = {"collection": data["collection"]}
+    for k in ("total", "indexed", "redacted", "catalog_generation", "index_generation"):
+        n = data[k]
+        if type(n) is not int or n < 0:
+            raise Failure("invalid_response")
+        result[k] = n
+    if max(result["indexed"], result["redacted"]) > result["total"]:
+        raise Failure("invalid_response")
+    for k in ("source_rev", "coverage_sha256"):
+        v = data[k]
+        if v is not None and not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", v):
+            raise Failure("invalid_response")
+        result[k] = v
+    result["facets"] = {}
+    for k in ("locale", "role", "family"):
+        bucket = data["facets"][k]
+        if (
+            not isinstance(bucket, dict)
+            or any(not name.isprintable() or type(n) is not int or n < 1 for name, n in bucket.items())
+            or sum(bucket.values()) != result["total"]
+        ):
+            raise Failure("invalid_response")
+        result["facets"][k] = bucket
+    return result
+
+
+def main(argv=None):
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--mcp", action="store_true", help="Use the docs_center MCP tool")
+    lan_option(parser)
+    args = parser.parse_args(argv)
+    try:
+        http = client(lan_readonly=args.lan_readonly)
+    except (KeyError, ValueError, OSError, httpx.InvalidURL):
+        return configuration_error(args.lan_readonly)
+    try:
+        with http:
+            if args.lan_readonly:
+                verify_reader(http)
+            raw = (
+                metadata(http, True, "docs_center", {})
+                if args.mcp
+                else checked(http.get("/api/v1/center")).json()
+            )
+            result = directory(raw)
+            guard_output(http, result)
+    except Failure as exc:
+        result = exc.report
+    except (OSError, httpx.HTTPError, httpx.InvalidURL, httpx.StreamError):
+        result = {"error": "transport_error"}
+    except (ValueError, LookupError, TypeError, AttributeError):
+        result = {"error": "invalid_response"}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return int("error" in result)

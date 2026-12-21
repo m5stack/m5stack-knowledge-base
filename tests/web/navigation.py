@@ -216,6 +216,8 @@ def onboarding(page, origin, profile):
     button(page, "检查当前工具").click()
     expect(page.locator(".probe .success")).to_contain_text("连接成功")
     tools = {"search", "facts"}
+    if "docs-center" in profile["search_collections"]:
+        tools.add("docs_center")
     if "rules" in profile["search_collections"]:
         tools.add("applicable_rules")
     if "files.read" in profile["scopes"] and profile["files_collections"]:
@@ -400,7 +402,7 @@ def run(models, report, lan_readonly=False):
             report["stage"] = "agent-guide"
             report.update(onboarding(page, origin, profile))
             if lan_readonly:
-                assert report["tools"] == 6
+                assert report["tools"] == 6 + ("docs-center" in profile["search_collections"])
                 expect(page.locator(".agent-guide")).to_contain_text("--lan-readonly check")
                 expect(page.locator(".agent-guide")).not_to_contain_text("KB_TOKEN_FILE")
                 button(page, "登录管理密钥").click()

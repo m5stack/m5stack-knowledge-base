@@ -14,6 +14,7 @@ from .fetch_original import (
     client,
     configuration_error,
     guard_output,
+    guide_fields,
     lan_option,
     metadata,
     shared_sources,
@@ -189,7 +190,7 @@ def request(http, args):
     )
     result = {
         "text": text,
-        "citation": {k: cite[k] for k in fields if k in cite},
+        "citation": {k: cite[k] for k in fields if k in cite} | guide_fields(cite),
         "offset": offset,
         "next_offset": following,
         "total": total,

@@ -138,6 +138,35 @@ def guard_output(http, result):
         raise Failure("invalid_response")
 
 
+def guide_fields(row):
+    """Only expose the canonical public link of a non-redacted documentation page."""
+    if row.get("collection") != "docs-center":
+        return {}
+    result = {}
+    for key in ("title", "locale", "role", "family", "path", "path_in_repo", "source_rev", "sha256"):
+        if key in row:
+            value = row[key]
+            if not isinstance(value, str) or not value or not value.isprintable():
+                raise Failure("invalid_response")
+            result[key] = value
+    if "redacted" in row:
+        if type(row["redacted"]) is not bool:
+            raise Failure("invalid_response")
+        result["redacted"] = row["redacted"]
+    if "source_url" in row:
+        path = result.get("path_in_repo", result.get("path", "")).removeprefix("static/")
+        from ..center import source_url
+
+        if (
+            result.get("redacted")
+            or not source_url(path)
+            or row["source_url"] != source_url(path)
+        ):
+            raise Failure("invalid_response")
+        result["source_url"] = row["source_url"]
+    return result
+
+
 def metadata(http, mcp, tool, arguments):
     if not mcp:
         if tool == "find_files":
@@ -257,6 +286,7 @@ def find(http, args):
             or (item["availability"] == "available" and not SHA.fullmatch(item["sha256"]))
         ):
             raise Failure("invalid_response")
+        item.update(guide_fields(row))
         if "source_unavailable" in row:
             if (
                 row["source_unavailable"] is not True
@@ -317,7 +347,11 @@ def original(http, mcp, identifier, sha):
 def deliver(http, asset, output):
     with http.stream("GET", asset["links"]["original"]) as response:
         save(response, output, asset["sha256"], asset["size_bytes"])
-    return {"outcome": "verified", **{k: asset[k] for k in ("asset_id", "sha256", "size_bytes")}}
+    return {
+        "outcome": "verified",
+        **{k: asset[k] for k in ("asset_id", "sha256", "size_bytes")},
+        **guide_fields(asset),
+    }
 
 
 def get(http, args):

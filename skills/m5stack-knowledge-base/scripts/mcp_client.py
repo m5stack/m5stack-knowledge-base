@@ -21,7 +21,8 @@ SERVICE = "m5stack-knowledge-base"
 PROTOCOL = "2025-11-25"
 MAX_REQUEST = 1 << 20
 MAX_REPLY = 16 << 20
-READ_TOOLS = {"facts", "search", "read", "find_files", "list_files", "get_original_file"}
+BASE_TOOLS = {"facts", "search", "read", "find_files", "list_files", "get_original_file"}
+READ_TOOLS = BASE_TOOLS | {"docs_center"}
 READ_SCOPES = {"search", "text.read", "files.read"}
 LAN_METHODS = {"initialize", "notifications/initialized", "ping", "tools/list", "tools/call"}
 # Union of read-tool input fields, exact file filters and date range endpoints.
@@ -137,7 +138,7 @@ def hello_params(version):
     return {
         "protocolVersion": version,
         "capabilities": {},
-        "clientInfo": {"name": "m5kb-skill", "version": "1.0"},
+        "clientInfo": {"name": "m5kb-skill", "version": "2.1"},
     }
 
 
@@ -217,7 +218,7 @@ class Client:
             conn = http.client.HTTPSConnection(self.host, self.port, timeout=45, context=self.context)
         else:
             conn = http.client.HTTPConnection(self.host, self.port, timeout=45)
-        headers = {"Accept-Encoding": "identity"}
+        headers = {"Accept-Encoding": "identity", "User-Agent": "m5kb-skill/2.1"}
         if self.auth:
             headers["Authorization"] = self.auth
         if body is not None:
@@ -294,8 +295,8 @@ class Client:
             tools = reply["result"]["tools"]
             require(
                 isinstance(tools, list)
-                and len(tools) == len(READ_TOOLS)
-                and {t["name"] for t in tools} == READ_TOOLS
+                and len(tools) == len({t["name"] for t in tools})
+                and {t["name"] for t in tools} in (BASE_TOOLS, READ_TOOLS)
                 and all(t["annotations"]["readOnlyHint"] is True for t in tools)
                 and not reply["result"].get("nextCursor"),
                 "unexpected_lan_tools",

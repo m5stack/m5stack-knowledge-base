@@ -22,6 +22,7 @@
 
 | 工具 | 对应授权 |
 |---|---|
+| `docs_center` | 对 `docs-center` 有 `search`，可查看当前来源版本、语言和栏目 |
 | `search`、`facts` | 对指定集合有 `search` |
 | `read` | 对来源集合有 `text.read` |
 | `find_files`、`list_files`、`get_original_file` | 对目标集合有 `files.read`，辅助证据另需相应检索或正文权限 |
@@ -78,7 +79,7 @@ python3 -I "$client" --lan-readonly check --save-profile "$profile"
 python3 -I "$client" --profile "$profile" check
 ```
 
-两次都应显示 `"guest":true`、`"name":"公司内网"` 和上述六个工具。握手成功后只读配置保存根地址、可选证书路径和 `"LAN_READONLY":true`。后续使用这个 `--profile` 就会沿用内网只读模式。已有文件时只执行检查命令。不要将 `--lan-readonly` 与个人配置混用。
+两次都应显示 `"guest":true`、`"name":"公司内网"` 和当前获准的只读工具。握手成功后只读配置保存根地址、可选证书路径和 `"LAN_READONLY":true`。后续使用这个 `--profile` 就会沿用内网只读模式。已有文件时只执行检查命令。不要将 `--lan-readonly` 与个人配置混用。
 
 不持久化时可直接运行 `python3 -I "$client" --lan-readonly check`。本地桥接使用 `python3 -I "$client" --lan-readonly stdio`，启动进程需继承地址和证书配置。使用已保存的配置可直接进入[注册本地桥接](#4-注册本地桥接)。
 
@@ -139,6 +140,23 @@ codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
 
 其他只能启动本地命令的客户端可按上文完成安装与配置，命令选 Python 3 的绝对路径，参数依次为 `-I`、脚本绝对路径、`--profile`、配置文件绝对路径、`stdio`。桥接只将 MCP 请求转给配置中的同一个知识库，按行处理消息。只适用于本服务的无状态 JSON 传输，不代理任意 URL 或 SSE 流。
 
+## 从文档中心查服务和教程
+
+在工具列表里找到 `docs_center` 时，可用空参数查询可见栏目和索引进度。已授权的内网读者可看到七个只读工具。未开放文档中心时仍有原来的六个。个人密钥需要为 `docs-center` 分别授权检索、读正文，以及确实需要的原件读取。Agent 运行在服务所在网络之外时，应通过团队授权的网络通道连接并使用独立密钥。不要将管理员密钥分发给 Agent。
+
+```sh
+printf '%s\n' '{}' |
+  python3 -I "$client" --profile "$profile" call docs_center
+printf '%s\n' '{"collections":["docs-center"],"filters":{"locale":"zh_CN"},"q":"CoreS3 Arduino 快速上手","limit":3}' |
+  python3 -I "$client" --profile "$profile" call search
+printf '%s\n' '{"collections":["docs-center"],"filters":{"family":"download"},"q":"M5Burner MacOS","limit":3}' |
+  python3 -I "$client" --profile "$profile" call search
+```
+
+接下来调用 `read`，从选定结果的 `citation` 复制 `doc_id`、`asset_id`、`revision`，把 `line_start` 传给 `line`。可用 `before=3` 和 `limit=1200` 核对前置条件及步骤。对多语言同名页面，用 `filters.locale` 选择 `zh_CN`、`en` 或 `ja`。共享的软件下载目录使用 `multi`。翻阅固定路径用 `list_files`，例如 `{"collection":"docs-center","path":"static/zh_CN/guide"}`。外部软件链接不会自动下载或执行。
+
+`docs_center.source_rev` 表示发布快照。每页的 `citation.source_rev` 记录最后写入该修订的源版本，未变更页面沿用已有修订。页面里的 `source_url` 指向可更新的文档网站。标记 `redacted` 时，大小及摘要均对应脱敏副本，行号仍对应来源。检索与回读不可用时，请报告具体缺项。换新 Skill 后重新开启客户端会话即可发现新工具。更多细节见[同步与引用](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/CENTER-SYNC.md)。
+
 ## 先查再读最后领取
 
 安装 Skill 后，支持 MCP 的 Agent 可以直接使用工具。也能在刚才的终端用 `call` 验证。以下示例适用于两种配置。临时使用内网免登录时，将 `--profile "$profile"` 整段替换成 `--lan-readonly`。工具参数以一个 JSON 对象从标准输入传入。返回内容和引用属于该身份可见的资料，请勿将其直接发到外部日志。
@@ -170,7 +188,7 @@ python3 -I "$client" --profile "$profile" get \
 |---|---|
 | 能登录网页却没有管理权限 | 确认使用了哪一把密钥。查看管理信息需要 `admin.read`，创建密钥需要 `admin.write` |
 | 内网连接收到 `401` 或 `403` | 检查 Agent 所在网段、直连地址与端口、资料是否在开放范围，以及是否经过代理 |
-| `unexpected_lan_identity`、`unexpected_lan_tools` | 先停止接入，核对服务地址、身份与版本，确认只开放了六个读取工具 |
+| `unexpected_lan_identity`、`unexpected_lan_tools` | 先停止接入，核对服务地址、身份与版本，确认工具列表只包含六项基础读取工具和可选的 docs_center |
 | `incompatible_profile`、`lan_readonly` | 检查是否混用个人与内网配置，或尝试用内网配置调用写入、规则工具 |
 | `private_file_required` | 检查配置和密钥文件归当前用户所有，文件权限为 `600` 或更严格 |
 | `certificate_verification_failed` | 核对域名、证书有效期和信任文件。终端、网页、桌面程序的信任配置可能不同 |

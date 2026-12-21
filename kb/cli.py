@@ -14,9 +14,13 @@ from .db import Store
 
 def main():
     os.umask(0o077)
-    if len(sys.argv) > 1 and sys.argv[1] in ("query", "find", "get", "read"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("query", "find", "get", "read", "center"):
         from .client import fetch_original, query, read
 
+        if sys.argv[1] == "center":
+            from .client.center import main as center_command
+
+            raise SystemExit(center_command(sys.argv[2:]))
         if sys.argv[1] == "query":
             raise SystemExit(query.main(sys.argv[2:]))
         if sys.argv[1] == "read":
@@ -25,7 +29,7 @@ def main():
     parser = argparse.ArgumentParser(
         prog="kb",
         description=__doc__,
-        epilog="Remote commands: kb query, kb find, kb get and kb read. Use --help after a command.",
+        epilog="Remote commands: kb center, kb query, kb find, kb get and kb read. Use --help after a command.",
     )
     commands = parser.add_subparsers(dest="action", required=True)
     init = commands.add_parser("init")
