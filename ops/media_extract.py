@@ -157,7 +157,7 @@ def process(args):
         if (
             sha(raw) != digest
             or not raw.startswith((b"%PDF-", b"\xef\xbb\xbf%PDF-"))
-            or b"%%EOF" not in raw[-4096:]
+            or (b"%%EOF" not in raw[-4096:] and not pdf_text.reviewed_tail(raw))
         ):
             raise ValueError("Invalid PDF identity")
         if path.exists():

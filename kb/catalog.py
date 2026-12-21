@@ -77,6 +77,10 @@ def _skus(asset: dict) -> list[str]:
     sku = asset.get("sku")
     if not sku:
         return []
+    if asset.get("media", {}).get("grouped"):
+        # An attachment on a page covering several SKUs establishes a page
+        # association only. Never expand it into per-board compatibility.
+        return [sku]
     if ":" not in sku and "/" not in sku:
         return [sku]
     bare = re.sub(r"^sku\s*:\s*", "", sku, flags=re.IGNORECASE)

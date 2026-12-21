@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import re
@@ -14,6 +15,17 @@ FORMAT = "m5kb-pdf-1"
 MAX_PAGES = 8192
 MAX_JSON = 64 * 1024**2
 COLLECTION = "pdf-extractions"
+
+
+def reviewed_tail(raw):
+    """One reviewed legacy PDF has a truncated free-entry table after EOF."""
+    return (
+        len(raw) == 409600
+        and hashlib.sha256(raw).hexdigest()
+        == "10d611536bf8aee5f5c9603ccee576a33708dbc9cb726ffdd9212b8f5c624627"
+        and raw[-10538:-10533] == b"%%EOF"
+        and re.fullmatch(rb"[0-9 f\r\n]+", raw[-10533:]) is not None
+    )
 
 
 def validate(data, original):

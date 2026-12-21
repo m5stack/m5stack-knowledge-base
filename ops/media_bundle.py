@@ -1,0 +1,272 @@
+"""Verify a reviewed offline media package against its exact Markdown sources."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from kb import pdf_text
+from kb.db import check
+from kb.importer import read_local
+from kb.originals import validate_file
+from ops.product_media import extract, inventory, sha
+from ops.product_sync import Page
+
+MANIFEST_LIMIT = 48 * 1024**2
+NORMAL = 64 * 1024**2
+LARGE = 100 * 1024**2
+PRODUCTS = "products-docs"
+PROTOCOLS = "product-protocols"
+IMAGES = "product-images"
+PDFS = "product-pdfs"
+SOURCE = "product-media"
+EXT = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/bmp": "bmp",
+    "application/pdf": "pdf",
+}
+
+
+@dataclass(frozen=True)
+class Object:
+    folder: Path
+    path: str
+    sha256: str
+    size: int
+    large_gif: bool = False
+
+    def read(self):
+        data = read_local(self.folder, self.path, LARGE if self.large_gif else NORMAL)
+        check(len(data) == self.size and sha(data) == self.sha256, 409, "Media object changed")
+        return data
+
+
+def manifest(base):
+    raw = read_local(base, "manifest.json", MANIFEST_LIMIT)
+    data = json.loads(raw)
+    check(data["format"] == "product-media-v1", 400, "Unknown media package")
+    return data, sha(raw)
+
+
+def position(ref):
+    return ref["path"], ref["line"], ref["column"]
+
+
+def match(record, ref):
+    check(
+        ref["status"] == "pending"
+        and all(
+            record.get(k) == v
+            for k, v in ref.items()
+            if k not in {"size_bytes", "status", "sha256", "mime"}
+        ),
+        409,
+        "Changed media reference",
+    )
+    check(
+        record["status"] in {"ok", "unavailable", "blocked", "invalid"}, 400, "Unexpected media state"
+    )
+
+
+def bound_rows(folder, part, original, manifest):
+    check(manifest | {"entries": original["entries"]} == original, 409, "Media source mismatch")
+    rows = {}
+    for observed, ref in zip(manifest["entries"], original["entries"], strict=True):
+        if ref["status"] == "blocked":
+            check(observed == ref, 409, "Blocked source changed")
+        else:
+            match(observed, ref)
+        rows[position(ref)] = (part, observed)
+    check(len(rows) == len(original["entries"]), 409, "Duplicate source position")
+    return rows
+
+
+def historical(db, store, row):
+    """A retired link is eligible only with its original immutable page still present."""
+    from kb.originals import ASSET, as_asset, blob_path
+
+    page = as_asset(
+        db.execute(
+            ASSET
+            + """ AND d.collection='products-docs' AND d.path=?
+        AND a.availability='available' AND a.sha256=? AND json_extract(a.metadata,'$.source_rev')=?
+        AND a.revision<d.current_revision""",
+            (row["path"], row["page_sha256"], row["source_rev"]),
+        ).fetchone()
+    )
+    check(page, 409, "Historical product page unavailable")
+    raw = read_local(store.root, str(blob_path(store, page["sha256"]).relative_to(store.root)), NORMAL)
+    check(sha(raw) == page["sha256"], 409, "Historical product page changed")
+    source = Page(
+        sha256=page["sha256"], **{key: page[key] for key in ("path", "product", "series", "sku")}
+    )
+    refs = [
+        ref
+        for ref in extract(source, row["source_rev"], raw.decode("utf-8-sig"))
+        if position(ref) == position(row)
+    ]
+    check(len(refs) == 1, 409, "Missing historical link")
+    match(row, refs[0])
+
+
+def _text(folder, receipts, row, objects):
+    h = row["sha256"]
+    receipt = receipts[h]
+    check(
+        receipt["pages"] == row["pages"]
+        and receipt["encrypted"] == row["encrypted"]
+        and receipt["copyable"] == row["copyable"],
+        409,
+        "Mismatched PDF inspection",
+    )
+    method = receipt["method"]
+    if method == "restricted":
+        check(not receipt.get("text_sha256"), 400, "Unexpected text for a restricted PDF")
+        return {"method": method, "pages": row["pages"]}
+    check(row["copyable"] is True, 403, "Copy permission required")
+    if method == "empty":
+        return {"method": method, "pages": row["pages"]}
+    check(method in {"ocr", "text", "mixed"}, 400, "Unreviewed extraction failure")
+    info = {k: receipt[k] for k in ("method", "pages", "ocr_pages", "text_sha256")}
+    data = Object(
+        folder / "text", f"objects/{h[:2]}/{h}.json.gz", info["text_sha256"], receipt["size_bytes"]
+    )
+    if info["text_sha256"] not in objects:
+        pdf_text.decode(data.read(), h, info)
+        objects[info["text_sha256"]] = data
+    return info
+
+
+def _image(row, raw, large):
+    mime = row["mime"]
+    check(
+        mime in EXT and mime.startswith("image/") and row["width"] > 0 and row["height"] > 0,
+        400,
+        "Invalid image",
+    )
+    signatures = {
+        "image/png": b"\x89PNG\r\n\x1a\n",
+        "image/jpeg": b"\xff\xd8\xff",
+        "image/webp": b"RIFF",
+        "image/gif": b"GIF8",
+        "image/bmp": b"BM",
+    }
+    check(
+        raw.startswith(signatures[mime]) and (mime != "image/webp" or raw[8:12] == b"WEBP"),
+        400,
+        "Mismatched image header",
+    )
+    if large:
+        check(
+            row.get("validation") == "gif_frames"
+            and row.get("auto_preview") is False
+            and mime == "image/gif"
+            and 1 <= row["frames"] <= 500
+            and row["width"] * row["height"] * row["frames"] == row["total_pixels"] <= 500_000_000,
+            400,
+            "Unreviewed large animation",
+        )
+    return {"method": "image", "width": row["width"], "height": row["height"]}
+
+
+def load(store, db, folder):
+    products = folder / "products"
+    original = inventory(products)
+    packs = {"media": original}
+    if (folder / "protocols").exists():
+        packs["protocol-media"] = inventory(folder / "protocols", products)
+    rows, reports, objects = {}, {}, {}
+    for part, expected in packs.items():
+        actual, reports[part] = manifest(folder / part)
+        subset = bound_rows(folder, part, expected, actual)
+        check(not rows.keys() & subset.keys(), 409, "Product and protocol references overlap")
+        rows.update(subset)
+    anchors = {position(r): r for r in original["entries"]}
+    for part, reason, validation in (
+        ("large", "too_large", "gif_frames"),
+        ("exceptions", "missing_pdf_eof", "reviewed_xref_tail"),
+    ):
+        if not (folder / part).exists():
+            continue
+        extra, reports[part] = manifest(folder / part)
+        check(
+            extra["source_rev"] == original["source_rev"]
+            and extra["products_sha256"] == original["products_sha256"],
+            409,
+            "Supplement source mismatch",
+        )
+        for row in extra["entries"]:
+            pos = position(row)
+            check(
+                pos in anchors
+                and rows[pos][1].get("reason") == reason
+                and row.get("validation") == validation
+                and row["status"] == "ok",
+                409,
+                "Supplement cannot replace a working link",
+            )
+            match(row, anchors[pos])
+            rows[pos] = (part, row)
+    if (folder / "legacy-media").exists():
+        archived, reports["legacy-media"] = manifest(folder / "legacy-media")
+        for row in archived["entries"]:
+            historical(db, store, row)
+            check(row["kind"] == "pdf" and row["status"] == "ok", 400, "Expected an archived PDF")
+            rows[("legacy", *position(row))] = ("legacy-media", row)
+    receipts = {}
+    for part, h in reports.items():
+        if any(p == part and r["kind"] == "pdf" and r["status"] == "ok" for p, r in rows.values()):
+            report = json.loads(read_local(folder / "text", h + ".json", MANIFEST_LIMIT))
+            check(report["manifest_sha256"] == h, 409, "Stale extraction report")
+            receipts[part] = {r["sha256"]: r for r in report["results"]}
+    selected, checks, sources, counts = [], {}, {}, Counter()
+    for part, row in rows.values():
+        if row["status"] != "ok":
+            counts[row.get("reason", "unavailable")] += 1
+            continue
+        h = row["sha256"]
+        check(re.fullmatch("[0-9a-f]{64}", h) and row["mime"] in EXT, 400, "Invalid media identity")
+        check(
+            sources.setdefault((row["source_rev"], row["url"]), h) == h,
+            409,
+            "Conflicting link identity",
+        )
+        pdf = row["kind"] == "pdf"
+        check((row["mime"] == "application/pdf") == pdf, 400, "Unexpected media type")
+        large = part == "large"
+        obj = Object(folder / part, f"objects/{h[:2]}/{h}", h, row["size_bytes"], large)
+        if h not in objects:
+            raw = obj.read()
+            validate_file("asset." + EXT[row["mime"]], raw, LARGE if large else NORMAL, product_pdf=pdf)
+            if part == "exceptions":
+                check(pdf_text.reviewed_tail(raw), 400, "Unapproved PDF exception")
+            if not pdf:
+                checks[h] = _image(row, raw, large)
+            objects[h] = obj
+        check(row["size_bytes"] == objects[h].size, 409, "Inconsistent object size")
+        if pdf:
+            info = _text(folder, receipts[part], row, objects)
+            check(checks.setdefault(h, info) == info, 409, "Different extractions of the same PDF")
+        else:
+            check(
+                (checks[h]["width"], checks[h]["height"]) == (row["width"], row["height"]),
+                409,
+                "Different image dimensions",
+            )
+        selected.append({**row, "part": part, "extraction": checks[h]})
+    stats = {
+        "links": len(rows),
+        "accepted": len(selected),
+        "excluded": dict(counts),
+        "distinct_originals": len(checks),
+        "original_bytes": sum(objects[h].size for h in checks),
+        "methods": dict(Counter(i["method"] for i in checks.values())),
+        "packages": reports,
+    }
+    return original["source_rev"], selected, objects, stats

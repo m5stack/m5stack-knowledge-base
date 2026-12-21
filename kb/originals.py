@@ -85,6 +85,7 @@ BINARY_TYPES = frozenset(
         "jpeg",
         "webp",
         "gif",
+        "bmp",
         "docx",
         "xlsx",
         "pptx",
@@ -119,6 +120,7 @@ class ProductSource(Model):
     evidence_path: str
     evidence_line: int = Field(ge=1, strict=True)
     evidence_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    evidence_source_rev: Short | None = None
 
 
 class Media(Model):
@@ -127,6 +129,10 @@ class Media(Model):
     filename: Short
     role: Short
     link_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    legacy: bool = False
+    grouped: bool = False
+    validation: Short | None = None
+    label: Short | None = None
     method: Literal["image", "text", "mixed", "ocr", "restricted", "empty", "unreadable"]
     width: int | None = Field(default=None, ge=1, strict=True)
     height: int | None = Field(default=None, ge=1, strict=True)
@@ -179,6 +185,7 @@ class Metadata(Model):
     evidence_source_rev: Short | None = None
     license_ref: LicenseRef | None = None
     attribution_ref: LicenseRef | None = None
+    protocol_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
     product_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
 
 
@@ -208,6 +215,7 @@ def _shared_manual(collection, m):
             )
             seen.add(key)
         check("/" not in source.sku, 400, "Expected one SKU for each product source")
+        check(not source.evidence_source_rev or m.media, 400, "Unexpected source revision")
     check(
         names.isdisjoint(codes)
         and sorted(m.related_products) == sorted(source.product for source in m.product_sources),
@@ -308,6 +316,21 @@ def metadata(collection, key, values):
         )
     if m.product_sources:
         _shared_manual(collection, m)
+    if m.protocol_sources:
+        check(
+            collection == "product-protocols"
+            and m.source == "product-media"
+            and m.role == "protocol"
+            and m.path.startswith("static/zh_CN/protocol/")
+            and m.path.endswith(".md")
+            and not (m.product_sources or m.evidence_path or m.sku or m.product)
+            and set(m.related_products) == {p.product for p in m.protocol_sources},
+            400,
+            "Expected a protocol with pinned product pages",
+        )
+        for p in m.protocol_sources:
+            p.evidence_path = relative(p.evidence_path)
+            check(p.evidence_source_rev, 400, "Expected a protocol source revision")
     if collection == "daily-reports":
         check(
             m.report_date
@@ -357,7 +380,7 @@ def metadata(collection, key, values):
             check(
                 collection == "product-images"
                 and m.kind == "image"
-                and ext in {"png", "jpg", "jpeg", "gif", "webp"}
+                and ext in {"png", "jpg", "jpeg", "gif", "webp", "bmp"}
                 and media.width
                 and media.height
                 and not media.pages
@@ -420,6 +443,8 @@ def validate_file(path, data, max_bytes, *, product_pdf=False):
             check(False, 415, "Expected UTF-8")
     else:
         check(bool(data), 415, "Empty binary")
+    if ext == "bmp":
+        check(data.startswith(b"BM") and len(data) >= 26, 415, "Invalid bitmap")
     if ext == "gif":
         check(data[:6] in {b"GIF87a", b"GIF89a"}, 415, "Invalid GIF")
     if ext == "m5f2":
@@ -439,7 +464,11 @@ def validate_file(path, data, max_bytes, *, product_pdf=False):
         )
     if ext == "pdf":
         header = data.startswith(b"%PDF-") or (product_pdf and data.startswith(b"\xef\xbb\xbf%PDF-"))
-        check(header and b"%%EOF" in data[-4096:], 415, "Invalid PDF")
+        check(
+            header and (b"%%EOF" in data[-4096:] or (product_pdf and pdf_text.reviewed_tail(data))),
+            415,
+            "Invalid PDF",
+        )
     if ext in {"docx", "pptx", "xlsx", "zip"}:
         check(data[:4] in (b"PK\x03\x04", b"PK\x05\x06"), 415, "Invalid archive header")
     if ext in {"gz", "tgz"}:
@@ -466,8 +495,9 @@ def sync_dir(directory):
         os.close(fd)
 
 
-def stage(store: Store, path: str, data: bytes, *, product_pdf=False) -> Blob:
-    validate_file(path, data, store.max_bytes, product_pdf=product_pdf)
+def stage(store: Store, path: str, data: bytes, *, product_pdf=False, large_gif=False) -> Blob:
+    maximum = 100 * 1024**2 if large_gif and extension(path) == "gif" else store.max_bytes
+    validate_file(path, data, maximum, product_pdf=product_pdf)
     sha = hashlib.sha256(data).hexdigest()
     target = blob_path(store, sha)
     target.parent.mkdir(mode=0o700, exist_ok=True)
@@ -644,6 +674,7 @@ def publish(
             for field in (
                 "media",
                 "evidence_sha256",
+                "protocol_sources",
                 "product_sources",
                 "evidence_source_rev",
                 "license_ref",

@@ -118,7 +118,7 @@ def link(asset_id):
     return {"original": f"/api/v1/files/{asset_id}/original"}
 
 
-def _evidence_page(db, collection, path, revision, sha):
+def _evidence_page(db, collection, path, revision, sha, historical=False):
     # Legacy references did not pin bytes. A conflicting historical digest makes
     # their line ambiguous, including when an old path is reused by another document.
     # (collection, path) is unique, so only superseded revisions can conflict.
@@ -128,7 +128,7 @@ def _evidence_page(db, collection, path, revision, sha):
            FROM documents d JOIN assets a USING(doc_id)
            JOIN collections c ON c.id=d.collection
            WHERE d.collection=:collection AND c.channel='sync' AND d.path=:path AND d.deleted_at IS NULL
-             AND a.revision=d.current_revision AND a.availability='available'
+             AND (a.revision=d.current_revision OR (:history AND :sha IS NOT NULL)) AND a.availability='available'
              AND json_extract(a.metadata,'$.source_rev')=:revision
              AND CASE WHEN :sha IS NOT NULL THEN a.sha256=:sha ELSE NOT EXISTS (
                  SELECT 1 FROM documents owner JOIN assets old USING(doc_id)
@@ -137,7 +137,13 @@ def _evidence_page(db, collection, path, revision, sha):
                    AND json_extract(old.metadata,'$.path')=:path
                    AND json_extract(old.metadata,'$.source_rev')=:revision
              ) END""",
-        {"collection": collection, "path": path, "revision": revision, "sha": sha},
+        {
+            "collection": collection,
+            "path": path,
+            "revision": revision,
+            "sha": sha,
+            "history": historical,
+        },
     ).fetchone()
 
 
@@ -168,13 +174,14 @@ def _shared_sources(db, pages, sources, item, filters):
             continue
         if sku and sku.casefold() != source["sku"].casefold():
             continue
-        key = ("products-docs", source["evidence_path"], item["source_rev"], source["evidence_sha256"])
+        revision = source.get("evidence_source_rev") or item["source_rev"]
+        key = ("products-docs", source["evidence_path"], revision, source["evidence_sha256"])
         if key not in pages:
             pages[key] = _evidence_page(db, *key)
         ref = pages[key]
         if not ref or any(ref[k] != source[k] for k in ("product", "sku")):
             continue
-        cite = _citation(ref, "products-docs", item["source_rev"], source["evidence_line"])
+        cite = _citation(ref, "products-docs", revision, source["evidence_line"])
         if cite:
             citations.append({"product": ref["product"], "sku": ref["sku"], "citation": cite})
     if citations:
@@ -219,7 +226,7 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
                 "source_rev": notice_revision,
                 **dict(document),
             }
-    sources = item.pop("product_sources", None)
+    sources = item.pop("product_sources", None) or item.pop("protocol_sources", None)
     if sources and "products-docs" in user.allowed("text.read"):
         _shared_sources(db, {} if pages is None else pages, sources, item, filters or {})
     if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
@@ -227,6 +234,8 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
         if pages is None:
             pages = {}
         key = (origin, path, revision or item.get("source_rev"), sha)
+        if item.get("media", {}).get("legacy"):
+            key += (True,)
         if key not in pages:
             pages[key] = _evidence_page(db, *key)
         ref = pages[key]

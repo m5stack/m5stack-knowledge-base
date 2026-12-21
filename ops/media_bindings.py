@@ -1,0 +1,391 @@
+"""Build stable attachment records from explicit product-page links only."""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+from collections import defaultdict
+
+from kb import pdf_text
+from kb.catalog import _skus, _spelling
+from kb.db import canonical, check, digest
+from kb.importer import read_local
+from kb.originals import ASSET, as_asset, metadata
+from ops.media_bundle import (
+    EXT,
+    IMAGES,
+    MANIFEST_LIMIT,
+    PDFS,
+    PRODUCTS,
+    PROTOCOLS,
+    SOURCE,
+    Object,
+)
+from ops.product_sync import SOURCES, _heads
+
+ROLES = {
+    "gallery": "产品图",
+    "illustration": "配图",
+    "tutorial": "教程",
+    "pinout": "引脚图",
+    "dimension": "尺寸图",
+    "schematic": "原理图",
+    "manual": "使用手册",
+    "other": "参考资料",
+    "diagram": "接线图",
+    "datasheet": "数据手册",
+}
+MEDIA = ("schematics", "datasheets", PDFS, IMAGES)
+COLLECTIONS = (*MEDIA, PROTOCOLS, pdf_text.COLLECTION)
+
+
+def _clean(name):
+    # The original link name remains in media.filename. The archive name uses
+    # the verified format, keeps case and is safe as a single path component.
+    text = re.sub(r'[\\/:?*|\x00-\x1f\x7f<>"]', "-", html.unescape(name)).strip(" .")
+    return text.encode()[:200].decode(errors="ignore").strip() or "file"
+
+
+def _filename(row):
+    name = _clean(row["filename"])
+    ext = EXT[row["mime"]]
+    if name.lower().endswith("." + ext) or (ext == "jpg" and name.lower().endswith(".jpeg")):
+        return name
+    stem = name.rpartition(".")[0] or name
+    return stem + "." + ext
+
+
+def _sku(row):
+    choices = [x for x in _skus(row) if "/" not in x]
+    if len(choices) < 2:
+        return row["sku"]
+    # An exact code at the start of an official basename can narrow a joint
+    # page. Never infer a specific board from a different device's URL.
+    name = row["filename"].casefold()
+    for code in sorted(choices, key=len, reverse=True):
+        if re.match(re.escape(code.casefold()) + r"(?:[_. ]|-(?!v\d))", name):
+            return code
+    return row["sku"]
+
+
+def _drawing(row):
+    label = row["label"].lower()
+    if re.search(r"底座|(?a:\bbase\b)", label) or re.search(
+        r"(?i)dinbase|echo[_ ]?base", row["filename"]
+    ):
+        return "base"
+    if re.search("转接|适配", label):
+        return "adapter"
+    if row["series"] in {"Core", "Stick", "Atom", "Cardputer", "E-Paper"}:
+        return "mainboard"
+    return "module"
+
+
+def _component(row):
+    text = html.unescape(row["label"]).strip()
+    short = re.sub(
+        r"\s*(?:芯片)?(?:数据手册|技术参考手册|手册|规格书|说明书|data\s*sheet|pdf)\s*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip(" -_")
+    # Prefer a printed component identifier. A filename alone is still a
+    # searchable title and cannot act as a verified alias for a board.
+    if re.fullmatch(r"[a-zA-Z][a-zA-Z0-9+-]*\d[a-zA-Z0-9+.-]*", short):
+        return short
+    return short[:150] or _filename(row).rsplit(".", 1)[0]
+
+
+def _type(row):
+    role = row["role"]
+    if row["kind"] == "image":
+        return IMAGES, "image", role, None
+    if row["part"] == "protocol-media":
+        return PDFS, "document", "protocol", None
+    if role == "schematic":
+        return "schematics", "schematic_pdf", _drawing(row), row["product"]
+    if role == "datasheet":
+        return "datasheets", "datasheet", "component", _component(row)
+    return PDFS, "document", role, None
+
+
+def _proof(row):
+    return {
+        "product": row["product"],
+        "sku": row["sku"],
+        "evidence_path": row["path"],
+        "evidence_line": row["line"],
+        "evidence_sha256": row["page_sha256"],
+        "evidence_source_rev": row["page_revision"],
+    }
+
+
+def _properties(row):
+    return {
+        "role": row["role"],
+        "filename": row["filename"],
+        "link_sha256": digest(row["url"]),
+        "label": row["label"] or None,
+        "validation": row.get("validation"),
+        "legacy": row["part"] == "legacy-media",
+        "grouped": "/" in _sku(row),
+        **row["extraction"],
+    }
+
+
+def _metadata(row, group, old=None):
+    collection, kind, role, subject = _type(row)
+    src = _proof(row)
+    src["sku"] = _sku(row)
+    name = _filename(row)
+    owner = _clean(src["sku"] or src["product"])
+    media = _properties(row)
+    if old:
+        # Keep manually curated drawing roles, hardware version, component
+        # identity, stable download path and narrower pre-existing SKU bindings.
+        name_path = old["path"]
+        role = old["role"]
+        subject = old.get("subject")
+        if old.get("sku") in _skus(row) and old.get("product") == row["product"]:
+            src["sku"] = old["sku"]
+            media["grouped"] = "/" in src["sku"]
+    else:
+        name_path = f"{owner}/{row['role']}/{name}"
+    group_proofs = []
+    if old and old.get("role") == "base" and row["product"] == old["product"]:
+        src.update(
+            related_products=sorted({x["product"] for x in group} - {row["product"]}),
+            evidence_collection=PRODUCTS,
+            series=row["series"],
+        )
+    elif len(group) > 1:
+        src = {
+            "related_products": [r["product"] for r in group],
+            "product_sources": [_proof(r) for r in group],
+        }
+        group_proofs = src["product_sources"]
+        if not old:
+            name_path = f"shared/{_clean(subject)}/{name}"
+    else:
+        src["evidence_collection"] = PROTOCOLS if row["part"] == "protocol-media" else PRODUCTS
+        src["series"] = row["series"]
+    name_label = subject if group_proofs else row["product"]
+    label = row["label"] or name
+    title = f"{name_label} · {ROLES[row['role']]} · {label}"
+    values = {
+        **src,
+        "title": title[:256],
+        "kind": kind,
+        "role": role,
+        "path": name_path,
+        "subject": subject,
+        "source": SOURCE,
+        "source_rev": row["source_rev"],
+        "media": media,
+    }
+    if old:
+        values.update({k: old[k] for k in ("version", "hardware_version", "aliases") if k in old})
+    if (
+        not old
+        and kind == "schematic_pdf"
+        and (match := re.search(r"(?i)(?:[_ -])(v[0-9]+(?:\.[0-9]+){1,2})(?:[ _-]|\.pdf$)", name))
+    ):
+        values["version"] = match[1].lower()
+    return collection, values
+
+
+def _provenance(db, folder, target):
+    heads = _heads(db)
+    check(
+        set(heads) == set(SOURCES) and all(h["source_rev"] == target for h in heads.values()),
+        409,
+        "Synchronize the product snapshot first",
+    )
+    data = json.loads(read_local(folder / "products", "products.json", MANIFEST_LIMIT))
+    published = {
+        r["path"]: r
+        for r in (
+            as_asset(x)
+            for x in db.execute(
+                ASSET + " AND d.collection=? AND a.revision=d.current_revision", (PRODUCTS,)
+            )
+        )
+    }
+    check(len(data["pages"]) == len(published), 409, "Unexpected product count")
+    for page in data["pages"]:
+        asset = published.get(page["path"])
+        check(
+            asset
+            and asset["availability"] == "available"
+            and asset["parse_status"] == "ready"
+            and all(page[k] == asset.get(k) for k in ("sha256", "product", "sku", "series")),
+            409,
+            "Current product page differs from the reviewed bundle",
+        )
+    return published
+
+
+def _protocols(folder, published, objects):
+    if not (folder / "protocols").exists():
+        return
+    data = json.loads(read_local(folder / "protocols", "products.json", MANIFEST_LIMIT))
+    refs = defaultdict(list)
+    for ref in data["references"]:
+        page = published[ref["path"]]
+        refs[ref["protocol_path"]].append(_proof({**ref, "page_revision": page["source_rev"]}))
+    for page in data["pages"]:
+        path = page["path"]
+        h = page["sha256"]
+        size = (folder / "protocols" / "pages" / path).stat().st_size
+        objects[h] = Object(folder / "protocols", "pages/" + path, h, size)
+        records = list({r["evidence_path"]: r for r in refs[path]}.values())
+        entry = {
+            "path": path,
+            "locale": "zh_CN",
+            "title": page["product"],
+            "role": "protocol",
+            "source": SOURCE,
+            "source_rev": data["target"],
+            "kind": "document",
+        }
+        if len(records) == 1:
+            entry.update(records[0], evidence_collection=PRODUCTS)
+        else:
+            entry.update(
+                related_products=list(dict.fromkeys(r["product"] for r in records)),
+                protocol_sources=records,
+            )
+        yield PROTOCOLS, "protocol-" + digest(path), entry, h
+
+
+def _reviewed(db, rows):
+    """Retain pilot document IDs only when the link and edition have been proved."""
+    candidates = defaultdict(list)
+    for row in rows:
+        if row["kind"] == "pdf":
+            candidates[(row["path"], row["filename"].casefold())].append(row)
+    for raw in db.execute(
+        ASSET
+        + """ AND d.collection IN ('datasheets','schematics')
+                                      AND a.revision=1 AND d.doc_key LIKE 'src-%'"""
+    ):
+        item = as_asset(raw)
+        if item.get("role") == "base" and item["sha256"] and not item.get("sku"):
+            locations = [
+                r
+                for r in rows
+                if r["role"] == "schematic"
+                and r["sha256"] == item["sha256"]
+                and r["filename"].casefold() == item["filename"].casefold()
+            ]
+            direct = [r for r in locations if r["product"] == item["product"]]
+            check(
+                len(direct) == 1 and set(item["related_products"]) <= {r["product"] for r in locations},
+                409,
+                "Base drawing needs a direct product-page citation",
+            )
+            yield item, direct + [r for r in locations if r not in direct]
+            continue
+        group = []
+        for ref in item.get("product_sources") or [item]:
+            options = candidates[(ref["evidence_path"], item["filename"].casefold())]
+            matches = [
+                r
+                for r in options
+                if _type(r)[0] == item["collection"]
+                and r["product"] == ref["product"]
+                and ref["sku"] in _skus(r)
+            ]
+            check(
+                matches and len({x["sha256"] for x in matches}) == 1,
+                409,
+                "Review changed pilot PDF reference",
+            )
+            group.append(matches[0])
+        check(
+            len({r["sha256"] for r in group}) == 1
+            and (not item["sha256"] or item["sha256"] == group[0]["sha256"]),
+            409,
+            "Existing PDF identity disagrees with the source",
+        )
+        yield item, group
+
+
+def _groups(db, rows):
+    used = set()
+    for old, group in _reviewed(db, rows):
+        used.update((x["path"], x["role"], x["sha256"]) for x in group)
+        yield old["doc_key"], group, old
+    manuals = defaultdict(list)
+    for row in rows:
+        tag = (row["path"], row["role"], row["sha256"])
+        if tag in used:
+            continue
+        used.add(tag)
+        if _type(row)[0] == "datasheets" and "/" not in row["sku"] and row["part"] != "legacy-media":
+            manuals[(row["url"], _component(row).casefold())].append(row)
+        else:
+            yield _key(row), [row], None
+    for links in manuals.values():
+        codes = {_spelling(r["sku"]) for r in links}
+        products = {_spelling(r["product"]) for r in links}
+        if len(codes) == len(products) == len(links) > 1 and codes.isdisjoint(products):
+            yield (
+                "shared-" + digest(canonical([links[0]["url"], _component(links[0]).casefold()])),
+                links,
+                None,
+            )
+        else:
+            for row in links:
+                yield _key(row), [row], None
+
+
+def _key(row):
+    return "link-" + digest(canonical([row["path"], row["role"], row["url"]]))
+
+
+def plan(db, folder, rev, rows, objects):
+    pages = _provenance(db, folder, rev)
+    result = {}
+    paths = set()
+
+    def add(collection, key, meta, h):
+        name = meta["path"]
+        if (collection, name) in paths:
+            prefix, _, file = name.rpartition("/")
+            meta["path"] = f"{prefix}/{digest(key)[:12]}/{file}"
+        check(
+            (collection, key) not in result and (collection, meta["path"]) not in paths,
+            409,
+            "Duplicate archive key or path",
+        )
+        result[(collection, key)] = metadata(collection, key, meta), h
+        paths.add((collection, meta["path"]))
+
+    for data in _protocols(folder, pages, objects):
+        add(*data)
+    for row in rows:
+        row["page_revision"] = (
+            row["source_rev"]
+            if row["part"] in {"protocol-media", "legacy-media"}
+            else pages[row["path"]]["source_rev"]
+        )
+        if h := row["extraction"].get("text_sha256"):
+            key = "pdf-" + row["sha256"]
+            if (pdf_text.COLLECTION, key) not in result:
+                add(
+                    pdf_text.COLLECTION,
+                    key,
+                    {
+                        "path": row["sha256"] + ".json.gz",
+                        "role": "pdf-text",
+                        "source": pdf_text.COLLECTION,
+                    },
+                    h,
+                )
+    for key, group, old in _groups(db, rows):
+        row = group[0]
+        collection, meta = _metadata(row, group, old)
+        add(collection, key, meta, row["sha256"])
+    return result
