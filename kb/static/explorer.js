@@ -4,6 +4,7 @@ import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
 import { evidence, relatedPassage } from './evidence.js';
+import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
 
 const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
@@ -162,6 +163,24 @@ function canReview(request, data) {
     && [resolved.product, resolved.sku].some(value => typeof value === 'string' && value.trim());
 }
 
+// Keep the reader's open disclosures and focus on an unchanged row. A new
+// source, changed score or different grant must render a fresh closed row.
+function keepEvidence(previous, next) {
+  if (!previous || !next.matches('.evidence,.identity-evidence') || previous.className !== next.className) return next;
+  const opened = [];
+  for (const selector of ['.citation', '.score-details']) {
+    if (!previous.querySelector(selector)?.open) continue;
+    const panel = next.querySelector(selector);
+    if (panel) {
+      panel.open = true;
+      opened.push(panel);
+    }
+  }
+  if (previous.isEqualNode(next)) return previous;
+  for (const panel of opened) panel.open = false;
+  return next;
+}
+
 function refineQuery(form, data) {
   const edit = button('补充问题', () => {
     form.q.focus();
@@ -212,7 +231,9 @@ export function explorer(mode, navigate) {
   const more = button('加载更多', () => load(current, { cursor: next }));
   const pager = el('div', 'pager', more);
   const review = mode === 'search' && el('section', 'related-review');
-  const results = el('section', 'results', toolbar, message, outcome, review, body, pager, batch?.bar);
+  const report = !files && el('div', 'route-report');
+  if (report) report.setAttribute('role', 'status');
+  const results = el('section', 'results', toolbar, message, outcome, report, review, body, pager, batch?.bar);
   const pane = el('div', files ? 'split' : '', files && directory.tree, results);
   root.append(el('div', 'panel', form.form, pane));
   let current, lastDirectory, next, loading, inFlight;
@@ -238,7 +259,7 @@ export function explorer(mode, navigate) {
       pending?.abort();
       review.hidden = true;
       review.replaceChildren();
-      body.hidden = resultCount.hidden = false;
+      body.hidden = resultCount.hidden = report.hidden = false;
       pager.hidden = !next;
       toggle.textContent = label;
       toggle.setAttribute('aria-expanded', 'false');
@@ -255,12 +276,16 @@ export function explorer(mode, navigate) {
       const notice = status();
       review.replaceChildren(notice);
       review.hidden = false;
-      body.hidden = resultCount.hidden = pager.hidden = true;
+      body.hidden = resultCount.hidden = report.hidden = pager.hidden = true;
       toggle.setAttribute('aria-expanded', 'true');
       toggle.textContent = '取消查看';
       notify(notice, '正在查找同型号相关原文…');
       try {
-        const data = await api(paths.search, { method: 'POST', body: { ...request, related: true }, signal });
+        // Related passages are a separate local-only lookup. The server checks
+        // the related flag before any model call, regardless of the first route.
+        const lookup = { ...request, related: true };
+        delete lookup.retrieval;
+        const data = await api(paths.search, { method: 'POST', body: lookup, signal });
         if (signal.aborted || !review.isConnected) return;
         if (review.closest('[hidden]')) return close();
         if (data.degraded || data.outcome === 'degraded') {
@@ -309,6 +334,8 @@ export function explorer(mode, navigate) {
   function start() {
     if (files) return browse(defaultCollection);
     cancelPending();
+    report.replaceChildren();
+    rows.clear();
     notify(message);
     notify(outcome);
     pager.hidden = toolbar.hidden = true;
@@ -353,6 +380,7 @@ export function explorer(mode, navigate) {
 
   function showHeader(target, data, count) {
     const clarify = !files && data.outcome === 'ambiguous';
+    if (report) report.replaceChildren(...retrievalReport(data.retrieval, target.request.retrieval));
     toolbar.hidden = false;
     if (target.collection) {
       breadcrumb.replaceChildren(breadcrumbs(target, browse));
@@ -375,11 +403,13 @@ export function explorer(mode, navigate) {
       if (clarify) note.push(data.clarification || '请说明要查询的型号或使用条件。');
       const facts = data.trace?.find(hop => hop.step === 'facts')?.outcome;
       if (data.outcome === 'conflict' || facts === 'conflict') note.push('资料有冲突，请核对各条证据。');
-      const missingAttributes = data.coverage?.missing_attributes || {};
+      const coverage = data.coverage || data.structured_coverage;
+      const missingAttributes = coverage?.missing_attributes || {};
       const gaps = Object.entries(missingAttributes);
-      const missing = (data.missing_products || data.coverage?.missing_products || [])
+      const missing = (data.missing_products || coverage?.missing_products || [])
         .filter(name => !Object.hasOwn(missingAttributes, name));
       const hasGaps = gaps.length > 0 || missing.length > 0;
+      if (data.structured_coverage && hasGaps) note.push('相关原文尚未补全结构化规格。');
       const insufficient = data.outcome === 'insufficient_evidence' || facts === 'insufficient_evidence';
       if (insufficient && !hasGaps) {
         note.push('证据不足，当前资料无法确认结论。');
@@ -406,6 +436,9 @@ export function explorer(mode, navigate) {
 
   async function load(target, { cursor, submitted = false } = {}) {
     if (!target) return;
+    // Refresh, retries and pagination retain their original body. Never replay
+    // a previous mode after the user has opted into local-only matching.
+    if (!files && (target.request.retrieval || 'auto') !== retrievalMode()) return;
     const signature = JSON.stringify([target, cursor]);
     if (loading === signature) return;
     clearReview?.();
@@ -421,6 +454,7 @@ export function explorer(mode, navigate) {
     if (batch) batch.review.disabled = true;
     if (changed) {
       body.replaceChildren();
+      if (report) report.replaceChildren();
       notify(outcome);
       pager.hidden = toolbar.hidden = true;
       rows.clear();
@@ -470,6 +504,17 @@ export function explorer(mode, navigate) {
       pager.hidden = !next;
       const old = [...body.children];
       const children = [];
+      // A model suggestion is an independent citation, outside the answer count.
+      const identification = data.identification;
+      const lead = !files && Array.isArray(identification) && identification.length === 1 && identification[0];
+      if (lead?.type === 'passage' && lead.review_required === true && lead.citation?.doc_id
+          && lead.citation.asset_id && typeof lead.snippet === 'string' && lead.snippet.trim()) {
+        const section = el('section', 'identity-evidence',
+          el('div', 'actions', el('h2', '', '型号识别依据'), el('p', 'sub', '请先核对建议的型号。此条不计入查询结果。')),
+          evidence(lead, showDetail));
+        section.setAttribute('aria-label', '型号识别依据');
+        children.push(section);
+      }
       if (files && data.evidence?.length) {
         children.push(el('div', 'cross-evidence', el('h3', '', '查找依据'),
           ...data.evidence.map(result => evidence(result, showDetail))));
@@ -484,6 +529,7 @@ export function explorer(mode, navigate) {
       // Keep an existing row if the service returned the same immutable asset and view.
       const previous = new Map(old.filter(node => node.dataset.assetId).map(node => [node.dataset.assetId, node]));
       children.forEach((node, index) => {
+        if (!files) node = keepEvidence(old[index], node);
         const existing = previous.get(node.dataset.assetId);
         if (existing?.isEqualNode(node)) {
           sourceSelections.set(existing, sourceSelections.get(node));
@@ -510,12 +556,14 @@ export function explorer(mode, navigate) {
       if (error.status === 403 || error.status === 409) {
         batch?.reset();
         body.replaceChildren();
+        if (report) report.replaceChildren();
         rows.clear();
         notify(outcome);
         pager.hidden = toolbar.hidden = true;
       }
       const retryCursor = error.status === 409 ? null : cursor;
-      notify(message, error.message, 'error', button(error.status === 409 ? '重新查询' : '重试',
+      const detail = !files && error.status >= 500 ? '查询服务暂不可用，请稍后重试。' : error.message;
+      notify(message, detail, 'error', button(error.status === 409 ? '重新查询' : '重试',
         () => load(target, { cursor: retryCursor, submitted })));
     } finally {
       if (!signal.aborted) {

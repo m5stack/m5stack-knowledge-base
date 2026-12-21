@@ -53,7 +53,8 @@ export function retrievalOverview(report) {
       ['输出 Token', number(usage.output_tokens)],
     ]));
   const operations = [];
-  for (const [key, label] of [['titles', '标题嵌入'], ['query', '查询向量'], ['judge', 'JEV 判断']]) {
+  for (const [key, label] of [['titles', '标题嵌入'], ['query', '查询向量'],
+    ['identify', '型号判断'], ['judge', 'JEV 判断']]) {
     const entry = usage.operations?.[key];
     if (entry) operations.push(label + ' ' + number(entry.requests) + ' 次');
   }

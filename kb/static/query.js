@@ -1,4 +1,5 @@
 import { button, collectionName, el, field, has, icon, input, kinds, person, select } from './core.js';
+import { retrievalControl, retrievalMode } from './scores.js';
 
 export const labels = {
   sku: 'SKU', product: '产品型号', kind: '资料类型', version: '资料版本', hardware_version: '硬件版本',
@@ -17,6 +18,7 @@ export function makeQuery(mode, collections, search, reset) {
   q.setAttribute('aria-label', files ? '查找文件' : facts ? '查询规格' : '搜索内容');
   const submit = button(files ? '查找' : '查询', null, 'primary');
   const form = el('form', 'query', el('div', 'search-box', el('div', 'query-line', range, icon('search'), q), submit));
+  if (!files) form.append(retrievalControl(mode, reset));
   const controls = {};
   const compact = window.matchMedia('(max-width: 700px)');
   const filters = el('div', 'filters');
@@ -32,7 +34,7 @@ export function makeQuery(mode, collections, search, reset) {
   }
   function countExtra() {
     const area = compact.matches ? form : drawer;
-    const count = [...area.querySelectorAll('input:not([type=search]),select:not([name=collection])')].filter(control =>
+    const count = [...area.querySelectorAll('input:not([type=search],[name=retrieval]),select:not([name=collection])')].filter(control =>
       control.type === 'checkbox' ? control.checked : control.value.trim()).length;
     const title = compact.matches ? '筛选条件' : '更多筛选';
     more.replaceChildren(icon('filter'), count ? `${title}（${count}）` : title);
@@ -96,6 +98,7 @@ export function makeQuery(mode, collections, search, reset) {
     // Omit the default so the catalog can also infer an explicit list request from q.
     if (files && list.checked) body.selection = 'list';
     if (facts && controls.attribute.value.trim()) body.attribute = controls.attribute.value.trim();
+    if (!files && retrievalMode() !== 'auto') body.retrieval = retrievalMode();
     return body;
   }
   form.addEventListener('submit', event => {
