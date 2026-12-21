@@ -32,6 +32,15 @@ def test_separate_keeps_the_page_and_the_same_pairs_in_one_request(monkeypatch):
     assert result["template"] == check_labels.SEPARATE
     assert result["counts"] == {"parity": 2}
     assert [r["lines"] for r in result["other"]] == [[4, 6], [6, 8]]
+    requests.clear()
+    complete = check_labels.adjacent(
+        None, cases, rate=40, template=check_labels.SEPARATE, all_readable=True
+    )
+    assert complete["scope"] == "all_readable"
+    assert requests == [
+        {"q": f"Sample A 的{a}是什么？{b}是什么？", "retrieval": "local"}
+        for a, b in [("A", "B"), ("B", "C")]
+    ]
 
 
 def test_reject_duplicate_or_empty_labels():
@@ -108,6 +117,9 @@ def test_paired_raw_citations_across_line_endings(store, admin):
         answer = check_labels.evaluate(http, labels, rate=40)
         assert answer["counts"] == {"first_cell": 4}
         assert answer["distinct_labels"] == 4 and answer["pages"] == 1
+        all_readable = check_labels.evaluate(http, labels, rate=40, all_readable=True)
+        assert all_readable["counts"] == {"first_cell": 4}
+        assert all_readable["scope"] == "all_readable" and all_readable["retrieval"] == "local"
         bad = [(3, page, 7, "颜色", "黑色")]
         assert check_labels.evaluate(http, bad, rate=40)["counts"] == {"different_cell": 1}
         paired = check_labels.adjacent(http, [*labels, (4, wrong, 6, "毛重", "35g")], rate=40)

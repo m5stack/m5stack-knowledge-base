@@ -51,8 +51,8 @@ def cases(plans):
     return dict(sorted(expected.items()))
 
 
-def request(client, operation, q, number, mcp):
-    body = {"q": q, "collections": [COLLECTION]}
+def request(client, operation, q, number, mcp, *, all_readable=False):
+    body = {"q": q, **({"retrieval": "local"} if all_readable else {"collections": [COLLECTION]})}
     if mcp:
         packet = {
             "jsonrpc": "2.0",

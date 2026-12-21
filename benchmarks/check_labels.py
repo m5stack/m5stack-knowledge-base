@@ -131,17 +131,28 @@ def _match_cell(body, page, line, label, value):
     return "missing_line"
 
 
-def evaluate(client, cases, rate=30):
+def _is_local(body):
+    policy = body["retrieval"]
+    return (
+        policy["requested"] == policy["route"] == "local"
+        and not policy["judge"]
+        and not policy["embedding"]
+    )
+
+
+def evaluate(client, cases, rate=30, *, all_readable=False):
     results = Counter()
     misses = []
     for index, (entry, page, line, label, value) in enumerate(cases, 1):
         start = time.monotonic()
         q = TEMPLATE.format(product=page.product, label=label)
         try:
-            left = request(client, "search", q, index, False)
-            right = request(client, "search", q, index, True)
+            left = request(client, "search", q, index, False, all_readable=all_readable)
+            right = request(client, "search", q, index, True, all_readable=all_readable)
             if canonical(left) != canonical(right):
                 reason = "parity"
+            elif all_readable and not _is_local(left):
+                reason = "wrong_route"
             else:
                 reason = assess(left, page, line, label, value)
         except (httpx.HTTPError, TypeError, AttributeError, LookupError, ValueError):
@@ -156,6 +167,7 @@ def evaluate(client, cases, rate=30):
         "source_rev": REVISION,
         "snapshot_sha256": SNAPSHOT,
         "template": TEMPLATE,
+        **({"scope": "all_readable", "retrieval": "local"} if all_readable else {}),
         "protocols": ["http", "mcp"],
         "total": len(cases),
         "pages": len({c[0] for c in cases}),
@@ -169,13 +181,7 @@ def evaluate(client, cases, rate=30):
 def _assess_pair(body, page, left, right):
     if body is None:
         return "parity"
-    policy = body["retrieval"]
-    if (
-        policy["requested"] != "local"
-        or policy["route"] != "local"
-        or policy["judge"]
-        or policy["embedding"]
-    ):
+    if not _is_local(body):
         return "wrong_route"
     if left[0] is None or right[0] is None:
         if body.get("degraded"):
@@ -215,7 +221,7 @@ def _pairs(cases, missing):
                 yield entry, page, left, right
 
 
-def adjacent(client, cases, rate=30, *, template=ADJACENT, missing=False):
+def adjacent(client, cases, rate=30, *, template=ADJACENT, missing=False, all_readable=False):
     """Full pairs use successive fields. Partial pairs use the first field in each page."""
     counts = Counter()
     pages = set()
@@ -226,7 +232,10 @@ def adjacent(client, cases, rate=30, *, template=ADJACENT, missing=False):
         pages.add(entry)
         q = template.format(product=page.product, left=left[1], right=right[1])
         try:
-            body = _facts(client, {"q": q, "collections": [COLLECTION], "retrieval": "local"})
+            params = {"q": q, "retrieval": "local"}
+            if not all_readable:
+                params["collections"] = [COLLECTION]
+            body = _facts(client, params)
             reason = _assess_pair(body, page, left, right)
         except (httpx.HTTPError, TypeError, AttributeError, LookupError, ValueError):
             reason = "request_error"
@@ -239,6 +248,7 @@ def adjacent(client, cases, rate=30, *, template=ADJACENT, missing=False):
         "source_rev": REVISION,
         "snapshot_sha256": SNAPSHOT,
         "template": template,
+        **({"scope": "all_readable"} if all_readable else {}),
         **({"placeholder": PLACEHOLDER} if missing else {}),
         "tool": "facts",
         "retrieval": "local",
@@ -259,6 +269,11 @@ def main():
     pair.add_argument("--separate", action="store_true", help="Ask the same pairs in two sentences")
     pair.add_argument("--missing", action="store_true", help="Ask for a printed and an absent field")
     parser.add_argument(
+        "--all-readable",
+        action="store_true",
+        help="Omit collection filters and require local retrieval",
+    )
+    parser.add_argument(
         "--pairs-per-second", type=int, choices=range(1, 41), default=30, metavar="1-40"
     )
     args = parser.parse_args()
@@ -272,7 +287,11 @@ def main():
         evaluator = partial(
             adjacent, template=ADJACENT if args.adjacent else SEPARATE, missing=args.missing
         )
-    return run(lambda client, _: evaluator(client, cases, args.pairs_per_second))
+    return run(
+        lambda client, _: evaluator(
+            client, cases, args.pairs_per_second, all_readable=args.all_readable
+        )
+    )
 
 
 if __name__ == "__main__":
