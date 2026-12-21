@@ -240,28 +240,18 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         # Example pages frequently mention the same class name. A declared
         # API or built-in operation requires evidence from the API manual.
         allowed = ["uiflow2-docs"]
-    notes = False
+    notes = None
     if component_notes.COLLECTION in allowed:
         # These derived notes are useful for looking up printed register
         # definitions. They must not supply product facts or model inputs.
         collection = component_notes.COLLECTION
         if mode == "search" and not (physical or related or body.attribute.strip()):
-            notes = set(allowed) == {collection} or (
-                component_notes.relevant(body.q)
-                and component_notes.requested(
-                    store,
-                    body.q,
-                    [
-                        r
-                        for r in filter_assets(
-                            by_collection(store, db, [collection], indexed=True),
-                            body.filters,
-                            body.include_history,
-                        )
-                        if ready(r)
-                    ],
-                )
-            )
+            if set(allowed) == {collection}:
+                notes = "explicit"
+            elif component_notes.relevant(body.q):
+                members = by_collection(store, db, [collection], indexed=True)
+                scoped = filter_assets(members, body.filters, body.include_history)
+                notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
         allowed = [collection] if notes else [k for k in allowed if k != collection]
     protocol_eligible = (
         mode == "search"
@@ -397,7 +387,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                     candidates.update(products)
                 result["retrieval"] = semantic.local(body.retrieval, "pdf_pages")
             elif notes:
-                result = component_notes.search(idx, candidates, body)
+                result = component_notes.search(idx, candidates, body, route=notes)
                 result["retrieval"] = semantic.local(body.retrieval, "component_notes")
             elif protocol:
                 result = protocols.search(idx, list(candidates.values()), body)

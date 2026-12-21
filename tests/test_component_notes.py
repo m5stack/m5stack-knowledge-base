@@ -51,7 +51,7 @@ def notes(store, client, key):
         )
         for subject, role, text in [
             ("Probe7", "register_table", SAMPLE),
-            ("Probe8", "reference", "# Probe8\n\nWord 原件缺少诊断时长单位。\n"),
+            ("Probe8", "reference", "# Probe8\n\nWord 原件缺少诊断时长单位。出处见 M829-X。\n"),
         ]:
             path = subject + ".md"
             publish(
@@ -140,3 +140,39 @@ def test_provenance_stays_out_of_board_facts_and_grants(notes, client, key):
         client.post("/api/v1/search", json={"q": "TD_COUNT", "collections": [COLLECTION]}).status_code
         == 403
     )
+
+
+def test_reference_can_be_located_by_a_printed_sku_but_not_a_prefix(notes):
+    for q in ("M829-X 的 I2C 说明是从哪个原件整理的？", "M829-X Word 来源"):
+        r = notes(q)
+        assert r["retrieval"]["reason"] == "component_notes"
+        assert r["total"] == 1 and "M829-X" in r["results"][0]["snippet"]
+    for q in ("M829 Word 来源", "M829-X2 Word 来源", "M829-X 默认工作电压"):
+        assert notes(q)["retrieval"]["reason"] != "component_notes"
+
+
+def test_unidentified_table_is_only_a_request_for_clarification(notes):
+    for q in ("工厂模式下 0x02 的值？", "手势表里 0x02 的 bit3 怎么标注？"):
+        result = notes(q)
+        assert result["outcome"] == "ambiguous" and "芯片" in result["clarification"]
+        assert result["results"] and all(r["review_required"] for r in result["results"])
+    assert notes("工厂模式下 0x02", collections=[COLLECTION])["outcome"] == "found"
+    for q in (
+        "Unknown9 工厂模式下 0x02",
+        "工厂模式下 0x02 数据手册",
+        "0x02",
+        "read 0x02",
+        "How to enter factory mode?",
+        "普通模式 WLAN",
+        "Probe7 寄存器数据手册",
+        "工厂模式是什么",
+        "打开工厂模式教程",
+    ):
+        assert notes(q)["retrieval"]["reason"] != "component_notes"
+    assert notes("工厂模式 0x02", collections=["products-docs"])["total"] == 0
+
+
+def test_conflicting_names_cannot_become_generic_mode_results(notes):
+    assert not notes("Probe7 工厂模式 Unknown9 0x02")["results"]
+    assert not notes("Probe7 与 Probe8 普通模式 TD_COUNT")["results"]
+    assert not notes("Probe7 普通模式 0x02 和 0x99")["results"]
