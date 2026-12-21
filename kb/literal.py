@@ -484,6 +484,59 @@ def _description(table, text, keys):
     return None
 
 
+# These are whole requests for power input *methods*. Keep the full title in
+# place so "which ports supply power to X" cannot become "which ports can X
+# supply power to" after the product label is removed.
+_INPUT_METHOD = re.compile(
+    r"@的?(?:供电|取电)(?:方式|途径|接口)(?:都)?(?:是什么|有哪些|有哪几种)|"
+    r"@(?:支持|有)?(?:哪些|什么|哪几种)(?:供电|取电)(?:方式|途径|接口)|"
+    r"@(?:能|可以)?(?:从|由|通过|用)(?:哪些|什么|哪个)(?:接口|口|端口|方式)(?:供电|取电)|"
+    r"@是?从哪里取电的?|给@供电(?:要|需要)用?什么接口|(?:如何|怎么|怎样)给@供电|"
+    r"how (?:can|do|should) i (?:power|supply power to) @|how (?:can @ be|is @) powered|"
+    r"where does @ (?:get|draw) (?:its )?power(?: from)?|"
+    r"(?:what|which) power (?:sources?|inputs?|(?:input |supply )?options) "
+    r"(?:does @ (?:support|accept)|are available for @)|"
+    r"what are (?:the )?power (?:input |supply )?options (?:on|for) @|"
+    r"(?:what|which) power (?:input )?(?:connectors?|ports?) are listed for @|"
+    r"(?:what|which) (?:connectors?|ports?) "
+    r"(?:(?:can )?(?:supply|supplies|provide|provides) power to|is used to power) @"
+)
+_POWER_PORT = re.compile(
+    r"(?:扩展|[a-z][a-z0-9-]+)\s*(?:接口|端口)|焊盘|电源座|\b(?:usb|type[ ‐-]?c|grove|[a-z0-9]+-bus)\b",
+    re.ASCII,
+)
+
+
+def _supply_method(table, question, asset):
+    """Keep all the alternatives and their own ratings in a single printed row."""
+    owner = _name(asset.get("product"))
+    text = _PREFIX.sub("", _name(question).strip(" ?!.。"))
+    if not owner or text.count(owner) != 1 or "/" in (asset.get("sku") or ""):
+        return
+    request = text.replace(owner, "@").replace("the @", "@")
+    if not _INPUT_METHOD.fullmatch(request):
+        return
+    fields = table.keys() & {"供电方式", "供电接口", "电源供电方式", "输入电源", "电源输入"}
+    if len(fields) != 1:
+        return
+    label = next(iter(fields))
+    if len(rows := table[label]) != 1 or rows[0]["condition"] or _name(rows[0]["key"]) != label:
+        return
+    value = fold(rows[0]["value"])
+    if re.search(
+        r"未|禁|不|勿|暂无|无电池|输出|待定|参见|另见|取决于|\b(?:not|without|output)\b", value
+    ):
+        return
+    # A voltage alone cannot identify a source. A battery is a source,
+    # but does not name a connector.
+    if not _POWER_PORT.search(value) and (
+        re.search(r"口|\b(?:ports?|connectors?)\b", request)
+        or not re.search(r"电池|电源适配器|\bpoe\b", value, re.ASCII)
+    ):
+        return
+    return _resolve(table, [label])
+
+
 def key(db, scope, rest, keys, *, question=""):
     """Resolve a single literal field on one authorized page, with no extra conditions.
 
@@ -511,6 +564,8 @@ def key(db, scope, rest, keys, *, question=""):
     if not keys and (described := _description(table, rest, keys)):
         return described
     if not keys and question and len(question) <= 200 and not wanted.keys() & table.keys():
+        if supplied := _supply_method(table, question, next(iter(scope.values()))):
+            return supplied
         # Product names are removed during scoping. Some printed labels
         # repeat the name. Only restore it if the entire label is present.
         owner = fold(next(iter(scope.values())).get("product"))
