@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import platform
 import sqlite3
 import struct
+import sys
 import time
 from collections import Counter
 from contextlib import closing
@@ -33,6 +35,11 @@ from .originals import ASSET, as_asset, verified_bytes
 
 SIGNATURE = f"{EMBEDDING}/{DIMENSIONS}/{INPUT_VERSION}"
 PACK = struct.Struct(f"<{DIMENSIONS}f")
+# The measured Linux x86-64 build spends more time in hypot than in a dot
+# product. Other runtimes can have a substantially faster native hypot.
+_SQUARED_NORM_FIRST = (
+    sys.platform == "linux" and sys.version_info[:2] == (3, 12) and platform.machine() == "x86_64"
+)
 _SCHEMA = """CREATE TABLE IF NOT EXISTS vectors(
     signature TEXT NOT NULL, text_hash TEXT NOT NULL, data BLOB NOT NULL,
     checksum TEXT NOT NULL, PRIMARY KEY(signature,text_hash)
@@ -58,6 +65,11 @@ def _unpack(key, data, expected):
     if checksum(key, data) != expected:
         return None
     vector = PACK.unpack(data)
+    # Binary32 squares fit exactly in binary64. The relative summation error
+    # for 768 terms is below 1e-12, well inside the ~1e-4 gap to either squared
+    # cutoff. Keep the original check for both edges and non-finite inputs.
+    if _SQUARED_NORM_FIRST and 0.9999 < sum(map(mul, vector, vector)) < 1.0001:
+        return vector
     if not 0.9999 < math.hypot(*vector) < 1.0001:
         return None
     return vector

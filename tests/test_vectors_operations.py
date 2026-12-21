@@ -1,5 +1,6 @@
 """Operational invariants shared by interactive requests and the title worker."""
 
+import math
 import multiprocessing
 import sqlite3
 import time
@@ -122,6 +123,41 @@ def test_full_scan_does_not_fill_the_query_cache(store, model):
     assert not vectors.refresh(store, rt)["batches"]
     assert vectors._decode.cache_info() == previous
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize("squared_first", [True, False])
+def test_checked_float32_vectors_keep_the_original_norm_boundaries(monkeypatch, squared_first):
+    calls = []
+
+    def measured(*values):
+        calls.append(1)
+        return math.hypot(*values)
+
+    monkeypatch.setattr(vectors, "_SQUARED_NORM_FIRST", squared_first)
+    monkeypatch.setattr(vectors, "math", SimpleNamespace(hypot=measured))
+    key = titles.hash_label("dense example")
+    dense = vectors.PACK.pack(*([1 / math.sqrt(models.DIMENSIONS)] * models.DIMENSIONS))
+    expected = vectors.checksum(key, dense)
+    assert vectors.read_vector((key, dense, "0" * 64), cache=False) is None
+    assert vectors.read_vector(("other", dense, expected), cache=False) is None
+    assert not calls
+    assert vectors.read_vector((key, dense, expected), cache=False) == vectors.PACK.unpack(dense)
+    assert len(calls) == int(not squared_first)
+
+    edges = (0.99989, 0.9999, 0.99991, 1.00009, 1.0001, 1.00011)
+    for x in (*edges, 0, 3.4e38, math.inf, -math.inf, math.nan):
+        calls.clear()
+        data = vectors.PACK.pack(x, *([0] * (models.DIMENSIONS - 1)))
+        vector = vectors.PACK.unpack(data)
+        wanted = vector if 0.9999 < math.hypot(*vector) < 1.0001 else None
+        assert vectors.read_vector((key, data, vectors.checksum(key, data)), cache=False) == wanted
+        assert len(calls) == 1
+
+    # Neither endpoint is exactly representable as a single float32 coordinate.
+    for edge in (0.9999, 1.0001):
+        data = vectors.PACK.pack(edge, *([0] * (models.DIMENSIONS - 1)))
+        monkeypatch.setattr(vectors.math, "hypot", lambda *values, norm=edge: norm)
+        assert vectors.read_vector((key, data, vectors.checksum(key, data)), cache=False) is None
 
 
 class StopWatch(Exception):
