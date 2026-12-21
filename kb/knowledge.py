@@ -254,7 +254,9 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
             lookup.append("mcu")
         values.append(json.dumps(lookup))
     items = []
-    supports = literal.reading_filter(q, keys)
+    # A unit shared across coordinated states applies to each reading.
+    paired = technical.paired_currents(q) if len(keys) > 1 else ()
+    supports = literal.reading_filter(q, ["current"] if paired and set(keys) <= set(paired) else keys)
     for row in db.execute(sql, values):
         asset = assets[row["asset_id"]]
         owner = _owner(asset)
@@ -296,6 +298,8 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
         ):
             continue
         match = item.get("matched_key", item["key"])
+        if match in paired and not technical.has_current(item):
+            continue
         if match in {"startup_time", "sensitivity", "mode_current"} and match in keys:
             valid, ambiguous = technical.state_condition(item, q, match)
             if not valid:
@@ -670,6 +674,24 @@ def _missing_attributes(items, names, keys, rest):
         if missing:
             absent[name] = missing
     return absent
+
+
+def _partition_fields(items, keys):
+    """Keep one source per field ahead of repeated evidence before truncation."""
+    remaining = set(keys)
+    first, duplicates = [], []
+    for row in items:
+        fields = (
+            (row.get("matched_key", row["key"]),)
+            if row["type"] == "fact"
+            else row.get("matched_keys", ())
+        )
+        if remaining.intersection(fields):
+            first.append(row)
+            remaining.difference_update(fields)
+        else:
+            duplicates.append(row)
+    return first, duplicates
 
 
 _REVIEW_SKIP = re.compile(
@@ -1107,5 +1129,16 @@ def query(
             response["clarification"] = "资料列有多个峰值和持续时间，请确认所需的测试条件。"
         else:
             response["clarification"] = "资料列出多组电流，请补充供电接口、电压或工作模式。"
+    if (
+        len(targets) == 1
+        and len(keys) > 1
+        and response["outcome"] in {"found", "insufficient_evidence"}
+    ):
+        # A gap takes precedence over clarification in the local outcome.
+        # Filling another field must not silently resolve this ambiguity.
+        if context is not None and ask_condition:
+            context["ask_condition"] = True
+        first, duplicates = _partition_fields(items, keys)
+        items = first + duplicates
     response.update(total=len(items) if passage_count is None else passage_count, results=items[:limit])
     return response

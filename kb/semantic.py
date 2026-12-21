@@ -89,7 +89,12 @@ def _policy(rt, ctx, result, body, mode):
         return "scope"
     if _PRIVATE.intersection(body.filters) or result.get("degraded"):
         return "scope"
-    if ctx["family"] or result["outcome"] in ("conflict", "ambiguous") or result.get("clarification"):
+    if (
+        ctx["family"]
+        or ctx.get("ask_condition")
+        or result["outcome"] in ("conflict", "ambiguous")
+        or result.get("clarification")
+    ):
         return "clarification"
     if (
         "series" in result["resolved_filters"]
@@ -149,7 +154,10 @@ def _change(result, body, ctx, choices, decision):
         return "structured"
     selected = []
     requires = _requires(ctx)
-    checks = constraints.requirements(ctx)
+    missing = constraints.missing_fields(ctx, result)
+    checks = constraints.requirements(ctx, missing=missing)
+    if missing and not checks:
+        return "insufficient_support"
     supported = {}
     for c, value in zip(choices, decision.scores, strict=True):
         if value < SUPPORT:
@@ -185,6 +193,10 @@ def _change(result, body, ctx, choices, decision):
     selected.sort(key=order)
     products = result["resolved_filters"].get("products")
     if len(checks) > 1:
+        if missing and body.limit < len(checks):
+            # If one source independently proves several missing readings,
+            # prefer it when separate citations would not fit on the page.
+            selected.sort(key=lambda row: -len(supported[ranking.point(row)]))
         # Require coverage per product. A strong vote for a current reading
         # cannot replace the requested noise level at the same duty cycle.
         first = []
@@ -213,6 +225,8 @@ def _change(result, body, ctx, choices, decision):
         first = [next(r for r in selected if r["product"] == p) for p in products]
         selected = first + [r for r in selected if r not in first]
     if decision.enough < COVERAGE or not selected:
+        if missing:
+            return "insufficient_support"
         if (
             not requires
             and result["outcome"] == "found"
@@ -249,10 +263,18 @@ def _change(result, body, ctx, choices, decision):
             clarification="有多款产品的原文符合描述，请确认产品名或 SKU。",
         )
         return "multiple_products"
+    total = len(selected)
+    if missing:
+        # Keep each already established fact and its exact cell citation.
+        # Insert newly supported passages before duplicate observations.
+        known = [r for r in result["results"] if r["type"] == "fact" or r.get("matched_keys")]
+        first, duplicates = knowledge._partition_fields(known, ctx["keys"])
+        selected = first + selected + duplicates
+        total += result["total"] if known and len(known) == len(result["results"]) else len(known)
     if "coverage" in result:
         # Report the structured gaps separately. Passage support is not a new typed value.
         result["structured_coverage"] = result.pop("coverage")
-    result.update(outcome="found", results=selected[: body.limit], total=len(selected))
+    result.update(outcome="found", results=selected[: body.limit], total=total)
     return "supported_passages"
 
 

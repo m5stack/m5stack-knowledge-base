@@ -339,6 +339,31 @@ def _measured(key, q, item):
     return False
 
 
+CURRENT_STATES = {
+    "current": r"(?<!待机)工作(?!温度)|运行|\b(?:working|operating|active)\b",
+    "standby_current": r"待机|\b(?:standby|idle)\b",
+    "sleep_current": r"休眠|睡眠|深睡|\bsleep\b",
+}
+_STATE = "(?:" + "|".join(CURRENT_STATES.values()) + ")"
+_STATE_SUFFIX = r"(?:\s*(?:模式|状态|mode|state))?(?:时|下|中)?的?"
+_CURRENT_NOUN = r"(?:电流(?!传感器|检测器|芯片|模块)|\bcurrents?\b)"
+_SHARED_CURRENT = re.compile(
+    rf"(?:{_STATE}{_STATE_SUFFIX}(?:\s*{_CURRENT_NOUN})?\s*(?:以及|[、和与及/&，,]|\band\b)\s*){{1,2}}"
+    rf"{_STATE}{_STATE_SUFFIX}\s*(?:各自|分别|各)?(?:消耗|需要|用)?(?:多少|多大)?{_CURRENT_NOUN}",
+    FLAGS,
+)
+
+
+def paired_currents(text):
+    """Only expand states coordinated around an explicit current measurement."""
+    if "电流" not in text and "current" not in text.casefold():
+        return ()
+    if not (group := _SHARED_CURRENT.search(text)):
+        return ()
+    keys = tuple(k for k, rx in CURRENT_STATES.items() if re.search(rx, group[0], FLAGS))
+    return keys if len(keys) > 1 else ()
+
+
 def properties(q, keys):
     """Add specific technical requests and remove words merely qualifying them."""
     text = fold(q)
@@ -414,6 +439,11 @@ def properties(q, keys):
     remove = set()
     for code in keys:
         remove.update(supersedes.get(code, ()))
+    # A shared noun can name several independent readings. A specific
+    # sleep-current cue must not suppress a separately requested active value.
+    if states := paired_currents(text):
+        keys.extend(states)
+        remove.difference_update(states)
     if "runtime" in keys:
         if re.search(r"电池.{0,5}容量|容量.{0,4}电池|毫安时|battery capacity", text):
             keys.append("battery_capacity")
@@ -466,7 +496,7 @@ def label_key(item, keys, q):
         if key == "operating_power" and label not in fold(q):
             continue
         if key in {"mode_current", "sleep_current", "read_current"}:
-            if not _CURRENT.search(item["value"]) and item.get("unit") not in _CURRENT_UNITS:
+            if not has_current(item):
                 continue
             if "实测" in q and "实测" not in item["value"] + (item["condition"] or ""):
                 continue
@@ -565,6 +595,10 @@ _OTHER_READING = re.compile(r"rpm|转速|\d\s*(?:[mμµu]?W\b|[毫微]?瓦)", FL
 _CURRENT = re.compile(r"\d\s*[mμµu]?A(?![a-z])", FLAGS)
 _BUS = re.compile(r"\b(?:RS[- ]?(?:232|485)|CAN|I[2I]C|UART|SPI|I2S|USB|LIN|Modbus)\b", FLAGS)
 _INTERFACE = re.compile(r"(?:USB[- ]?[ABC]|Type[- ]?C|PoE|HDMI|RJ45|DP|Ethernet|NFC)", FLAGS)
+
+
+def has_current(item):
+    return bool(_CURRENT.search(item["value"]) or item.get("unit") in _CURRENT_UNITS)
 
 
 def interface_word(word):
@@ -777,6 +811,11 @@ def conditioned(row, q):
         # A slash may separate voltage and current, not two operating points.
         segments = [row["value"]]
     context = row.get("condition") or ""
+    # State labels are independently matched by key. A shared voltage or
+    # port still qualifies both readings, but "休眠" cannot qualify 工作.
+    modes = q
+    if "休眠" in q and row.get("matched_key", row.get("key")) in paired_currents(q):
+        modes = _SHARED_CURRENT.sub("", q)
     eligible = []
     for part in segments:
         text = part + " " + context
@@ -785,7 +824,7 @@ def conditioned(row, q):
         if not operating_matches(q, row["attribute"] + " " + text):
             continue
         if any(
-            term in q and term not in text + row["attribute"]
+            term in modes and term not in text + row["attribute"]
             for term in ("空载", "接收", "发送", "发射", "按键模式", "休眠", "关闭模式")
         ):
             continue

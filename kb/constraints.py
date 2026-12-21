@@ -10,7 +10,15 @@ import re
 
 from . import lexical, technical
 from .parsers import _cells
-from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS
+from .parsers_facts import (
+    _BUTTON_COUNT,
+    _KEY_COUNT,
+    _MIC_COUNT,
+    _RUNNING,
+    LABELS,
+    QUESTIONS,
+    has_duration,
+)
 
 CURRENT_KEYS = {"current", "standby_current", "sleep_current", "mode_current", "read_current"}
 _COUNT_KEYS = {"key_count", "microphone_count", "command_count"}
@@ -24,9 +32,7 @@ _UNIT = r"(?:[mμn]?a|[kmμ]?w|[微毫]?安(?:培)?|[微毫千]?瓦(?:特)?)"
 _READING = re.compile(lexical._NUMBER + r"\s*(" + _UNIT + r")(?![a-z0-9]|时|\s*[·⋅]?\s*h\b)", re.ASCII)
 _UNIT_HEADER = re.compile(r"(?:^|[\s(/])(" + _UNIT + r")\)?\s*$")
 _STATES = (
-    r"工作(?!温度)|运行|\b(?:working|operating|active)\b",
-    r"待机|\b(?:standby|idle)\b",
-    r"休眠|睡眠|深睡|\bsleep\b",
+    *technical.CURRENT_STATES.values(),
     r"负载|带载|\bload\b",
     r"空载|\bno[- ]load\b",
     r"满载|\bfull[- ]load\b",
@@ -47,6 +53,7 @@ _CONDITION = re.compile(
 )
 _MEASUREMENT = re.compile(r"电流|功耗|功率|数量|个数|\b(?:current|power|count)\b", re.ASCII)
 _SECTION_STATE = re.compile("|".join(_STATES), re.ASCII)
+_STATE_HEADER = re.compile(r"(?:工作|运行)(?:模式|状态)|(?:operating|working) (?:mode|state)")
 _SIDE = re.compile(
     r"(?:左右|两|双)(?:两)?[侧边](?:分别|各自|各)|每一?[侧边]|单[侧边]|\b(?:per|each) side\b",
     re.ASCII,
@@ -76,7 +83,10 @@ def _observations(row, *, count):
     """Pair a reading with its field and unambiguous row conditions only."""
     heading = row.get("heading") or ""
     # A shared title such as "工作和待机功耗" establishes neither state.
-    if len(set(_SECTION_STATE.findall(lexical._reading(heading)))) > 1:
+    if (
+        _STATE_HEADER.fullmatch(lexical._reading(heading))
+        or len(set(_SECTION_STATE.findall(lexical._reading(heading)))) > 1
+    ):
         heading = ""
     snippet = row["snippet"]
     if not row.get("table_header"):
@@ -99,7 +109,9 @@ def _observations(row, *, count):
             continue
         if re.search(r"[,、;]|\s/\s", value) or len(technical.points(value)) > 1:
             continue
-        shared.append((i, label + " " + value))
+        # "Operating mode | Standby" names only standby. The column
+        # heading must not also make it an active-current observation.
+        shared.append((i, value if _STATE_HEADER.fullmatch(label) else label + " " + value))
     for column, cell in enumerate(cells):
         context = " ".join([*(s for i, s in shared if i != column), labels[column]])
         if not _SECTION_STATE.search(context):
@@ -282,7 +294,7 @@ def _quantity(query, keys):
     return matches
 
 
-def validator(ctx):
+def validator(ctx, *, state=None):
     """Compile the request once, then check each cited observation independently."""
     if ctx.get("procedure"):
         return None
@@ -310,6 +322,11 @@ def validator(ctx):
             return None
         matches = _electric(query, current, units)
     conditions = [re.compile(s, re.ASCII) for s in _STATES if re.search(s, query, re.ASCII)]
+    other_states = [
+        re.compile(rx, re.ASCII)
+        for key, rx in technical.CURRENT_STATES.items()
+        if state and key != state
+    ]
     # A component used to identify a product can be on a separately
     # verified first-hop description. A named part on a scoped request
     # must be supported on the actual reading.
@@ -333,6 +350,7 @@ def validator(ctx):
             evidence = context + " " + value
             if (
                 all(pattern.search(evidence) for pattern in conditions)
+                and not any(pattern.search(evidence) for pattern in other_states)
                 and identifiers <= lexical._parts(evidence)
                 and points <= technical.points(evidence)
                 and ports <= technical.ports(evidence)
@@ -373,26 +391,95 @@ def _companion(query, subject, unit):
     return supports
 
 
-def requirements(ctx):
+def missing_fields(ctx, result):
+    """A component qualifier describes one reading, not two separate requests."""
+    coverage = result.get("coverage", {})
+    keys = set(ctx["keys"])
+    if len(keys) < 2 or len(coverage.get("members", ())) != 1:
+        return set()
+    query = lexical._reading(ctx["rest"])
+    if not _JOIN.search(query) and (
+        (len(keys & CURRENT_KEYS) == 1 and keys - CURRENT_KEYS <= _COMPONENTS)
+        or (keys == {"wifi", "bluetooth"} and "无线连接" in query)
+    ):
+        return set()
+    return set(coverage.get("missing_attributes", {}).get(coverage["members"][0], ()))
+
+
+def _battery(key, query):
+    def supports(row):
+        # A charging interval and a distinct mention of battery life in the
+        # next clause cannot jointly establish runtime.
+        for part in re.split("[，,。；;\n]", row["snippet"]):
+            if key == "runtime":
+                if (
+                    _RUNNING.search(part)
+                    and has_duration(part)
+                    and technical.supports_runtime(query, part)
+                ):
+                    return True
+            elif LABELS[key].search(part) and technical.has_capacity({"value": part}):
+                return True
+        return False
+
+    return supports
+
+
+_BYTES = re.compile(r"\d+(?:\.\d+)?\s*[kKMGT]i?B")
+
+
+def _memory(key):
+    """A printed capacity must belong to its own column or explicitly labelled phrase."""
+    label = LABELS[key]
+    pair = re.compile(rf"(?i:{label.pattern})\s*[:：=为]?\s*{_BYTES.pattern}")
+
+    def supports(row):
+        if row.get("table_header"):
+            headers, values = _cells(row["table_header"]), _cells(row["snippet"])
+            if len(headers) == len(values) and any(
+                label.fullmatch(h) and _BYTES.fullmatch(v) for h, v in zip(headers, values, strict=True)
+            ):
+                return True
+        return any(pair.fullmatch(p.strip()) for p in re.split("[|,，、。；;+\n]", row["snippet"]))
+
+    return supports
+
+
+def requirements(ctx, *, missing=frozenset()):
     """Separate coordinated readings: each needs its own corroborating observation."""
+    if missing and set(ctx["keys"]) == {"runtime", "battery_capacity"}:
+        return [_battery(k, ctx["rest"]) for k in ctx["keys"] if k in missing]
+    if missing and set(ctx["keys"]) <= {"flash", "psram", "sram", "ram"}:
+        return [_memory(k) for k in ctx["keys"] if k in missing]
     primary = validator(ctx)
     if not primary:
         return []
     query = lexical._reading(ctx["rest"])
-    if not _JOIN.search(query) or not _CURRENT_ASK.search(query):
+    states = technical.paired_currents(query)
+    if not (missing or states) and (not _JOIN.search(query) or not _CURRENT_ASK.search(query)):
         return [primary]
     checks = [primary]
-    modes = [s for s in _STATES[:3] if re.search(s, query, re.ASCII)]
-    if len(modes) > 1:
+    modes = {
+        key: rx
+        for key, rx in technical.CURRENT_STATES.items()
+        if key in states or not states and re.search(rx, query, re.ASCII)
+    }
+    # A whole-passage score cannot identify which of several fields it
+    # supports. Bridge only gaps that have an explicit per-field predicate.
+    if not missing.issubset(modes):
+        return []
+    if len(modes) > 1 or missing:
         checks = []
-        for mode in modes:
+        for key, mode in modes.items():
+            if missing and key not in missing:
+                continue
             single = query
-            for other in modes:
+            for other in modes.values():
                 if other != mode:
                     single = re.sub(other, "", single, flags=re.ASCII)
-            check = validator({**ctx, "rest": single})
+            check = validator({**ctx, "rest": single}, state=key)
             if not check:
-                return [primary]
+                return [] if missing else [primary]
             checks.append(check)
     for subject, unit in _EXTRA:
         if re.search(subject, query, re.ASCII):
