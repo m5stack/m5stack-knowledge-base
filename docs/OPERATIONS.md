@@ -143,7 +143,7 @@ KB_LAN_COLLECTIONS=products-docs
 
 ### Agent 接入
 
-Agent 通过服务根路径下的 `/mcp` 使用 Streamable HTTP。参见[客户端与 Skill 接入](AGENT-SETUP.md)。内网只读身份提供 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read` 六个工具。个人 Bearer 身份按授权提供工具，可另有 `applicable_rules`。对至少有一处有效上传授权的写入者，另提供 `write_document` 与 `get_write_job`。工具返回的原件地址是站内相对地址，仍须以同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开放管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
+Agent 通过服务根路径下的 `/mcp` 使用 Streamable HTTP。参见[客户端与 Skill 接入](AGENT-SETUP.md)。内网只读身份提供 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read` 六个工具，开放 `docs-center` 时另有 `docs_center`。个人 Bearer 身份按授权提供工具，可另有 `applicable_rules`。对至少有一处有效上传授权的写入者，另提供 `write_document` 与 `get_write_job`。工具返回的原件地址是站内相对地址，仍须以同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开放管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
 
 例如，在已授权的进度集合调用 `write_document`，提交的是整篇 Markdown。首次创建明确传入整数 0。修改时填入读到的当前修订号，元数据可只传要修改的字段。
 
@@ -170,6 +170,10 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview -
 浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。启用模型的服务可能产生外部调用，验收前确认测试范围和预算。
 
 导入下一节的全部扩展产品后，可给 `tests.web.pilot` 追加 `--expanded`，以只读身份实际核对主机原理图和结构件两件下载，复验按供电工况确认电流、超出量程时缺证，以及按候选型号重查。若已同时导入扩展模板和封装，再加 `--templates`。
+
+## 文档中心同步
+
+见[服务、教程和示例](CENTER-SYNC.md)。`python -m ops.center_sync` 负责准备、预览、审核后增量发布。首次导入完成且索引就绪后，可将 `docs-center` 追加到已开放的内网集合。已颁发的密钥保留原授权。升级后要同时运行新版 API 和解析 worker，确保教程进入独立的页面与段落索引。验证时先看 `kb center`，再运行[逐页清点与回读](../benchmarks/README.md#文档中心复验)。
 
 ## 产品扩容
 

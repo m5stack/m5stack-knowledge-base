@@ -34,6 +34,34 @@ done
 - `display_passed` 是诊断指标。段落显示时允许合并 Markdown 空白、将表格中的换行标签显示为分隔符。依然要用原修订按行读回完整原文并逐字符比对。结构化值仍按原评分比较。它不改变 `passed` 和退出码。
 - `verified_lines` 和 `display_verified_lines` 按协议分别汇报两种口径的证据行数。`partial_claimed_found` 单列只提供一项证据却声称已找到的题数。
 
+## 文档中心复验
+
+准备和发布流程见[文档中心](../docs/CENTER-SYNC.md)。在源码根目录运行，`SOURCE` 为含 `center.json` 与 `pages/` 的私有候选目录。全量检查和题组分开记录。测试数据不包含在客户端包中。
+
+```sh
+# 按语言在同一集合中查找唯一原标题，跳过同语种同名页和共用下载目录
+uv run python -m benchmarks.check_center_titles "$SOURCE"
+
+# 先后两批真实来源，第二包在准备时指定第一包提交为 --from-commit
+uv run python -m benchmarks.check_center_refresh "$PREVIOUS_BUNDLE" "$NEXT_BUNDLE"
+
+# 实站两种协议，设置 BASE_URL、必要的 KB_CA_FILE，清除 KB_TOKEN_FILE
+uv run python -m benchmarks.check_center_inventory --snapshot "$SOURCE" \
+  --lan-readonly --qps 50 --originals
+```
+
+- 增量回放在全新的临时库运行，检查前后原文、修订与哈希、改名和撤文行为、重跑零写入，以及变化页的索引任务。不会修改现有服务。
+- 逐页清点需要该集合的文件、检索和正文授权。它对照快照，从 HTTP 和 MCP 枚举相同可见文件，按偏移连续回读固定修订并比较规范化文本。`--originals` 另行流式核对下载字节。`--qps` 是两个协议共用的速率。升级中索引、游标或来源变化时要在稳定版本重跑。个人密钥模式移除 `--lan-readonly` 并按[接入说明](../docs/AGENT-SETUP.md)设置密钥。
+- [48 题独立快照](center-cases.json)绑定特定修订，三种语言各含 15 道正题与 1 道缺证题。先冻结题组，再在检索服务上记录汇总。若已切换新来源，历史题组需在对应旧快照的独立环境执行。不要改动题目来迁就当前服务。
+
+```sh
+uv run python -m benchmarks.check_center --snapshot "$SOURCE" --offline
+uv run python -m benchmarks.check_center --snapshot "$SOURCE" --lan-readonly
+uv run python -m benchmarks.check_center --snapshot "$SOURCE" --lan-readonly --implicit
+```
+
+最后两条分别限定 `docs-center` 和省略集合。原样保留前五名，同语言且同路径才算命中页面。`direct_at_5` 要求某一条引用完整覆盖证据区间。`read_at_5` 按同一命中的起始行向前取 8 行、最多读 2,400 字符，再检查覆盖。单独统计缺证与协议不一致，退出码为零只表示协议与执行检查通过。标题直达率、自然问法命中率、证据覆盖率含义不同。
+
 ## 文件目录用例
 
 [file-queries.json](file-queries.json) 包含 3 个合成权限配置、10 个文件修订和 18 个用例，覆盖原理图、模块、设计与代码源文件、同名歧义、版本、缺失原件和权限。所有产品、路径、提交与身份均为虚构测试数据。

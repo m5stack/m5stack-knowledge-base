@@ -62,6 +62,20 @@ uv run kb query 'CoreS3 用了哪颗电源管理芯片' \
 - `--file-collection`、`--file-filters` 只作用于文件查询，须与 `--files` 一起使用。目标原件集合需要 `files.read`。文件追查如需辅助证据，服务端另验 `search`。内容检索的筛选范围不会自动传给该追查。
 - 两类集合选项都可重复使用。过滤条件须为 JSON 对象。两侧各自最多显示 `--limit` 条，默认 5，可选 1 至 100。
 
+## 查服务与教程
+
+使用 `kb center` 查看来源提交、发布时间、语言、用途和栏目。指定 `docs-center` 可以直接查教程，正文检索在本地完成。下例面向获准的 HTTPS 内网读者。个人密钥模式移除 `--lan-readonly`，按前文配置独立身份。
+
+```sh
+uv run kb center --lan-readonly --mcp
+uv run kb query 'CoreS3 Arduino 快速上手' --lan-readonly --collection docs-center \
+  --filters '{"locale":"zh_CN","family":"arduino"}' --limit 5
+uv run kb query 'M5Burner MacOS' --lan-readonly --collection docs-center \
+  --filters '{"locale":"multi","family":"download"}' --mcp
+```
+
+若未命中，先查 `kb center` 的实际分类，再按平台或设备名缩短问题。硬件规格可另用 `--facts --collection products-docs`。`source_url` 用于打开当前线上网站，引用固定版本时以 `asset_id` 和行号为准。`redacted=true` 表示提供脱敏副本。参阅[来源与更新规则](CENTER-SYNC.md)。
+
 ## 看结果
 
 标准输出为一个 JSON 对象。查看 `content.outcome` 和 `files.outcome` 了解各自的结果。未请求文件时省略 `files`。总数 `total` 大于返回条数时会显示 `truncated: true`，可以增大显示上限或缩小范围。即使只显示一条，也要先检查是否有冲突或歧义。

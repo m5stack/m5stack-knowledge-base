@@ -14,7 +14,8 @@ description: 通过 MCP 查询 M5Stack 企业知识库与文档中心。检索�
 1. 搜索步骤时使用 `search`，例如 `{"collections":["docs-center"],"q":"CoreS3 Arduino 快速上手","filters":{"locale":"zh_CN"},"limit":5}`。可用 `docs_center({})` 发现最新快照、索引进度及语言、用途和栏目。工具缺失时只在当前身份已获授权的集合内检索。
 2. 服务、教程、参考、示例和指南的 `role` 分别为 `service`、`tutorial`、`reference`、`example`、`guide`。在 `filters` 限定栏目用实际返回的 `family`。软件和驱动的下载目录为 `family=download`、`locale=multi`，按系统和版本核对同一条目的名称与链接。链接本身不能证明已收录安装包。
 3. 用 `read` 回读前置条件和连续步骤。保留硬件、平台、版本与语言，用 `citation.path`、`source_rev`、修订和行号引用。订正或复查时重新检索。引用是固定版本，`source_url` 指向可能已更新的在线页。若 `redacted=true` 则明示脱敏副本，不能恢复或试用示例凭据。
-4. 用 `list_files` 在 `docs-center` 按需浏览，例如 `path="static/zh_CN/guide"`。通过路径、章节或真实引用继续查阅。不要把教程示例参数当作产品规格，规格另用 `facts` 核对。
+4. 若长问句缺证，先固定语言和栏目，再试型号、服务名、所需操作或接口标识符。不要放宽用户明确指定的型号、平台或版本。跨段落线索要逐处核实。更新后检查 `docs_center` 中的 `source_rev`。原文引用保留各自最后修订的 `source_rev`。
+5. 用 `list_files` 在 `docs-center` 按需浏览，例如 `path="static/zh_CN/guide"`。通过路径、章节或真实引用继续查阅。不要把教程示例参数当作产品规格，规格另用 `facts` 核对。
 
 ## 查规格和原文
 
@@ -23,7 +24,7 @@ description: 通过 MCP 查询 M5Stack 企业知识库与文档中心。检索�
 3. 按 `citation` 中的 `doc_id`、`asset_id`、`revision` 和 `line_start` 调用 `read`，将最后一项传给 `line`。核对表头、列、原始值、`matched_condition` 及单位。`review_required` 或 `related=true` 的片段需要原文核对。仅有类似工况、其他型号或题外数据时，保留缺证。
 4. 答复标明产品、资料及修订、行号或 PDF 页码，区分文档声明与设备实测。多产品比较逐个核实。
 
-2.0 的 `search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
+`search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
 
 用 `title` 和 `title_source` 区分文档、章节、字段与各自出处。`scores.title`、`scores.content` 分别是标题和正文的查询词覆盖率。按适用性另有 `bm25_title`、`bm25_content`、`title_cosine`、`rrf`、`jev`。JEV 判断证据相关性，不能据此推断事实正确率。
 

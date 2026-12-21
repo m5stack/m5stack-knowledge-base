@@ -12,12 +12,12 @@
 
 **公司内网免登录**适用于查阅管理员已开放的同步资料。网页身份显示“公司内网”时，可以直接下载 Skill。客户端运行的机器也要从指定内网直连服务，使用管理员开放的 HTTPS 地址和端口。服务逐次核对直连网段、主机名和资料范围。转发代理不能代替内网身份。远程运行的 Agent 与本机浏览器可能处在不同网络。
 
-内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
+开放文档中心时另有 `docs_center`，用于确认来源版本和选择栏目。内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
 
 ### 使用个人密钥
 
 1. 在网页进入“管理”→“创建密钥”。若管理入口带锁，检查当前身份，使用“切换身份”登录有 `admin.write` 权限的密钥，或请管理员代为创建。管理身份与日常读者分开使用。
-2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
+2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查服务与教程可单独给 `docs-center` 检索和读正文权限，需要下载才给原件权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
 3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 另选身份，权限不随网页切换。
 
 | 工具 | 对应授权 |
@@ -130,7 +130,7 @@ codex mcp get m5kb
 
 ## 直接接入 MCP
 
-客户端需能访问知识库，并单独信任服务证书。选择 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，地址填写网页给出的完整 `https://kb.example.org/mcp`。公司内网免登录连接的认证方式选“无”，清除该连接的授权头和 Cookie，检查工具列表是否与上述六项一致。个人连接使用客户端的私有凭据存储配置 Bearer 身份。服务通过 HTTP POST 接受 JSON-RPC，返回无状态 JSON，不需要在客户端新建一个知识库。不要向端点传浏览器 Cookie 或把密钥放入 URL。
+客户端需能访问知识库，并单独信任服务证书。选择 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，地址填写网页给出的完整 `https://kb.example.org/mcp`。公司内网免登录连接的认证方式选“无”，清除该连接的授权头和 Cookie，检查工具列表是否与六项基础读取工具和可选的 `docs_center` 一致。个人连接使用客户端的私有凭据存储配置 Bearer 身份。服务通过 HTTP POST 接受 JSON-RPC，返回无状态 JSON，不需要在客户端新建一个知识库。不要向端点传浏览器 Cookie 或把密钥放入 URL。
 
 使用个人密钥且运行环境已安全提供 `M5KB_BEARER` 的 Codex，可改用以下直连方式。与本地桥接二选一。`--bearer-token-env-var` 接收变量名，变量内容是密钥本身，`KB_TOKEN_FILE` 存放的是文件路径。
 

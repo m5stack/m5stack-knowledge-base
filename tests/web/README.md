@@ -51,7 +51,7 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.lan
 
 使用真实回环 HTTP 服务、临时端口、合成产品文档和测试身份。免登录仅对这次回环连接和测试集合开放。默认在 Chromium、Firefox 和 WebKit 各跑 320 与 1440 像素宽度。可用 `--browser`、`--width` 和 `--screenshots`，参数与 `tests.web.access` 相同。只截图合成目录和空登录表单。
 
-- 不建立登录会话，检查内网只读提示、页头「登录」、文件分享直链、原件字节、规格与原文、六个只读 MCP 工具和 Skill 下载。
+- 不建立登录会话，检查内网只读提示、页头「登录」、文件分享直链、原件字节、规格与原文、六个基础只读 MCP 工具、按权限提供的 `docs_center` 和 Skill 下载。
 - 检查 `#login`、`#admin`、`#keys` 和 `#retrieval` 的登录目标，返回免登录浏览，读者、管理员与协作者的切换，以及退出后其他标签页的权限清理。
 - 使用无效 Cookie 和错误密钥检查拒绝，再模拟登录响应未设置 Cookie，确保免登录身份不会被当作登录成功。
 

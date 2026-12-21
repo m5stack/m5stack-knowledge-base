@@ -47,7 +47,7 @@
 
 ### 1.3 MCP、Skill 与检索时的数据流向
 
-在「MCP / Skill」点「检查当前工具」即可通过同源 `/mcp` 执行初始化和工具清单查询。公司内网读者有六个工具，分别为 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read`。个人身份按授权列出工具。管理操作保留在网页和管理 API，纯管理员看到零个资料工具属于正常情况。
+在「MCP / Skill」点「检查当前工具」即可通过同源 `/mcp` 执行初始化和工具清单查询。公司内网读者具有六项基础工具，包括 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read`。开放[服务与教程](CENTER-SYNC.md)时另有 `docs_center`。个人身份按授权列出工具。管理操作保留在网页和管理 API，纯管理员看到零个资料工具属于正常情况。
 
 有至少一个集合的检索或原件读取权限时可点「下载 Skill 包」。网页核对 `GET /api/v1/integrations/skill.zip` 返回的长度和 SHA-256。其他身份可从接入页的仓库链接获取。独立客户端不继承网页会话，运行 Agent 的机器也需符合内网直连条件。安装与 `--lan-readonly check` 的用法见[接入指南](AGENT-SETUP.md)。
 
