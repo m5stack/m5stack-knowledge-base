@@ -1,0 +1,566 @@
+{
+  "target": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "snapshot_sha256": "0754a12ef79c9ce0929ffc7b06d7bab89c7c791df08fb1b76a1a62342b719174",
+  "cases": [
+    {
+      "product": "Unit LCD",
+      "sku": "U120",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "给 Unit LCD 选驱动时想先核对通信接口和屏幕分辨率，各是什么？",
+      "evidence": [
+        {
+          "line": 43,
+          "label": "通信接口",
+          "value": "I2C 通信 @ 0x3E"
+        },
+        {
+          "line": 46,
+          "label": "分辨率",
+          "value": "135 x 240"
+        }
+      ]
+    },
+    {
+      "product": "Display 1.14 Inch",
+      "sku": "A174",
+      "lang": "en",
+      "kind": "complete",
+      "q": "What supply voltage range and overall dimensions are listed for Display 1.14 Inch?",
+      "evidence": [
+        {
+          "line": 60,
+          "label": "电源电压",
+          "value": "2.4V ~ 3.3V"
+        },
+        {
+          "line": 61,
+          "label": "产品尺寸",
+          "value": "17.6 x 31.0 x 1.6mm"
+        }
+      ]
+    },
+    {
+      "product": "CoreMatrix",
+      "sku": "C158",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "CoreMatrix 用的哪颗 SoC？板上 Flash 有多大？",
+      "evidence": [
+        {
+          "line": 73,
+          "label": "SoC",
+          "value": "ESP32-C61HR8 @ RISC-V® 32 位单核处理器，主频 160MHz"
+        },
+        {
+          "line": 74,
+          "label": "Flash",
+          "value": "16MB"
+        }
+      ]
+    },
+    {
+      "product": "StickV",
+      "sku": "K027",
+      "lang": "en",
+      "kind": "complete",
+      "q": "Which processor does StickV use and how much SRAM does it have?",
+      "evidence": [
+        {
+          "line": 58,
+          "label": "SoC",
+          "value": "Kendryte K210@双核 64 位 RISC-V RV64GC, 主频 400MHz"
+        },
+        {
+          "line": 59,
+          "label": "SRAM",
+          "value": "8MB"
+        }
+      ]
+    },
+    {
+      "product": "PaperS3",
+      "sku": "C139",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "PaperS3 的显示屏规格和电池容量各是多少？",
+      "evidence": [
+        {
+          "line": 82,
+          "label": "显示屏",
+          "value": "4.7\" 触控电子墨水屏（全面屏）@ET047TC1<br/>分辨率：960x540 像素 <br/>16 级灰度显示"
+        },
+        {
+          "line": 88,
+          "label": "电池",
+          "value": "3.7V@1800mAh 锂电池 @充电芯片：LGS4056H"
+        }
+      ]
+    },
+    {
+      "product": "Cardputer-Adv",
+      "sku": "K132-Adv",
+      "lang": "en",
+      "kind": "complete",
+      "q": "Which expansion connectors and audio codec does Cardputer-Adv use?",
+      "evidence": [
+        {
+          "line": 77,
+          "label": "拓展接口",
+          "value": "HY2.0-4P + EXT 2.54-14P"
+        },
+        {
+          "line": 79,
+          "label": "音频编解码芯片",
+          "value": "ES8311"
+        }
+      ]
+    },
+    {
+      "product": "Unit AudioPlayer",
+      "sku": "U197",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "Unit AudioPlayer 从什么介质读音频，输出插孔又是什么规格？",
+      "evidence": [
+        {
+          "line": 55,
+          "label": "存储接口",
+          "value": "microSD 卡槽"
+        },
+        {
+          "line": 57,
+          "label": "音频输出接口",
+          "value": "3.5mm 立体声插孔"
+        }
+      ]
+    },
+    {
+      "product": "Unit Thermal2",
+      "sku": "U149",
+      "lang": "en",
+      "kind": "complete",
+      "q": "Which sensor is built into Unit Thermal2 and what refresh rates does it support?",
+      "evidence": [
+        {
+          "line": 48,
+          "label": "传感器",
+          "value": "MLX90640"
+        },
+        {
+          "line": 54,
+          "label": "刷新率",
+          "value": "0.5Hz-64Hz"
+        }
+      ]
+    },
+    {
+      "product": "Hat 8Servos v1.1",
+      "sku": "U076-B",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "Hat 8Servos v1.1 板上的 MCU 型号和 I2C 地址分别是什么？",
+      "evidence": [
+        {
+          "line": 41,
+          "label": "MCU",
+          "value": "STM32F030F4P6"
+        },
+        {
+          "line": 47,
+          "label": "通信接口",
+          "value": "I2C 通信 @ 0x36"
+        }
+      ]
+    },
+    {
+      "product": "Unit Fader",
+      "sku": "U123",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "Unit Fader 的推子能滑动多远？单联电阻阻值是多少？",
+      "evidence": [
+        {
+          "line": 43,
+          "label": "推子行程",
+          "value": "35mm"
+        },
+        {
+          "line": 45,
+          "label": "单联电阻",
+          "value": "10kΩ"
+        }
+      ]
+    },
+    {
+      "product": "DinMeter",
+      "sku": "K134",
+      "lang": "zh",
+      "kind": "complete",
+      "q": "打算给 DinMeter 做安装位，产品尺寸和宽电压输入范围是多少？",
+      "evidence": [
+        {
+          "line": 75,
+          "label": "产品尺寸",
+          "value": "53.0 x 30.0 x 32.0mm"
+        },
+        {
+          "line": 67,
+          "label": "宽电压输入范围",
+          "value": "6 ~ 36V"
+        }
+      ]
+    },
+    {
+      "product": "CamModule SC850SL",
+      "sku": "A157",
+      "lang": "en",
+      "kind": "complete",
+      "q": "What pixel count and image format are listed for CamModule SC850SL?",
+      "evidence": [
+        {
+          "line": 57,
+          "label": "分辨率",
+          "value": "8 MP"
+        },
+        {
+          "line": 63,
+          "label": "图像格式",
+          "value": "RAW RGB"
+        }
+      ]
+    },
+    {
+      "product": "BugC2",
+      "sku": "K033-C",
+      "lang": "zh",
+      "kind": "conditions",
+      "q": "4.2V 下，BugC2 平均待机电流和平均工作电流各是多少？",
+      "evidence": [
+        {
+          "line": 58,
+          "label": "待机电流",
+          "value": "Avg:DC4.2V@20.8uA"
+        },
+        {
+          "line": 59,
+          "label": "工作电流",
+          "value": "Avg:DC4.2V@285.1mA"
+        }
+      ]
+    },
+    {
+      "product": "Atomic Voice Base",
+      "sku": "A149",
+      "lang": "en",
+      "kind": "conditions",
+      "q": "At 3.3 V, what standby and operating currents does Atomic Voice Base draw?",
+      "evidence": [
+        {
+          "line": 58,
+          "label": "待机电流",
+          "value": "DC3.3V/3.36mA"
+        },
+        {
+          "line": 59,
+          "label": "工作电流",
+          "value": "DC3.3V/14.84mA"
+        }
+      ]
+    },
+    {
+      "product": "AddOn Display In For PoE-P4",
+      "sku": "U220",
+      "lang": "zh",
+      "kind": "conditions",
+      "q": "AddOn Display In For PoE-P4 在 5V 供电时，不包括 DSI 屏幕的整机待机电流与接上屏幕的整机工作电流各是多少？",
+      "evidence": [
+        {
+          "line": 64,
+          "label": "待机功耗",
+          "value": "DC 5V@30.75mA （整机，不包括 DSI 接口屏幕）"
+        },
+        {
+          "line": 65,
+          "label": "工作功耗",
+          "value": "DC 5V@388.13mA （整机，包括 DSI 接口屏幕）"
+        }
+      ]
+    },
+    {
+      "product": "Stamp UWB",
+      "sku": "S017",
+      "lang": "zh",
+      "kind": "conditions",
+      "q": "Stamp UWB 在 3.3 V 下休眠和作为基站工作时，电流分别是多少？",
+      "evidence": [
+        {
+          "line": 69,
+          "label": "休眠功耗",
+          "value": "DC 3.3V@75.9uA"
+        },
+        {
+          "line": 70,
+          "label": "工作功耗",
+          "value": "作为基站：DC 3.3V@5.23mA <br>作为从机：DC 3.3V@58.0mA",
+          "focus": "作为基站：DC 3.3V@5.23mA"
+        }
+      ]
+    },
+    {
+      "product": "Unit BMM350",
+      "sku": "U231",
+      "lang": "en",
+      "kind": "conditions",
+      "q": "How many microamps does Unit BMM350 draw in sleep mode and during continuous reads?",
+      "evidence": [
+        {
+          "line": 57,
+          "label": "休眠功耗",
+          "value": "实测 6.42 μA"
+        },
+        {
+          "line": 58,
+          "label": "连续读取功耗",
+          "value": "实测 167.02 μA"
+        }
+      ]
+    },
+    {
+      "product": "Unit Relay",
+      "sku": "U023",
+      "lang": "en",
+      "kind": "conditions",
+      "q": "How long does the Unit Relay coil take to operate versus release?",
+      "evidence": [
+        {
+          "line": 44,
+          "label": "线圈动作时间",
+          "value": "6ms"
+        },
+        {
+          "line": 45,
+          "label": "线圈释放时间",
+          "value": "4ms"
+        }
+      ]
+    },
+    {
+      "product": "Module Fan v1.1",
+      "sku": "M013-V11",
+      "lang": "zh",
+      "kind": "conditions",
+      "q": "Module Fan v1.1 在 5V 下，待机时和 PWM 60% 时的电流各是多少？",
+      "evidence": [
+        {
+          "line": 51,
+          "label": "待机功耗",
+          "value": "DC 5V@503.49uA"
+        },
+        {
+          "line": 50,
+          "label": "工作功耗",
+          "value": "PWM20%:DC 5V@13.52mA<br/>PWM60%:DC 5V@56.19mA<br/>PWM100%:DC 5V@125.14mA",
+          "focus": "PWM60%:DC 5V@56.19mA"
+        }
+      ]
+    },
+    {
+      "product": "Unit 8Servos2-I2C",
+      "sku": "U222",
+      "lang": "zh",
+      "kind": "conditions",
+      "q": "Unit 8Servos2-I2C 在 12V 时，待机和接满 8 路舵机的带载电流分别多少？",
+      "evidence": [
+        {
+          "line": 72,
+          "label": "待机功耗",
+          "value": "DC 12V@4.56mA"
+        },
+        {
+          "line": 73,
+          "label": "工作功耗",
+          "value": "DC 12V@1.6A（8 路舵机负载）"
+        }
+      ]
+    },
+    {
+      "product": "Hat Servo",
+      "sku": "U075",
+      "lang": "zh",
+      "kind": "partial",
+      "q": "Hat Servo 的空载速度和堵转电流各是多少？",
+      "evidence": [
+        {
+          "line": 43,
+          "label": "空载速度",
+          "value": "0.12s/60°"
+        }
+      ],
+      "missing": {
+        "field": "堵转电流",
+        "cues": [
+          "堵转",
+          "stall",
+          "锁转"
+        ]
+      }
+    },
+    {
+      "product": "Unit FlashLight",
+      "sku": "U152",
+      "lang": "en",
+      "kind": "partial",
+      "q": "What colour temperature and luminous flux in lumens are listed for Unit FlashLight?",
+      "evidence": [
+        {
+          "line": 46,
+          "label": "色温",
+          "value": "6000 ~ 6500K"
+        }
+      ],
+      "missing": {
+        "field": "光通量",
+        "cues": [
+          "光通",
+          "流明",
+          "lumen"
+        ]
+      }
+    },
+    {
+      "product": "Unit EXT.IO",
+      "sku": "U011",
+      "lang": "zh",
+      "kind": "partial",
+      "q": "Unit EXT.IO 的 I2C 地址是多少？每个引脚最大能灌多少电流？",
+      "evidence": [
+        {
+          "line": 34,
+          "label": "通信接口",
+          "value": "I2C 通信 @ 0x27"
+        }
+      ],
+      "missing": {
+        "field": "单引脚最大灌电流",
+        "cues": [
+          "电流",
+          "灌",
+          "sink"
+        ]
+      }
+    },
+    {
+      "product": "Display 1.14 For StickS3",
+      "sku": "A183",
+      "lang": "en",
+      "kind": "partial",
+      "q": "What are the resolution and peak brightness in nits of Display 1.14 For StickS3?",
+      "evidence": [
+        {
+          "line": 48,
+          "label": "分辨率",
+          "value": "135 x 240"
+        }
+      ],
+      "missing": {
+        "field": "峰值亮度",
+        "cues": [
+          "亮度",
+          "nit",
+          "尼特",
+          "cd/"
+        ]
+      }
+    },
+    {
+      "product": "Module Audio",
+      "sku": "M144",
+      "lang": "zh",
+      "kind": "partial",
+      "q": "Module Audio 规格里，3.3V 和 5V 下的工作电流分别是多少？",
+      "evidence": [
+        {
+          "line": 57,
+          "label": "工作电流",
+          "value": "DC 3.3V@23.53mA"
+        }
+      ],
+      "missing": {
+        "field": "5V 工作电流",
+        "cues": [
+          "5V@",
+          "5V/",
+          "5V工作电流"
+        ]
+      }
+    },
+    {
+      "product": "Unit MQTT-PoE",
+      "sku": "U129-B",
+      "lang": "en",
+      "kind": "partial",
+      "q": "What Ethernet speeds does Unit MQTT-PoE support and how much internal flash does it have?",
+      "evidence": [
+        {
+          "line": 50,
+          "label": "网口",
+          "value": "RJ45 自适应 10/100M 网口"
+        }
+      ],
+      "missing": {
+        "field": "板载闪存容量",
+        "cues": [
+          "flash",
+          "闪存",
+          "存储"
+        ]
+      }
+    },
+    {
+      "product": "Unit CardKB v1.1",
+      "sku": "U035-B",
+      "lang": "en",
+      "kind": "partial",
+      "q": "How many keys does Unit CardKB v1.1 have, and what is its keyboard scan rate?",
+      "evidence": [
+        {
+          "line": 39,
+          "label": "键位数量",
+          "value": "50"
+        }
+      ],
+      "missing": {
+        "field": "按键扫描频率",
+        "cues": [
+          "扫描",
+          "频率",
+          "scan",
+          "速率"
+        ]
+      }
+    },
+    {
+      "product": "Chain DLight",
+      "sku": "U236",
+      "lang": "zh",
+      "kind": "partial",
+      "q": "Chain DLight 在 5V 下，白灯亮度 100% 和 50% 时的工作电流分别是多少？",
+      "evidence": [
+        {
+          "line": 65,
+          "label": "工作功耗",
+          "value": "DC 5V@21.71mA（白灯亮度 100%）"
+        }
+      ],
+      "missing": {
+        "field": "白灯亮度 50% 时工作电流",
+        "cues": [
+          "亮度50%",
+          "50%亮度",
+          "50%时"
+        ]
+      }
+    }
+  ]
+}
