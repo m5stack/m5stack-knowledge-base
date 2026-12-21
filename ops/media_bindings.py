@@ -159,6 +159,8 @@ def _metadata(row, group, old=None):
             evidence_collection=PRODUCTS,
             series=row["series"],
         )
+        if len(group) > 1:
+            src["drawing_sources"] = [_proof(x) for x in group]
     elif len(group) > 1:
         src = {
             "related_products": [r["product"] for r in group],
@@ -259,10 +261,10 @@ def _protocols(folder, published, objects):
         yield PROTOCOLS, "protocol-" + digest(path), entry, h
 
 
-def _reviewed(db, rows):
+def _reviewed(db, rows, rejected):
     """Retain pilot document IDs only when the link and edition have been proved."""
     candidates = defaultdict(list)
-    for row in rows:
+    for row in [*rows, *rejected]:
         if row["kind"] == "pdf":
             candidates[(row["path"], row["filename"].casefold())].append(row)
     for raw in db.execute(
@@ -312,9 +314,9 @@ def _reviewed(db, rows):
         yield item, group
 
 
-def _groups(db, rows):
+def _groups(db, rows, rejected):
     used = set()
-    for old, group in _reviewed(db, rows):
+    for old, group in _reviewed(db, rows, rejected):
         used.update((x["path"], x["role"], x["sha256"]) for x in group)
         yield old["doc_key"], group, old
     manuals = defaultdict(list)
@@ -345,7 +347,7 @@ def _key(row):
     return "link-" + digest(canonical([row["path"], row["role"], row["url"]]))
 
 
-def plan(db, folder, rev, rows, objects):
+def plan(db, folder, rev, rows, objects, rejected=()):
     pages = _provenance(db, folder, rev)
     result = {}
     paths = set()
@@ -365,13 +367,13 @@ def plan(db, folder, rev, rows, objects):
 
     for data in _protocols(folder, pages, objects):
         add(*data)
-    for row in rows:
+    for row in [*rows, *rejected]:
         row["page_revision"] = (
             row["source_rev"]
             if row["part"] in {"protocol-media", "legacy-media"}
             else pages[row["path"]]["source_rev"]
         )
-        if h := row["extraction"].get("text_sha256"):
+        if h := row.get("extraction", {}).get("text_sha256"):
             key = "pdf-" + row["sha256"]
             if (pdf_text.COLLECTION, key) not in result:
                 add(
@@ -384,8 +386,28 @@ def plan(db, folder, rev, rows, objects):
                     },
                     h,
                 )
-    for key, group, old in _groups(db, rows):
+    for key, group, old in _groups(db, rows, rejected):
         row = group[0]
+        if row.get("reason"):
+            check(
+                old and len(group) == 1 and old["availability"] == "reference_only",
+                409,
+                "Review rejected links with prior originals or multiple sources",
+            )
+            proof = _proof(row)
+            proof.update(
+                sku=old.get("sku"),
+                path=old["path"],
+                subject=old.get("subject"),
+                kind=old["kind"],
+                role=old["role"],
+                source=SOURCE,
+                source_rev=rev,
+                evidence_collection=PRODUCTS,
+                source_review=row["reason"],
+            )
+            add(old["collection"], key, proof, None)
+            continue
         collection, meta = _metadata(row, group, old)
         add(collection, key, meta, row["sha256"])
     return result

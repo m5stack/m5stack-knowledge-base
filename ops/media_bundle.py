@@ -12,6 +12,7 @@ from kb import pdf_text
 from kb.db import check
 from kb.importer import read_local
 from kb.originals import validate_file
+from ops.media_policy import REJECTED
 from ops.product_media import extract, inventory, sha
 from ops.product_sync import Page
 
@@ -74,7 +75,7 @@ def match(record, ref):
     )
 
 
-def bound_rows(folder, part, original, manifest):
+def bound_rows(part, original, manifest):
     check(manifest | {"entries": original["entries"]} == original, 409, "Media source mismatch")
     rows = {}
     for observed, ref in zip(manifest["entries"], original["entries"], strict=True):
@@ -184,7 +185,7 @@ def load(store, db, folder):
     rows, reports, objects = {}, {}, {}
     for part, expected in packs.items():
         actual, reports[part] = manifest(folder / part)
-        subset = bound_rows(folder, part, expected, actual)
+        subset = bound_rows(part, expected, actual)
         check(not rows.keys() & subset.keys(), 409, "Product and protocol references overlap")
         rows.update(subset)
     anchors = {position(r): r for r in original["entries"]}
@@ -225,7 +226,7 @@ def load(store, db, folder):
             report = json.loads(read_local(folder / "text", h + ".json", MANIFEST_LIMIT))
             check(report["manifest_sha256"] == h, 409, "Stale extraction report")
             receipts[part] = {r["sha256"]: r for r in report["results"]}
-    selected, checks, sources, counts = [], {}, {}, Counter()
+    selected, checks, sources, counts, rejected = [], {}, {}, Counter(), []
     for part, row in rows.values():
         if row["status"] != "ok":
             counts[row.get("reason", "unavailable")] += 1
@@ -241,6 +242,13 @@ def load(store, db, folder):
         check((row["mime"] == "application/pdf") == pdf, 400, "Unexpected media type")
         large = part == "large"
         obj = Object(folder / part, f"objects/{h[:2]}/{h}", h, row["size_bytes"], large)
+        if reason := REJECTED.get(h):
+            # Review is bound to bytes, not a filename. Do not stage even the
+            # extracted text of a mislabeled file or of any of its aliases.
+            obj.read()
+            counts[reason] += 1
+            rejected.append({**row, "part": part, "reason": reason})
+            continue
         if h not in objects:
             raw = obj.read()
             validate_file("asset." + EXT[row["mime"]], raw, LARGE if large else NORMAL, product_pdf=pdf)
@@ -269,4 +277,4 @@ def load(store, db, folder):
         "methods": dict(Counter(i["method"] for i in checks.values())),
         "packages": reports,
     }
-    return original["source_rev"], selected, objects, stats
+    return original["source_rev"], selected, objects, stats, rejected

@@ -51,7 +51,7 @@ def _changes(current, records):
             if (
                 old["sha256"] == h
                 and old["metadata"] == canonical(values)
-                and old["availability"] == "available"
+                and old["availability"] == ("available" if h else "reference_only")
             ):
                 actions["unchanged"] += 1
                 continue
@@ -62,8 +62,15 @@ def _changes(current, records):
             if not owned and not key.startswith("src-"):
                 blocked.append({"path": path, "reason": "foreign_record"})
                 continue
+            if not h and old["sha256"]:
+                blocked.append({"path": path, "reason": "review_withdrawal"})
+                continue
             action = (
-                "promoted" if not old["sha256"] else "metadata" if old["sha256"] == h else "content"
+                "withheld"
+                if not h
+                else (
+                    "promoted" if not old["sha256"] else "metadata" if old["sha256"] == h else "content"
+                )
             )
         else:
             action = "added"
@@ -80,7 +87,7 @@ def _changes(current, records):
 def _stage(store, objects, writes):
     staged = {}
     for values, h, _ in writes.values():
-        if h in staged:
+        if not h or h in staged:
             continue
         obj = objects[h]
         if valid_blob(blob_path(store, h), h, obj.size):
@@ -101,8 +108,8 @@ def refresh(store, folder, *, expected=None):
     with store.connect() as db:
         db.execute("BEGIN")
         current, stamp = _state(db)
-        target, rows, objects, stats = load(store, db, folder)
-        records = plan(db, folder, target, rows, objects)
+        target, rows, objects, stats, rejected = load(store, db, folder)
+        records = plan(db, folder, target, rows, objects, rejected)
         writes, actions, blocked = _changes(current, records)
     coverage = {
         k: digest(
@@ -141,7 +148,7 @@ def refresh(store, folder, *, expected=None):
                 )
         # Source pages and private extraction records precede dependent assets.
         for (collection, key), (values, h, revision) in writes.items():
-            publish(db, collection, key, values, staged[h], expected=revision)
+            publish(db, collection, key, values, staged[h] if h else None, expected=revision)
         for c, n in groups.items():
             old = db.execute(
                 "SELECT source_rev,coverage FROM snapshots WHERE source=? AND collection=? ORDER BY rowid DESC LIMIT 1",

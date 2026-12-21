@@ -157,6 +157,8 @@ class Metadata(Model):
     title: Short | None = None
     kind: Kind = "document"
     media: Media | None = None
+    source_review: Short | None = None
+    drawing_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
     role: Short | None = None
     subject: Short | None = None
     product: Short | None = None
@@ -316,6 +318,50 @@ def metadata(collection, key, values):
         )
     if m.product_sources:
         _shared_manual(collection, m)
+    if m.source_review:
+        check(
+            collection == "datasheets"
+            and m.kind == "datasheet"
+            and m.source == "product-media"
+            and m.evidence_sha256
+            and not m.media
+            and m.evidence_source_rev
+            and m.source_review in {"mislabeled_report", "marked_nonpublic", "model_conflict"},
+            400,
+            "Expected an unverified supplier reference",
+        )
+    if m.drawing_sources:
+        check(
+            collection == "schematics"
+            and m.kind == "schematic_pdf"
+            and m.role == "base"
+            and m.source == "product-media"
+            and m.media
+            and m.evidence_sha256
+            and m.product
+            and not (m.protocol_sources or m.product_sources)
+            and {m.product, *m.related_products} == {s.product for s in m.drawing_sources}
+            and len(m.drawing_sources) == len(set(m.related_products)) + 1,
+            400,
+            "Expected distinct drawing sources",
+        )
+        for s in m.drawing_sources:
+            s.evidence_path = relative(s.evidence_path)
+            check(s.evidence_source_rev, 400, "Expected a drawing source revision")
+            if s.product == m.product:
+                check(
+                    all(
+                        getattr(s, k) == getattr(m, k)
+                        for k in (
+                            "evidence_source_rev",
+                            "evidence_path",
+                            "evidence_line",
+                            "evidence_sha256",
+                        )
+                    ),
+                    400,
+                    "Primary drawing citation mismatch",
+                )
     if m.protocol_sources:
         check(
             collection == "product-protocols"
@@ -673,6 +719,8 @@ def publish(
             values.get(field)
             for field in (
                 "media",
+                "source_review",
+                "drawing_sources",
                 "evidence_sha256",
                 "protocol_sources",
                 "product_sources",
@@ -695,6 +743,9 @@ def publish(
             403,
             "Use the rule publication endpoint",
         )
+    check(
+        not values.get("source_review") or not blob, 400, "Unverified references cannot include bytes"
+    )
     before = current(db, collection, key)
     old = json.loads(before["metadata"]) if before else {}
     actor = identity.id if identity else "local"
