@@ -330,3 +330,81 @@ def test_budget_and_symlink_fail_before_network(tmp_path, monkeypatch):
     part.symlink_to(note)
     with pytest.raises(ValueError, match="Invalid partial"):
         transport._partial(part, note)
+
+
+def test_accept_only_exact_bom_before_verified_pdf(monkeypatch):
+    def reader(args, **kw):
+        assert args == ["pdfinfo", "-"] and kw["input"] == b"\xef\xbb\xbf" + PDF
+        return SimpleNamespace(returncode=0, stdout=b"Pages: 19\nEncrypted: no\n", stderr=b"")
+
+    monkeypatch.setattr(transport.subprocess, "run", reader)
+    assert transport.inspect_bytes(b"\xef\xbb\xbf" + PDF, "pdf")["validation"] == "pdf_bom"
+    for bad in (b" " + PDF, b"\xef\xbb\xbf " + PDF, b"wrong" + PDF, PDF + b"\0" * 4100):
+        with pytest.raises(transport.Rejected):
+            transport.inspect_bytes(bad, "pdf")
+
+
+def test_bitmap_signature_length_and_gif_frames():
+    import io
+
+    from ops.product_media_gif import gif_metadata
+
+    pillow = pytest.importorskip("PIL.Image")
+    frame = pillow.new("RGB", (5, 5), "blue")
+    f = io.BytesIO()
+    frame.save(f, "BMP")
+    bmp = f.getvalue()
+    assert transport.inspect_bytes(bmp, "image")["mime"] == "image/bmp"
+    with pytest.raises(transport.Rejected, match="invalid_bitmap_size"):
+        transport.inspect_bytes(bmp + b"trailing", "image")
+    f = io.BytesIO()
+    frame.save(
+        f,
+        "GIF",
+        save_all=True,
+        append_images=[pillow.new("RGB", (5, 5), "green")],
+        duration=100,
+        loop=0,
+    )
+    body = f.getvalue()
+    info = gif_metadata(body)
+    assert info["frames"] == 2 and info["total_pixels"] == info["encoded_pixels"] == 50
+    assert info["duration_ms"] == 200 and not info["auto_preview"]
+    with pytest.raises(ValueError, match="trailer"):
+        gif_metadata(body[:-1])
+
+
+def test_gif_package_rechecks_parent_binding_and_bytes(tmp_path, monkeypatch):
+    from ops import product_media_gif as gif
+
+    src = media.address(URL.replace("example.pdf", "large.gif"), "static/zh_CN/core/A.md") | {
+        "path": "static/zh_CN/core/A.md",
+        "role": "gallery",
+        "sha256": None,
+        "size_bytes": None,
+        "mime": None,
+    }
+    parent = {"format": media.FORMAT, "source_rev": REV, "products_sha256": "1" * 64, "entries": [src]}
+    monkeypatch.setattr(gif, "inventory", lambda path: parent)
+    monkeypatch.setattr(gif, "LIMIT", 5)
+    monkeypatch.setattr(
+        gif, "gif_metadata", lambda body: {"mime": "image/gif", "frames": 2, "auto_preview": False}
+    )
+    media.dump(tmp_path, "inventory.json", parent)
+    original = parent | {"entries": [src | {"status": "invalid", "reason": "too_large"}]}
+    expected = media.dump(tmp_path, "manifest.json", original)
+    key = media.sha((REV + "\0" + src["url"]).encode())
+    body = b"GIF89abench"
+    source = _source(tmp_path)
+    source.review(key, body, "too_large")
+    out = tmp_path / "restricted"
+    with pytest.raises(ValueError, match="parent manifest"):
+        gif.package(tmp_path, tmp_path, out, "0" * 64)
+    summary = gif.package(tmp_path, tmp_path, out, expected)
+    assert summary["unique_objects"] == 1
+    assert summary == gif.package(tmp_path, tmp_path, out, expected, True)
+    with pytest.raises(ValueError, match="restricted manifest digest"):
+        gif.package(tmp_path, tmp_path, out, expected, True, "0" * 64)
+    transport._file(out, media.sha(body)).write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="Media digest mismatch"):
+        gif.package(tmp_path, tmp_path, out, expected, True)

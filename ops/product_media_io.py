@@ -31,7 +31,13 @@ LIMIT = 64 * 1024**2
 REVIEW_LIMIT = 256 * 1024**2
 DIRECT_PIXELS = 64_000_000
 INVENTORY_LIMIT = 128 * 1024**2
-_IMAGE = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
+_IMAGE = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+    "BMP": "image/bmp",
+}
 _HASH = re.compile("[0-9a-f]{64}")
 _REV = re.compile("[0-9a-f]{40}")
 _ETAG = re.compile(r'"[a-zA-Z0-9._:+-]{1,160}"')
@@ -64,7 +70,8 @@ def _large_png(body):
         or body[24] != 8
         or body[26:29] != b"\0\0\0"
         or max(width, height) > 32768
-        or width * height * channels > 512 * 1024**2
+        or width * height > 400_000_000
+        or (width * channels + 1) * height > 1_200_000_000
     ):
         raise Rejected("too_many_pixels", "invalid")
     row_size = width * channels + 1
@@ -73,8 +80,11 @@ def _large_png(body):
     pos = 8
     stream = zlib.decompressobj()
     written = 0
+    deadline = time.monotonic() + 20
     try:
         while pos + 12 <= len(body):
+            if time.monotonic() > deadline:
+                raise Rejected("png_timeout", "invalid")
             total = int.from_bytes(data[pos : pos + 4], "big")
             end = pos + 8 + total
             name = bytes(data[pos + 4 : pos + 8])
@@ -97,6 +107,8 @@ def _large_png(body):
             elif name == b"IDAT":
                 while_chunk = data[pos + 8 : end]
                 while while_chunk:
+                    if time.monotonic() > deadline:
+                        raise Rejected("png_timeout", "invalid")
                     decoded = stream.decompress(while_chunk[:65536], 65536)
                     if stream.unused_data or written + len(decoded) > expected:
                         raise Rejected("oversize_stream", "invalid")
@@ -162,6 +174,10 @@ def inspect_bytes(body, kind):
                     raise Rejected("too_many_pixels", "invalid")
                 if img.format == "JPEG" and b"\xff\xd9" not in body[-8192:]:
                     raise Rejected("truncated_image", "invalid")
+                if img.format == "BMP" and (
+                    body[:2] != b"BM" or int.from_bytes(body[2:6], "little") != len(body)
+                ):
+                    raise Rejected("invalid_bitmap_size", "invalid")
                 meta = {"width": img.width, "height": img.height, "mime": _IMAGE[img.format]}
                 img.verify()
             # Header checks alone miss truncated JPEGs and corrupt first frames.
@@ -177,9 +193,10 @@ def inspect_bytes(body, kind):
             OSError,
         ) as e:
             raise Rejected("unreadable_image", "invalid") from e
-    if kind != "pdf" or not body[:1024].lstrip().startswith(b"%PDF-"):
+    bom = body.startswith(b"\xef\xbb\xbf%PDF-")
+    if kind != "pdf" or not (body.startswith(b"%PDF-") or bom):
         raise Rejected("invalid_pdf_structure", "invalid")
-    if b"%%EOF" not in body[-8192:]:
+    if b"%%EOF" not in body[-4096:]:
         raise Rejected("missing_pdf_eof", "invalid")
     try:
         p = subprocess.run(
@@ -192,7 +209,7 @@ def inspect_bytes(body, kind):
         )
     except subprocess.TimeoutExpired as e:
         raise Rejected("pdf_timeout", "invalid") from e
-    if p.returncode and b"Incorrect password" in p.stderr:
+    if p.returncode and b"Incorrect password" in p.stderr and not bom:
         return {
             "mime": "application/pdf",
             "pages": None,
@@ -202,7 +219,10 @@ def inspect_bytes(body, kind):
         }
     if p.returncode:
         raise Rejected("unreadable_pdf", "invalid")
-    return _permissions(p.stdout)
+    attrs = _permissions(p.stdout)
+    if bom:
+        attrs["validation"] = "pdf_bom"
+    return attrs
 
 
 def resolve_revision(repo, branch):
@@ -576,7 +596,7 @@ class Fetch:
                 _write(path, body)
                 self.budget.account(len(body))
 
-    def review(self, key, body, reason):
+    def review(self, key, body, reason, fetched=None):
         """Isolate recognizable binaries only. Never archive HTML or error pages."""
         if not (
             body.startswith(
@@ -586,6 +606,7 @@ class Fetch:
                     b"GIF87a",
                     b"GIF89a",
                     b"RIFF",
+                    b"BM",
                     b"PK\x03\x04",
                     b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
                 )
@@ -597,7 +618,13 @@ class Fetch:
         folder = self.root / ".review"
         for d in (folder, folder / "objects", folder / "items"):
             _dir(d)
-        info = {"source_key": key, "sha256": h, "size_bytes": len(body), "reason": reason}
+        info = {
+            "source_key": key,
+            "sha256": h,
+            "size_bytes": len(body),
+            "reason": reason,
+            "fetched_utc": fetched or datetime.now(UTC).replace(microsecond=0).isoformat(),
+        }
         if body.startswith(b"\x89PNG\r\n\x1a\n") and len(body) >= 24:
             info["header_width"] = int.from_bytes(body[16:20], "big")
             info["header_height"] = int.from_bytes(body[20:24], "big")
@@ -630,7 +657,7 @@ class Fetch:
             if saved != meta:
                 _write(receipt, encoded({"key": key, "object": meta}))
             if attrs.get("validation"):
-                self.review(key, body, attrs["validation"])
+                self.review(key, body, attrs["validation"], saved["fetched_utc"])
             return url, meta
         try:
             with self.budget.reserve(self.ceiling):

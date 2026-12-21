@@ -140,7 +140,7 @@ def address(raw, page):
     name = path.rsplit("/", 1)[-1]
     if len(name) > 256 or name.startswith(".") or name != name.strip() or ":" in name:
         return base
-    if ext not in {"pdf", "jpg", "jpeg", "png", "gif", "webp"}:
+    if ext not in {"pdf", "jpg", "jpeg", "png", "gif", "webp", "bmp"}:
         return dict(base, reason="unsupported_format")
     if not parts.scheme and not parts.netloc:
         target = _git_path(page, path)
