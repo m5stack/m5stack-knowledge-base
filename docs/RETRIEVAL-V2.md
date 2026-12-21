@@ -88,6 +88,8 @@ kb query --lan-readonly --mcp 'Module Fan v1.1 的 PWM 设为 60% 后，噪音�
 ```ini
 KB_MODEL_COLLECTIONS=products-docs,uiflow2-docs
 KB_MODEL_KEY_FILE=/replace/with/private/provider-key
+KB_MODEL_ENDPOINT=aihubmix
+KB_MODEL_PROXY_PORT=0
 KB_EMBEDDING=1
 KB_JEV=1
 KB_MODEL_TIMEOUT_MS=9500
@@ -97,7 +99,15 @@ KB_MODEL_CONCURRENCY=4
 ```
 
 - 只允许列明的同步集合。代码另支持明确授权的 `schematic-desc`。开放公司内网阅读与允许外部模型读取是两项独立配置。上传、工作进度、规则、原始 PDF、图片和视频均不在上述试点外发范围。
-- 模型服务固定使用 AIHubMix 的 HTTPS 接口。必要时 `KB_MODEL_PROXY_PORT` 可指定本机 CONNECT 代理端口，默认关闭。禁止跳过 TLS 校验。未指定时单次语义查询总预算为 4 秒，试点示例调至 9.5 秒，适应上游高峰延迟。标题构建每批最多 32 个标签，单批 20 秒。
+- `KB_MODEL_ENDPOINT` 只接受 `aihubmix`（默认，`aihubmix.com`）或 `inferera`（`api.inferera.com`）。两者使用相同的 HTTPS 接口、模型名和密钥，见 [AIHubMix 备用域名说明](https://docs.aihubmix.com/cn/FAQs/Faq)。服务不接受自定义 URL，不跟随重定向，也不会自动跨域重发请求。
+- `KB_MODEL_PROXY_PORT=0` 表示应用直接连接，不采用环境代理。需要本机 CONNECT 代理时指定端口，目标固定为回环地址。两种方式均保留 TLS 校验。单次语义查询默认总预算为 4 秒，试点示例调至 9.5 秒。标题构建每批最多 32 个标签，单批 20 秒。
 - 并发和按分钟、UTC 日计量的预算在同一数据目录共享。统计模型请求数及提供方返回的 token 数，实际账单以提供方为准。相同模型输入用内存缓存最多 15 分钟、1,024 项。未完成的新标题每 30 秒检查一次，每轮最多 8 批。
 - `kb titles --status` 查询状态，`kb titles` 补齐缺失向量，`kb titles --watch` 持续维护。仅启动标题嵌入时可以标注相似度，不能新增未经判断的语义答案。模型失败或预算耗尽时回退本地，并给出 `degraded=models_unavailable`。同一端点连续出现 3 次超时、上游异常或响应无效会暂停调用 30 秒。
 - 单次关闭选 `local`。整站关闭时，停用标题进程，移除模型配置并重启 API。单独关闭标题进程不会停止在线查询。模型库、计量数据库备份和索引回退见[运维指南](OPERATIONS.md)。验收数字与剩余风险见[评估记录](EVALUATION.md)。
+
+### 切换模型域名并核验
+
+1. 保留原配置。在 API 与标题进程读取的同一份配置中选择目标域名和代理端口。要直连备用域名，使用 `KB_MODEL_ENDPOINT=inferera` 和 `KB_MODEL_PROXY_PORT=0`，保留其余配置。重启 API 和标题进程。不要修改机器的共享代理、放宽公开集合或关闭 TLS 校验。
+2. 在「管理 → 检索与模型」核对域名、连接方式与待处理标题。就绪状态反映配置和索引。页面显示本 API 进程向量与 JEV 各自最近一次调用的 UTC 时间及结果。刷新页面不会主动探测供应商。缓存命中、暂停期间的本地回退、独立的标题进程均不更新该时间。重启后清空本进程的调用记录，日用量仍保留。
+3. 用一条获准的公开问题验证模型调用，例如向 `POST /api/v1/search` 发送 `{"q":"CoreS3 的 Flash 多大","collections":["products-docs"],"retrieval":"semantic"}`。这会使用模型额度。检查 `retrieval.route`、`embedding`、`judge` 与原文引用，随后刷新管理页。目录请求成功只能证明可访问目录。应分别核验嵌入维数、与旧版同标题向量的相似度以及 JEV 对正反证据的判断。若实际模型空间变化，先隔离重建并验证兼容性。
+4. 无法确认时用 `retrieval="local"`。需要恢复原配置时，重启同一组进程再复测。域名和代理端口只影响已启用的服务模型网关。独立研究脚本有各自的联网开关。
