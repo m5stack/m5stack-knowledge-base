@@ -6,6 +6,7 @@ After=network-online.target
 WorkingDirectory=%h/.local/share/m5kb/current
 Environment=KB_HOME=%h/.local/share/m5kb/state
 EnvironmentFile=%h/.local/share/m5kb/config/service.env
+EnvironmentFile=-%h/.local/share/m5kb/config/lan.env
 EnvironmentFile=-%h/.local/share/m5kb/config/models.env
 ExecStart=%h/.local/share/m5kb/env/bin/python -m kb.cli serve --host ${KB_HOST} --port ${KB_PORT} --cert %h/.local/share/m5kb/config/tls.crt --key %h/.local/share/m5kb/config/tls.key
 Restart=on-failure

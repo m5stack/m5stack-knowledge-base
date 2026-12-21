@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, models, vectors
+from . import __version__, lan, models, vectors
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
 from .db import Store, advance, audit, check, digest, setting, transaction
 
@@ -45,7 +45,10 @@ def profile(db, identity: Identity):
         for row in db.execute("SELECT id,channel FROM collections ORDER BY id")
         if row["id"] in allowed
     ]
-    return dict(identity.policy.model_dump(mode="json"), id=identity.id, collections=groups)
+    result = dict(identity.policy.model_dump(mode="json"), id=identity.id, collections=groups)
+    if isinstance(identity, lan.Reader):
+        result["guest"] = True
+    return result
 
 
 def authenticate(store, authorization, cookie):
@@ -64,6 +67,7 @@ def record(store, actor, action, code, fields):
 
 def create_app(store: Store | None = None):
     store = store or Store.from_env()
+    network = lan.Access.from_env(store)
     if store.models is None:
         store = replace(store, models=models.Runtime(store.root, models.Settings.from_env()))
 
@@ -103,6 +107,7 @@ def create_app(store: Store | None = None):
         path = request.url.path
         protected = path.startswith("/api/") or path.rstrip("/") == "/mcp"
         actor = "anonymous"
+        peer = None
         request.state.audit = {}
         try:
             if protected:
@@ -122,9 +127,16 @@ def create_app(store: Store | None = None):
                             403,
                             "Web request required",
                         )
-                    identity = await run_in_threadpool(
-                        authenticate, store, auth, request.cookies.get("kb_session")
-                    )
+                    if network and auth is None and "kb_session" not in request.cookies:
+                        peer = network.peer(request)
+                    if peer is not None:
+                        identity = await run_in_threadpool(
+                            network.authorize, store, request.method, path
+                        )
+                    else:
+                        identity = await run_in_threadpool(
+                            authenticate, store, auth, request.cookies.get("kb_session")
+                        )
                     actor = identity.id
                     request.state.identity = identity
                 else:
@@ -134,7 +146,8 @@ def create_app(store: Store | None = None):
                     for key in list(buckets):
                         if not buckets[key] or buckets[key][-1] < ts - 60:
                             buckets.pop(key)
-                bucket = buckets.setdefault(actor, deque())
+                # Do not pool all coworkers' rate limits or record peer addresses in the audit.
+                bucket = buckets.setdefault((actor, peer) if peer is not None else actor, deque())
                 while bucket and bucket[0] <= ts - 60:
                     bucket.popleft()
                 check(len(bucket) < quota, 429, "Request budget exhausted")
@@ -149,6 +162,16 @@ def create_app(store: Store | None = None):
             response = await call_next(request)
         except HTTPException as exc:
             response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+            if (
+                exc.status_code == 401
+                and network
+                and "kb_session" in request.cookies
+                and "authorization" not in request.headers
+                and actor == "anonymous"
+                and path != BASE + "/session"
+            ):
+                # A rejected session remains a 401. Only a new clean request may use LAN access.
+                response.delete_cookie("kb_session")
         if protected:
             route = getattr(request.scope.get("route"), "path", "auth")
             action = getattr(request.state, "operation", request.method + " " + route)

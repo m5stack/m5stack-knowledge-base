@@ -125,6 +125,8 @@ def list_tools(store, user):
 def invoke(store, db, user, name, arguments, req):
     scope, schema, _ = TOOLS[name]
     user.require(scope)
+    if name == "applicable_rules":
+        user.restrict("search", ["rules"])
     body = schema.model_validate(arguments)
     if name == "write_document":
         result = write(
