@@ -5,7 +5,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from kb import worker
+from kb import indexes, knowledge, worker
 from kb.db import generation
 from kb.originals import lookup, verified_bytes
 from ops import center_sync, portal_sync
@@ -134,6 +134,29 @@ def test_only_changed_pages_get_jobs_history_and_explicit_withdrawal(revision, s
     fourth = revision({"移除.md": "# 再次发布\n\n新页面。"})
     assert _apply(store, fourth)["published"] == 1
     assert _rows(store)["移除.md"]["doc_id"] != before["移除.md"]["doc_id"]
+
+
+def test_withdrawal_prunes_all_retired_revisions_even_without_other_jobs(revision, store, admin):
+    first = revision({"retired.md": "# 第一版\n\n撤稿。", "kept.md": "# 第一次\n\n保留历史。"})
+    _apply(store, first)
+    assert worker.run(store, once=True) == {"ready": 2}
+    first_edition = _rows(store)
+    _apply(store, revision({"retired.md": "# 第二版", "kept.md": "# 第二次"}))
+    assert worker.run(store, once=True) == {"ready": 2}
+    second_edition = _rows(store)
+    _apply(store, revision({"retired.md": None}), withdraw=True)
+    with store.connect() as db:
+        before = generation(db)
+        assert lookup(db, first_edition["retired.md"]["asset_id"]) is None
+    for _ in range(2):
+        assert worker.run(store, once=True) == {}
+        with store.connect() as db, store.connect(index=True) as idx:
+            expected = indexes.inventory(db)
+            assert set(expected) == {x["kept.md"]["asset_id"] for x in (first_edition, second_edition)}
+            indexes.validate(idx, expected, knowledge.PARSER_VERSION)
+            assert generation(db).index == before.index + 1
+            assert generation(db).catalog == before.catalog
+            assert verified_bytes(store, db, first_edition["kept.md"]).decode().endswith("保留历史。")
 
 
 def test_metadata_change_and_unapproved_candidate_drift(revision, store, admin):

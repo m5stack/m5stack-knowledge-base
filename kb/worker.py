@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 
 from . import knowledge
-from .db import Store, advance, now, transaction, uid
+from .db import Store, advance, canonical, generation, now, transaction, uid
 from .originals import ASSET, as_asset, indexable, lookup, queue, verified_bytes
 
 
@@ -121,6 +121,33 @@ def process(store, db, job):
         return finish(store, db, job, error="index_unavailable")
 
 
+def prune_withdrawn(db, index):
+    """Retire derived text after the manifest has already revoked access.
+
+    Restarting after either commit is harmless. A later publication at the
+    same path has a different document ID. Keep every live document's history.
+    """
+    with transaction(db):
+        retired = [
+            row[0]
+            for row in db.execute(
+                """SELECT asset_id FROM assets JOIN documents USING(doc_id)
+                   WHERE deleted_at IS NOT NULL"""
+            )
+        ]
+        if not retired:
+            return
+        with transaction(index):
+            stale = index.execute(
+                "SELECT asset_id FROM extracted WHERE asset_id IN (SELECT value FROM json_each(?))",
+                (canonical(retired),),
+            ).fetchall()
+            for row in stale:
+                knowledge.discard(index, row[0])
+        if stale:
+            advance(db, "index_generation")
+
+
 def run(store: Store, *, once=False):
     counts = {}
     # Keep the derived database open while idle, without holding a transaction.
@@ -129,9 +156,14 @@ def run(store: Store, *, once=False):
     with store.connect() as db, store.connect(index=True, create=True) as keeper:
         with transaction(keeper):
             knowledge.init_index(keeper)
+        checked = None
         while True:
             job = claim(db)
             if not job:
+                current = generation(db).catalog
+                if current != checked:
+                    prune_withdrawn(db, keeper)
+                    checked = current
                 if once:
                     return counts
                 time.sleep(1)
