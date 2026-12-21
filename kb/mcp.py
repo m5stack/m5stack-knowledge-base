@@ -63,8 +63,9 @@ TOOLS = {
         SearchQuery,
         (
             "Search visible evidence. Cite immutable revisions. On ambiguous, ask for clarification. "
-            "Respect missing evidence and conflicts. A review_required passage is a reading lead. "
-            "Check its field and conditions before using a value. After missing evidence, "
+            "Respect missing evidence and conflicts. Verify any review_required result against "
+            "the source, even a fact supporting a second reading. Check structured_coverage for "
+            "fields still missing typed values. After missing evidence, "
             "related=true offers passages for manual review on a single current product page. "
             "It does not establish any fact or resolve conflicting conditions. "
             "Use retrieval=local to prevent external model requests. Inspect identification and "

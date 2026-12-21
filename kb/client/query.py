@@ -151,12 +151,13 @@ def evidence(row):
         item.update(strings(row, ("heading", "snippet")))
         if not item.get("snippet"):
             raise Failure("invalid_response")
-        if "review_required" in row:
-            if type(row["review_required"]) is not bool:
-                raise Failure("invalid_response")
-            item["review_required"] = row["review_required"]
     else:
         raise Failure("invalid_response")
+    # One printed value can also contain a lead for a second measurement.
+    if "review_required" in row:
+        if type(row["review_required"]) is not bool:
+            raise Failure("invalid_response")
+        item["review_required"] = row["review_required"]
     cite = row["citation"]
     location = strings(cite, ("collection", "doc_id", "asset_id", "refdes"))
     if not location["collection"] or not all(ID.fullmatch(location[k]) for k in ("doc_id", "asset_id")):
@@ -250,18 +251,24 @@ def content(http, args):
             raise Failure("invalid_response")
     if body.get("degraded"):
         result["degraded"] = True
-    coverage = body.get("coverage", {})
-    missing = {
-        k: string_list(coverage[k])
-        for k in ("missing_products", "unindexed_products")
-        if coverage.get(k)
-    }
-    if coverage.get("missing_attributes"):
-        missing["missing_attributes"] = {
-            product: string_list(names) for product, names in coverage["missing_attributes"].items()
+    for kind in ("coverage", "structured_coverage"):
+        coverage = body.get(kind, {})
+        if not isinstance(coverage, dict):
+            raise Failure("invalid_response")
+        missing = {
+            k: string_list(coverage[k])
+            for k in ("missing_products", "unindexed_products")
+            if coverage.get(k)
         }
-    if missing:
-        result["coverage"] = missing
+        attributes = coverage.get("missing_attributes", {})
+        if not isinstance(attributes, dict):
+            raise Failure("invalid_response")
+        if attributes:
+            missing["missing_attributes"] = {
+                product: string_list(names) for product, names in attributes.items()
+            }
+        if missing:
+            result[kind] = missing
     return result
 
 

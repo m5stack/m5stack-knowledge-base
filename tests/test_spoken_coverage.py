@@ -43,8 +43,13 @@ def product(store, tmp_path, admin, key):
             seed(store, f"# {name}\n\n" + text, product=name)
             assert vectors.refresh(store, rt)["embedded"] > 0
 
-            def ask(question, retrieval="auto", limit=5):
+            def ask(question, retrieval="auto", limit=5, *, cli=None):
                 args = {"q": f"{name} {question}", "retrieval": retrieval, "limit": limit}
+                if cli is not None:
+                    options = [args["q"], "--retrieval", retrieval, "--limit", str(limit)]
+                    if cli == "mcp":
+                        options.append("--mcp")
+                    return query.content(client, query.parse(options))
                 raw = client.post("/api/v1/search", json=args).raise_for_status().json()
                 rpc = {
                     "jsonrpc": "2.0",
@@ -92,8 +97,25 @@ def test_same_cell_preserves_the_typed_value_citation_and_semantic_review(produc
             for attr in ("key", "attribute", "value", "unit", "condition", "citation"):
                 assert row[attr] == original[attr]
             assert row["review_required"] and row["scores"]["jev"] == 0.98
+            assert query.evidence(row)["review_required"] is True
+            with pytest.raises(query.Failure):
+                query.evidence({**row, "review_required": "true"})
             assert not {"bm25_title", "bm25_content"}.intersection(row["scores"])
             assert row["citation"]["column"] == 2 and row["citation"]["header_line"] == 5
+
+
+@pytest.mark.parametrize("cli", ["http", "mcp"])
+def test_cli_preserves_the_gap_when_the_same_cell_is_a_review_lead(product, cli):
+    ask, _ = product("Helix C9", SPEC + "| Flash | 32 MB，PSRAM 4 MB |\n")
+    q = "内置闪存和 PSRAM 容量各多少？"
+    expected = ask(q, "local", cli=cli)
+    result = ask(q, cli=cli)
+    assert result["outcome"] == "found"
+    assert result["structured_coverage"] == expected["coverage"]
+    assert "coverage" not in result
+    (item,) = result["results"]
+    assert item["type"] == "fact" and item["review_required"] is True
+    assert item["value"] == "32 MB，PSRAM 4 MB"
 
 
 def test_repeated_point_does_not_displace_a_different_field_before_the_limit(product):
