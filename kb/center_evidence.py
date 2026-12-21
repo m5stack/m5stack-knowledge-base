@@ -78,6 +78,45 @@ _ATTRIBUTE = re.compile(
     r"\s*[:：]\s*\S",
     re.ASCII,
 )
+_CALL_ORDER = re.compile(
+    r"调用(?:的?顺序|先后|次序)|先调用|呼び出(?:し|す)順|呼ぶ順|先に呼|"
+    r"\b(?:which (?:method )?calls|call sequence|call order|"
+    r"order of (?:the )?calls|in what order .{0,20}\bcall)\b",
+    re.ASCII,
+)
+_COMPONENTS = {
+    "mic": r"麦克风|录音|マイク|録音|\b(?:mic|microphone)\b",
+    "speaker": r"扬声器|喇叭|スピーカ|\bspeaker\b",
+    "display": r"显示屏|ディスプレイ|\bdisplay\b",
+    "camera": r"摄像头|カメラ|\bcamera\b",
+    "rtc": r"实时时钟|リアルタイムクロック|\b(?:rtc|real[ -]time clock)\b",
+    "touch": r"触摸|タッチ|\btouch\b",
+    "power": r"电源|電源|\bpower\b",
+    "imu": r"惯性传感器|慣性センサー|\bimu\b",
+    "sd": r"\bsd\s*(?:卡|カード|card\b)",
+}
+_BUTTON = re.compile(
+    r"(?:按键|按钮|ボタン|\b(?:buttons?|btn))\s*([abc])\b(?:\s*(?:和|与|と|and|&|/)\s*([abc])\b)?",
+    re.ASCII,
+)
+_NON_CODE = re.compile(r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*"', re.DOTALL)
+_METHOD = re.compile(r"\b([a-z]\w*)\.[a-z_]\w*\s*\(", re.ASCII)
+
+
+def call_pair(text):
+    """Localized Arduino guides often keep all the actual calls in English."""
+    text = fold(text)
+    if not _CALL_ORDER.search(text):
+        return frozenset()
+    parts = {name for name, word in _COMPONENTS.items() if re.search(word, text, re.ASCII)}
+    parts.update("btn" + button for pair in _BUTTON.findall(text) for button in pair if button)
+    return frozenset(parts) if len(parts) == 2 else frozenset()
+
+
+def has_calls(snippet, parts):
+    """A pair of links in an index, string literal or comment gives no call order."""
+    text = _NON_CODE.sub(" ", snippet).lower()
+    return ";" in text and parts.issubset(_METHOD.findall(text))
 
 
 def parents(db, rows, tokens, words):

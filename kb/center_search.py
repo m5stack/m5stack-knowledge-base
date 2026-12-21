@@ -361,7 +361,7 @@ def _procedure(text):
         and not _PYTHON.search(text)
         and (
             _CONTROL.search(text)
-            or re.search(r"读写|调用|読む|書く|押す|呼び出|\b(?:invoke|call)\b", text, re.ASCII)
+            or re.search(r"读写|调用|読む|書く|押す|呼び出|\b(?:invoke|calls?)\b", text, re.ASCII)
         )
     ):
         return True
@@ -454,12 +454,12 @@ def intent(q: str) -> bool:
 
 def _tokens(text):
     normalized = _normalize(text)
-    words = knowledge._tokens(_SPACES.sub(" ", normalized))
-    # Keep the index's whole spelling as well. A general mention of v1
-    # and a separate step numbered 2 do not establish a v1.2 release.
+    # Keep the index's whole spelling next to the release itself. Appending
+    # it to the end of the question instead splits a versioned product name
+    # from its qualifier whenever more words follow it.
     if "." in normalized:
-        words.extend(knowledge._tokens(v)[0] for v in _VERSION.findall(normalized))
-    return words
+        normalized = _VERSION.sub(lambda m: m[0] + " " + knowledge._tokens(m[0])[0] + " ", normalized)
+    return knowledge._tokens(_SPACES.sub(" ", normalized))
 
 
 @dataclass(frozen=True)
@@ -944,6 +944,44 @@ def _platforms(db, assets, query, words):
     return pages, found
 
 
+def _paired_calls(db, candidates, query):
+    """Use same-passage calls only within a named board's Arduino examples."""
+    if "arduino" not in query.required or query.account:
+        return None
+    parts = center_evidence.call_pair(query.text)
+    if not parts or _PYTHON.search(fold(query.text)):
+        return None
+    model = query.required - _ANCHORS
+    identifiers = query.identifiers - parts
+    if not model and not identifiers:
+        return None
+    # Restrict both the model and the two member names in the index before
+    # reading snippets. A standalone article about each part is insufficient.
+    sku = any(re.fullmatch(r"[akmuf]\d{3}\w*", name, re.ASCII) for name in model)
+    boards = []
+    for a in candidates:
+        if a.get("family") != "arduino" or not query.required <= _keys(a)[1]:
+            continue
+        # A board plus an accessory can share all of the board's words.
+        # Require the full owner label or an explicit matching SKU.
+        owners = _identities(tuple(a.get("related_products") or ()))
+        if owners and model and not sku and not any(set(p) <= query.required for p in owners):
+            continue
+        boards.append(a)
+    terms = parts if model else parts | identifiers
+    found = {a["asset_id"]: a for a in _body_pages(db, boards, terms)}
+    if found:
+        rows, _ = knowledge._passages(
+            db,
+            found,
+            " ".join(sorted(parts)),
+            300,
+            support=lambda row, owner: center_evidence.has_calls(row["snippet"], parts),
+        )
+        return parts, rows
+    return parts, []
+
+
 def _search_pages(db, assets, query, symbols):
     # Numeric names can be firmware commands, chip numbers or versioned
     # options. Require these on the same page, without treating every such
@@ -986,6 +1024,15 @@ def _search_pages(db, assets, query, symbols):
         if symbols:
             ranked = []
         return ranked, {}
+    paired = None if symbols or reference else _paired_calls(db, ranked, query)
+    examples = []
+    if paired:
+        parts, examples = paired
+        if not examples:
+            return [], {}
+        words = words.union(parts)
+        ids = {row["citation"]["asset_id"] for row in examples}
+        ranked = [a for a in ranked if a["asset_id"] in ids]
     ranked, page_scores, weights, forms = center_pages.rank(db, ranked, query, words, _keys)
     if len(words) >= 5 and len(weights) <= 1 and not query.required - _ANCHORS:
         return [], {}
@@ -1007,14 +1054,19 @@ def _search_pages(db, assets, query, symbols):
     }
     if not scope:
         return [], {}
-    terms = [*sorted(set(weights) - set(forms.values())), *sorted(forms)]
-    rows, _ = knowledge._passages(
-        db,
-        scope,
-        _literal_term(symbols, weights) or " ".join(terms),
-        300,
-        support=_literal_support(symbols) if symbols else None,
-    )
+    if examples:
+        rows = [r for r in examples if r["citation"]["asset_id"] in scope]
+        for row in rows:
+            row["review_required"] = True
+    else:
+        terms = [*sorted(set(weights) - set(forms.values())), *sorted(forms)]
+        rows, _ = knowledge._passages(
+            db,
+            scope,
+            _literal_term(symbols, weights) or " ".join(terms),
+            300,
+            support=_literal_support(symbols) if symbols else None,
+        )
     ancestors = center_evidence.parents(db, rows, _tokens, words)
     best = {}
     choosing = _CHOICE.search(fold(query.text))
@@ -1090,7 +1142,7 @@ def _search_pages(db, assets, query, symbols):
     # hundreds of pages merely repeating a common word obscures useful hits.
     def support(a):
         index = best.get(a["asset_id"])
-        if (reference or symbols) and not index:
+        if (reference or symbols or examples) and not index:
             return 0
         common = words.intersection(_keys(a)[1]) if a.get("family") != "start" else set()
         if index:
@@ -1107,7 +1159,9 @@ def _search_pages(db, assets, query, symbols):
         hit = best.get(a["asset_id"])
         extra = hit[0][0] if hit else 0
         quality = page_scores[a["asset_id"]] + 0.85 * extra + 0.25 * matches
-        return exact, quality, preferred, title, role, intro, size
+        # For equivalent call sites the surrounding explanation should
+        # be in the requested language, even when the code is identical.
+        return exact, bool(examples) and preferred, quality, preferred, title, role, intro, size
 
     ranked.sort(key=order, reverse=True)
     return ranked, {sid: item[1] for sid, item in focus.items()}
