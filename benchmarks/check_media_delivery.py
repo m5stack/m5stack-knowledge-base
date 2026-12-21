@@ -1,0 +1,1111 @@
+"""Read-only checks against a sealed five-part product media bundle.
+
+Run `python -m benchmarks.check_media_delivery BUNDLE --offline` to inspect
+the reviewed manifests and their combined input_sha256. Set BASE_URL and
+KB_CA_FILE for a trusted HTTPS root. Add --lan-readonly for guest access,
+otherwise the public client uses KB_TOKEN_FILE. Pin --expect to a digest from
+a trusted review. Nothing in the bundle or in a response is used as a URL.
+
+Every online run walks every directory over HTTP and MCP, reconciles source
+citations with original product and protocol lines, and reads the complete
+Markdown texts. The default samples original downloads by source, collection,
+role, format and extraction class. It checks a page range from each readable
+PDF binding and every OCR page. --originals all hashes every served original.
+--pdf-pages unique verifies each physical page per distinct original and
+still samples the other bindings. --full checks every file and every readable
+PDF page on every binding. Restricted PDFs are never submitted for text reads.
+The shared original byte stream uses HTTP after both transports agree on its
+metadata. The JSON report contains counts and digests only.
+
+If the review rejects otherwise valid objects, pass --rejections with a
+private JSON map from exact lowercase SHA-256 digests to review codes. Its
+digest participates in input_sha256. Rejected bytes and derived text are
+never opened. Any rejected digest present in a published directory fails.
+Historical reference-only labels can remain when tied to an explicit review
+decision, without download links, PDF pages, file bytes or a published digest.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import html
+import io
+import json
+import os
+import re
+import sys
+import time
+import zlib
+from collections import Counter, defaultdict, deque
+from pathlib import Path
+from urllib.parse import unquote
+
+import httpx
+
+from kb.client.fetch_original import Failure, checked, client, metadata, verify_reader
+
+PRODUCTS = "products-docs"
+PROTOCOLS = "product-protocols"
+IMAGES = "product-images"
+PDFS = "product-pdfs"
+COLLECTIONS = (PRODUCTS, PROTOCOLS, "datasheets", "schematics", PDFS, IMAGES)
+PACKS = ("media", "protocol-media", "large", "exceptions", "legacy-media")
+REVIEW_CODES = {"marked_nonpublic", "mislabeled_report", "model_conflict"}
+SHA = re.compile("[0-9a-f]{64}")
+REV = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
+ID = re.compile("[a-zA-Z0-9_-]{1,128}")
+CHUNK = 16_000
+MAX_JSON = 64 * 1024**2
+FILES = "/api/v1/files"
+
+
+class Mismatch(Exception):
+    """Only pass static labels. Avoid server text, paths and credentials in failures."""
+
+
+def require(condition, label):
+    if not condition:
+        raise Mismatch(label)
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def match(actual, expected, label):
+    require(canonical({k: actual[k] for k in expected}) == canonical(expected), label)
+
+
+def safe_path(base, relative):
+    require(base.is_dir() and not base.is_symlink(), "invalid_input_directory")
+    parts = relative.split("/")
+    require(not any(x in {"", ".", ".."} or "\\" in x for x in parts), "invalid_input_path")
+    for part in parts:
+        base = base / part
+        require(not base.is_symlink(), "symlink_input")
+    require(base.is_file(), "missing_input")
+    return base
+
+
+def pin_blob(folder, name, size, sha):
+    require(SHA.fullmatch(sha) and type(size) is int and size > 0, "invalid_input_digest")
+    file = safe_path(folder, name)
+    require(file.stat().st_size == size, "input_length_mismatch")
+    with file.open("rb") as src:
+        require(hashlib.file_digest(src, "sha256").hexdigest() == sha, "input_hash_mismatch")
+    return file
+
+
+def markdown(raw):
+    return raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def rejections(path):
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "duplicate_rejection")
+        return result
+
+    require(
+        path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_JSON,
+        "invalid_rejection_file",
+    )
+    raw = path.read_bytes()
+    data = json.loads(raw, object_pairs_hook=unique)
+    require(
+        isinstance(data, dict)
+        and all(
+            SHA.fullmatch(sha) and isinstance(reason, str) and reason in REVIEW_CODES
+            for sha, reason in data.items()
+        ),
+        "invalid_rejection_map",
+    )
+    return data, digest(raw)
+
+
+def verify_line(text, row):
+    """Check the original one-based link position. No link is ever followed."""
+    line, column = row["line"], row["column"]
+    require(type(line) is int and type(column) is int and min(line, column) > 0, "bad_coordinates")
+    lines = text.split("\n")
+    require(line <= len(lines), "missing_source_line")
+    source = lines[line - 1][column - 1 :]
+    if "protocol_path" in row:
+        target = row["protocol_path"].removeprefix("static").removesuffix(".md")
+        require(re.match(re.escape(target) + r"""(?:\.md)?['"]""", source), "protocol_location")
+        return
+    # For Markdown reference links, the position names the use site.
+    if use := re.match(r"!?\[([^\]]*)\]\[([^\]]*)\]", source):
+        label = re.escape(use[2] or use[1])
+        definition = re.search(
+            rf"^ {{0,3}}\[{label}\]:[ \t]*<?([^>\n]+)", text, re.MULTILINE | re.IGNORECASE
+        )
+        require(definition, "missing_link_definition")
+        source = definition[1]
+    target = unquote(row["url"], errors="strict")
+    actual = unquote(html.unescape(source), errors="strict").replace(r"\(", "(").replace(r"\)", ")")
+    require(
+        target
+        and actual.startswith(target)
+        and not re.match(r"[\w./?&%#-]", actual[len(target) :], re.ASCII),
+        "unmatched_source_line",
+    )
+
+
+class Bundle:
+    """Use source Markdown, attachment manifests and extraction receipts as the oracle."""
+
+    def __init__(self, root, rejected=None):
+        self.root = root
+        self.seals = {}
+        self.rejected, self.rejected_rows = {}, []
+        if rejected is not None:
+            self.rejected, self.seals["rejections.json"] = rejections(rejected)
+        matched_rejections = set()
+        products, parent = self.read("products/products.json")
+        protocols, secondary = self.read("protocols/products.json")
+        self.target = products["target"]
+        require(REV.fullmatch(self.target) and products["format"] == "products-v1", "product_source")
+        match(
+            protocols,
+            {"format": "products-protocol-v1", "target": self.target, "products_sha256": parent},
+            "protocol_source",
+        )
+        self.pages, self.texts = {}, {}
+        for folder, collection, pages in (
+            ("products", PRODUCTS, products["pages"]),
+            ("protocols", PROTOCOLS, protocols["pages"]),
+        ):
+            for page in pages:
+                path, sha = page["path"], page["sha256"]
+                require(
+                    (collection, path) not in self.pages and sha not in self.texts, "duplicate_source"
+                )
+                src = safe_path(root / folder / "pages", path)
+                require(src.stat().st_size <= MAX_JSON, "oversized_source")
+                raw = src.read_bytes()
+                require(digest(raw) == sha, "source_hash_mismatch")
+                self.texts[sha] = markdown(raw)
+                self.pages[collection, path] = page
+        self.embeds = defaultdict(list)
+        for row in protocols["references"]:
+            self.check_page(PRODUCTS, row)
+            require(
+                self.pages[PROTOCOLS, row["protocol_path"]]["sha256"] == row["protocol_sha256"],
+                "protocol_hash",
+            )
+            self.embeds[row["protocol_sha256"], row["page_sha256"]].append(row)
+        self.bindings = defaultdict(list)
+        self.receipts = {}
+        self.included, self.excluded = Counter(), Counter()
+        self.objects = {}
+        positions, extra, files = {}, set(), set()
+        for part in PACKS:
+            manifest, seal = self.read(f"{part}/manifest.json")
+            require(manifest["format"] == "product-media-v1", "media_format")
+            if part != "legacy-media":
+                match(
+                    manifest,
+                    {
+                        "source_rev": self.target,
+                        "products_sha256": secondary if part == "protocol-media" else parent,
+                    },
+                    "media_snapshot",
+                )
+            documents = {}
+            has_pdf = False
+            for row in manifest["entries"]:
+                key = row["path"], row["line"], row["column"]
+                require(row["source_rev"] == manifest["source_rev"], "link_revision")
+                if part in ("large", "exceptions"):
+                    prior = positions[key]
+                    reason, validation = (
+                        ("too_large", "gif_frames")
+                        if part == "large"
+                        else ("missing_pdf_eof", "reviewed_xref_tail")
+                    )
+                    require(
+                        key not in extra
+                        and prior.get("reason") == reason
+                        and row.get("validation") == validation
+                        and row["status"] == "ok",
+                        "supplement_mismatch",
+                    )
+                    match(
+                        row,
+                        {k: prior[k] for k in ("page_sha256", "kind", "role", "url", "filename")},
+                        "supplement_origin",
+                    )
+                    extra.add(key)
+                elif part != "legacy-media":
+                    require(key not in positions, "duplicate_link_position")
+                    positions[key] = row
+                else:
+                    require(
+                        row["kind"] == "pdf"
+                        and row["status"] == "ok"
+                        and row["source_rev"] != self.target,
+                        "legacy_source",
+                    )
+                if row["status"] != "ok":
+                    continue
+                if part != "legacy-media":
+                    self.check_page(PROTOCOLS if part == "protocol-media" else PRODUCTS, row)
+                sha = row["sha256"]
+                require(SHA.fullmatch(sha), "bad_object_digest")
+                has_pdf |= row["kind"] == "pdf"
+                if sha in self.rejected:
+                    matched_rejections.add(sha)
+                    self.rejected_rows.append(row)
+                    self.excluded["reviewed_rejection"] += 1
+                    continue
+                require(
+                    self.objects.setdefault(sha, row["size_bytes"]) == row["size_bytes"],
+                    "inconsistent_size",
+                )
+                if (part, sha) not in files:
+                    pin_blob(root / part, f"objects/{sha[:2]}/{sha}", row["size_bytes"], sha)
+                    files.add((part, sha))
+                if row["kind"] == "pdf":
+                    docs = {key: row[key] for key in ("pages", "copyable", "encrypted")}
+                    require(
+                        documents.setdefault(sha, docs) == docs and row["mime"] == "application/pdf",
+                        "pdf_metadata",
+                    )
+                else:
+                    require(
+                        row["kind"] == "image" and row["mime"].startswith("image/"), "image_metadata"
+                    )
+                self.included[part] += 1
+                self.bindings[row["page_sha256"], row["role"], sha].append({**row, "part": part})
+            if has_pdf:
+                self.check_receipts(seal, documents)
+        for key, row in positions.items():
+            if key not in extra and row["status"] != "ok":
+                require(row["status"] in {"blocked", "invalid", "unavailable"}, "unreviewed_link")
+                self.excluded[row["status"]] += 1
+        self.seal = digest(canonical(self.seals))
+        self.stats = {
+            "input_sha256": self.seal,
+            "target": self.target,
+            "accepted_positions": self.included,
+            "excluded_positions": self.excluded,
+            "rejected_hashes": len(matched_rejections),
+            "other_rejected_hashes": len(self.rejected.keys() - matched_rejections),
+            "bindings": len(self.bindings),
+            "protocol_bindings": len(self.embeds),
+            "markdown": len(self.pages),
+            "originals": len(self.objects),
+            "original_bytes": sum(self.objects.values()),
+            "pdf_methods": Counter(r["method"] for r in self.receipts.values()),
+            "readable_pages": sum(
+                r["pages"] for r in self.receipts.values() if r["method"] in {"text", "ocr", "mixed"}
+            ),
+        }
+
+    def read(self, name):
+        path = safe_path(self.root, name)
+        require(path.stat().st_size <= MAX_JSON, "oversized_manifest")
+        raw = path.read_bytes()
+        self.seals[name] = digest(raw)
+        return json.loads(raw), self.seals[name]
+
+    def check_page(self, collection, row):
+        page = self.pages[collection, row["path"]]
+        match(
+            row,
+            {k: page[k] for k in ("product", "sku", "series")}
+            | {"page_sha256": page["sha256"], "source_rev": self.target},
+            "source_identity",
+        )
+        verify_line(self.texts[page["sha256"]], row)
+
+    def check_receipts(self, seal, documents):
+        report, _ = self.read(f"text/{seal}.json")
+        require(report["manifest_sha256"] == seal, "extraction_manifest")
+        for result in report["results"]:
+            sha = result["sha256"]
+            if sha in self.rejected:
+                continue
+            require(sha in documents, "unmatched_receipt")
+            match(result, documents.pop(sha), "pdf_permission_mismatch")
+            method = result["method"]
+            require(
+                method in {"text", "ocr", "mixed", "restricted", "empty"}
+                and type(result["pages"]) is int
+                and type(result["copyable"]) is bool
+                and type(result["encrypted"]) is bool
+                and 1 <= result["pages"] <= 8192,
+                "pdf_method",
+            )
+            if method in {"restricted", "empty"}:
+                require(
+                    not result.get("text_sha256") and not result.get("ocr_pages"), "unexpected_pdf_text"
+                )
+            else:
+                require(result["copyable"] is True, "pdf_copy_restricted")
+                pin_blob(
+                    self.root / "text",
+                    f"objects/{sha[:2]}/{sha}.json.gz",
+                    result["size_bytes"],
+                    result["text_sha256"],
+                )
+            info = {k: result.get(k) for k in ("method", "pages", "text_sha256", "ocr_pages")}
+            require(self.receipts.setdefault(sha, info) == info, "conflicting_receipt")
+        require(not documents, "missing_receipt")
+
+    def pdf(self, sha):
+        info = self.receipts[sha]
+        require(info["method"] in {"text", "ocr", "mixed"}, "unreadable_pdf")
+        path = safe_path(self.root / "text", f"objects/{sha[:2]}/{sha}.json.gz")
+        require(path.stat().st_size <= MAX_JSON, "oversized_pdf_text")
+        compressed = path.read_bytes()
+        require(digest(compressed) == info["text_sha256"], "changed_extraction")
+        with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
+            body = stream.read(MAX_JSON + 1)
+        require(len(body) <= MAX_JSON, "oversized_extraction")
+        data = json.loads(body)
+        match(
+            data,
+            {"format": "m5kb-pdf-1", "sha256": sha, "ocr_pages": info["ocr_pages"]},
+            "sidecar_mismatch",
+        )
+        pages, ocr = data["pages"], data["ocr_pages"]
+        require(
+            isinstance(pages, list)
+            and len(pages) == info["pages"]
+            and all(isinstance(p, str) for p in pages),
+            "page_count",
+        )
+        nonblank = {i for i, p in enumerate(pages, 1) if p.strip()}
+        require(
+            nonblank
+            and all(type(n) is int for n in ocr)
+            and sorted(set(ocr)) == ocr
+            and set(ocr) <= nonblank,
+            "invalid_ocr_indices",
+        )
+        method = ("ocr" if set(ocr) == nonblank else "mixed") if ocr else "text"
+        require(info["method"] == method, "ocr_method")
+        return pages
+
+
+class Pace:
+    """One monotonic budget across tool calls, HTTPS reads and the final generation fence."""
+
+    def __init__(self, rate, progress=False):
+        require(type(rate) is int and 1 <= rate < 75, "invalid_rate")
+        self.interval = 1 / rate
+        self.start = self.next = self.last = time.monotonic()
+        self.requests = 0
+        self.progress = progress
+        self.phase = "authorization"
+
+    def __call__(self, request):
+        while (delay := self.next - time.monotonic()) > 0:
+            time.sleep(delay)
+        now = time.monotonic()
+        self.next = now + self.interval
+        self.requests += 1
+        if self.progress and now - self.last >= 30:
+            print(
+                json.dumps(
+                    {
+                        "phase": self.phase,
+                        "requests": self.requests,
+                        "elapsed": round(now - self.start, 1),
+                    }
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+            self.last = now
+
+
+def check_file(item, current=True):
+    require(ID.fullmatch(item["asset_id"]) and ID.fullmatch(item["doc_id"]), "file_identity")
+    require(REV.fullmatch(item["source_rev"]), "file_revision")
+    rev = item["revision"]
+    require(
+        type(rev) is int
+        and type(item["current_revision"]) is int
+        and 0 < rev < 2**63
+        and (rev == item["current_revision"] if current else rev < item["current_revision"]),
+        "stale_revision",
+    )
+    if current and item.get("availability") == "reference_only":
+        require(
+            item.get("sha256") is None
+            and item.get("size_bytes") is None
+            and item["parse_status"] == "skipped"
+            and not {"links", "media", "page", "page_end", "pages", "source_citations"}.intersection(
+                item
+            ),
+            "unexpected_reference_content",
+        )
+        return
+    require(SHA.fullmatch(item["sha256"]), "file_digest")
+    require(type(item["size_bytes"]) is int and item["size_bytes"] > 0, "invalid_size")
+    match(
+        item,
+        {"availability": "available", "links": {"original": f"{FILES}/{item['asset_id']}/original"}},
+        "missing_original",
+    )
+
+
+def citation(item):
+    return {
+        k: item[k] for k in ("collection", "doc_id", "asset_id", "revision", "source_rev", "sha256")
+    }
+
+
+class Reader:
+    """Only use fixed public endpoints, independently checking the two transports."""
+
+    def __init__(self, http, pace):
+        self.http = http
+        self.pace = pace
+        self.generation = None
+        self.counts = Counter()
+        self.context = {}
+
+    def pair(self, tool, args):
+        if tool == "list_files":
+            reply = checked(self.http.get(FILES, params=args)).json()
+        elif tool == "get_original_file":
+            reply = metadata(self.http, False, tool, args)
+        else:
+            url = f"/api/v1/docs/{args['doc_id']}/revisions/{args['revision']}/text"
+            reply = checked(
+                self.http.get(
+                    url, params={k: v for k, v in args.items() if k not in ("doc_id", "revision")}
+                )
+            ).json()
+        other = metadata(self.http, True, tool, args)
+        require(canonical(reply) == canonical(other), "http_mcp_disagree")
+        self.counts[tool + "_pairs"] += 1
+        return reply
+
+    def listing(self, collection, path, cursor=None):
+        args = {"collection": collection, "path": path, "limit": 100}
+        if cursor is not None:
+            args["cursor"] = cursor
+        data = self.pair("list_files", args)
+        if self.generation is None:
+            self.generation = data["catalog_generation"]
+            require(type(self.generation) is int and self.generation >= 0, "bad_generation")
+        match(
+            data,
+            {"collection": collection, "path": path, "catalog_generation": self.generation},
+            "catalog_changed",
+        )
+        return data
+
+    def catalog(self):
+        all_rows = []
+        ids, docs = set(), set()
+        for collection in COLLECTIONS:
+            self.pace.phase = "catalog/" + collection
+            paths = set()
+            todo = deque([""])
+            while todo:
+                path = todo.popleft()
+                self.context = {"directory_sha256": digest(canonical([collection, path]))}
+                require(path not in paths and len(paths) < 100_000, "duplicate_directory")
+                paths.add(path)
+                names, cursors = set(), set()
+                cursor = total = None
+                while True:
+                    data = self.listing(collection, path, cursor)
+                    total = total if total is not None else data["total"]
+                    require(
+                        type(total) is int and total == data["total"] and total > 0, "directory_total"
+                    )
+                    dirs, files = data["directories"], data["results"]
+                    require(0 < len(dirs) + len(files) <= 100, "invalid_listing_size")
+                    for row in [*dirs, *files]:
+                        name = row.get("name", row.get("filename"))
+                        require(
+                            isinstance(name, str)
+                            and name
+                            and "/" not in name
+                            and "\\" not in name
+                            and name not in {".", ".."}
+                            and name not in names,
+                            "invalid_directory_entry",
+                        )
+                        names.add(name)
+                        expected = f"{path}/{name}" if path else name
+                        require(row["path"] == expected, "directory_path")
+                    todo.extend(r["path"] for r in dirs)
+                    for row in files:
+                        require(row["collection"] == collection, "unexpected_collection")
+                        check_file(row)
+                        require(
+                            row["asset_id"] not in ids and row["doc_id"] not in docs, "duplicate_file"
+                        )
+                        ids.add(row["asset_id"])
+                        docs.add(row["doc_id"])
+                        all_rows.append(row)
+                        self.counts[collection] += 1
+                    cursor = data["next_cursor"]
+                    if cursor is None:
+                        require(len(names) == total, "truncated_directory")
+                        break
+                    require(
+                        len(names) < total
+                        and isinstance(cursor, str)
+                        and 0 < len(cursor) <= 256
+                        and cursor.isprintable()
+                        and cursor not in cursors,
+                        "invalid_cursor",
+                    )
+                    cursors.add(cursor)
+                self.counts["directories"] += 1
+        self.context = {}
+        return all_rows
+
+    def detail(self, asset_id):
+        require(ID.fullmatch(asset_id), "bad_citation_asset")
+        return self.pair("get_original_file", {"asset_id": asset_id})
+
+    def original(self, row, *, history=False):
+        if not history:
+            require(canonical(self.detail(row["asset_id"])) == canonical(row), "detail_mismatch")
+        sha, size = row["sha256"], row["size_bytes"]
+        count = 0
+        h = hashlib.sha256()
+        chunks = [] if history else None
+        # Do not dereference a server-provided URL, even on a trusted LAN.
+        with self.http.stream("GET", f"{FILES}/{row['asset_id']}/original") as response:
+            checked(response)
+            require(
+                response.headers.get("X-Content-SHA256") == sha
+                and response.headers.get("ETag") == f'"{sha}"'
+                and response.headers.get("Content-Length") == str(size),
+                "download_headers",
+            )
+            for chunk in response.iter_bytes(65536):
+                count += len(chunk)
+                require(count <= size, "download_oversize")
+                h.update(chunk)
+                if chunks is not None:
+                    chunks.append(chunk)
+        require(count == size and h.hexdigest() == sha, "download_corrupt")
+        self.counts["originals"] += 1
+        self.counts["original_bytes"] += count
+        if chunks is not None:
+            return markdown(b"".join(chunks))
+
+    def read(self, row, text, *, page=None, start=0, line=1, total=None):
+        args = {k: row[k] for k in ("asset_id", "doc_id", "revision")}
+        args["limit"] = CHUNK
+        expected = citation(row)
+        if page is not None:
+            media = row["media"]
+            args["page"] = page
+            expected.update(
+                page=page,
+                page_end=page,
+                pages=media["pages"],
+                filename=media["filename"],
+                extraction="ocr" if page in media["ocr_pages"] else "text",
+            )
+        offset = 0
+        while True:
+            result = self.pair("read", args)
+            block = text[offset : offset + CHUNK]
+            stop = offset + len(block)
+            next_offset = start + stop if stop < len(text) else None
+            match(
+                result,
+                {
+                    "offset": start + offset,
+                    "limit": CHUNK,
+                    "total": len(text) if total is None else total,
+                    "next_offset": next_offset,
+                },
+                "wrong_text_range",
+            )
+            require(result["text"] == block, "text_mismatch")
+            if page is not None:
+                require(result.get("page_end_offset") == start + len(text), "wrong_page_boundary")
+            match(
+                result["citation"],
+                expected
+                | {
+                    "line_start": line,
+                    "line_end": line + block[:-1].count("\n"),
+                    "links": row["links"],
+                },
+                "wrong_text_citation",
+            )
+            if next_offset is None:
+                break
+            line += block.count("\n")
+            offset = stop
+            args["offset"] = next_offset
+        if page is None:
+            self.counts["markdown_texts"] += 1
+        else:
+            self.counts["pdf_pages"] += 1
+            self.counts["ocr_pages" if expected["extraction"] == "ocr" else "native_pages"] += 1
+            self.counts["blank_pages"] += int(not text.strip())
+
+
+def attachment(row, ref, bundle):
+    """Match the exposed file and its extraction class to the reference, not a generated path or ID."""
+    media = row["media"]
+    image = ref["kind"] == "image"
+    if image:
+        location, kind = IMAGES, "image"
+        props = {"width": ref["width"], "height": ref["height"], "method": "image"}
+    else:
+        if ref["part"] != "protocol-media" and ref["role"] == "datasheet":
+            location, kind = "datasheets", "datasheet"
+        elif ref["part"] != "protocol-media" and ref["role"] == "schematic":
+            location, kind = "schematics", "schematic_pdf"
+        else:
+            location, kind = PDFS, "document"
+        receipt = bundle.receipts[ref["sha256"]]
+        props = {"pages": receipt["pages"], "method": receipt["method"]}
+        require(media.get("ocr_pages", []) == (receipt["ocr_pages"] or []), "ocr_page_metadata")
+    status = "ready" if props["method"] in {"ocr", "text", "mixed"} else "skipped"
+    match(
+        row,
+        {
+            "collection": location,
+            "kind": kind,
+            "source": "product-media",
+            "source_rev": ref["source_rev"],
+            "mime": ref["mime"],
+            "size_bytes": ref["size_bytes"],
+            "parse_status": status,
+        },
+        "media_metadata",
+    )
+    match(
+        media,
+        props
+        | {
+            "role": ref["role"],
+            "filename": ref["filename"],
+            "legacy": ref["part"] == "legacy-media",
+            "grouped": "/" in row.get("sku", ""),
+        },
+        "media_binding",
+    )
+    require(
+        media.get("validation") == ref.get("validation")
+        and not {"link_sha256", "text_sha256"} & media.keys(),
+        "media_disclosure",
+    )
+    if location in {PDFS, IMAGES}:
+        role = "protocol" if location == PDFS and ref["part"] == "protocol-media" else ref["role"]
+        require(row["role"] == role, "wrong_attachment_role")
+
+
+def sources(row):
+    if group := row.get("source_citations"):
+        expected = set(row["related_products"])
+        if main := row.get("source_citation"):
+            require(
+                row["collection"] == "schematics"
+                and row["role"] == "base"
+                and {"product": row["product"], "sku": row["sku"], "citation": main} in group
+                and row["evidence_collection"] == main["collection"]
+                and row["evidence_line"] == main["line_start"],
+                "ambiguous_primary_source",
+            )
+            expected.add(row["product"])
+        require(
+            {r["product"] for r in group} == expected,
+            "ambiguous_owner",
+        )
+        return group
+    cite = row["source_citation"]
+    require(
+        row["evidence_collection"] == cite["collection"] and row["evidence_line"] == cite["line_start"],
+        "missing_evidence",
+    )
+    return [{"product": row["product"], "sku": row["sku"], "citation": cite}]
+
+
+def historical(reader, bundle, cite, ref, current):
+    """Legacy pages are absent from the current package. Verify the pinned historical source itself."""
+    item = reader.detail(cite["asset_id"])
+    check_file(item, current=False)
+    match(
+        item,
+        {
+            "doc_id": current["doc_id"],
+            "path": ref["path"],
+            "collection": PRODUCTS,
+            "source_rev": ref["source_rev"],
+            "sha256": ref["page_sha256"],
+            "product": ref["product"],
+            "sku": ref["sku"],
+            "current_revision": current["revision"],
+            "parse_status": "ready",
+        },
+        "legacy_page",
+    )
+    require(item["size_bytes"] <= MAX_JSON, "oversized_history")
+    text = reader.original(item, history=True)
+    reader.read(item, text)
+    bundle.texts[item["sha256"]] = text
+    reader.counts["legacy_pages"] += 1
+    return item
+
+
+def reviewed_reference(reader, bundle, row, items):
+    """A known rejected link can remain only as a disclosed, non-downloadable reference."""
+    match(
+        row,
+        {
+            "collection": "datasheets",
+            "kind": "datasheet",
+            "source": "product-media",
+            "source_rev": bundle.target,
+            "source_review": "mislabeled_report",
+        },
+        "unknown_reference",
+    )
+    cite = row.get("source_citation")
+    refs = [
+        r
+        for r in bundle.rejected_rows
+        if bundle.rejected[r["sha256"]] == row["source_review"]
+        and all(row[k] == r[k] for k in ("filename", "product", "sku"))
+        and (not cite or cite["line_start"] == r["line"])
+    ]
+    require(len({(r["sha256"], r["page_sha256"]) for r in refs}) == 1, "unverified_rejection")
+    ref = refs[0]
+    if cite:
+        page = items[PRODUCTS, ref["path"]]
+        match(
+            cite,
+            citation(page) | {"line_start": ref["line"], "line_end": ref["line"]},
+            "reference_citation",
+        )
+        require(not {"page", "page_end", "extraction"}.intersection(cite), "rejected_pdf_citation")
+    require(canonical(reader.detail(row["asset_id"])) == canonical(row), "reference_detail")
+    reader.counts["reference_only"] += 1
+    return ref["sha256"]
+
+
+def specific_sku(sku, ref):
+    """A narrowed SKU must belong to its page and respect explicit filename prefixes."""
+    codes = re.split(r"\s*/\s*", re.sub(r"^sku\s*:\s*", "", ref["sku"], flags=re.IGNORECASE))
+    if not sku or sku not in codes:
+        return False
+    # Older reviewed pilot files may not mention any SKU. A longer exact
+    # model prefix wins when a page also lists the unsuffixed model.
+    prefixes = [
+        code
+        for code in codes
+        if code and re.match(re.escape(code) + r"(?=$|[_. -])", ref["filename"], re.IGNORECASE)
+    ]
+    return not prefixes or sku == max(prefixes, key=len)
+
+
+def reconcile(reader, bundle, rows):
+    """Join on source page bytes, source role and attachment bytes. Preserve duplicate link positions."""
+    reader.pace.phase = "source_bindings"
+    require(all(row.get("sha256") not in bundle.rejected for row in rows), "rejected_original_visible")
+    items = {}
+    for row in rows:
+        collection = row["collection"]
+        if collection not in (PRODUCTS, PROTOCOLS):
+            continue
+        key = collection, row["path"]
+        require(key in bundle.pages and key not in items, "unexpected_source_page")
+        page = bundle.pages[key]
+        match(
+            row,
+            {"sha256": page["sha256"], "kind": "document", "locale": "zh_CN", "parse_status": "ready"},
+            "published_markdown",
+        )
+        if collection == PRODUCTS:
+            # An unchanged page retains the revision in which it first appeared.
+            match(row, {k: page[k] for k in ("product", "sku", "series")}, "product_identity")
+        else:
+            match(
+                row,
+                {"role": "protocol", "source_rev": bundle.target, "title": page["product"]},
+                "protocol_identity",
+            )
+        items[key] = row
+    require(items.keys() == bundle.pages.keys(), "missing_markdown")
+    direct, protocol, old, retained = set(), set(), {}, set()
+    for row in rows:
+        if row["collection"] == PRODUCTS:
+            continue
+        reader.context = {
+            "binding_sha256": digest(canonical([row["collection"], row["path"], row.get("sha256")]))
+        }
+        if row["availability"] == "reference_only":
+            rejected = reviewed_reference(reader, bundle, row, items)
+            require(rejected not in retained, "duplicate_reference")
+            retained.add(rejected)
+            continue
+        embed = row["collection"] == PROTOCOLS
+        sha = row["sha256"]
+        media = row.get("media", {})
+        proofs = sources(row)
+        for proof in proofs:
+            cite = proof["citation"]
+            parent = cite["sha256"]
+            line = cite["line_start"]
+            if embed:
+                key = sha, parent
+                candidates = bundle.embeds.get(key, [])
+                seen = protocol
+            else:
+                key = parent, media["role"], sha
+                candidates = bundle.bindings.get(key, [])
+                seen = direct
+            found = [
+                r
+                for r in candidates
+                if r["line"] == line and (embed or r["filename"] == media["filename"])
+            ]
+            require(found and key not in seen, "missing_or_duplicate_binding")
+            seen.add(key)
+            ref = found[0]
+            origin = PROTOCOLS if ref.get("part") == "protocol-media" else PRODUCTS
+            page = items[origin, ref["path"]]
+            if ref.get("part") == "legacy-media":
+                if parent not in old:
+                    old[parent] = historical(reader, bundle, cite, ref, page)
+                page = old[parent]
+                verify_line(bundle.texts[parent], ref)
+            match(cite, citation(page) | {"line_start": line, "line_end": line}, "source_citation")
+            require(
+                proof["product"] == ref["product"]
+                and type(line) is int
+                and line > 0
+                and cite.get("parser_version"),
+                "wrong_owner",
+            )
+            if proof["sku"] != ref["sku"]:
+                require(
+                    not embed and len(proofs) == 1 and specific_sku(proof["sku"], ref),
+                    "unrelated_sku",
+                )
+                reader.counts["specific_skus"] += 1
+            if not embed:
+                attachment(row, ref, bundle)
+                if len(proofs) == 1 or cite == row.get("source_citation"):
+                    require(
+                        row.get("series") == ref["series"]
+                        and any(media.get("label") == v["label"] for v in found),
+                        "attachment_label",
+                    )
+        if row.get("related_products") and not row.get("source_citations"):
+            # Product labels alone are insufficient for a secondary owner.
+            reader.counts["related_without_citations"] += len(row["related_products"])
+    reader.counts.update(
+        direct_bindings=len(direct),
+        missing_bindings=len(bundle.bindings.keys() - direct),
+        protocol_bindings=len(protocol),
+    )
+    reader.context = {}
+    require(
+        not reader.counts["related_without_citations"] and direct == bundle.bindings.keys(),
+        "incomplete_media_coverage",
+    )
+    require(protocol == bundle.embeds.keys(), "incomplete_protocol_coverage")
+
+
+def sample(rows):
+    """One reproducible representative per stratum, plus all OCR and reviewed outliers."""
+    selected, strata = set(), set()
+    for row in sorted(rows, key=lambda r: (r["sha256"], r["path"])):
+        media = row.get("media")
+        if not media:
+            selected.add(row["asset_id"])
+            continue
+        group = (
+            row["collection"],
+            row["mime"],
+            media["role"],
+            media["method"],
+            media.get("validation"),
+            media["grouped"],
+            media["legacy"],
+            row.get("evidence_collection"),
+            bool(row.get("source_citations")),
+        )
+        if group not in strata or media["legacy"] or media.get("validation") or media.get("ocr_pages"):
+            selected.add(row["asset_id"])
+        strata.add(group)
+    return selected
+
+
+def read_pages(reader, bundle, row, all_pages):
+    media = row["media"]
+    if media["method"] in {"restricted", "empty"}:
+        reader.counts[media["method"] + "_pdfs_skipped"] += 1
+        return
+    pages = bundle.pdf(row["sha256"])
+    total = sum(map(len, pages)) + len(pages) - 1
+    # Physical pages include covers and blanks. Every OCR page is checked
+    # even in the sample. Keep page offsets absolute across page requests.
+    selected = {1, (len(pages) + 1) // 2, len(pages), *media["ocr_pages"]}
+    for predicate in (lambda text: not text.strip(), lambda text: len(text) > CHUNK):
+        first = next((n for n, t in enumerate(pages, 1) if predicate(t)), None)
+        if first:
+            selected.add(first)
+    reader.counts["readable_pdfs"] += 1
+    reader.counts["readable_binding_pages"] += len(pages)
+    line, start = 1, 0
+    for n, text in enumerate(pages, 1):
+        if all_pages or n in selected:
+            reader.context["page"] = n
+            reader.read(row, text, page=n, start=start, line=line, total=total)
+        line += text.count("\n") + 1
+        start += len(text) + 1
+
+
+def run(reader, bundle, *, originals="sample", pdf_pages="sample"):
+    rows = reader.catalog()
+    reconcile(reader, bundle, rows)
+    rows = [r for r in rows if r["availability"] == "available"]
+    selected = sample(rows) if originals == "sample" else {r["asset_id"] for r in rows}
+    reader.counts["current_files"] = len(rows)
+    reader.counts["selected_originals"] = len(selected)
+    checked_pdfs = set()
+    for row in rows:
+        reader.context = {
+            "binding_sha256": digest(canonical([row["collection"], row["path"], row["sha256"]]))
+        }
+        reader.pace.phase = "originals/" + row["collection"]
+        if row["asset_id"] in selected:
+            reader.original(row)
+        if row["collection"] in (PRODUCTS, PROTOCOLS):
+            reader.read(row, bundle.texts[row["sha256"]])
+        elif row["collection"] != IMAGES:
+            reader.pace.phase = "pdf_pages/" + row["collection"]
+            full = pdf_pages == "all" or (pdf_pages == "unique" and row["sha256"] not in checked_pdfs)
+            read_pages(reader, bundle, row, full)
+            checked_pdfs.add(row["sha256"])
+    reader.context = {}
+    reader.pace.phase = "generation_fence"
+    reader.listing(PRODUCTS, "")
+    require(
+        reader.counts["originals"] == len(selected) + reader.counts["legacy_pages"],
+        "incomplete_downloads",
+    )
+    require(
+        reader.counts["markdown_texts"] == len(bundle.pages) + reader.counts["legacy_pages"],
+        "incomplete_markdown",
+    )
+    if pdf_pages == "all":
+        require(
+            reader.counts["pdf_pages"] == reader.counts["readable_binding_pages"], "incomplete_pages"
+        )
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument(
+        "--rejections", type=Path, help="Reviewed JSON map from SHA-256 to rejection code"
+    )
+    parser.add_argument(
+        "--expect", help="Reviewed input_sha256 for the exact set of manifests and receipts"
+    )
+    parser.add_argument(
+        "--offline", action="store_true", help="Check local bundle only, without contacting a service"
+    )
+    parser.add_argument(
+        "--lan-readonly", action="store_true", help="Confirm the HTTPS LAN guest before testing"
+    )
+    parser.add_argument("--originals", choices=("sample", "all"), default="sample")
+    parser.add_argument("--pdf-pages", choices=("sample", "unique", "all"), default="sample")
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Check all originals and all readable pages for every binding",
+    )
+    parser.add_argument(
+        "--qps", type=int, default=65, help="Maximum aggregate request starts per second, 1 to 74"
+    )
+    parser.add_argument(
+        "--progress",
+        action="store_true",
+        help="Print phase and request totals to stderr every 30 seconds",
+    )
+    args = parser.parse_args()
+    if args.full:
+        args.originals = args.pdf_pages = "all"
+    report = {"passed": False, "scope": "offline" if args.offline else "delivery"}
+    start = time.monotonic()
+    reader = None
+    try:
+        bundle = Bundle(args.bundle, args.rejections)
+        report["input"] = bundle.stats
+        require(args.expect is None or args.expect == bundle.seal, "different_bundle")
+        pace = Pace(args.qps, args.progress)
+        if args.offline:
+            for sha, info in bundle.receipts.items():
+                if info["method"] in {"ocr", "text", "mixed"}:
+                    bundle.pdf(sha)
+        else:
+            report.update(
+                originals=args.originals,
+                pdf_pages=args.pdf_pages,
+                reader="guest" if args.lan_readonly else "configured",
+            )
+            with client(lan_readonly=args.lan_readonly) as http:
+                http.event_hooks["request"].append(pace)
+                reader = Reader(http, pace)
+                if args.lan_readonly:
+                    verify_reader(http)
+                run(reader, bundle, originals=args.originals, pdf_pages=args.pdf_pages)
+        report["passed"] = True
+    except Mismatch as exc:
+        report["error"] = str(exc)
+    except Failure as exc:
+        report.update(exc.report)
+    except (
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        IndexError,
+        OSError,
+        EOFError,
+        zlib.error,
+        OverflowError,
+        RecursionError,
+    ) as exc:
+        report["error"] = type(exc).__name__
+    if reader:
+        report.update(
+            counts=reader.counts,
+            requests=pace.requests,
+            catalog_generation=reader.generation,
+            phase=pace.phase,
+        )
+        if reader.context and not report["passed"]:
+            report["failure_context"] = reader.context
+    report["elapsed_seconds"] = round(time.monotonic() - start, 2)
+    print(json.dumps(report, sort_keys=True))
+    return int(not report["passed"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
