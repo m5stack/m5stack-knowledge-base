@@ -22,6 +22,15 @@ from tests.web.browser import WIDTHS, btn, login
 from tests.web.lan import service
 
 DOCS = "docs-center"
+INTERNAL = "internal-docs"
+ORIGIN = "https://handbook.invalid"
+KEYS = "入门/01.md"
+STAFF_PAGES = {
+    KEYS: ("service", "# 申请 API Key\n\n填写示例表单，提交后查看申请进度。\n"),
+    "入门/02.md": ("tutorial", "# 选择 AI 工具\n\n按任务类型选择合适的 AI 工具。\n"),
+    "入门/03.md": ("example", "# 示例配置\n\n示例值 [REDACTED]。\n"),
+    **{f"示例/{i:02}.md": ("guide", f"# 演示指南 {i}\n\n切换到第 {i} 个示例。\n") for i in range(20)},
+}
 REVISION = "a" * 40
 START = "zh_CN/guide/ezdata2/第一步 + 开始.md"
 PUBLIC = "https://docs.m5stack.com/" + quote(START[:-3], safe="/")
@@ -85,7 +94,31 @@ def seed(store):
             "INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ("fixture", DOCS, DOCS, REVISION, "test", "c" * 64, len(PAGES), 1, now()),
         )
+        db.execute("INSERT INTO collections VALUES (?, 'sync', 1)", (INTERNAL,))
+        for i, (path, (role, text)) in enumerate(STAFF_PAGES.items()):
+            metadata = {
+                "source": INTERNAL,
+                "repo": INTERNAL,
+                "source_rev": "d" * 40,
+                "path": path,
+                "path_in_repo": "doc/" + path,
+                "family": path.split("/")[0],
+                "title": text.splitlines()[0][2:],
+                "locale": "zh_CN",
+                "role": role,
+            }
+            if "[REDACTED]" in text:
+                metadata["original_sha256"] = "e" * 64
+            publish(db, INTERNAL, f"intro-{i}", metadata, stage(store, path, text.encode()))
         identities = [
+            Policy(name="staff-search", scopes=["search"], search_collections=[INTERNAL]),
+            Policy(
+                name="dual",
+                scopes=["search", "text.read", "files.read"],
+                search_collections=[DOCS, INTERNAL],
+                text_collections=[INTERNAL],
+                files_collections=[INTERNAL],
+            ),
             Policy(name="search", scopes=["search"], search_collections=[DOCS]),
             Policy(name="outside", scopes=["search"], search_collections=["products-docs"]),
             Policy(
@@ -93,13 +126,146 @@ def seed(store):
                 scopes=["files.read", "text.read", "search", "write", "admin.write"],
                 files_collections=[DOCS],
                 text_collections=[DOCS],
-                search_collections=[DOCS, "products-docs", "rules"],
+                search_collections=[DOCS, INTERNAL, "products-docs", "rules"],
                 write_collections=["progress"],
             ),
         ]
         users = {p.name: issue(db, p, actor="local") for p in identities}
-    assert run(store, once=True) == {"ready": len(PAGES)}
+    assert run(store, once=True) == {"ready": len(PAGES) + len(STAFF_PAGES)}
     return users
+
+
+def staff_documents(page, origin, calls, width, dual, capture):
+    endpoint = origin + "/api/v1/search"
+    start = len(calls)
+    expect(btn(page, "搜索")).to_have_attribute("aria-current", "page")
+    entry = btn(page.locator("#sections"), "文档中心")
+    expect(entry).to_be_visible()
+    expect(btn(page.locator("#sections"), "产品教程")).to_have_count(0)
+    example = page.locator(".suggestions button").filter(has_text="如何申请 API Key？")
+    with page.expect_response(endpoint) as reply:
+        example.tap() if width <= 390 else example.press("Enter")
+    assert reply.value.request.post_data_json["collections"] == [INTERNAL]
+    assert reply.value.json()["retrieval"]["reason"] == "internal_docs"
+    expect(page.locator(".search .evidence").first).to_contain_text("填写示例表单")
+    assert [p for p in calls[start:] if p.startswith("/api/")] == ["/api/v1/search"]
+
+    def catalog(reply):
+        return reply.url == endpoint and reply.request.post_data_json.get("mode") == "catalog"
+
+    def browse(reply):
+        return reply.url == endpoint and reply.request.post_data_json.get("filters") == {
+            "source": INTERNAL
+        }
+
+    center = page.locator("section.center")
+    with page.expect_response(catalog) as inventory, page.expect_response(browse) as listing:
+        if dual:
+            page.goto(origin + "/#center")
+        elif width <= 390:
+            entry.tap()
+        else:
+            entry.press("Enter")
+    assert inventory.value.request.post_data_json == {"mode": "catalog", "collections": [INTERNAL]}
+    assert inventory.value.json()["catalog"]["total"] == len(STAFF_PAGES)
+    first = listing.value.request.post_data_json
+    assert first == {
+        "q": "",
+        "mode": "search",
+        "filters": {"source": INTERNAL},
+        "collections": [INTERNAL],
+        "limit": 20,
+        "retrieval": "local",
+    }
+    expect(entry).to_have_attribute("aria-current", "page")
+    expect(page).to_have_title("文档中心 · M5Stack 企业知识库")
+    expect(center.locator("h1")).to_have_text("文档中心")
+    expect(center.locator(".heading")).to_contain_text(f"{len(STAFF_PAGES)} 篇")
+    expect(center.locator(".toolbar:visible")).to_contain_text("全部文档")
+    articles = center.locator(".internal-docs article.evidence")
+    expect(articles).to_have_count(20)
+    expect(articles.first).to_contain_text("填写示例表单")
+    expect(articles.first).to_contain_text("入门 · 服务")
+    expect(articles.first.locator(".score-details")).to_have_count(0)
+    link = articles.first.get_by_role("link", name="查看内部来源")
+    expect(link).to_have_attribute("href", ORIGIN + "/docs/" + quote(KEYS))
+    expect(link).to_have_attribute("rel", "noopener noreferrer")
+    expect(link).to_have_attribute("referrerpolicy", "no-referrer")
+    masked = articles.filter(has_text="示例配置")
+    expect(masked.locator(".copy-note")).to_be_visible()
+    expect(masked.get_by_role("link")).to_have_count(0)
+    capture("staff" if dual else "search-only")
+    citation = articles.first.locator(".citation")
+    citation.locator("summary").press("Enter")
+    expect(citation).to_contain_text("第 3 行")
+    expect(citation).to_contain_text(KEYS)
+    capture("staff-citation" if dual else "search-only-citation")
+    saved = articles.first.element_handle()
+    with page.expect_response(browse):
+        btn(center, "刷新结果").press("Enter")
+    expect(center.locator(".results")).to_have_attribute("aria-busy", "false")
+    expect(btn(center, "刷新结果")).to_be_focused()
+    assert saved.evaluate("item => item.isConnected")
+    expect(citation).to_have_attribute("open", "")
+    citation.locator("summary").click()
+    with page.expect_response(browse) as following:
+        btn(center, "加载更多").click()
+    assert following.value.request.post_data_json == {**first, "limit": 40}
+    expect(articles).to_have_count(len(STAFF_PAGES))
+    assert len(set(articles.locator("h3").all_text_contents())) == len(STAFF_PAGES)
+    assert "/api/v1/center" not in calls[start:]
+    if not dual:
+        expect(center.get_by_role("navigation", name="文档来源")).to_have_count(0)
+        for label in ("读正文", "查看原件", "查看副本"):
+            expect(btn(center, label)).to_have_count(0)
+        assert not any(path.startswith(("/api/v1/files", "/api/v1/docs")) for path in calls[start:])
+    else:
+        read = btn(articles.first, "读正文")
+        read.press("Enter")
+        panel = page.get_by_role("dialog", name="阅读正文")
+        expect(panel.locator(".marked")).to_contain_text(["填写示例表单"])
+        assert any("line=3" in path and "asset_id=" in path for path in calls[start:])
+        page.keyboard.press("Escape")
+        expect(read).to_be_focused()
+        expect(btn(articles.first, "查看原件")).to_be_visible()
+        expect(btn(masked, "查看副本")).to_be_visible()
+    q = center.get_by_role("searchbox", name="搜索内部文档")
+    q.fill("怎么选择 AI 工具？")
+    with page.expect_response(endpoint) as answer:
+        q.press("Enter")
+    assert answer.value.request.post_data_json == {**first, "q": "怎么选择 AI 工具？", "filters": {}}
+    expect(articles.first).to_contain_text("按任务类型")
+    expect(center.locator(".route-report:visible")).to_contain_text("检索内部文档")
+    if dual:
+        public = btn(center, "产品教程")
+        staff = btn(center, "内部文档")
+        public.tap() if width <= 390 else public.press("Enter")
+        expect(public).to_have_attribute("aria-current", "location")
+        expect(center.get_by_role("searchbox")).to_have_accessible_name("搜索产品教程")
+        expect(center.get_by_role("searchbox")).to_have_value("")
+        btn(center, "EzData2 快速上手").click()
+        expect(center.locator(".docs-center article").first).to_contain_text("EzData2")
+        expect(btn(center, "读正文")).to_have_count(0)
+        staff.press("Enter")
+        expect(staff).to_be_focused()
+        expect(q).to_have_value("怎么选择 AI 工具？")
+        expect(articles.first).to_be_visible()
+        page.goto(origin + "/#tutorials")
+        expect(public).to_have_attribute("aria-current", "location")
+        expect(center.get_by_role("searchbox")).to_have_value("EzData2 快速上手")
+        page.goto(origin + "/#center")
+        expect(staff).to_have_attribute("aria-current", "location")
+        expect(q).to_have_value("怎么选择 AI 工具？")
+    q.fill("")
+    center.locator(".internal-docs select[name=family]").select_option("入门")
+    q.press("Enter")
+    expect(articles).to_have_count(3)
+    btn(center, "重置").click()
+    expect(articles).to_have_count(20)
+    if not dual:
+        page.goto(origin + "/#tutorials")
+        expect(entry).to_have_attribute("aria-current", "page")
+        assert "/api/v1/center" not in calls[start:]
 
 
 def journey(browser, origin, auth, width, output):
@@ -139,7 +305,7 @@ def journey(browser, origin, auth, width, output):
                 page.screenshot(path=output / f"{browser.browser_type.name}-{width}-{label}.png")
 
         page.goto(origin)
-        entry = btn(page, "服务与教程")
+        entry = btn(page, "产品教程")
         expect(entry).to_be_in_viewport()
         assert "/api/v1/center" not in calls
         page.route("**/api/v1/center", lambda r: r.fulfill(status=503), times=1)
@@ -155,8 +321,8 @@ def journey(browser, origin, auth, width, output):
         expect(page.locator(".brand img")).to_be_visible()
         assert page.locator(".brand img").evaluate("image => image.naturalWidth > 0")
         assert page.locator('link[rel="icon"]').get_attribute("href") == "/static/favicon.ico"
-        expect(page).to_have_title("服务与教程 · M5Stack 企业知识库")
-        expect(center.get_by_role("heading", level=1)).to_have_text("公开产品教程与服务")
+        expect(page).to_have_title("产品教程 · M5Stack 企业知识库")
+        expect(center.get_by_role("heading", level=1)).to_have_text("产品教程与服务")
         capture("start")
         version.press("Enter")
         panel = page.get_by_role("dialog")
@@ -273,7 +439,7 @@ def journey(browser, origin, auth, width, output):
             filters["role"].select_option("")
             q.press("Enter")
             expect(center).to_contain_text("最多显示前 100 项")
-            expect(center).to_contain_text("「文件」中的「文档中心」")
+            expect(center).to_contain_text("「文件」中的「产品教程」")
             for count in (40, 60, 80, 100):
                 btn(center, "加载更多").click()
                 expect(items).to_have_count(count)
@@ -355,12 +521,20 @@ def journey(browser, origin, auth, width, output):
         page.goto(origin + "/#center")
         expect(btn(page, "搜索")).to_have_attribute("aria-current", "page")
         expect(entry).to_have_count(0)
-        assert "/api/v1/center" not in calls[start:]
+        expect(btn(page, "文档中心")).to_have_count(0)
+        assert not {"/api/v1/center", "/api/v1/search"}.intersection(calls[start:])
         btn(page, "账户和退出登录").click()
         btn(page, "退出登录").click()
         expect(btn(page, "登录")).to_be_visible()
+        for profile in ("dual", "staff-search"):
+            switch(auth[profile])
+            staff_documents(page, origin, calls, width, profile == "dual", capture)
+            btn(page, "账户和退出登录").click()
+            btn(page, "退出登录").click()
+            expect(btn(page, "登录")).to_be_visible()
         switch(auth["管理与协作的临时身份"])
-        expect(entry).to_be_visible()
+        expect(btn(page, "文档中心")).to_be_visible()
+        expect(page.locator("#sections button")).to_have_count(8)
         capture("multi")
         assert not errors
 
@@ -385,5 +559,5 @@ def main():
 
 
 if __name__ == "__main__":
-    with patch.dict(os.environ, {"KB_MODEL_COLLECTIONS": ""}):
+    with patch.dict(os.environ, {"KB_MODEL_COLLECTIONS": "", "KB_PORTAL_ORIGIN": ORIGIN}):
         main()

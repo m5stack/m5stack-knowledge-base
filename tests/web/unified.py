@@ -26,6 +26,13 @@ CITATION = {
 }
 PAGE = {"type": "passage", "citation": CITATION, "snippet": "演示步骤 <b>仅为文本</b>"}
 LOCAL = {"route": "local", "reason": "internal_docs"}
+PRODUCT = {**PAGE, "citation": {"collection": "docs-center", "title": "产品使用指南"}}
+CATALOG = {
+    "collection": INTERNAL,
+    "total": 1,
+    "indexed": 1,
+    "facets": {"family": {"demo": 1}, "role": {"tutorial": 1}, "locale": {"zh_CN": 1}},
+}
 MIXED = "DemoBoard 的输入电压是多少，能一起找原理图吗？"
 FIRST = {"outcome": "found", "results": FILES[:1], "total": 2, "next_cursor": "second"}
 LAST = {"outcome": "found", "results": FILES[1:], "total": 2}
@@ -50,6 +57,7 @@ class Portal(Fixture):
             self.account["files_collections"].append(INTERNAL)
             self.account["text_collections"].append(INTERNAL)
         self.sent = []
+        self.catalog = CATALOG
         self.reply = answer(FACT, files=FIRST)
 
     def route(self, route):
@@ -58,6 +66,11 @@ class Portal(Fixture):
         if r.url == SEARCH:
             assert r.method == "POST" and r.headers.get("x-kb-request") == "web"
             self.sent.append(r.post_data_json)
+            if r.post_data_json.get("mode") == "catalog":
+                assert r.post_data_json == {"mode": "catalog", "collections": [INTERNAL]}
+                if isinstance(self.catalog, int):
+                    return route.fulfill(status=self.catalog, json={})
+                return route.fulfill(json={"catalog": self.catalog, "results": [], "total": 1})
             if isinstance(self.reply, int):
                 return route.fulfill(status=self.reply, json={"detail": "synthetic"})
             return route.fulfill(json=self.reply)
@@ -78,6 +91,7 @@ class Portal(Fixture):
                 }
             )
         if r.url == ORIGIN + "/api/v1/center":
+            self.calls.append("/center")
             return route.fulfill(
                 json={
                     "collection": "docs-center",
@@ -150,7 +164,7 @@ def journey(browser, width, shots, limited=False):
     expect(results.locator("blockquote")).to_have_text(PAGE["snippet"])
     button(form, "重置").click()
     if limited:
-        for tab in ("文件", "服务与教程", "规格"):
+        for tab in ("文件", "产品教程", "规格"):
             expect(button(page, tab)).to_have_count(0)
         expect(scope.locator("option")).to_have_count(2)
         expect(page.locator(".suggestions button")).to_have_count(1)
@@ -158,6 +172,14 @@ def journey(browser, width, shots, limited=False):
         expect(files).to_have_count(0)
         for action in ("读正文", "查看原件", "下载"):
             expect(button(results, action)).to_have_count(0)
+        mock.reply = answer(PAGE)
+        page.goto(ORIGIN + "/#center")
+        expect(button(page, "文档中心")).to_have_attribute("aria-current", "page")
+        expect(results.locator(".guide-preview")).to_have_count(1)
+        expect(button(page, "产品教程")).to_have_count(0)
+        expect(button(results, "读正文")).to_have_count(0)
+        expect(button(results, "查看原件")).to_have_count(0)
+        assert "/center" not in mock.calls
         assert not mock.errors, mock.errors
         page.close()
         return
@@ -243,11 +265,39 @@ def journey(browser, width, shots, limited=False):
     page.keyboard.press("Escape")
 
     # Deep links on an already-open session must still work without a login or reload.
+    mock.reply = answer(PAGE)
     page.goto(ORIGIN + "/#center")
-    expect(page.locator(".center h1")).to_have_text("公开产品教程与服务")
+    expect(page.locator(".center h1")).to_have_text("文档中心")
+    expect(button(page, "内部文档")).to_have_attribute("aria-current", "location")
     expect(button(page, "查看版本")).to_be_visible()
-    center = ask("教程", answer(PAGE))
+    expect(results.locator(".guide-preview h3")).to_have_text("演示指南")
+    assert "/center" not in mock.calls
+    capture("center")
+    center = ask("教程", {**answer(PAGE), "retrieval": LOCAL})
+    assert center["collections"] == [INTERNAL] and center["retrieval"] == "local"
+    expect(results.locator(".route-report")).to_contain_text("检索内部文档")
+    if width == 320:
+        # A stale or mismatched collection must never appear as an internal guide.
+        ask("错误集合", answer(PRODUCT))
+        expect(results.locator(".error")).to_contain_text("无法核对文档来源")
+        expect(results.locator("article")).to_have_count(0)
+        send(button(results, "重试"), answer(PAGE))
+        expect(results.locator("article")).to_have_count(1)
+        mock.catalog = 403
+        button(page, "刷新目录").press("Enter")
+        expect(page.locator(".center .heading .error")).to_be_visible()
+        expect(results.locator("article")).to_have_count(0)
+        expect(button(page, "查看版本")).to_have_count(0)
+        mock.catalog = CATALOG
+        button(page, "重试").click()
+        expect(button(page, "查看版本")).to_be_visible()
+        expect(results.locator("article")).to_have_count(1)
+    page.goto(ORIGIN + "/#tutorials")
+    expect(button(page, "产品教程")).to_have_attribute("aria-current", "location")
+    expect(button(page, "查看版本")).to_be_visible()
+    center = ask("教程", answer(PRODUCT))
     assert center["collections"] == ["docs-center"] and "mode" not in center
+    expect(results.locator(".evidence h3")).to_have_text("产品使用指南")
     page.goto(ORIGIN + "/#files")
     expect(button(page, "文件")).to_have_attribute("aria-current", "page")
     assert ask("原理图", answer(files=FIRST))["mode"] == "files"
@@ -257,6 +307,39 @@ def journey(browser, width, shots, limited=False):
     page.goto(ORIGIN + "/#agents")
     expect(page.locator(".agent-search")).to_contain_text("先用 search 提问")
     capture("agents")
+    assert not mock.errors, mock.errors
+    page.close()
+
+
+def open_from_login(browser, fragment, text):
+    """A cold link should open only the requested source and respect independent grants."""
+    page = browser.new_page(viewport={"width": 390 if text else 1440, "height": 850})
+    page.set_default_timeout(4000)
+    mock = Portal(page)
+    mock.logged_in = False
+    # Retain unrelated file or text scopes to check collection-level enforcement.
+    mock.account["files_collections" if text else "text_collections"].remove(INTERNAL)
+    mock.reply = answer(PAGE)
+    page.goto(ORIGIN + "/#" + fragment)
+    key = page.locator("#access-key")
+    expect(key).to_be_visible()
+    assert mock.calls == ["/me"] and not mock.sent
+    key.fill("fixture")
+    key.press("Enter")
+    expect(button(page, "文档中心")).to_have_attribute("aria-current", "page")
+    expect(button(page, "查看版本")).to_be_visible()
+    assert page.url == ORIGIN + "/"
+    if fragment == "tutorials":
+        expect(button(page, "产品教程")).to_have_attribute("aria-current", "location")
+        assert not mock.sent and mock.calls.count("/center") == 1
+        button(page, "内部文档").click()
+    else:
+        assert "/center" not in mock.calls
+    preview = page.locator(".guide-preview")
+    expect(preview).to_have_count(1)
+    expect(button(preview, "读正文")).to_have_count(int(text))
+    expect(button(preview, "查看原件")).to_have_count(int(not text))
+    assert len(mock.sent) == 2 and all(body["collections"] == [INTERNAL] for body in mock.sent)
     assert not mock.errors, mock.errors
     page.close()
 
@@ -276,6 +359,9 @@ def main():
                 print(engine, width, "passed")
             journey(browser, 320, args.screenshots, limited=True)
             print(engine, "internal search only passed")
+            open_from_login(browser, "center", text=True)
+            open_from_login(browser, "tutorials", text=False)
+            print(engine, "cold links and separate grants passed")
             browser.close()
 
 

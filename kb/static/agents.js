@@ -158,7 +158,7 @@ export function agentGuide(navigate) {
               '。敏感问题请同时指定 ', el('code', '', '"retrieval":"local"'),
               '。只看目录信息可用 ', el('code', '', '{"mode":"catalog","collections":["internal-docs"]}'), '。'),
           has('search') && person.search_collections.includes('docs-center') &&
-            el('p', '', '用 docs_center 浏览公开教程与服务的栏目，或在 search 中限定 docs-center。'),
+            el('p', '', '用 docs_center 浏览产品教程与服务的栏目，或在 search 中限定 docs-center。'),
           has('search') && el('p', '', '只查规格可用 facts。'),
           has('text.read') && el('p', '', '用 read 按引用中的文档标识、修订、文件标识和行号核对原文。'),
           has('files.read') && el('p', '', '用 list_files 浏览目录，find_files 筛选文件，get_original_file 核对下载信息。')))),

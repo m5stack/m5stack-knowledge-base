@@ -1,5 +1,5 @@
-import { api, button, compact, dateTime, dialog, el, field, icon, info, input, notify, select,
-  setBusy, status } from './core.js';
+import { api, button, collectionName, compact, dateTime, dialog, el, field, heading, icon, info, input,
+  notify, select, setBusy, status } from './core.js';
 
 const roles = { service: '服务', tutorial: '教程', reference: '参考资料', guide: '使用指南', example: '示例' };
 const locales = { zh_CN: '简体中文', en: 'English', ja: '日本語', multi: '多语言' };
@@ -14,8 +14,9 @@ const groups = {
 const display = (labels, value) => Object.hasOwn(labels, value) ? labels[value] : value;
 const number = count => count.toLocaleString('zh-CN');
 
-export function centerLabel(asset) {
-  if (asset.collection === 'internal-docs') return compact(['内部文档', display(locales, asset.locale)]);
+export function centerLabel(asset, browse = false) {
+  if (asset.collection === 'internal-docs') return browse ? compact([asset.family, display(roles, asset.role)])
+    : compact(['内部文档', display(locales, asset.locale)]);
   if (asset.collection !== 'docs-center') return '';
   return compact(Object.entries(groups).map(([key, [, labels]]) => display(labels, asset[key])));
 }
@@ -37,8 +38,8 @@ export const isCatalog = asset => asset.collection === 'docs-center' && catalogs
 export function catalogNotice(asset) {
   if (!isCatalog(asset)) return;
   return el('p', 'sub', sourcePath(asset) === 'json/download.json'
-    ? '本条收录软件链接目录。下载目录仅取得 JSON 文件，软件请到文档中心下载。'
-    : '本条收录文档中心的服务入口。目录中的链接指向其他页面，取件只包含 JSON 目录。');
+    ? '本条收录软件链接目录。下载目录仅取得 JSON 文件，软件请到产品文档站下载。'
+    : '本条收录产品文档站的服务入口。目录中的链接指向其他页面，取件只包含 JSON 目录。');
 }
 
 // Only the server's source metadata can supply a live link. Never interpret the
@@ -69,7 +70,7 @@ export function onlinePage(asset) {
     if (url.origin !== 'https://docs.m5stack.com' || url.username || url.password || url.search || url.hash
         || decodeURIComponent(url.pathname) !== '/' + route) return;
     return Object.assign(el('a', 'guide-link', '查看在线版'), {
-      href: url.href, target: '_blank', rel: 'noopener noreferrer', title: '在新标签页打开文档中心，内容可能已更新',
+      href: url.href, target: '_blank', rel: 'noopener noreferrer', title: '在新标签页打开产品文档站，内容可能已更新',
     });
   } catch {
     return;
@@ -77,7 +78,7 @@ export function onlinePage(asset) {
 }
 
 function showVersion(data) {
-  const { content } = dialog('文档中心版本');
+  const { content } = dialog(collectionName(data.collection) + '版本');
   content.append(info([
     ['收录文档', number(data.total) + ' 篇'],
     ['已索引', number(data.indexed) + ' 篇'],
@@ -88,16 +89,55 @@ function showVersion(data) {
   ]), el('p', 'sub', '需要复现某一步时，请核对引用的修订与行号。在线版可能已更新。'));
 }
 
+// Keep each source's form, citations and callbacks independent. Visiting one
+// collection does not fetch the other collection, even for a dual grant.
+export function documentCenter(sources, create) {
+  const internal = sources.includes('internal-docs');
+  const title = internal ? heading('文档中心', '按栏目浏览，或在本地搜索教程和服务说明。')
+    : heading('产品教程与服务', '在本地检索服务说明、开发步骤与示例代码，或选择分类后直接查询。');
+  const switcher = el('nav', 'subnav');
+  switcher.setAttribute('aria-label', '文档来源');
+  const panel = el('div', 'panel', sources.length > 1 && switcher);
+  const root = el('section', 'center', title, panel);
+  const views = new Map();
+  let current;
+  for (const source of sources) {
+    const tab = button(collectionName(source), () => show({ source }), 'section-button');
+    switcher.append(tab);
+    views.set(source, { tab });
+  }
+
+  function show(options) {
+    const source = options?.defaultSource ? sources[0] : options?.source || current || sources[0];
+    const selected = views.get(source);
+    if (!selected || source === current) return;
+    if (!selected.view) {
+      selected.view = create(source);
+      title.append(selected.view.catalog);
+      panel.append(selected.view.root);
+    }
+    current = source;
+    for (const [name, { tab, view }] of views) {
+      if (view) view.root.hidden = view.catalog.hidden = name !== source;
+      if (name === source) tab.setAttribute('aria-current', 'location');
+      else tab.removeAttribute('aria-current');
+    }
+  }
+  return { root, show };
+}
+
 // Load only counts available to this reader. Catalog changes take effect on the
 // next visit without a hard-coded allowlist of directories or document names.
-export function centerQuery(search, reset) {
-  const q = input('q', '服务名、型号或问题', 'search');
-  q.setAttribute('aria-label', '搜索服务与教程');
+export function centerQuery(source, search, reset) {
+  const internal = source === 'internal-docs';
+  const categories = internal ? { family: ['栏目', {}], role: groups.role } : groups;
+  const q = input('q', internal ? '标题、工具名或问题' : '服务名、型号或问题', 'search');
+  q.setAttribute('aria-label', '搜索' + collectionName(source));
   q.maxLength = 2048;
   const submit = button('查询', null, 'primary');
   const controls = {};
   const filters = el('div', 'center-filters');
-  let current;
+  let current, denied = false;
   const summary = status();
   const version = button('查看版本', () => showVersion(current), 'text');
   const reload = button('', load, 'quiet icon-only', 'refresh');
@@ -107,10 +147,11 @@ export function centerQuery(search, reset) {
   const catalog = el('div', 'actions center-catalog', summary, version, reload);
   const form = el('form', 'query center-query',
     el('div', 'search-box', el('div', 'query-line', icon('search'), q), submit), filters);
-  for (const [key, [label]] of Object.entries(groups)) {
+  for (const [key, [label]] of Object.entries(categories)) {
     const control = controls[key] = select(key, [], '全部' + label);
     control.disabled = true;
-    filters.append(field(label, control));
+    if (internal) control.setAttribute('aria-label', label);
+    filters.append(internal ? control : field(label, control));
   }
   filters.append(button('重置', () => {
     form.reset();
@@ -122,17 +163,19 @@ export function centerQuery(search, reset) {
     setBusy(reload, true);
     notify(summary, '正在读取文档目录…');
     try {
-      const data = await api('/center');
+      const data = internal
+        ? (await api('/search', { method: 'POST', body: { mode: 'catalog', collections: [source] } })).catalog
+        : await api('/center');
       const valid = n => Number.isSafeInteger(n) && n >= 0;
-      const facets = data.facets;
-      if (data.collection !== 'docs-center' || !valid(data.total) || !valid(data.indexed)
-          || data.indexed > data.total || !Object.keys(groups).every(key =>
+      const facets = data?.facets;
+      if (data?.collection !== source || !valid(data.total) || !valid(data.indexed)
+          || data.indexed > data.total || !Object.keys(categories).every(key =>
             facets?.[key] && !Array.isArray(facets[key]) && typeof facets[key] === 'object'
             && Object.values(facets[key]).every(valid))) throw new Error('文档目录格式异常。');
       for (const [key, control] of Object.entries(controls)) {
         // A removed category must not silently broaden the next query.
         const selected = control.value;
-        const labels = groups[key][1];
+        const labels = categories[key][1];
         const choices = Object.entries(facets[key]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
         if (selected && !Object.hasOwn(facets[key], selected)) choices.push([selected, 0]);
         control.options.length = 1;
@@ -142,15 +185,18 @@ export function centerQuery(search, reset) {
         control.value = selected;
         control.disabled = !choices.length;
       }
-      if (current && ['source_rev', 'coverage_sha256', 'indexed', 'total'].some(key => current[key] !== data[key])) reset();
+      const changed = current && ['source_rev', 'coverage_sha256', 'indexed', 'total'].some(key => current[key] !== data[key]);
+      if (denied || changed) reset();
+      denied = false;
       current = data;
       const count = number(data.total) + ' 篇';
       const indexed = data.indexed === data.total ? '' : '已索引 ' + number(data.indexed) + ' 篇';
       version.hidden = reload.hidden = false;
-      notify(summary, compact(['文档中心', count, indexed]));
+      notify(summary, compact([collectionName(source), count, indexed]));
     } catch (error) {
       if (error.status === 403) {
-        reset();
+        denied = true;
+        reset(false);
         current = null;
         version.hidden = reload.hidden = true;
         for (const field of Object.values(controls)) {
@@ -174,7 +220,12 @@ export function centerQuery(search, reset) {
     for (const [key, control] of Object.entries(controls)) {
       if (control.value) filters[key] = control.value;
     }
-    return { q: q.value.trim(), filters, collections: ['docs-center'], retrieval: 'local', limit: 20 };
+    // The search contract requires a question or filter. Scope an empty
+    // query to this source to get one authorized introduction per page.
+    if (internal && !q.value.trim() && !Object.keys(filters).length) filters.source = source;
+    const body = { q: q.value.trim(), filters, collections: [source], retrieval: 'local', limit: 20 };
+    if (internal) body.mode = 'search';
+    return body;
   }
   form.addEventListener('submit', event => {
     event.preventDefault();

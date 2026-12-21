@@ -32,14 +32,19 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     ? compact([result.product, result.attribute || result.key])
     : compact([result.product, result.heading || result.section || c.filename || collectionName(c.collection)]));
   const owner = path && result.product && !path.includes(result.product) ? result.product : '';
-  const context = centerLabel(c) || owner;
+  const context = centerLabel(c, browse) || owner;
   const copy = isCopy(c);
-  const body = el('article', 'evidence', context && el('p', 'sub', context), el('h3', '', title || '原文证据'),
-    catalogNotice(c), copy && copyNotice());
+  const preview = browse && c.collection === 'internal-docs';
+  const label = context && el('p', 'sub', context);
+  const name = el('h3', '', title || '原文证据');
+  const body = preview ? el('article', 'evidence guide-preview', el('header', '', name, label))
+    : el('article', 'evidence', label, name, catalogNotice(c));
+  if (copy) body.append(copyNotice());
   const review = result.review_required === true;
   if (review) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
-      result.scores?.jev != null ? '候选原文尚未确认，请核对来源和适用条件。' : '相关规格原文，请核对字段和适用条件。'));
+      c.collection === 'internal-docs' ? '请打开相关章节核对具体步骤。'
+        : result.scores?.jev != null ? '候选原文尚未确认，请核对来源和适用条件。' : '相关规格原文，请核对字段和适用条件。'));
   } else if (result.matched_condition) {
     const values = el('dl', 'condition-values',
       el('dt', '', '匹配条件与数值'), el('dd', 'fact-value', result.matched_condition));
@@ -62,7 +67,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     const summary = compact([collectionName(c.collection), c.path || c.filename,
       c.hardware_version && '硬件 ' + c.hardware_version, c.version && '资料 ' + c.version,
       c.revision && `修订 ${c.revision}`, position(c)]);
-    const details = el('details', 'citation', el('summary', '', summary), info([
+    const details = el('details', 'citation', el('summary', '', preview ? '引用' : summary), info([
+      ['出处', preview ? summary : ''],
       ['文档标识', c.doc_id], [copy ? '副本标识' : '原件标识', c.asset_id], ['SHA-256', c.sha256],
       ['规格原文', result.type === 'fact' ? result.snippet : null],
       ['SKU', c.sku], ['快照', c.source_rev !== c.commit && c.source_rev || ''],

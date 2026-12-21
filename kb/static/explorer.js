@@ -8,7 +8,7 @@ import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
 import { centerLabel, centerQuery, isCopy, isPage } from './center.js';
 
-const titles = { files: '文件库', search: '搜索知识库', facts: '规格查询', center: '公开产品教程与服务' };
+const titles = { files: '文件库', search: '搜索知识库', facts: '规格查询' };
 const attributes = new Map(Object.entries({
   gross_weight: '毛重', product_weight: '产品重量', package_size: '包装尺寸', dimensions: '产品尺寸',
   runtime: '续航时间', battery_capacity: '电池容量', pmic: '电源管理芯片', camera: '摄像头',
@@ -32,7 +32,6 @@ const instructions = {
   files: '按产品和版本查找原件，或从集合目录逐级浏览。',
   search: '直接提问，或按集合、型号和版本筛选资料。',
   facts: '核对产品参数与适用条件。输入多个型号可以对比同一项规格。',
-  center: '在本地检索服务说明、开发步骤与示例代码，或选择分类后直接查询。',
 };
 const narrow = window.matchMedia('(max-width: 860px)');
 
@@ -322,7 +321,7 @@ function refineQuery(form, data) {
   return el('div', 'actions clarify', choices, apply, edit);
 }
 
-export function explorer(mode, navigate) {
+export function explorer(mode, navigate, source) {
   const files = mode === 'files';
   const unified = mode === 'search';
   const withFiles = unified && has('files.read') && person.files_collections.length > 0;
@@ -332,8 +331,9 @@ export function explorer(mode, navigate) {
   const upload = files && writable().length > 0
     && button('上传原件', () => navigate('write', { tab: 'upload' }), 'outline', 'upload');
   const center = mode === 'center';
-  const title = heading(titles[mode], instructions[mode], upload);
-  const root = el('section', 'explorer ' + mode, title);
+  const internal = source === 'internal-docs';
+  const title = !center && heading(titles[mode], instructions[mode], upload);
+  const root = el('section', 'explorer ' + (source || mode), title);
   if (!allowed.length) {
     root.append(el('div', 'panel', empty('暂无获准集合', '请联系管理员核对当前账户的授权。')));
     return { root };
@@ -348,8 +348,7 @@ export function explorer(mode, navigate) {
   refresh.setAttribute('aria-label', '刷新结果');
   refresh.title = '刷新结果';
   const directory = files && directoryTree(allowed, browse);
-  const form = center ? centerQuery(search, start) : makeQuery(mode, allowed, search, start);
-  if (center) title.append(form.catalog);
+  const form = center ? centerQuery(source, search, start) : makeQuery(mode, allowed, search, start);
   const showDetail = (id, selection) => openAsset(id, navigate, selection);
   const attachment = withFiles ? attachedFiles(showDetail, message, load, search) : null;
   const toolbar = el('div', 'toolbar', breadcrumb, resultCount, attachment?.jump, refresh);
@@ -363,7 +362,8 @@ export function explorer(mode, navigate) {
   const results = el('section', 'results', toolbar, message, outcome, report, review, body, pager, attachment?.section, batch?.bar);
   const busyButtons = [refresh, form.submit, more, attachment?.more].filter(Boolean);
   const pane = el('div', files ? 'split' : '', files && directory.tree, results);
-  root.append(el('div', 'panel', form.form, pane));
+  if (center) root.append(form.form, pane);
+  else root.append(el('div', 'panel', form.form, pane));
   let current, lastDirectory, next, loading, inFlight;
   const rows = new Map();
   let clearReview;
@@ -459,7 +459,7 @@ export function explorer(mode, navigate) {
     for (const btn of busyButtons) setBusy(btn, false);
   }
 
-  function start() {
+  function start(browseGuides = true) {
     if (files) return browse(defaultCollection);
     cancelPending();
     report.replaceChildren();
@@ -469,6 +469,11 @@ export function explorer(mode, navigate) {
     pager.hidden = toolbar.hidden = true;
     if (unified) {
       body.replaceChildren(suggestions(form));
+      return;
+    }
+    if (internal) {
+      body.replaceChildren();
+      if (browseGuides) load({ request: form.request() });
       return;
     }
     if (center) {
@@ -526,7 +531,7 @@ export function explorer(mode, navigate) {
       breadcrumb.replaceChildren(breadcrumbs(target, browse));
       directory.highlight(target, data.directories);
     } else {
-      const title = browsing ? '分类浏览' : '查询结果';
+      const title = !browsing ? '查询结果' : target.request.filters.source ? '全部文档' : '分类浏览';
       breadcrumb.replaceChildren(el('strong', '', clarify ? '请补充查询条件' : title));
       if (files) {
         directory.highlight();
@@ -569,8 +574,8 @@ export function explorer(mode, navigate) {
       if (data.degraded === 'index_unavailable') note.push('内容索引暂不可用，请稍后重试。');
       else if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
       if (center && data.total > 100) {
-        note.push('最多显示前 100 项。可按类型、语言或栏目缩小范围。');
-        if (canReadFile('docs-center')) note.push('浏览全部文档请前往「文件」中的「文档中心」。');
+        note.push('最多显示前 100 项。可按类型或栏目缩小范围。');
+        if (canReadFile(source)) note.push('浏览全部文档请前往「文件」中的「' + collectionName(source) + '」。');
       } else if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
       const explanation = clarify || center ? '' : searchInfo(data, hasGaps);
       const actions = clarify ? [refineQuery(form, data)] : [];
@@ -632,6 +637,9 @@ export function explorer(mode, navigate) {
       }
       const data = files && !target.collection ? reply.files : reply;
       if (!data) throw new Error('未收到文件查询结果，请重新查询。');
+      if (center && (!Array.isArray(data.results) || data.results.some(item => item?.citation?.collection !== source))) {
+        throw new Error('无法核对文档来源，请重新查询。');
+      }
       if (!cursor || !files) {
         rows.clear();
         batch?.reset();
@@ -673,14 +681,14 @@ export function explorer(mode, navigate) {
       if (files && data.evidence?.length) children.push(fileEvidence(data, showDetail));
       if (!rows.size && !filesOnly && (files || !['ambiguous', 'insufficient_evidence'].includes(data.outcome))) {
         children.push(target.collection ? empty('此目录为空', '可以切换其他集合，或使用上方的查找。')
-          : empty('没有符合条件的结果', center ? '试试更短的关键词，或放宽语言和栏目筛选。' : '请核对型号、资料版本与查询范围。'));
+          : empty('没有符合条件的结果', center ? '试试更短的关键词，或重置筛选条件。' : '请核对型号、资料版本与查询范围。'));
       } else if (files && data.results.length) {
         children.push(fileColumns(data.results.some(isCopy)));
       }
       children.push(...rows.values());
       syncRows(body, children, rows);
       batch?.sync();
-      if (submitted && !root.hidden && document.activeElement === focus && form.q.value === question) {
+      if (submitted && !root.closest('[hidden]') && document.activeElement === focus && form.q.value === question) {
         const choices = outcome.querySelector('select');
         const title = breadcrumb.firstElementChild;
         title.tabIndex = -1;
@@ -717,5 +725,5 @@ export function explorer(mode, navigate) {
   }
 
   start();
-  return { root };
+  return { root, catalog: form.catalog };
 }

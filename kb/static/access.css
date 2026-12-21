@@ -23,11 +23,37 @@
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
   align-items: end; gap: 12px 20px; margin-top: 14px;
 }
+.internal-docs .center-filters { grid-template-columns: repeat(2, minmax(0, 200px)) auto; justify-content: start; }
+.internal-docs .center-filters button { justify-self: start; }
+/* Keep descriptions and per-document actions together in the directory. */
+.guide-preview { display: flex; flex-direction: column; padding-block: 16px 8px; }
+.guide-preview header { display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; }
+.guide-preview .sub { margin: 0; }
+.guide-preview blockquote { font-size: 14px; padding-block: 8px 4px; }
+.guide-preview .citation { min-width: 44px; }
+.guide-preview .citation[open] { width: 100%; }
+.guide-preview .actions { margin-left: auto; }
+@media (min-width: 960px) {
+  .internal-docs .matches:has(.guide-preview) {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .guide-preview:nth-child(even) { border-left: 1px solid var(--m5-line); }
+  .internal-docs .query {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 36%); gap: 24px; align-items: center;
+  }
+  .internal-docs .center-filters { margin: 0; gap: 12px; }
+}
+@media (max-width: 420px) {
+  .guide-preview .source .actions { gap: 4px; }
+  .guide-preview .actions :is(.text, .guide-link) { padding-inline: 2px; }
+  .guide-preview .actions .icon { display: none; }
+}
 .copy-note { color: var(--warning); font-size: 13px; }
 .copy-note strong { margin-right: 8px; }
 .evidence .copy-note { margin-top: 6px; }
 .source:has(.guide-link) { flex-wrap: wrap; gap: 0 16px; }
 .source:has(.guide-link) .actions { max-width: 100%; }
+.guide-preview .source { flex-direction: row; flex-wrap: wrap; gap: 0 4px; margin-top: auto; }
 .source .guide-link { padding-inline: 8px; }
 .mast-inner:has(#sections > :nth-child(7)) { gap: 18px; }
 .access-help .panel { display: grid; gap: 16px; }
@@ -136,6 +162,8 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
 @media (max-width: 700px) {
   .center-filters { gap: 8px 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .center-filters .quiet { justify-self: end; }
+  .internal-docs .center-filters { gap: 8px; }
+  .internal-docs .center-filters button { padding-inline: 4px; }
   .center-query .query-line input { padding-inline: 10px; }
   .center .center-catalog { width: 100%; }
 }

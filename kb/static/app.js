@@ -1,6 +1,7 @@
 import { $, afterDialogClose, api, button, collectionName, dateTime, dialog, el, has, heading, icon, info, person,
   run, scopes, status } from './core.js';
 import { explorer } from './explorer.js';
+import { documentCenter } from './center.js';
 import { openAsset } from './original.js';
 import { readerForm } from './evidence.js';
 import { workspace } from './write.js';
@@ -177,7 +178,13 @@ function shortcut(hash = location.hash) {
     return ['admin', { keys: hash === '#keys', retrieval: hash === '#retrieval' }];
   }
   if (hash === '#agents') return ['agents'];
-  for (const id of ['search', 'files', 'facts', 'center']) {
+  if (pages.has('center')) {
+    if (hash === '#center') return ['center', { defaultSource: true }];
+    if (hash === '#tutorials' && person.search_collections.includes('docs-center')) {
+      return ['center', { source: 'docs-center' }];
+    }
+  }
+  for (const id of ['search', 'files', 'facts']) {
     if (hash === '#' + id && pages.has(id)) return [id];
   }
 }
@@ -229,11 +236,15 @@ function start(me) {
   if (searchable) addPage('search', '搜索', () => explorer('search', navigate));
   if (has('files.read')) addPage('files', '文件', () => explorer('files', navigate));
   if (searchable) {
-    if (person.search_collections.includes('docs-center')) {
-      const center = addPage('center', '服务与教程', () => explorer('center', navigate));
+    const guides = ['internal-docs', 'docs-center'].filter(id => person.search_collections.includes(id));
+    if (guides.length) {
+      const internal = guides[0] === 'internal-docs';
+      const label = internal ? '文档中心' : '产品教程';
+      const center = addPage('center', label, () =>
+        documentCenter(guides, source => explorer('center', navigate, source)));
       center.classList.add('center-tab');
-      center.replaceChildren(el('span', 'full-text', '服务与教程'), el('span', 'short-text', '教程'));
-      center.setAttribute('aria-label', '服务与教程');
+      center.replaceChildren(el('span', 'full-text', label), el('span', 'short-text', internal ? '文档' : '教程'));
+      center.setAttribute('aria-label', label);
     }
     if (person.search_collections.some(id => !['rules', 'docs-center', 'internal-docs'].includes(id))) {
       addPage('facts', '规格', () => explorer('facts', navigate));

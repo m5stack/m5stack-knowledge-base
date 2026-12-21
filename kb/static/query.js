@@ -12,7 +12,7 @@ export function makeQuery(mode, collections, search, reset) {
   const facts = mode === 'facts';
   const unified = mode === 'search';
   const range = select('collection', collections.map(id => {
-    const name = unified && id === 'docs-center' ? '公开教程与服务' : collectionName(id);
+    const name = collectionName(id);
     return [id, unified && !person.search_collections.includes(id) ? name + '（仅文件）' : name];
   }), '全部集合');
   range.setAttribute('aria-label', '查询集合');
