@@ -108,3 +108,39 @@ def test_republish_drops_old_anchors_and_fields_are_scored_separately():
 )
 def test_sensitive_title_not_exported(text):
     assert not titles.public_text(text)
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "DELETE FROM titles WHERE kind='field'",
+        "DELETE FROM titles WHERE kind='section' AND line=9",
+        "DELETE FROM title_seals",
+        "UPDATE table_headers SET header_line=1",
+        "UPDATE titles SET breadcrumb='unexpected' WHERE kind='section'",
+    ],
+)
+def test_a_plausible_but_incomplete_title_catalog_is_not_a_rollback_candidate(corruption):
+    with closing(sqlite3.connect(":memory:")) as db:
+        knowledge.init_index(db)
+        asset = page()
+        knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+        assert titles.valid(db, ["s1"], exact=True)
+        db.execute(corruption)
+        assert not titles.valid(db, ["s1"], exact=True)
+
+
+def test_table_fields_count_only_in_title_bm25_and_coverage():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        knowledge.init_index(db)
+        asset = page()
+        knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+        for q, channel, unused in [("产品重量", "title", "content"), ("7.1g", "content", "title")]:
+            rows, _ = knowledge._passages(db, {"s1": asset}, q, 8)
+            titles.score(db, q, rows, knowledge._tokens)
+            hit = rows[0]
+            assert hit["title_source"]["field"] == "产品重量"
+            assert hit["scores"][channel] == 1 and hit["scores"][unused] == 0
+            assert hit["scores"]["bm25_" + channel] == hit["score"] > 0
+            assert hit["scores"]["bm25_" + unused] == 0

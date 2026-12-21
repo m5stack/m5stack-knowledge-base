@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -17,7 +18,14 @@ CREATE TABLE IF NOT EXISTS titles(
     label TEXT NOT NULL, source TEXT NOT NULL, breadcrumb TEXT NOT NULL,
     text_hash TEXT NOT NULL, PRIMARY KEY(asset_id,kind,line,label)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS titles_hash ON titles(text_hash)
+CREATE INDEX IF NOT EXISTS titles_hash ON titles(text_hash);
+CREATE TABLE IF NOT EXISTS title_seals(
+    asset_id TEXT PRIMARY KEY, checksum TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS table_headers(
+    asset_id TEXT NOT NULL, line INTEGER NOT NULL, header_line INTEGER NOT NULL,
+    PRIMARY KEY(asset_id,line)
+) WITHOUT ROWID
 """
 
 
@@ -96,26 +104,46 @@ def derive(asset: dict, parsed: Parsed):
             yield Title("field", f.line, label, "attribute")
 
 
+def split_field(snippet, label):
+    """Only split an exact printed first cell. Never split arbitrary prose or conditions."""
+    if label:
+        first, separator, value = snippet.lstrip().removeprefix("|").partition("|")
+        if separator and first.strip() == label:
+            return label, value
+    return "", snippet
+
+
+def _seal(rows, headers):
+    return hash_label(
+        json.dumps((sorted(rows), sorted(headers)), ensure_ascii=False, separators=(",", ":"))
+    )
+
+
 def publish(db, asset, parsed):
     roots = iter(derive(asset, parsed))
     root = next(roots)
     sid = asset["asset_id"]
-    db.execute("INSERT INTO titles VALUES(?,?,?,?,?,?,?)", root.record(sid))
-    db.executemany("INSERT INTO titles VALUES(?,?,?,?,?,?,?)", (t.record(sid) for t in roots))
+    rows = [root.record(sid), *(t.record(sid) for t in roots)]
+    headers = [(sid, n, h) for n, h in parsed.table_headers.items()]
+    db.executemany("INSERT INTO titles VALUES(?,?,?,?,?,?,?)", rows)
+    db.executemany("INSERT INTO table_headers VALUES(?,?,?)", headers)
+    db.execute("INSERT INTO title_seals VALUES(?,?)", (sid, _seal(rows, headers)))
     return root
 
 
-def valid(db, asset_ids, *, exact=False):
+def valid(db, asset_ids, *, exact=False, sealed=True):
     """A damaged title catalog must not be promoted as a complete index."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='titles'").fetchone():
         return False
     expected = set(asset_ids)
     roots = set()
-    for sid, kind, line, name, source, checksum, lines in db.execute(
+    records = {}
+    bounds = {}
+    for sid, kind, line, name, source, breadcrumb, checksum, lines in db.execute(
         """WITH sizes AS MATERIALIZED (
             SELECT asset_id,length(text)-length(replace(text,char(10),''))+1 AS n FROM extracted
         )
-        SELECT t.asset_id,kind,line,label,source,text_hash,n FROM titles t
+        SELECT t.asset_id,kind,line,label,source,breadcrumb,text_hash,n FROM titles t
         LEFT JOIN sizes USING(asset_id)"""
     ):
         if sid not in expected:
@@ -130,7 +158,23 @@ def valid(db, asset_ids, *, exact=False):
             roots.add(sid)
         elif kind not in ("section", "field") or not 1 <= line <= lines:
             return False
-    return roots == expected
+        records.setdefault(sid, []).append((sid, kind, line, name, source, breadcrumb, checksum))
+        bounds[sid] = lines
+    if roots != expected or not sealed:
+        return roots == expected
+    headers = {}
+    for sid, line, first in db.execute("SELECT * FROM table_headers"):
+        if sid not in expected:
+            if exact:
+                return False
+            continue
+        if not 1 <= first < line <= bounds[sid]:
+            return False
+        headers.setdefault(sid, []).append((sid, line, first))
+    checksums = dict(db.execute("SELECT * FROM title_seals"))
+    if exact and set(checksums) != expected:
+        return False
+    return all(checksums.get(sid) == _seal(records[sid], headers.get(sid, [])) for sid in expected)
 
 
 def at(db, row):
@@ -152,8 +196,15 @@ def at(db, row):
         info["document_line"] = doc[2]
     if section and section[1]:
         info.update(section=section[1], section_line=section[2])
-    if row.get("attribute"):
-        info.update(field=clean(row["attribute"]))
+    field = row.get("attribute") or row.get("field_title")
+    if not field and cite["line_end"] == line:
+        anchor = db.execute(
+            "SELECT label FROM titles WHERE asset_id=? AND kind='field' AND line=? LIMIT 1", (sid, line)
+        ).fetchone()
+        if anchor:
+            field = split_field(row.get("snippet", ""), anchor[0])[0]
+    if field:
+        info.update(field=clean(field))
     return info
 
 
@@ -180,7 +231,7 @@ def score(db, query, results, tokenize):
         if row["type"] == "fact":
             content = " ".join(row.get(k) or "" for k in ("value", "unit", "condition"))
         else:
-            content = row.get("snippet") or ""
+            _, content = split_field(row.get("snippet") or "", info.get("field"))
         scores = row.setdefault("scores", {})
         scores.update(title=fraction(title), content=fraction(content))
 

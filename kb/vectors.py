@@ -127,6 +127,8 @@ def scan(store, db, settings, *, verify=False):
     counts = Counter()
     if records:
         with store.connect(index=True) as idx:
+            if verify and not titles.valid(idx, records):
+                raise Unavailable("invalid_title")
             for node in anchors(idx, records):
                 counts[node.kind] += 1
                 names[node.key] = node.label

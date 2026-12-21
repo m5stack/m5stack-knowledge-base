@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-PARSER_VERSION = "local-4"
+PARSER_VERSION = "local-5"
 # A fact must fit in a search snippet. Longer cells remain searchable as passages.
 MAX_SNIPPET = 400
 MAX_TEXT = 16 * 1024 * 1024
@@ -48,6 +48,9 @@ class Parsed:
     page_starts: list[int] = field(default_factory=list)
     # Only syntax recognized outside fenced code can create a title anchor.
     headings: list[tuple[int, int, str]] = field(default_factory=list)
+    # Bind non-specification measurements to their printed column headers.
+    # Values and mode names are never promoted to titles by this mapping.
+    table_headers: dict[int, int] = field(default_factory=dict)
 
 
 def _plain(s: str) -> str:
@@ -165,6 +168,7 @@ def _table(
 ) -> None:
     if len(row) != len(header) or len(row) < 2:
         return
+    parsed.table_headers[line] = header_line
     owner = asset.get("product") or asset.get("subject") or ""
     fields = [s.casefold() for s in header]
 

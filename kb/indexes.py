@@ -52,7 +52,9 @@ def validate(idx, rows, parser):
     versions = dict(idx.execute("SELECT asset_id,parser FROM extracted"))
     check(versions == dict.fromkeys(rows, parser), 409, "Index does not cover all ready revisions")
     if parser not in {"local-1", "local-2", "local-3"}:
-        check(titles.valid(idx, rows, exact=True), 409, "Invalid title index")
+        check(
+            titles.valid(idx, rows, exact=True, sealed=parser != "local-4"), 409, "Invalid title index"
+        )
     check(
         not idx.execute(
             """WITH bounds AS MATERIALIZED (

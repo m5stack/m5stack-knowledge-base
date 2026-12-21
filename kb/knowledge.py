@@ -78,6 +78,8 @@ def _tokens(text: str) -> list[str]:
 
 
 def discard(db: sqlite3.Connection, sid: str) -> None:
+    db.execute("DELETE FROM title_seals WHERE asset_id=?", (sid,))
+    db.execute("DELETE FROM table_headers WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM chunks WHERE asset_id=?", (sid,))
@@ -96,13 +98,18 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
     if document.label not in identity:
         identity.append(document.label)
     title = _tokens(" ".join(identity))
+    fields = {f.line: f.attribute for f in parsed.facts if f.origin == "spec"}
     length = 0
     for passage in parsed.passages:
         cursor = db.execute(
             "INSERT INTO chunks(asset_id,line_start,line_end,page,heading,snippet) VALUES(?,?,?,?,?,?)",
             (sid, passage.line_start, passage.line_end, passage.page, passage.heading, passage.snippet),
         )
-        heading, body = _tokens(passage.heading), _tokens(passage.snippet)
+        # Moving a printed label between equal-weight FTS columns preserves TF,
+        # IDF and document length. The same label must not score as body as well.
+        label = fields.get(passage.line_start)
+        field_title, value = titles.split_field(passage.snippet, label)
+        heading, body = _tokens(passage.heading) + _tokens(field_title), _tokens(value)
         length += len(title) + len(heading) + len(body)
         db.execute(
             "INSERT INTO chunks_fts(rowid,title,heading,body) VALUES(?,?,?,?)",
@@ -731,6 +738,7 @@ def query(
     mode: str,
     *,
     members: list[dict] | None = None,
+    context: dict | None = None,
 ) -> dict:
     """Use ready assets for evidence and all visible members for coverage.
 
@@ -946,6 +954,20 @@ def query(
     ):
         required = [w for w in unknown if not re.fullmatch(r"\d{2,5}x\d{2,5}", w)]
     unresolved = any(not technical.interface_word(word) for word in required)
+    if context is not None:
+        context.update(
+            scope=scope,
+            rest=rest,
+            keys=keys,
+            unknown=required,
+            family=family,
+            api_scope=api_scope,
+            scoped=scoped,
+            unresolved=unresolved,
+            literal=bool(literal_key),
+            raw_count=raw_count,
+            procedure=bool(procedure),
+        )
     if scoped and not (
         unresolved or api_question or attribute or family or ask_condition or conflict or literal_key
     ):
@@ -977,6 +999,8 @@ def query(
         )
         explanation = prose.refine(db, scope, rest, keys, mode, initial, limit=limit, required=unknown)
         if explanation is not initial:
+            if context is not None:
+                context["prose"] = True
             items = explanation["results"]
             passage_count = explanation["total"]
             response["outcome"] = explanation["outcome"]
