@@ -43,6 +43,11 @@ _SAME = (
     (r"([内外])(?:面|侧|边)", r"\1部"),
     (r"上行(?:和|与|、)下行|下行(?:和|与|、)上行", "上下行"),
     (r"([上下])行速度", r"\1行速率"),
+    # End-to-end displacement is travel, distinct from a knob or shaft length.
+    (
+        r"(?:从头到尾|从一端到另一端|到底)(?:能|可|可以)?(?:滑动?|移动|推)(?:多远|多少距离)",
+        "行程是多少",
+    ),
 )
 _ASK = re.compile(
     "多少|多大|多长|多高|多快|多远|多宽|多厚|多深|多久|几[个路级档度位秒瓦安伏米种台次]|"
@@ -155,7 +160,7 @@ _UNITS = [
         (r"功率|几瓦|多少瓦(?!时)", r"[kmμ]?w|dbm|[微毫千]?瓦(?!时)"),
         (r"阻值|阻抗|欧姆", r"[km]?ω|[km]?ohms?|千欧|欧姆|k"),
         (
-            rf"距离|{_DIMENSION.pattern}|多长|多宽|多厚|多深|厘米|毫米|几米",
+            rf"距离|行程|{_DIMENSION.pattern}|多长|多宽|多厚|多深|厘米|毫米|几米",
             r"(?:k|c|m|μ)?m|[厘毫微千]?米",
         ),
         (r"脉宽|延迟时间|响应时间|时延|计时周期|毫秒|微秒", r"[mμn]?s|[毫微纳]?秒"),
@@ -538,6 +543,37 @@ def _conflicting(facts):
     return False
 
 
+def _shared_pair(clauses, labels):
+    """Resolve 'AB and CD' as 'ABD and ACD' only with two unique printed labels.
+
+    Neither arbitrary prefix dropping nor a shared unit proves a common subject.
+    Leave the interrogative tail on both clauses to enforce the same unit and bound.
+    """
+    left, right = clauses
+    stem = _compact(left)
+    if not 4 <= len(stem) <= 46 or not _CJK.fullmatch(stem):
+        return
+    right = right.strip().removeprefix("的")
+    pairs = set()
+    for first in labels:
+        if not first.startswith(stem):
+            continue
+        suffix = first[len(stem) :]
+        if len(suffix) < 2:
+            continue
+        # Keep two or more characters for both the subject and each qualifier.
+        for second in labels:
+            if second == first or not second.endswith(suffix):
+                continue
+            for offset in range(2, min(len(stem), len(second) - len(suffix)) - 1):
+                tail = second[offset:]
+                if second.startswith(stem[:offset]) and right.startswith(tail):
+                    pairs.add((first, second, right[len(tail) :]))
+    if len(pairs) == 1:
+        first, second, tail = pairs.pop()
+        return [(label + tail, {label}) for label in (first, second)]
+
+
 def _label_groups(text, labels):
     """Bind coordinated measurements to separate rows before validating units.
 
@@ -579,6 +615,9 @@ def _label_groups(text, labels):
                 },
             )
         )
+    if len(groups) == 2 and not any(hits for _, hits in groups):
+        if shared := _shared_pair(clauses, labels):
+            return shared
     for i in range(len(groups) - 2, -1, -1):
         clause, hits = groups[i]
         next_hits = groups[i + 1][1]

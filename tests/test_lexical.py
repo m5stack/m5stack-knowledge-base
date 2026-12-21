@@ -41,6 +41,34 @@ def page():
         db.close()
 
 
+def test_shared_subject_and_suffix_require_two_printed_coordinates(page):
+    add, ask = page
+    add(SPEC + "|阀门开启时长|≤ 12 ms|\n|阀门关闭时长|≤ 7 ms|\n|气缸关闭时长|≤ 64 ms|")
+    question = "Gauge9 阀门开启与关闭时长分别多少毫秒？"
+    result = ask(question)
+    assert result["outcome"] == "found" and result["total"] == 2
+    assert [(x["attribute"], x["citation"]["line_start"]) for x in result["results"]] == [
+        ("阀门开启时长", 4),
+        ("阀门关闭时长", 5),
+    ]
+    assert ask(question, limit=1)["total"] == 2
+    assert ask(question.replace("毫秒", "毫米"))["outcome"] != "found"
+    assert not lexical._shared_pair(["阀门开启", "关闭时长"], {"阀门开启时长", "气缸关闭时长"})
+    assert not lexical._shared_pair(
+        ["阀门快速开启", "关闭时长"],
+        {"阀门快速开启时长", "阀门关闭时长", "阀门快速关闭时长"},
+    )
+
+
+def test_end_to_end_displacement_requires_a_travel_label_and_distance(page):
+    add, ask = page
+    add(SPEC + "|滑块柄长|9 mm|\n|滑块行程|39 mm|\n|复位行程|1 ms|")
+    found = ask("Gauge9 的滑块从头到尾可以移动多远？")
+    assert found["outcome"] == "found"
+    assert [x["attribute"] for x in found["results"]] == ["滑块行程"]
+    assert [x["value"] for x in ask("Gauge9 滑块柄长")["results"]] == ["9 mm"]
+
+
 def test_original_cell_labels_and_complete_coverage_precede_pagination(page):
     add, ask = page
     add(SPEC + "|振荡器频率|16 MHz|\n|信道数量|11|\n|标记颜色|青色|")
