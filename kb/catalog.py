@@ -11,6 +11,7 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date
+from functools import cached_property
 
 from . import identity
 
@@ -41,6 +42,8 @@ _FIELDS = {
 def _visible(assets: list[dict]) -> list[dict]:
     # Historical releases still refer to their own current document revision.
     # Withdrawn rows must not supply aliases, SKU mappings or author hints.
+    if isinstance(assets, CatalogView):
+        return assets
     return [
         a
         for a in assets
@@ -94,6 +97,88 @@ def _spelling(name: str) -> str:
     # uses a single glyph. This compatibility spelling is an alias only.
     # Paths, SKUs, revisions and the labels returned to callers stay intact.
     return " ".join(unicodedata.normalize("NFKC", name).casefold().replace("‐", "-").split())
+
+
+class CatalogView(tuple):
+    """Read-only postings for one authorized, generation-pinned set of rows.
+
+    Build from visible rows only. The full matcher is still authoritative:
+    postings can restrict the input but cannot establish a relationship.
+    No query, answer, score, user identity, or file byte is stored here.
+    """
+
+    def __new__(cls, rows):
+        return tuple.__new__(cls, _visible(rows))
+
+    def __init__(self, rows):
+        self.collections = frozenset(r.get("collection") for r in self)
+        self.products = tuple(r for r in self if r.get("collection") == "products-docs")
+        self.owners = defaultdict(set)
+        self.codes = defaultdict(set)
+        self.aliases = defaultdict(set)
+        self.skus = {}
+        self.repos = {}
+        self.subjects = []
+        self.subject_rows = defaultdict(set)
+        self.paths = {}
+        self.files = {}
+        for i, row in enumerate(self):
+            for key, target in (
+                ("filename", self.files),
+                ("path", self.paths),
+                ("path_in_repo", self.paths),
+            ):
+                if name := _value(row, key):
+                    target.setdefault(_fold(name), name)
+            if repo := row.get("repo"):
+                self.repos[_fold(repo)] = repo
+            if subject := row.get("subject"):
+                self.subject_rows[subject].add(i)
+                self.subjects.append((_fold(subject), subject, row.get("kind") == "firmware"))
+            owners = {p for p in (row.get("product"), *(row.get("related_products") or ())) if p}
+            owners.update(s["product"] for s in row.get("product_sources") or ())
+            for owner in owners:
+                name = _fold(owner)
+                self.owners[name].add(i)
+                self.aliases[_spelling(owner)].add(name)
+            for alias in row.get("aliases") or ():
+                if row.get("product"):
+                    self.aliases[_fold(alias)].add(_fold(row["product"]))
+            for code in _skus(row):
+                self.skus[_fold(code)] = code
+                self.codes[_fold(code)].add(i)
+
+    @cached_property
+    def labels(self):
+        return _labels(list(self))
+
+    @cached_property
+    def default_releases(self):
+        rows = _versions(self, False)
+        if len(self) == len(rows) and all(a is b for a, b in zip(self, rows, strict=True)):
+            return self
+        return CatalogView(rows)
+
+    def candidates(self, product, sku):
+        # Retain all competing aliases, all owners of the SKU and the other
+        # codes for each owner. Dropping those would make an ambiguous
+        # SKU-less reference look like a one-to-one match.
+        names = {product, *self.aliases.get(product, ())} if product else set()
+        positions = set(self.codes.get(sku, ())) if sku else set()
+        for i in positions:
+            for source in self[i].get("product_sources") or (self[i],):
+                if source.get("product"):
+                    names.add(_fold(source["product"]))
+        for name in names:
+            positions.update(self.owners.get(name, ()))
+        return [self[i] for i in sorted(positions)]
+
+    def named(self, names):
+        positions = set()
+        for name in names:
+            positions.update(self.owners.get(_fold(name), ()))
+            positions.update(self.subject_rows.get(name, ()))
+        return [self[i] for i in sorted(positions)]
 
 
 _SERIES_WORD = r"(?:unit|hat|module|base)"
@@ -164,35 +249,40 @@ def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[
         if all_labels or key in text:
             index[key].add(model)
 
-    for asset in assets:
-        product = asset.get("product")
-        if product:
-            folded = _fold(product)
-            bind(canonical, folded, product)
-            if not product.isascii():
-                bind(names, _spelling(product), product)
-                bind(names, " ".join(folded.split()), product)
-            for alias in asset.get("aliases") or ():
-                if alias:
-                    bind(names, _fold(alias), product)
-            for sku in _skus(asset):
-                if sku:
-                    bind(names, _fold(sku), product)
-        for related in asset.get("related_products") or ():
-            bind(canonical, _fold(related), related)
-            if not related.isascii():
-                bind(names, _spelling(related), related)
-        for source in asset.get("product_sources") or ():
-            model = source["product"]
-            bind(canonical, _fold(model), model)
-            bind(names, _fold(source["sku"]), model)
-    if spoken:
-        for products in canonical.values():
-            for product in products:
-                for label in spoken_labels(product):
-                    names[_fold(label)].add(product)
-    # An alias must never shadow an exact model in the same visible catalog.
-    names.update(canonical)
+    if isinstance(assets, CatalogView) and not spoken:
+        names.update(
+            (label, values) for label, values in assets.labels.items() if all_labels or label in text
+        )
+    else:
+        for asset in assets:
+            product = asset.get("product")
+            if product:
+                folded = _fold(product)
+                bind(canonical, folded, product)
+                if not product.isascii():
+                    bind(names, _spelling(product), product)
+                    bind(names, " ".join(folded.split()), product)
+                for alias in asset.get("aliases") or ():
+                    if alias:
+                        bind(names, _fold(alias), product)
+                for sku in _skus(asset):
+                    if sku:
+                        bind(names, _fold(sku), product)
+            for related in asset.get("related_products") or ():
+                bind(canonical, _fold(related), related)
+                if not related.isascii():
+                    bind(names, _spelling(related), related)
+            for source in asset.get("product_sources") or ():
+                model = source["product"]
+                bind(canonical, _fold(model), model)
+                bind(names, _fold(source["sku"]), model)
+        if spoken:
+            for products in canonical.values():
+                for product in products:
+                    for label in spoken_labels(product):
+                        names[_fold(label)].add(product)
+        # An alias must never shadow an exact model in the same visible catalog.
+        names.update(canonical)
     if text:
         inferred = identity.spellings(assets, text, _skus)
         if inferred:
@@ -402,6 +492,8 @@ def _filter(
     by_sku = set()
     other_skus = set()
     if product or sku:
+        if isinstance(assets, CatalogView) and "author" not in criteria:
+            assets = assets.candidates(product, sku)
         direct = False
         for row in assets:
             canonical = _fold(row.get("product"))
@@ -518,6 +610,8 @@ def filter_assets(assets: list[dict], filters: dict, include_history: bool = Fal
     records = _visible(assets)
     if checked:
         records = _filter(records, checked)
+    elif isinstance(records, CatalogView) and not include_history:
+        return records.default_releases
     return _versions(records, include_history or _pinned(checked))
 
 
@@ -646,21 +740,25 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     """Resolve identifiers from the visible catalog before parsing ordinary words."""
     labels = _labels(assets, text)
     sku_products = set()
-    skus, subjects, repos = {}, {}, {}
-    for row in assets:
-        for sku in _skus(row):
-            skus[_fold(sku)] = sku
-        if row.get("repo"):
-            repos[_fold(row["repo"])] = row["repo"]
-        subject = _fold(row.get("subject"))
-        # A descriptive firmware title can itself contain a model and
-        # runtime. Do not let that whole phrase hide explicit identifiers.
-        if (
-            subject
-            and subject in text
-            and (row.get("kind") != "firmware" or not _word_spans(subject, labels))
-        ):
-            subjects[subject] = row["subject"]
+    if isinstance(assets, CatalogView):
+        skus = assets.skus.copy()
+        repos = assets.repos
+        topics = assets.subjects
+    else:
+        skus, repos, topics = {}, {}, []
+        for row in assets:
+            for sku in _skus(row):
+                skus[_fold(sku)] = sku
+            if row.get("repo"):
+                repos[_fold(row["repo"])] = row["repo"]
+            if subject := row.get("subject"):
+                topics.append((_fold(subject), subject, row.get("kind") == "firmware"))
+    # A descriptive firmware title must not obscure the model and runtime.
+    subjects = {
+        s: name
+        for s, name, firmware in topics
+        if s and s in text and (not firmware or not _word_spans(s, labels))
+    }
     for label in labels:
         if (
             not label.isascii()
@@ -722,7 +820,12 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
             intent.add("commit", name.split("/", 1)[0])
 
     # Recognize literal paths, including names with spaces, before splitting words.
-    for row in assets:
+    if isinstance(assets, CatalogView):
+        name = (assets.paths if "/" in text else assets.files).get(text)
+        if name:
+            file_hint(name)
+            return intent
+    for row in () if isinstance(assets, CatalogView) else assets:
         key = "path" if "/" in text else "filename"
         if text == _fold(_value(row, key)):
             file_hint(_value(row, key))
@@ -978,8 +1081,9 @@ def select_files(assets: list[dict], request: dict) -> dict:
     if collections is not None:
         if not isinstance(collections, list) or not all(isinstance(c, str) for c in collections):
             raise ValueError("expected a collection list")
-        assets = [row for row in assets if row.get("collection") in collections]
-    else:
+        if not isinstance(assets, CatalogView) or not assets.collections.issubset(collections):
+            assets = [row for row in assets if row.get("collection") in collections]
+    elif not isinstance(assets, CatalogView) or "daily-reports" in assets.collections:
         assets = [row for row in assets if row.get("collection") != "daily-reports"]
     if (
         collections

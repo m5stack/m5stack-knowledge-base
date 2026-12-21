@@ -13,7 +13,7 @@ from pydantic import Field
 
 from . import center, media
 from .access import Collection, Identity, Model, Short, relative
-from .catalog import _skus, _spelling, filter_assets, resolve_query, select_files
+from .catalog import CatalogView, _skus, _spelling, filter_assets, resolve_query, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
 from .originals import (
     ASSET,
@@ -72,7 +72,7 @@ class Rollback(Model):
     expected_revision: int = Field(ge=1)
 
 
-def by_collection(store, db, allowed):
+def by_collection(store, db, allowed, *, indexed=False):
     """Decode each authorized collection once per manifest/index generation.
 
     The caller has already computed a fresh allowlist. Only the raw rows for
@@ -89,7 +89,14 @@ def by_collection(store, db, allowed):
         )
         if store.catalog.get("version") != version:
             store.catalog.clear()
-            store.catalog.update(version=version, collections={})
+            store.catalog.update(version=version, collections={}, views={})
+        if indexed:
+            key = tuple(allowed)
+            views = store.catalog["views"]
+            if key in views:
+                result = views.pop(key)
+                views[key] = result
+                return result
         sections = store.catalog["collections"]
         missing = [c for c in allowed if c not in sections]
         if missing:
@@ -111,7 +118,14 @@ def by_collection(store, db, allowed):
                     asset["is_current"] = asset.get("commit") == heads[collection]
                 groups[collection].append(asset)
             sections.update(groups)
-        return [item for name in allowed for item in sections[name]]
+        rows = [item for name in allowed for item in sections[name]]
+        if not indexed:
+            return rows
+        view = CatalogView(rows)
+        if len(views) >= 16:
+            del views[next(iter(views))]
+        views[key] = view
+        return view
 
 
 def link(asset_id):
@@ -344,7 +358,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         if query.q.strip() and not literal and not query.filters.get("path"):
             allowed = [name for name in allowed if name not in center.GUIDES]
         allowed, raw = media.files(allowed, raw, literal)
-        assets = by_collection(store, db, allowed)
+        assets = by_collection(store, db, allowed, indexed=True)
         if attachment and attachment[0] == {media.UIFLOW}:
             # A same-named API manual cannot override an example filename.
             assets = [a for a in assets if a.get("role") == "example"]

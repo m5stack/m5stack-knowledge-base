@@ -12,7 +12,7 @@ from pydantic import Field
 
 from . import center, knowledge, literal, media, semantic, titles, uiflow, variants
 from .access import Collection, Model, Short
-from .catalog import _spelling, filter_assets, names_in_query, select_files
+from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
 from .files import FileQuery, Query, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes
@@ -137,7 +137,9 @@ def _product_field(store, db, allowed, body):
     """An application name or tutorial term can be part of a product or field name."""
     if "products-docs" not in allowed or body.include_history or not body.q.strip():
         return False
-    pages = filter_assets(by_collection(store, db, ["products-docs"]), body.filters, False)
+    pages = filter_assets(
+        by_collection(store, db, ["products-docs"], indexed=True), body.filters, False
+    )
     names = names_in_query(pages, body.q)
     if len(names) != 1:
         return False
@@ -200,7 +202,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             return _guides(store, db, user, body, snapshot, guide)
         allowed = [name for name in allowed if name not in center.GUIDES]
     allowed = media.text_scope(allowed, body, mode)
-    visible = by_collection(store, db, allowed)
+    visible = by_collection(store, db, allowed, indexed=True)
     rows = filter_assets(visible, body.filters, body.include_history)
     physical = physical and any(
         a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
@@ -233,6 +235,8 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             if named and set(named).isdisjoint(names):
                 rows = []
         if names:
+            if isinstance(rows, CatalogView):
+                rows = rows.named(names)
             rows = [
                 a
                 for a in rows

@@ -166,7 +166,7 @@ def _inherit(store, db, user, body, grant, text, other):
         )
     else:
         allowed = media.text_scope(allowed, body, "search")
-    assets = by_collection(store, db, allowed)
+    assets = by_collection(store, db, allowed, indexed=True)
     if not names_in_query(assets, text):
         names, product, rest = shared_target(assets, other)
         if not names and grant == "files.read" and not body.filters:

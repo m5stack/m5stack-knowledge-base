@@ -87,7 +87,7 @@ def spellings(rows, text, skus):
             if original != label and " " not in original and any(c.isdigit() for c in label):
                 compatible_codes[label].add(original)
     result = defaultdict(set)
-    for row in rows:
+    for row in getattr(rows, "products", rows):
         if row.get("collection") != "products-docs" or not (name := row.get("product")):
             continue
         if compatible_codes:

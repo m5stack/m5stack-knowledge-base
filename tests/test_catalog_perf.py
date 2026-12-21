@@ -115,3 +115,77 @@ def test_shared_source_and_typographic_spelling_keep_the_same_precedence():
     assert catalog.names_in_query(rows, "P9") == ["Probe 3"]
     # Disambiguating file queries requires labels absent from the query.
     assert set(catalog._labels(rows, "Duo")) >= {"probe 3", "module 9", "duo", "cd9", "p9"}
+
+
+def test_indexed_candidates_keep_every_pair_and_conflict_from_linear_search():
+    rows = [
+        asset("Probe Ⅱ", "SKU:AB9/CD9", aliases=["Pair", "Maker"], path="kit/r1.pdf"),
+        asset("Probe Ⅱ", "Z9", path="kit/r2.pdf"),
+        asset("Maker", "Z9", path="maker/handbook.pdf"),
+        asset("Shadow", "AB9", deleted=True, path="hidden.pdf"),
+        asset("Bridge", "B8", related_products=["Module 9"], path="base/bridge.pdf", role="base"),
+        asset("Module 9", None, asset_id="om", path="m9.pdf"),
+        asset("Module 9", "M9", path="m900.pdf"),
+        asset(
+            "Unnamed",
+            None,
+            asset_id="shared",
+            path="pair.pdf",
+            kind="datasheet",
+            subject="Chip1",
+            product_sources=[
+                {"product": "Probe Ⅱ", "sku": "AB9"},
+                {"product": "Module 9", "sku": "M9"},
+            ],
+        ),
+        asset("New", "N1", family="release", version="1.1", path="a.pdf"),
+        asset("New", "N2", family="release", version="1.0", path="b.pdf"),
+    ]
+    for i, r in enumerate(rows):
+        r["asset_id"] = str(i)
+    view = catalog.CatalogView(rows)
+    assert len(view) == len(rows) - 1
+    for query in (
+        "Probe II",
+        "Probe 二代",
+        "Pair",
+        "AB9",
+        "Ｐｒｏｂｅ３",
+        "Maker",
+        "AB9 或 M9",
+        "m9.pdf",
+        "kit/r1.pdf",
+        "Z9",
+        "B8",
+        "Maker M9",
+        "Z9 与 B8",
+        "Module 9 底座",
+        "Chip1 数据手册",
+        "Shadow",
+    ):
+        assert catalog._labels(view, query) == catalog._labels(list(view), query)
+        assert catalog.names_in_query(view, query) == catalog.names_in_query(rows, query)
+        req = {"q": query}
+        assert catalog.select_files(view, req) == catalog.select_files(rows, req)
+    for product in ("Probe II", "Probe Ⅱ", "Pair", "Maker", "Module 9", "New", "Shadow", None):
+        for sku in ("M9", "Z9", "AB9", "CD9", "N1", None):
+            filters = {k: v for k, v in {"product": product, "sku": sku}.items() if v}
+            for include_history in (True, False):
+                assert list(
+                    catalog.filter_assets(view, filters, include_history)
+                ) == catalog.filter_assets(rows, filters, include_history)
+            if filters:
+                assert catalog.select_files(view, {"filters": filters}) == catalog.select_files(
+                    rows, {"filters": filters}
+                )
+
+
+def test_attachment_index_bounds_work_without_assuming_sku_uniqueness():
+    rows = [asset(f"Meter {i}", f"T{i}", path=f"product/{i}.png") for i in range(1000)]
+    rows += [asset("Meter 30", "T30", path="other.png"), asset("Meter 30", "K8", path="alias.png")]
+    view = catalog.CatalogView(rows)
+    assert len(view.candidates("meter 30", "t30")) == 3
+    assert len(view.candidates("", "k8")) == 3
+    assert view.candidates("unknown", "") == []
+    assert len(view.named(["Meter 30"])) == 3
+    assert list(catalog.filter_assets(view, {})) == rows
