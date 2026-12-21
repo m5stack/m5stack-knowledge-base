@@ -422,3 +422,61 @@ def test_expanded_context_never_crosses_an_adjacent_physical_page(
     assert long["snippet"] in long["context"]["text"]
     assert long["context"]["text"] in data[6]
     assert long["context"]["next_offset"] is None
+
+
+@pytest.mark.parametrize(
+    "q,labels",
+    [
+        ("Scout7 主机板上的板载天线和闪存接法在哪一页原理图？", ("ANT2", "FLASH_CS0")),
+        (
+            "Which page of the Scout7 schematic shows the microphone and headphones?",
+            ("MIC_BIAS", "HP_DET"),
+        ),
+        ("Scout7 的原理图哪页有麦克风和耳机音频电路？", ("MIC2P", "HP_DET AUDIO_VDD")),
+        ("Scout7 原理图的扬声器和麦克风在哪页？", ("SPK_L", "MIC_IN")),
+    ],
+)
+def test_signal_names_need_independent_support_on_one_schematic_sheet(pages, q, labels):
+    add, ask = pages
+    drawing = add(
+        "Board.pdf",
+        ["\n".join(["XX" + i for i in labels]), *labels, "\n".join(labels)],
+        source="product-media",
+        collection=media.DRAWINGS,
+        kind="schematic_pdf",
+        role="mainboard",
+    )
+    response = ask(q, drawing)
+    (match,) = response["results"]
+    assert match["citation"]["page"] == 4
+    assert match["review_required"] and not response.get("identification")
+    assert all(s in match["snippet"] for s in labels)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Scout7 原理图，天线和闪存电路在哪页？",
+        "Scout7 原理图的麦克风和耳机音频电路在哪页？",
+        "Scout7 原理图中“天线”是哪一页？",
+        "Scout7 原理图，天线和 PX_739 在哪页？",
+        "Scout7 原理图第 1 页提到了耳机吗？",
+        "Scout7 原理图，天线 ANT5 在哪页？",
+        "Scout7 原理图，麦克风和耳机音频和蓝牙在哪一页？",
+    ],
+)
+def test_similar_pin_names_or_disjoint_sheets_do_not_prove_circuits(pages, q):
+    add, ask = pages
+    target = add(
+        "Board.pdf",
+        [
+            "ANT1 FLASH_LED HP_DET MICROSD",
+            "FLASH_CLK XANT3 MIC1P HP_DET",
+            "FLASH_WP MIC_N HPF AUDIO_VDD",
+        ],
+        source="product-media",
+        collection=media.DRAWINGS,
+        kind="schematic_pdf",
+        role="mainboard",
+    )
+    assert not ask(q, target)["results"]

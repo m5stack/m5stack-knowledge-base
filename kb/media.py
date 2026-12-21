@@ -624,7 +624,7 @@ def pdf_candidates(assets, q):
     if role:
         rows = [r for r in rows if r.get("role") == role]
         selected["role"] = role
-        text = re.sub("主机|主板|底座|mainboard|base", " ", text, flags=_FLAGS)
+        text = re.sub("主机板?|主板|底座|mainboard|base", " ", text, flags=_FLAGS)
     # Several products may point at the same bytes. Return one evidence copy.
     seen = set()
     unique = []

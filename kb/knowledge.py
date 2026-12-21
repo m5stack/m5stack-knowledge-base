@@ -1139,6 +1139,21 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
             if not pdfs:
                 return [], 0
 
+    query = " ".join([*phrases, *(v for t in terms for v in pdf_query.variants(t))])
+    if len(pdfs) <= 16:
+        # OCR or typeset labels can be indexed as separate Han characters.
+        # Include those postings for recall, but require the entire phrase.
+        query += " " + " ".join(re.findall(r"[\u3400-\u9fff]", query))
+    found = _printed_pages(db, pdfs, query, probes, limit, page=page)
+    if not bound or phrases or page is not None or len(pdfs) > 16:
+        return found
+    if any(not pdf_topics.CONTENTS.search(item["snippet"]) for item in found[0]):
+        return found
+    related = _topic_pages(db, pdfs, text, terms, limit)
+    return related if related[1] else found
+
+
+def _printed_pages(db, pdfs, query, probes, limit, *, page=None):
     # A schematic or a wide table can put the requested labels in different
     # chunks. Combine only hits in the same authorized original and physical
     # page. Keep one real excerpt and its own line range, never a joined quote.
@@ -1162,11 +1177,6 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
             return True
         return False
 
-    query = " ".join([*phrases, *(v for t in terms for v in pdf_query.variants(t))])
-    if len(pdfs) <= 16:
-        # OCR or typeset labels can be indexed as separate Han characters.
-        # Include those postings for recall, but require the entire phrase.
-        query += " " + " ".join(re.findall(r"[\u3400-\u9fff]", query))
     found = _passages(db, pdfs, query, limit, support=supports, pages=True)
     split = {key for key, seen in coverage.items() if seen == complete} - direct
     if split:
@@ -1181,12 +1191,7 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
             return all(p.search(snippet) for p in probes)
 
         found = _passages(db, pdfs, query, limit, support=cooccurs, pages=True)
-    if not bound or phrases or page is not None or len(pdfs) > 16:
-        return found
-    if any(not pdf_topics.CONTENTS.search(item["snippet"]) for item in found[0]):
-        return found
-    related = _topic_pages(db, pdfs, text, terms, limit)
-    return related if related[1] else found
+    return found
 
 
 def _topic_pages(db, pdfs, text, terms, limit):

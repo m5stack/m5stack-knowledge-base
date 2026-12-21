@@ -1,4 +1,4 @@
-"""Use part numbers printed in product specifications to locate circuit sheets."""
+"""Locate circuit sheets by complete printed net labels or pinned product facts."""
 
 from __future__ import annotations
 
@@ -59,27 +59,35 @@ def _identifies(fact, target):
     return fact["key"] == target or (target == "audio_codec" and _FUNCTION[target].fullmatch(name))
 
 
+def _distinct_boards(rows):
+    # Multiple board roles are fine. Do not choose between two editions
+    # of a board or expand the search beyond published circuit diagrams.
+    return (
+        1 <= len(rows) <= 8
+        and len({r.get("role") for r in rows}) == len(rows)
+        and all(
+            r["collection"] == media.DRAWINGS
+            and r.get("source") == "product-media"
+            and not r.get("source_review")
+            and r.get("current_revision")
+            and r.get("revision") == r["current_revision"]
+            for r in rows
+        )
+    )
+
+
 def _parent(rows, parents):
-    if not 1 <= len(rows) <= 8:
+    if not _distinct_boards(rows):
         return None
     drawing = rows[0]
-    # Multiple board roles are fine. Do not choose between two versions
-    # of a board, or project the facts onto an accessory or a sibling SKU.
-    if len({r.get("role") for r in rows}) != len(rows):
-        return None
     fields = ("product", "sku", "evidence_path", "evidence_sha256", "evidence_source_rev")
     if not all(drawing.get(k) for k in fields):
         return None
     for r in rows:
         if (
-            r["collection"] != media.DRAWINGS
-            or r.get("source") != "product-media"
-            or r.get("evidence_collection") != media.PRODUCTS
+            r.get("evidence_collection") != media.PRODUCTS
             or r.get("product_sources")
-            or r.get("source_review")
             or not r.get("evidence_line")
-            or not r.get("current_revision")
-            or r.get("revision") != r.get("current_revision")
             or any(r.get(k) != drawing[k] for k in fields)
         ):
             return None
@@ -112,7 +120,10 @@ def _parent(rows, parents):
 
 
 def locate(db, rows, parents, text, limit):
-    """Return a drawing and an independently citable product row, or no match."""
+    """Match a sheet. Attach the product row when it supplies a part number."""
+    signals = _signals(db, rows, text, limit)
+    if signals[0]:
+        return signals
     target = _target(text)
     if not target or not (parent := _parent(rows, parents)):
         return [], 0, []
@@ -146,3 +157,61 @@ def locate(db, rows, parents, text, limit):
     for hit in hits:
         hit["review_required"] = True
     return hits, count, list(parts.values()) if hits else []
+
+
+# A net label is a cue for finding a sheet, not a part number or a claim
+# about behavior. Match conventional, complete names in the page body.
+_NETS = (
+    (
+        r"天线|antenna",
+        "ant antenna " + " ".join(f"ant{n}" for n in range(1, 10)),
+        r"antenna|ant\d{1,2}|(?:wifi|bt|gps|gnss)_ant|ant_(?:rf|in|out)",
+    ),
+    (r"闪存|flash(?: memory)?", "flash", r"flash_(?:cs[0-3]?|clk|io[0-7]|[dq]|mosi|miso|wp|hold|vcc)"),
+    (
+        r"麦克风|咪头|microphones?",
+        "mic mic1p mic1n mic2p mic2n microphone",
+        r"microphone|mic(?:[1-9]?[np]|_(?:bias|in|vdd|n|p)|[1-9])?",
+    ),
+    (
+        r"耳机|headphones?|earphones?",
+        "hp headphone earphone hpl hpr",
+        r"headphones?|earphones?|hp_(?:det|out[lr]?|[lr])|hp[lr]",
+    ),
+    (r"扬声器|喇叭|speakers?", "spk speaker", r"speaker|spk(?:_(?:vo[pmn]|en|[lprn]))?"),
+    (r"音频|audio", "audio", r"audio(?:_(?:v|vdd|clk|in|out))?"),
+)
+
+
+def _signals(db, rows, text, limit):
+    """Find every requested signal on the same sheet. Never combine boards."""
+    if not _distinct_boards(rows):
+        return [], 0, []
+    labels = []
+    for clause in pdf_query.clauses(fold(text)):
+        term = " ".join(pdf_query.focus(clause).split()).strip(" .,!？?")
+        term = re.sub(r"^(?:找|板载|onboard )|(?:接法|接线|电路| circuit(?:ry)?)$", "", term)
+        if term.endswith("音频") and term != "音频":
+            labels.append("音频")
+            term = term.removesuffix("音频")
+        labels.append(term)
+    if len(labels) > 4:
+        return [], 0, []
+    tokens = []
+    required = []
+    for name in dict.fromkeys(labels):
+        for concept, hints, pattern in _NETS:
+            if re.fullmatch(concept, name):
+                tokens.append(hints)
+                required.append(
+                    re.compile(r"(?<![a-z0-9_.+-])(?:" + pattern + r")(?![a-z0-9_+]|[.-][a-z0-9])")
+                )
+                break
+        else:
+            return [], 0, []
+    hits, count = knowledge._printed_pages(
+        db, {a["asset_id"]: a for a in rows}, " ".join(tokens), required, limit
+    )
+    for hit in hits:
+        hit["review_required"] = True
+    return hits, count, []
