@@ -477,19 +477,22 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         assets = by_collection(store, db, allowed, indexed=True)
         result = uiflow_examples.select(assets, raw, example)
     elif guide:
+        filters = query.filters
         if guide == center.INTERNAL:
             from .portal import rank_files
         else:
-            from .center_search import rank_files
+            from .center_search import document_filters, rank_files
 
-        assets = filter_assets(by_collection(store, db, [guide]), query.filters, query.include_history)
+            filters = document_filters(query.q, filters)
+
+        assets = filter_assets(by_collection(store, db, [guide]), filters, query.include_history)
         if query.q.strip() and not query.filters.get("path"):
             assets = [a for a in assets if guide_review.eligible(a, query)]
         ranked = rank_files(assets, query.q.strip())
         found = len(ranked) == 1 or query.selection == "list"
         result = {
             "results": ranked,
-            "resolved_filters": query.filters,
+            "resolved_filters": filters,
             "outcome": "not_found" if not ranked else "found" if found else "ambiguous",
         }
         if result["outcome"] == "ambiguous":

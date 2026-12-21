@@ -111,13 +111,16 @@ def ready(asset):
 
 
 def _guides(store, db, user, body, snapshot, collection, examined):
+    filters = body.filters
     if collection == center.INTERNAL:
         from . import portal as engine
     else:
         from . import center_search as engine
 
+        filters = engine.document_filters(body.q, filters)
+
     rows = filter_assets(
-        by_collection(store, db, [collection], indexed=True), body.filters, body.include_history
+        by_collection(store, db, [collection], indexed=True), filters, body.include_history
     )
     candidates = {r["asset_id"]: r for r in rows if ready(r) and guide_review.eligible(r, body)}
     try:
@@ -149,7 +152,7 @@ def _guides(store, db, user, body, snapshot, collection, examined):
         if asset.get("guide_notice"):
             row["review_required"] = True
     result.update(
-        resolved_filters=body.filters,
+        resolved_filters=filters,
         retrieval=semantic.local(
             body.retrieval, "internal_docs" if collection == center.INTERNAL else "docs_center"
         ),

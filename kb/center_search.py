@@ -278,6 +278,36 @@ _LANGUAGES = {
         re.ASCII,
     ),
 }
+# A language used for ranking can refer to the UI, the answer or a voice.
+# Narrow the source only when the language qualifies a document noun.
+_GUIDE_NOUN = (
+    r"(?:原文|(?:使用|参考|用户|官方|入门|安装|配置|快速(?:入门|开始)|api ?)?"
+    r"(?:教程|手册|文档(?!中心)|指南|说明书)|"
+    r"(?:ユーザー|公式|入門|取扱|クイックスタート|インストール|api ?)?"
+    r"(?:マニュアル|ガイド|ドキュメント|チュートリアル|説明書|手引き|手順書)|"
+    r"\b(?:api |official |setup |installation |quick[ -]start |getting started |configuration )?"
+    r"(?:docs?|documentation|documents?|tutorials?|(?:user |reference )?(?:guides?|manuals?)|"
+    r"original(?: text)?)\b)"
+)
+_LOCALIZED_GUIDE = re.compile(
+    r"(?:-language| (?:version|edition) of (?:the )?)? ?(?:版(?:本)?)? ?(?:的|の|で書かれた)? ?"
+    + _GUIDE_NOUN
+    + r"(?! ?(?:按钮|菜单|模式|标签|ボタン|メニュー|モード|ラベル|buttons?\b|menus?\b|mode\b|labels?\b))",
+    re.ASCII,
+)
+_GUIDE_EDITION = re.compile(_GUIDE_NOUN + r" ?(?:の|を|に|的|有|有没有|[’']s)? ?\Z", re.ASCII)
+_GUIDE_WRITTEN_IN = re.compile(_GUIDE_NOUN + r" (?:written )?in \Z", re.ASCII)
+_OUTPUT_LANGUAGE = re.compile(
+    r"\b(?:answer|respond|reply|explain|describe|explanation|summary|summari[sz]e)\b", re.ASCII
+)
+_UNCLEAR_LANGUAGE = re.compile(
+    r"""["‘“「『《\x60]|(?<!\w)'|翻译|翻訳|訳し|译成|译为|比较|对比|比較|繁[体體]|"""
+    r"不要|不用|不想|不需要|别(?:用|看|给)|排除|以外|ではな|じゃな|除い|使わな|ないで|要らな|"
+    r"标签(?:为|写)|语言设置|切换到|切り替|表示言語|ラベル(?:に|が)|"
+    r"\b(?:translat\w*|compar\w*|not|never|except|exclude|without|instead of|rather than|traditional|"
+    r"don['’]t|label(?:led|ed| says| reads| shows| is)|switch|click|toggle|hide|write|generate)\b",
+    re.ASCII,
+)
 _NOISE = re.compile(
     r"文档中心|如何|怎么|查找|请问|教程|说明书|文档|指南|参考手册|リファレンス|步骤|示例|例程|资料|上哪|在哪|"
     r"帮我|给我|一下|什么|哪个|有哪些|能否|有没有|使用方法|使用|方法|云服务|服务|案例|"
@@ -353,6 +383,41 @@ _ACTION_WORDS = {
     "getting_started": "快速入门 快速上手",
     "library": "开发库 库管理 ライブラリ",
 }
+
+
+def document_filters(q: str, filters: dict) -> dict:
+    """Keep structured input authoritative. Never infer scope from the question's script."""
+    if "locale" in filters:
+        return filters
+    text = " ".join(fold(q).split())
+    if _UNCLEAR_LANGUAGE.search(text):
+        return filters
+    matches = [
+        (locale, match)
+        for locale, pattern in _LANGUAGES.items()
+        for match in pattern.finditer(text)
+        if match[0] not in {"en", "ja", "zh-cn", "zh_cn"}
+    ]
+    if len(matches) != 1:
+        return filters
+    locale, match = matches[0]
+    left, right = text[: match.start()], text[match.end() :]
+    if left.endswith((" and ", " or ", "/", "、")):
+        return filters
+    if (
+        _LOCALIZED_GUIDE.match(right)
+        or (
+            _GUIDE_EDITION.search(left)
+            and re.match(r"(?: ?版| (?:edition|version)\b)", right, re.ASCII)
+        )
+        or (
+            _GUIDE_WRITTEN_IN.search(left)
+            and re.match(r"(?:$|[.,?!]| (?:for|on|about|please)\b)", right, re.ASCII)
+            and not _OUTPUT_LANGUAGE.search(left)
+        )
+    ):
+        return {**filters, "locale": locale}
+    return filters
 
 
 def _normalize(text):
