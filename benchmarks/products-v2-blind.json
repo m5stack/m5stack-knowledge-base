@@ -1,0 +1,3661 @@
+{
+  "schema_version": 1,
+  "source_rev": "d2e7c87d8d0f1070a5954e2cb158e8dc01fa0810",
+  "collection": "products-docs",
+  "catalog": {
+    "path": "static/json/product_collection_cn.json",
+    "sha256": "fd3c8ad494666f1961c998f8e7a5d24c7accc02754fde411dd82bf86c69da3a6"
+  },
+  "instructions": "检索时仅发送原问题、结果上限及可选的检索模式。答案只供人工核对，评分检查可定位的证据。每组替代证据需独立成立。缺证题附最近且容易误认的对照证据。型号不明时需明确澄清，并核实返回的候选。描述题的定位短语仅用于校验这版公开目录中的目标页。语言标签按提问使用的语言划分，混合指中文问题中另用外语技术词或缩写。",
+  "coordinates": "路径相对于文档库，行列从 1 开始。散列采用 SHA-256。文档按原始字节取值，行按去除行结束符后的 UTF-8 取值，表格单元格先去掉首尾空白。可见单元格把换行标签换成空格包围的斜线，再合并连续空白。",
+  "counts": {
+    "questions": 92,
+    "products": 96,
+    "series": 24,
+    "evidence": 127,
+    "alternative_sets": 14,
+    "expect": {
+      "specification": 59,
+      "body_only": 17,
+      "insufficient_evidence": 8,
+      "clarify": 8
+    },
+    "group": {
+      "single": 20,
+      "conditions": 12,
+      "two_rows": 8,
+      "packaging": 12,
+      "body": 16,
+      "missing": 8,
+      "variant": 8,
+      "description": 8
+    },
+    "anchor": {
+      "name": 36,
+      "alias": 7,
+      "sku": 33,
+      "uncertain": 8,
+      "description": 8
+    },
+    "language": {
+      "mixed": 28,
+      "zh": 50,
+      "en": 14
+    }
+  },
+  "cases": [
+    {
+      "id": "v2-01",
+      "q": "一台 AI Pyramid 从外面能插几个 USB-A 设备？板子上藏的那个也算在总数里吗？",
+      "anchor": "name",
+      "language": "mixed",
+      "group": "single",
+      "expect": "specification",
+      "answer": "总计 4 个 USB-A 3.0，其中 3 个外部、1 个内部板载。",
+      "evidence": [
+        {
+          "product": "AI Pyramid",
+          "sku": "AI-003",
+          "series": "AI PC",
+          "path": "static/zh_CN/ai_hardware/AI_Pyramid.md",
+          "sha256": "f5ef73c63f737a755c7f0d9e47c1ed23d486c16b234ab837bbc3a3317df2d79a",
+          "title": "AI Pyramid",
+          "section": "规格参数",
+          "section_line": 71,
+          "line": 83,
+          "line_sha256": "8aa1d54d45092243da2405b9e0309318d5c562f307c22b30ff5a42ba5fe442a9",
+          "line_chars": 130,
+          "key_values": [
+            "4x USB-A 3.0",
+            "3x 外部接口",
+            "1x 内部板载接口"
+          ],
+          "attribute": "USB-A 接口",
+          "column": 2,
+          "raw_cell_sha256": "8239466b3a0aa3c7c8a9e70259df0c6a9e63f09427800b94c04710e92838fcb4",
+          "visible_cell_sha256": "8239466b3a0aa3c7c8a9e70259df0c6a9e63f09427800b94c04710e92838fcb4"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "AI Pyramid",
+            "sku": "AI-003",
+            "series": "AI PC",
+            "path": "static/zh_CN/ai_hardware/AI_Pyramid.md",
+            "sha256": "f5ef73c63f737a755c7f0d9e47c1ed23d486c16b234ab837bbc3a3317df2d79a",
+            "title": "AI Pyramid",
+            "section": "产品特性",
+            "section_line": 32,
+            "line": 41,
+            "line_sha256": "ef78e8aeba7ef5151f3dfcec4fca25c3dd0c05c6697f578111ae519e4b9c398e",
+            "line_chars": 41,
+            "key_values": [
+              "4x USB-A 3.0",
+              "3x 外部接口",
+              "1x 内部板载接口"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-02",
+      "q": "想给 CardputerZero 配副有线耳机，手册推荐耳机阻抗是多少欧？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "音频接口推荐 35 Ω 耳机。",
+      "evidence": [
+        {
+          "product": "CardputerZero",
+          "sku": "C154-V1/C154/C154-B/C155/C155-B",
+          "series": "Cardputer",
+          "path": "static/zh_CN/CardputerZero.md",
+          "sha256": "a18c8a0afae94136d844dec0a1535bceb5a34d7a63fcadf79f562d0a38011bb1",
+          "title": "CardputerZero",
+          "section": "规格参数",
+          "section_line": 90,
+          "line": 110,
+          "line_sha256": "7d773f3db09f142a352060a6e1fef7d3b77b41c0296a4b5dcc2d6b56e9dde1f1",
+          "line_chars": 83,
+          "key_values": [
+            "推荐适配 35Ω 阻抗耳机"
+          ],
+          "attribute": "音频接口",
+          "column": 2,
+          "raw_cell_sha256": "a7d8b5f63afffe3a6aca083cb87987ba92e38184902b6d9164f8016185895fe1",
+          "visible_cell_sha256": "a7d8b5f63afffe3a6aca083cb87987ba92e38184902b6d9164f8016185895fe1"
+        }
+      ]
+    },
+    {
+      "id": "v2-03",
+      "q": "M5Stack Stamp-C5 的 GPIO 引出里，走排线和走焊盘的各有多少？",
+      "anchor": "alias",
+      "language": "mixed",
+      "group": "single",
+      "expect": "specification",
+      "answer": "FPC 引出 8 个，焊盘引出 11 个，合计 19 个。",
+      "evidence": [
+        {
+          "product": "Stamp-C5",
+          "sku": "S016",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Stamp-C5.md",
+          "sha256": "2833b7a05aedda6b6a335f2d9794cf397934f43b62421832b0fbdb245d5fbb01",
+          "title": "Stamp-C5",
+          "section": "规格参数",
+          "section_line": 57,
+          "line": 71,
+          "line_sha256": "db7f4436af2523334d9d8992102b71f63e319b09f13ac7c2cbfd7571eeed6cd6",
+          "line_chars": 65,
+          "key_values": [
+            "19x GPIO",
+            "焊盘 11x GPIO",
+            "FPC 8x GPIO"
+          ],
+          "attribute": "GPIO 引出",
+          "column": 2,
+          "raw_cell_sha256": "1e786804b76449a1e200974643c96f39a45d775be55472cc657993a6f4953a40",
+          "visible_cell_sha256": "1e786804b76449a1e200974643c96f39a45d775be55472cc657993a6f4953a40"
+        }
+      ]
+    },
+    {
+      "id": "v2-04",
+      "q": "显示驱动我知道了，M5Stack StopWatch 触摸部分用的哪个 IC？",
+      "anchor": "alias",
+      "language": "mixed",
+      "group": "single",
+      "expect": "specification",
+      "answer": "触摸芯片为 CST820B。",
+      "evidence": [
+        {
+          "product": "StopWatch",
+          "sku": "C152",
+          "series": "其他",
+          "path": "static/zh_CN/core/StopWatch.md",
+          "sha256": "b15e1eaf4576076eea5e12e7b54a682904c04d29bc4af04e5a3000aea1a62d09",
+          "title": "StopWatch",
+          "section": "规格参数",
+          "section_line": 89,
+          "line": 98,
+          "line_sha256": "83d0e52045fe7aebd5615804e1c7f8d5fac16a39d650ed0ef3c5e616e6e4089a",
+          "line_chars": 74,
+          "key_values": [
+            "CST820B"
+          ],
+          "attribute": "屏幕触摸",
+          "column": 2,
+          "raw_cell_sha256": "c6e3e1723625364387568c39728926758d01c9067b94590cf8b69922048ec849",
+          "visible_cell_sha256": "c6e3e1723625364387568c39728926758d01c9067b94590cf8b69922048ec849"
+        }
+      ]
+    },
+    {
+      "id": "v2-05",
+      "q": "What battery capacity does the Arduino Nesso N1 spec list, in mAh?",
+      "anchor": "name",
+      "language": "en",
+      "group": "single",
+      "expect": "specification",
+      "answer": "电池规格为 3.7 V、250 mAh。",
+      "evidence": [
+        {
+          "product": "Arduino Nesso N1",
+          "sku": "DK001",
+          "series": "其他",
+          "path": "static/zh_CN/core/Arduino_Nesso_N1.md",
+          "sha256": "b95a118e786f4018f2e812ab26a7e463c143af1dfcc477f5e8afcc1d57f8252a",
+          "title": "Arduino Nesso N1",
+          "section": "规格参数",
+          "section_line": 64,
+          "line": 72,
+          "line_sha256": "04959cb17319928eebf0f933ab036e2a6e88eb50ae9047022442080df2bcffcd",
+          "line_chars": 106,
+          "key_values": [
+            "3.7V @ 250 mAh"
+          ],
+          "attribute": "电池",
+          "column": 2,
+          "raw_cell_sha256": "2fb3c9b07de6da044fe27a4de01f2121be94bb74f7b7f8f479af9a281cbd885b",
+          "visible_cell_sha256": "2fb3c9b07de6da044fe27a4de01f2121be94bb74f7b7f8f479af9a281cbd885b"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Arduino Nesso N1",
+            "sku": "DK001",
+            "series": "其他",
+            "path": "static/zh_CN/core/Arduino_Nesso_N1.md",
+            "sha256": "b95a118e786f4018f2e812ab26a7e463c143af1dfcc477f5e8afcc1d57f8252a",
+            "title": "Arduino Nesso N1",
+            "section": "产品特性",
+            "section_line": 35,
+            "line": 43,
+            "line_sha256": "24d2f310ee39d6d1252cb48f083a8f68a3275ea54c8ed16daafb34f3881a7ff1",
+            "line_chars": 23,
+            "key_values": [
+              "3.7V @ 250 mAh"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-06",
+      "q": "K123 板上负责把 TTL 转成 RS485 的器件料号是什么？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "single",
+      "expect": "specification",
+      "answer": "TTL 转 RS485 的芯片是 SP3485。",
+      "evidence": [
+        {
+          "product": "Station-485",
+          "sku": "K123",
+          "series": "其他",
+          "path": "static/zh_CN/core/Station-485.md",
+          "sha256": "6fd5a0c975c29decbfbf754d6f0b57a111e9147c2ef3034e466bead6ab293081",
+          "title": "Station-485",
+          "section": "规格参数",
+          "section_line": 93,
+          "line": 112,
+          "line_sha256": "5283b677c756fac1c771884b256d7dfd0e10c663791cc4ba0321df0d5bc99cf4",
+          "line_chars": 108,
+          "key_values": [
+            "SP3485"
+          ],
+          "attribute": "TTL-RS485",
+          "column": 2,
+          "raw_cell_sha256": "a1c63d3a616d18abfdb1673978908db5e2639de4e7fa092591ad314de5d0cb65",
+          "visible_cell_sha256": "a1c63d3a616d18abfdb1673978908db5e2639de4e7fa092591ad314de5d0cb65"
+        }
+      ]
+    },
+    {
+      "id": "v2-07",
+      "q": "我在给固件做空间预算，atom-lite 的规格表里 Flash 有多大？",
+      "anchor": "alias",
+      "language": "mixed",
+      "group": "single",
+      "expect": "specification",
+      "answer": "Flash 标称 4 MB。",
+      "evidence": [
+        {
+          "product": "Atom-Lite",
+          "sku": "C008",
+          "series": "Atom",
+          "path": "static/zh_CN/core/Atom-Lite.md",
+          "sha256": "6adf9ac1eebff3a78cf80b1de7173f318d1b8c03e64305d1c38e625f2410adf2",
+          "title": "Atom-Lite",
+          "section": "规格参数",
+          "section_line": 49,
+          "line": 56,
+          "line_sha256": "c454e9f3483b77bcd09d182de21410c44c996ceee644af2613286c63c1c6b275",
+          "line_chars": 72,
+          "key_values": [
+            "4MB"
+          ],
+          "attribute": "Flash",
+          "column": 2,
+          "raw_cell_sha256": "0a2e79777e2705559fffa80b6cf9edf9dbf22a54fb4cfa39772e0eec1984ea40",
+          "visible_cell_sha256": "0a2e79777e2705559fffa80b6cf9edf9dbf22a54fb4cfa39772e0eec1984ea40"
+        }
+      ]
+    },
+    {
+      "id": "v2-08",
+      "q": "Which RTC chip is in the C151 according to its specification table?",
+      "anchor": "sku",
+      "language": "en",
+      "group": "single",
+      "expect": "specification",
+      "answer": "实时时钟为 RX8130CE。",
+      "evidence": [
+        {
+          "product": "PaperColor",
+          "sku": "C151",
+          "series": "E-Paper",
+          "path": "static/zh_CN/core/PaperColor.md",
+          "sha256": "c319956bcd04852604beb487e674489a95af8352d2dd37ccbfbe9bee54da2161",
+          "title": "PaperColor",
+          "section": "规格参数",
+          "section_line": 66,
+          "line": 82,
+          "line_sha256": "05bf0154e80d71025b360a8acedb4a81bbd2cfbfae3c8c226b735d936849b69e",
+          "line_chars": 83,
+          "key_values": [
+            "RX8130CE"
+          ],
+          "attribute": "RTC",
+          "column": 2,
+          "raw_cell_sha256": "2ddfb21a7a94c956b56086976d3cc183a0488c914b4d7394a059fe4eac4fa1b4",
+          "visible_cell_sha256": "2ddfb21a7a94c956b56086976d3cc183a0488c914b4d7394a059fe4eac4fa1b4"
+        }
+      ]
+    },
+    {
+      "id": "v2-09",
+      "q": "U199 如果一直给加热器通电，官方建议先等多久再开始用？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "连续加热模式下推荐预热 20 秒。",
+      "evidence": [
+        {
+          "product": "Unit MQ",
+          "sku": "U199",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_MQ.md",
+          "sha256": "6a6f96a7ed2bf823d972718520b0a356aea5202070a61a5036315330b39170b6",
+          "title": "Unit MQ",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 57,
+          "line_sha256": "363be116fc4eb1ad864733edb1fc37f293338f8d2c7e83c2310a57864d968328",
+          "line_chars": 80,
+          "key_values": [
+            "20s"
+          ],
+          "attribute": "连续加热模式下推荐预热时间",
+          "column": 2,
+          "raw_cell_sha256": "aa324e320b46052867d8d03578e035e2d44427b3019536071c4e9cf5128b7040",
+          "visible_cell_sha256": "aa324e320b46052867d8d03578e035e2d44427b3019536071c4e9cf5128b7040"
+        }
+      ]
+    },
+    {
+      "id": "v2-10",
+      "q": "Unit ToF 的规格参数里最短和最远各能测到多少厘米？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "测量距离 3 至 200 cm。",
+      "evidence": [
+        {
+          "product": "Unit ToF",
+          "sku": "U010",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_ToF.md",
+          "sha256": "a94db490792ff49576b16fdd483f810f1bf5dea1ed491175a93219118c38c47f",
+          "title": "Unit ToF",
+          "section": "规格参数",
+          "section_line": 43,
+          "line": 49,
+          "line_sha256": "0ab727e32ba2fb83cec4a6f6b1a4368ecb617c6b9afc78a62195d352843691be",
+          "line_chars": 31,
+          "key_values": [
+            "3cm ~ 200cm"
+          ],
+          "attribute": "测量距离",
+          "column": 2,
+          "raw_cell_sha256": "16bd89acb1b66acf27a3fe1b9d5b71042e1ed4059bba4059fcc03fce02e43e37",
+          "visible_cell_sha256": "16bd89acb1b66acf27a3fe1b9d5b71042e1ed4059bba4059fcc03fce02e43e37"
+        }
+      ]
+    },
+    {
+      "id": "v2-11",
+      "q": "U008 录满的话，一共能存下多少枚指纹？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "指纹容量为 150。",
+      "evidence": [
+        {
+          "product": "Unit Finger",
+          "sku": "U008",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Finger.md",
+          "sha256": "bf2ca237c7a5f32da0174e3ddebd1a5a9df9569b59df9e21e9043983ee96cc8a",
+          "title": "Unit Finger",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 50,
+          "line_sha256": "035ccb48a40c45abd21716e5d63c218b0bf32e828455a8f4d848f05b0524568b",
+          "line_chars": 33,
+          "key_values": [
+            "150"
+          ],
+          "attribute": "指纹容量",
+          "column": 2,
+          "raw_cell_sha256": "9ae2bdd7beedc2e766c6b76585530e16925115707dc7a06ab5ee4aa2776b2c7b",
+          "visible_cell_sha256": "9ae2bdd7beedc2e766c6b76585530e16925115707dc7a06ab5ee4aa2776b2c7b"
+        }
+      ]
+    },
+    {
+      "id": "v2-12",
+      "q": "给 Unit LCD 画像素点阵，需要查横向和纵向两个方向单个像素的间距，各是多少？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "横向间距 0.1101 mm，纵向间距 0.1038 mm。",
+      "evidence": [
+        {
+          "product": "Unit LCD",
+          "sku": "U120",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_LCD.md",
+          "sha256": "31cd29f040d95a55086df7d43b7905e5cf2aafd7c0467c5ffe71cf1ea1b543ea",
+          "title": "Unit LCD",
+          "section": "规格参数",
+          "section_line": 37,
+          "line": 45,
+          "line_sha256": "0ca0498009761943dce45674967fc7b29237a1d6ad484b9b942dcf20ce41c666",
+          "line_chars": 40,
+          "key_values": [
+            "0.1101 (H) x 0.1038 (V) mm"
+          ],
+          "attribute": "像素间距",
+          "column": 2,
+          "raw_cell_sha256": "0e15564d2010cd6a2e80613bf4785718fdf23deebe3e14d062015592506d740c",
+          "visible_cell_sha256": "0e15564d2010cd6a2e80613bf4785718fdf23deebe3e14d062015592506d740c"
+        }
+      ]
+    },
+    {
+      "id": "v2-13",
+      "q": "How much current does a single light on Unit Neco draw?",
+      "anchor": "name",
+      "language": "en",
+      "group": "single",
+      "expect": "specification",
+      "answer": "每个灯珠 5 mA。",
+      "evidence": [
+        {
+          "product": "Unit Neco",
+          "sku": "U163",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Neco.md",
+          "sha256": "287424bde46044f26efad742036f27a9ff9117989451be8b735d4339e71de9d5",
+          "title": "Unit Neco",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 50,
+          "line_sha256": "04757db324524243aa14f84b42209970fd8442ce56dd6de71ba63952d1b46cfa",
+          "line_chars": 37,
+          "key_values": [
+            "5mA"
+          ],
+          "attribute": "每个灯珠消耗电流大小",
+          "column": 2,
+          "raw_cell_sha256": "02c38a37d5c73c0520aa42d8accdb6dad36b3cf5bd086a9a30620700ec0b454d",
+          "visible_cell_sha256": "02c38a37d5c73c0520aa42d8accdb6dad36b3cf5bd086a9a30620700ec0b454d"
+        }
+      ]
+    },
+    {
+      "id": "v2-14",
+      "q": "U160-V11 上用来测电流的分流电阻选了多少毫欧？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "分流电阻 10 mΩ。",
+      "evidence": [
+        {
+          "product": "Unit HBridge v1.1",
+          "sku": "U160-V11",
+          "series": "驱动单元",
+          "path": "static/zh_CN/unit/Unit_HBridge_v1.1.md",
+          "sha256": "95e525656d41cfc0117da0a38e41204cf2c6850c86885bc6ea9f8aa61dca8280",
+          "title": "Unit HBridge v1.1",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 52,
+          "line_sha256": "654b6832d077ae2e2972e7252d138a9a3760dac012919ccce8fea9e1413c7bd2",
+          "line_chars": 64,
+          "key_values": [
+            "10mΩ"
+          ],
+          "attribute": "分流电阻",
+          "column": 2,
+          "raw_cell_sha256": "d0256e61fe97a54f8936377b356840ee1cdadf244b55f2cebd3fdbbe041f4e60",
+          "visible_cell_sha256": "d0256e61fe97a54f8936377b356840ee1cdadf244b55f2cebd3fdbbe041f4e60"
+        }
+      ]
+    },
+    {
+      "id": "v2-15",
+      "q": "按规格表上的按压寿命，Unit 8Encoder 的旋钮可以按多少回？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "按压寿命大于 50,000 次。",
+      "evidence": [
+        {
+          "product": "Unit 8Encoder",
+          "sku": "U153",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_8Encoder.md",
+          "sha256": "dd18ca2c2764c9cc0d680d861e1ea815c0018486ac12b1f74c83aecd655637c6",
+          "title": "Unit 8Encoder",
+          "section": "规格参数",
+          "section_line": 42,
+          "line": 50,
+          "line_sha256": "51263e61a007ff3e504a47d7a91ba3288f9f1eee11aad547c306d42e47902046",
+          "line_chars": 30,
+          "key_values": [
+            "＞50000 次"
+          ],
+          "attribute": "按压寿命",
+          "column": 2,
+          "raw_cell_sha256": "9cf36ff9aed19d56c09e042f481f93b319a15c562129421c03efacc1329402f8",
+          "visible_cell_sha256": "9cf36ff9aed19d56c09e042f481f93b319a15c562129421c03efacc1329402f8"
+        }
+      ]
+    },
+    {
+      "id": "v2-16",
+      "q": "Where is the horizontal positioning accuracy of Atomic GPS Base stated and how many meters is it?",
+      "anchor": "name",
+      "language": "en",
+      "group": "single",
+      "expect": "specification",
+      "answer": "精度行列出水平精度 2 米。",
+      "evidence": [
+        {
+          "product": "Atomic GPS Base",
+          "sku": "A134",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_GPS_Base.md",
+          "sha256": "23d9746729c0b440119fb2444d68a8d553b3d18c3acd94a099286ebae2e571c8",
+          "title": "Atomic GPS Base",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 46,
+          "line_sha256": "d3e5d33b5c0bd0c8752d5fc4f582e63ede996813d8f02eb62783aeefbbad5737",
+          "line_chars": 75,
+          "key_values": [
+            "水平：2 米"
+          ],
+          "attribute": "精度",
+          "column": 2,
+          "raw_cell_sha256": "0720fd8831281d41b5650631096342ba9cb3d0e6b902602ff8a898b7cf15b669",
+          "visible_cell_sha256": "0720fd8831281d41b5650631096342ba9cb3d0e6b902602ff8a898b7cf15b669"
+        }
+      ]
+    },
+    {
+      "id": "v2-17",
+      "q": "M145 规格表里的扫码景深是多少毫米到多少毫米？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "识读景深 50 至 160 mm。",
+      "evidence": [
+        {
+          "product": "Module13.2 QRCode",
+          "sku": "M145",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_QRCode.md",
+          "sha256": "81c4881c2fa47cdf12b03cce51bf7c2b42c59faae2202a2712827a10b3ad220d",
+          "title": "Module13.2 QRCode",
+          "section": "规格参数",
+          "section_line": 52,
+          "line": 62,
+          "line_sha256": "52b669fc4ad018408ff186c248d08b3603c0eabe9d49db0d966ac08e6978ff07",
+          "line_chars": 190,
+          "key_values": [
+            "50 ~ 160 mm"
+          ],
+          "attribute": "识读景深",
+          "column": 2,
+          "raw_cell_sha256": "a72d4dd004fddb3660e2572602c550e9342656c1c7a476f6a7fe7be9842cd60a",
+          "visible_cell_sha256": "a72d4dd004fddb3660e2572602c550e9342656c1c7a476f6a7fe7be9842cd60a"
+        }
+      ]
+    },
+    {
+      "id": "v2-18",
+      "q": "规格表上 Faces Calculator3 的计算器按键排成多大的矩阵？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "按键布局为 4 × 5。",
+      "evidence": [
+        {
+          "product": "Faces Calculator3",
+          "sku": "A005-V3",
+          "series": "Faces",
+          "path": "static/zh_CN/faces/Faces_Calculator3.md",
+          "sha256": "7e7fd77f16013554e3e296e6ba9d8f238c849c01e48f7172f47d56233d98308f",
+          "title": "Faces Calculator3",
+          "section": "规格参数",
+          "section_line": 44,
+          "line": 50,
+          "line_sha256": "2006dad4b4283a548dae492838bd29d8699abf1eb490ab0fbc357abde58fe863",
+          "line_chars": 36,
+          "key_values": [
+            "4 x 5"
+          ],
+          "attribute": "按键布局",
+          "column": 2,
+          "raw_cell_sha256": "a05c84363615a0e6ce3f780354b90b342a8efd5277d39e0b010b4e7886b0f1db",
+          "visible_cell_sha256": "a05c84363615a0e6ce3f780354b90b342a8efd5277d39e0b010b4e7886b0f1db"
+        }
+      ]
+    },
+    {
+      "id": "v2-19",
+      "q": "For the M5Camera-X, what viewing angle in degrees is specified?",
+      "anchor": "name",
+      "language": "en",
+      "group": "single",
+      "expect": "specification",
+      "answer": "视角为 65°。",
+      "evidence": [
+        {
+          "product": "M5Camera-X",
+          "sku": "U038",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/M5Camera-X.md",
+          "sha256": "8133f77db0ab3a33abbccdeb2ae84d9befc0d6afd6c72b76d01b1b7dc260990b",
+          "title": "M5Camera-X",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 48,
+          "line_sha256": "4691aaf40aa1a5263be7a082e0d1f6751d76eb507a11ce6ba667e51a59256107",
+          "line_chars": 87,
+          "key_values": [
+            "65°"
+          ],
+          "attribute": "视角",
+          "column": 2,
+          "raw_cell_sha256": "1231d8f698651b38217e89cdb0e8be97fe5a7ec3a9c168aa2aca7b919eddd214",
+          "visible_cell_sha256": "1231d8f698651b38217e89cdb0e8be97fe5a7ec3a9c168aa2aca7b919eddd214"
+        }
+      ]
+    },
+    {
+      "id": "v2-20",
+      "q": "给 A180 设计点头动作，竖直方向那颗舵机的行程和反馈有什么说明？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "single",
+      "expect": "specification",
+      "answer": "竖直舵机为 90 度且带反馈。",
+      "evidence": [
+        {
+          "product": "StackChan Body",
+          "sku": "A180",
+          "series": "机器人",
+          "path": "static/zh_CN/base/StackChan_Body.md",
+          "sha256": "79d5195402318b03e198cd805ef47175eb857a3f0f9b819a02ab50f25a937c12",
+          "title": "StackChan Body",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 54,
+          "line_sha256": "7fac98c8aa799317f452c2ca9f0b409f29762d934fe6d9c720681c2b76eb6de7",
+          "line_chars": 162,
+          "key_values": [
+            "90 度竖直舵机带反馈"
+          ],
+          "attribute": "电机",
+          "column": 2,
+          "raw_cell_sha256": "81350f82fff67eea916717b899ba8952cccd18d998edccc8f2bd29eefe20d263",
+          "visible_cell_sha256": "add4bb8e948c50d73423c65a2f3651ebb6dafb6e2736ea69c18bb7376a1af612"
+        }
+      ]
+    },
+    {
+      "id": "v2-21",
+      "q": "A164 在 3.3V 下把 RGB 全开到最亮的白色时，工作电流有多少毫安？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "白色最大亮度时为 21.5 mA。",
+      "evidence": [
+        {
+          "product": "Tab5 Keyboard",
+          "sku": "A164",
+          "series": "扩展模块",
+          "path": "static/zh_CN/tab5/Tab5_Keyboard.md",
+          "sha256": "603c5f68ba6e2f5326b623a69ea268d6de83f14e64aa2f905d9d39a73411aaec",
+          "title": "Tab5 Keyboard",
+          "section": "规格参数",
+          "section_line": 55,
+          "line": 65,
+          "line_sha256": "a274fb4ec0afe20de87d6afef67b28bdb169c08f446de775d9ff680897b1749e",
+          "line_chars": 60,
+          "key_values": [
+            "RGB（白色）最大亮度",
+            "3.3V@21.5mA"
+          ],
+          "attribute": "工作功耗",
+          "column": 2,
+          "raw_cell_sha256": "32a6c5efe97766047ee529f94934a9dcc4fe31d39e394aca554bc5c1c00f363d",
+          "visible_cell_sha256": "196d8613a4d98944f5df367518995cb2800b99c9b795b817d4c26b8f17697824"
+        }
+      ]
+    },
+    {
+      "id": "v2-22",
+      "q": "How many TOPs does the LLM630 Compute Kit NPU deliver at INT8?",
+      "anchor": "name",
+      "language": "en",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "INT8 下为 3.2 TOPs。",
+      "evidence": [
+        {
+          "product": "LLM630 Compute Kit",
+          "sku": "K143",
+          "series": "AI 开发板",
+          "path": "static/zh_CN/core/LLM630_Compute_Kit.md",
+          "sha256": "3ada0d57e86c7809d52f48c00bb9fb3dd4732c241c03e6ee24bf31678366a7a5",
+          "title": "LLM630 Compute Kit",
+          "section": "规格参数",
+          "section_line": 74,
+          "line": 79,
+          "line_sha256": "2fe7c00803e0159f4065dbb6dead56f5512491d4fc3339299363e383412b6191",
+          "line_chars": 123,
+          "key_values": [
+            "3.2 TOPs @ INT8"
+          ],
+          "attribute": "NPU",
+          "column": 2,
+          "raw_cell_sha256": "41024a768f9af853f5ee358e93aca4ad916be3dcd343861b1807486379865787",
+          "visible_cell_sha256": "41024a768f9af853f5ee358e93aca4ad916be3dcd343861b1807486379865787"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "LLM630 Compute Kit",
+            "sku": "K143",
+            "series": "AI 开发板",
+            "path": "static/zh_CN/core/LLM630_Compute_Kit.md",
+            "sha256": "3ada0d57e86c7809d52f48c00bb9fb3dd4732c241c03e6ee24bf31678366a7a5",
+            "title": "LLM630 Compute Kit",
+            "section": "描述",
+            "section_line": 25,
+            "line": 27,
+            "line_sha256": "d1ee4309a7064eaf1bae0feecc4e76980445cf839bb8ac7c6ff2a14b16b9bd33",
+            "line_chars": 510,
+            "key_values": [
+              "3.2 TOPs@INT8"
+            ]
+          }
+        ],
+        [
+          {
+            "product": "LLM630 Compute Kit",
+            "sku": "K143",
+            "series": "AI 开发板",
+            "path": "static/zh_CN/core/LLM630_Compute_Kit.md",
+            "sha256": "3ada0d57e86c7809d52f48c00bb9fb3dd4732c241c03e6ee24bf31678366a7a5",
+            "title": "LLM630 Compute Kit",
+            "section": "产品特性",
+            "section_line": 37,
+            "line": 40,
+            "line_sha256": "4380f2563ab46f34488529f830d1543a4fa0cded824bcb18ae7132991a5874c2",
+            "line_chars": 21,
+            "key_values": [
+              "3.2TOPs @ INT8"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-23",
+      "q": "cardputer adv 走 BLE 工作时，按 4.2V 供电算，规格里的电流是多大？",
+      "anchor": "alias",
+      "language": "mixed",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "BLE 工作电流 154.6 mA，测试电压 4.2 V。",
+      "evidence": [
+        {
+          "product": "Cardputer-Adv",
+          "sku": "K132-Adv",
+          "series": "Cardputer",
+          "path": "static/zh_CN/core/Cardputer-Adv.md",
+          "sha256": "d5308468869e8104f58546a9b082036f75c27a07c8ec70e49cd3fa60a177ec06",
+          "title": "Cardputer-Adv",
+          "section": "规格参数",
+          "section_line": 67,
+          "line": 87,
+          "line_sha256": "689e5344183c7ca90aaea49add4f5a8843a7a5f560a353bde1e57fe066d1080f",
+          "line_chars": 88,
+          "key_values": [
+            "DC4.2V@154.6mA"
+          ],
+          "attribute": "BLE 工作电流",
+          "column": 2,
+          "raw_cell_sha256": "aba79197a771aa2f1ff8b294130283123e2d690e05a031536d6be1e58ca738e0",
+          "visible_cell_sha256": "aba79197a771aa2f1ff8b294130283123e2d690e05a031536d6be1e58ca738e0"
+        }
+      ]
+    },
+    {
+      "id": "v2-24",
+      "q": "K152 配的无线模块在 FSK 模式下，最高可设到多少 kbps？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "FSK 最高 300 kbps。",
+      "evidence": [
+        {
+          "product": "Cardputer Mesh Kit",
+          "sku": "K152",
+          "series": "Cardputer",
+          "path": "static/zh_CN/core/Cardputer_Mesh_Kit.md",
+          "sha256": "ff607cb3d2ed5e9259f3f6c91ad641ac3bf8f1d7e5a701c11c13ce4b3a15f0cd",
+          "title": "Cardputer Mesh Kit",
+          "section": "规格参数",
+          "section_line": 90,
+          "line": 109,
+          "line_sha256": "337245240639a7cf41bd83749b5f744d8131438d28a07ecd2a49ff915b3c196d",
+          "line_chars": 86,
+          "key_values": [
+            "FSK：最高 300kbps"
+          ],
+          "attribute": "可编程比特率",
+          "column": 2,
+          "raw_cell_sha256": "23cbe445a302ba62beeaeaa705a530c4ba9fdda9e77320b293367312d8adf051",
+          "visible_cell_sha256": "04bc2cdfd9d734ce5f7824ee84b0c3ea7a72c8d2ce65e736d3d08057e89a1fb9"
+        }
+      ]
+    },
+    {
+      "id": "v2-25",
+      "q": "K130-V11 单靠 4V 电池供电，睡着时还要吃多少微安？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "仅用 4 V 电池时休眠电流 6 µA。",
+      "evidence": [
+        {
+          "product": "Dial v1.1",
+          "sku": "K130-V11",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Dial_v1.1.md",
+          "sha256": "22947b90f281293f74fc41f0bb4f827adfc627dccd43c3ddd38c5ac4958ee4c6",
+          "title": "Dial v1.1",
+          "section": "规格参数",
+          "section_line": 51,
+          "line": 67,
+          "line_sha256": "4f8743f17bfb2bc45ce5cb16903b25e6406d185c24f6a34fac919672c9c6ff0b",
+          "line_chars": 70,
+          "key_values": [
+            "仅电池供电",
+            "DC 4V@6uA"
+          ],
+          "attribute": "休眠电流",
+          "column": 2,
+          "raw_cell_sha256": "9cdf802561086918d8896e44e18e6305828477c2b15f1cf7e8e2bf5363f78492",
+          "visible_cell_sha256": "0210d28cb2fb3ed1a27b3b9fab17240e50dfaaf891011630f1b9922b1e9ba2fd"
+        }
+      ]
+    },
+    {
+      "id": "v2-26",
+      "q": "Capsule 的红外遥控距离，在 45 度这一档测得多远？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "45 度时的红外线发射距离是 134 cm。",
+      "evidence": [
+        {
+          "product": "Capsule",
+          "sku": "K129",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Capsule.md",
+          "sha256": "41d26bc18a265cdf9e0164d313390d1c2573280ecd0e995122080a8a93aefe33",
+          "title": "Capsule",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 69,
+          "line_sha256": "1c0c269b96636c20258b268fa43e1d60bcb0ba6120249c7cf43643916f729f52",
+          "line_chars": 91,
+          "key_values": [
+            "∠45° 时红外线发射距离",
+            "134CM"
+          ],
+          "attribute": "红外遥控距离",
+          "column": 2,
+          "raw_cell_sha256": "bfae981f6061cffb04fcb58267c6786347f653cf3d034366827783ea2860362b",
+          "visible_cell_sha256": "e207672ec947003b25389b5de79454bb89f7d9d26cc873ae1abc496e8b2a0f9c"
+        }
+      ]
+    },
+    {
+      "id": "v2-27",
+      "q": "VAMeter 规格表上写的微安级电流采样误差是多少百分比？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "微安级电流采样误差为 0.69%。",
+      "evidence": [
+        {
+          "product": "VAMeter",
+          "sku": "K136",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/VAMeter.md",
+          "sha256": "7d78411a69dc11aef62bbc4a02a42485d16a0c6db9d0e42de2048117cc60c568",
+          "title": "VAMeter",
+          "section": "规格参数",
+          "section_line": 56,
+          "line": 69,
+          "line_sha256": "c4444894a95d3c7eb7027f13ded4bb5384e8b55bde91656c66a7877583060494",
+          "line_chars": 96,
+          "key_values": [
+            "uA 级电流采样误差",
+            "0.69%"
+          ],
+          "attribute": "电流采样误差",
+          "column": 2,
+          "raw_cell_sha256": "e15653e8c6be5371dbbbcaf4f66801295beb2e00b258b82ca5c9714409cc9969",
+          "visible_cell_sha256": "c1ea4cf7dbbe887382874de319aebd1dada296702582a99a07bcce5fad1cf694"
+        }
+      ]
+    },
+    {
+      "id": "v2-28",
+      "q": "StickT2 热成像传感器调到低增益时，标注的动态范围上下限是多少摄氏度？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "低增益为 -10 至 400 °C。",
+      "evidence": [
+        {
+          "product": "StickT2",
+          "sku": "K016-T2",
+          "series": "Stick",
+          "path": "static/zh_CN/core/StickT2.md",
+          "sha256": "e4c3c85a800e064cfe23077af9ae31d18b892164d7eec1d2d56b292ce35704c1",
+          "title": "StickT2",
+          "section": "规格参数",
+          "section_line": 53,
+          "line": 89,
+          "line_sha256": "0580cd2b7980ae48eb741e4e9096318403d7bf8315a0a25cec10df7aef57b5e8",
+          "line_chars": 56,
+          "key_values": [
+            "低增益",
+            "-10 to 400°C"
+          ],
+          "attribute": "动态范围",
+          "column": 2,
+          "raw_cell_sha256": "910df1347e01e31bc1943d9a171a0d2485193c922ba37bd922a970cc574cde66",
+          "visible_cell_sha256": "910df1347e01e31bc1943d9a171a0d2485193c922ba37bd922a970cc574cde66"
+        }
+      ]
+    },
+    {
+      "id": "v2-29",
+      "q": "不查转换芯片的范围，U133 随盒附带的热电偶探头能测几度到几度？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "随附探头为 -50 至 250 °C。",
+      "evidence": [
+        {
+          "product": "Unit KMeter",
+          "sku": "U133",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_KMeter.md",
+          "sha256": "2b2e9160e8a12c23d558d37c0a699d94ac99d52204460567144b87847e8c9bc3",
+          "title": "Unit KMeter",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 44,
+          "line_sha256": "e6172443f5ca79df09c609862c04b1b05ef719245d80275173a59ac560431dca",
+          "line_chars": 86,
+          "key_values": [
+            "K 型热电偶",
+            "测量范围 -50 ~ 250°C"
+          ],
+          "attribute": "标配探头规格",
+          "column": 2,
+          "raw_cell_sha256": "8d07e71d56710b69103529dfbf9b7af23d61782d40a8c9840f1476f935a90f5e",
+          "visible_cell_sha256": "8d07e71d56710b69103529dfbf9b7af23d61782d40a8c9840f1476f935a90f5e"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Unit KMeter",
+            "sku": "U133",
+            "series": "传感器",
+            "path": "static/zh_CN/unit/Unit_KMeter.md",
+            "sha256": "2b2e9160e8a12c23d558d37c0a699d94ac99d52204460567144b87847e8c9bc3",
+            "title": "Unit KMeter",
+            "section": "包装内容",
+            "section_line": 28,
+            "line": 31,
+            "line_sha256": "c04875de54f7ec91f74b4136f4f9a55d1ae35967c3084a9bec62670cf4b467ed",
+            "line_chars": 39,
+            "key_values": [
+              "K 型热电偶探头",
+              "测量范围 -50 ~ 250°C"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-30",
+      "q": "U059 给 5 V，PWM 频率 10 kHz、占空比一半，规格表测得的电流是多少？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "10 kHz、50% 占空比时为 424.35 mA。",
+      "evidence": [
+        {
+          "product": "Unit Vibrator",
+          "sku": "U059",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_Vibrator.md",
+          "sha256": "f2a45bfdcb72b2c9cc8d9f41b8691b234ee63cbccb762456b3926115298c7ac1",
+          "title": "Unit Vibrator",
+          "section": "规格参数",
+          "section_line": 42,
+          "line": 46,
+          "line_sha256": "4311dd2943d096a5665186b6a300d1c437b446a246938b12adc6867a395c82ee",
+          "line_chars": 50,
+          "key_values": [
+            "PWM Freq: 10KHz",
+            "Duty: 50%",
+            "5V@424.35mA"
+          ],
+          "attribute": "功耗",
+          "column": 2,
+          "raw_cell_sha256": "ceade5a2260fa35bb08aeb21f7273fde9f318bd83ec0375ab28f2a9ca27b3a7a",
+          "visible_cell_sha256": "ceade5a2260fa35bb08aeb21f7273fde9f318bd83ec0375ab28f2a9ca27b3a7a"
+        }
+      ]
+    },
+    {
+      "id": "v2-31",
+      "q": "What is the downlink speed of Unit CatM in NB-IoT mode?",
+      "anchor": "name",
+      "language": "en",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "NB-IoT 下行 136 Kbps。",
+      "evidence": [
+        {
+          "product": "Unit CatM",
+          "sku": "U128",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_CatM.md",
+          "sha256": "5914ffddb005d51155502f4a95b86e2dcfcd9bb45842b2ea42d11496d129b9f8",
+          "title": "Unit CatM",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 55,
+          "line_sha256": "e493b9dfb66c24dd783540bb4f373f09356717f6db676010a186c7d65e705f08",
+          "line_chars": 85,
+          "key_values": [
+            "Downlink:136Kbps"
+          ],
+          "attribute": "NB-IoT 上下行速度",
+          "column": 2,
+          "raw_cell_sha256": "e89c0bf3addb41b70bbde228dbffb0c68de01860c8783a606a63bf001758d461",
+          "visible_cell_sha256": "e89c0bf3addb41b70bbde228dbffb0c68de01860c8783a606a63bf001758d461"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Unit CatM",
+            "sku": "U128",
+            "series": "无线通信",
+            "path": "static/zh_CN/unit/Unit_CatM.md",
+            "sha256": "5914ffddb005d51155502f4a95b86e2dcfcd9bb45842b2ea42d11496d129b9f8",
+            "title": "Unit CatM",
+            "section": "产品特性",
+            "section_line": 19,
+            "line": 26,
+            "line_sha256": "19d9a2ba3b29b1fd780c780aabd31d637dd0588bcda0e487d1808e911cccce22",
+            "line_chars": 52,
+            "key_values": [
+              "NB-IoT",
+              "Downlink",
+              "136Kbps"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-32",
+      "q": "K014-E 的电机空转每分钟多少转，标称额定转速又是多少？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "conditions",
+      "expect": "specification",
+      "answer": "空载 530 rpm，额定 300 rpm。",
+      "evidence": [
+        {
+          "product": "Bala2-Fire",
+          "sku": "K014-E",
+          "series": "机器人",
+          "path": "static/zh_CN/app/Bala2-Fire.md",
+          "sha256": "5a274f8d0034743f07e2cf7795379e769c43d832500b4f77220ca22e57ca313e",
+          "title": "Bala2-Fire",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 70,
+          "line_sha256": "ef1ea1a1868bd604b5552f40ed7a7d15b8ff00ebaa036bac7df8ddf737f1c1a6",
+          "line_chars": 81,
+          "key_values": [
+            "空载转速：530rpm",
+            "额定转速：300rpm"
+          ],
+          "attribute": "电机",
+          "column": 2,
+          "raw_cell_sha256": "37249c34fd6675b717dc169e62459fa5b1a89f4e5b3a84d0d93bb832a29779f3",
+          "visible_cell_sha256": "e00a089904bee0e581c27ea384a0d642830dd8af42516109151d365c639f6ae7"
+        }
+      ]
+    },
+    {
+      "id": "v2-33",
+      "q": "K166 这个套装的内存和板载 eMMC 各有几个 GB？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "K166 版本为 2 GB LPDDR4X 和 16 GB eMMC。",
+      "evidence": [
+        {
+          "product": "Cardputer for UNO Q",
+          "sku": "C166/K166",
+          "series": "Cardputer",
+          "path": "static/zh_CN/Cardputer_for_UNO_Q.md",
+          "sha256": "14b94b653788e54452c106c2565d5eb126a159f1c04dc13aa80823230c4f4722",
+          "title": "Cardputer for UNO Q",
+          "section": "规格参数",
+          "section_line": 71,
+          "line": 79,
+          "line_sha256": "40ffcb9d976524eb51e6cf5526d38f8aa7a40b265a39b0c3470d447e37172104",
+          "line_chars": 149,
+          "key_values": [
+            "2GB LPDDR4X",
+            "K166 版本"
+          ],
+          "attribute": "内存",
+          "column": 2,
+          "raw_cell_sha256": "60a19ee2c06c8f1b8f21738a526eaf0505f55c126f6a5a0c7f790537793b5aa2",
+          "visible_cell_sha256": "60a19ee2c06c8f1b8f21738a526eaf0505f55c126f6a5a0c7f790537793b5aa2"
+        },
+        {
+          "product": "Cardputer for UNO Q",
+          "sku": "C166/K166",
+          "series": "Cardputer",
+          "path": "static/zh_CN/Cardputer_for_UNO_Q.md",
+          "sha256": "14b94b653788e54452c106c2565d5eb126a159f1c04dc13aa80823230c4f4722",
+          "title": "Cardputer for UNO Q",
+          "section": "规格参数",
+          "section_line": 71,
+          "line": 80,
+          "line_sha256": "1b544fc0d710c94f291f3ef990c6116746a881dd80d6ba04d8f8c5c505dc36e7",
+          "line_chars": 147,
+          "key_values": [
+            "16GB eMMC",
+            "K166 版本"
+          ],
+          "attribute": "板载存储",
+          "column": 2,
+          "raw_cell_sha256": "4dbd96efa4fd4ecf6e422257ab6e443deeeb22204e9fb4047e162dc37e36d8e7",
+          "visible_cell_sha256": "4dbd96efa4fd4ecf6e422257ab6e443deeeb22204e9fb4047e162dc37e36d8e7"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Cardputer for UNO Q",
+            "sku": "C166/K166",
+            "series": "Cardputer",
+            "path": "static/zh_CN/Cardputer_for_UNO_Q.md",
+            "sha256": "14b94b653788e54452c106c2565d5eb126a159f1c04dc13aa80823230c4f4722",
+            "title": "Cardputer for UNO Q",
+            "section": "包装内容",
+            "section_line": 58,
+            "line": 60,
+            "line_sha256": "ffceaac05eac4a0f4bb290f9f7c1903dae9efaf45cb9909b42c277ac53a3a88d",
+            "line_chars": 191,
+            "key_values": [
+              "K166",
+              "2GB LPDDR4X",
+              "16GB eMMC"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-34",
+      "q": "Stamp-P4 的 Flash 和 PSRAM 各有多大，后者是哪种总线？",
+      "anchor": "name",
+      "language": "mixed",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "Flash 16 MB，PSRAM 32 MB Octal。",
+      "evidence": [
+        {
+          "product": "Stamp-P4",
+          "sku": "S013",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Stamp-P4.md",
+          "sha256": "a317443d7d9b0c0d0e6e0582f24191caf8771a88afc0d509697edad9cde49672",
+          "title": "Stamp-P4",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 66,
+          "line_sha256": "9c20daa5861d0bd09a50bfede6042bba6e7270d989506915cb799e57fe06dadc",
+          "line_chars": 122,
+          "key_values": [
+            "16MB"
+          ],
+          "attribute": "Flash",
+          "column": 2,
+          "raw_cell_sha256": "b0d683519690a0e5d409564e6fc054cdbc0d94f0b0a1041cc40f70e6439aa3b9",
+          "visible_cell_sha256": "b0d683519690a0e5d409564e6fc054cdbc0d94f0b0a1041cc40f70e6439aa3b9"
+        },
+        {
+          "product": "Stamp-P4",
+          "sku": "S013",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Stamp-P4.md",
+          "sha256": "a317443d7d9b0c0d0e6e0582f24191caf8771a88afc0d509697edad9cde49672",
+          "title": "Stamp-P4",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 67,
+          "line_sha256": "c89804b016651ff839c543fbf88e254c98136e5cfd345d59f85c819c92bdcbc6",
+          "line_chars": 122,
+          "key_values": [
+            "32MB Octal"
+          ],
+          "attribute": "PSRAM",
+          "column": 2,
+          "raw_cell_sha256": "3f52f45f6cb1db9c5d86a29abab92caa17e299f3b479168c8f1c0ab17f34b477",
+          "visible_cell_sha256": "3f52f45f6cb1db9c5d86a29abab92caa17e299f3b479168c8f1c0ab17f34b477"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Stamp-P4",
+            "sku": "S013",
+            "series": "Stamp",
+            "path": "static/zh_CN/core/Stamp-P4.md",
+            "sha256": "a317443d7d9b0c0d0e6e0582f24191caf8771a88afc0d509697edad9cde49672",
+            "title": "Stamp-P4",
+            "section": "产品特性",
+            "section_line": 28,
+            "line": 31,
+            "line_sha256": "5de46cb6095403b97281fe374ec7417eeceec32ac388f27b5b349234ed605d77",
+            "line_chars": 14,
+            "key_values": [
+              "16MB Flash"
+            ]
+          },
+          {
+            "product": "Stamp-P4",
+            "sku": "S013",
+            "series": "Stamp",
+            "path": "static/zh_CN/core/Stamp-P4.md",
+            "sha256": "a317443d7d9b0c0d0e6e0582f24191caf8771a88afc0d509697edad9cde49672",
+            "title": "Stamp-P4",
+            "section": "规格参数",
+            "section_line": 61,
+            "line": 67,
+            "line_sha256": "c89804b016651ff839c543fbf88e254c98136e5cfd345d59f85c819c92bdcbc6",
+            "line_chars": 122,
+            "key_values": [
+              "32MB Octal"
+            ],
+            "attribute": "PSRAM",
+            "column": 2,
+            "raw_cell_sha256": "3f52f45f6cb1db9c5d86a29abab92caa17e299f3b479168c8f1c0ab17f34b477",
+            "visible_cell_sha256": "3f52f45f6cb1db9c5d86a29abab92caa17e299f3b479168c8f1c0ab17f34b477"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-35",
+      "q": "What are the typical microphone sensitivity and A-weighted signal-to-noise ratio of AtomS3U at 94 dB SPL and 1 kHz?",
+      "anchor": "name",
+      "language": "en",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "在 94 dB SPL、1 kHz 条件下，典型灵敏度 -22 dBFS，A 加权信噪比 61.4 dB。",
+      "evidence": [
+        {
+          "product": "AtomS3U",
+          "sku": "K125",
+          "series": "Atom",
+          "path": "static/zh_CN/core/AtomS3U.md",
+          "sha256": "c8fe03975a4c10cad6a699112777fc483a60d932463ac4668fd8b53cab9080db",
+          "title": "AtomS3U",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 58,
+          "line_sha256": "f66f7f3dd32f1f5aa2836318b56d7d4e6251a4dbf5ae4adf9477fd1df44b6291",
+          "line_chars": 69,
+          "key_values": [
+            "94dB SPL@1KHz",
+            "-22dBFS"
+          ],
+          "attribute": "麦克风灵敏度",
+          "column": 2,
+          "raw_cell_sha256": "186b37976685921d0066966c375b96fad0f4cb3cb201922da9428cd01b72e96d",
+          "visible_cell_sha256": "186b37976685921d0066966c375b96fad0f4cb3cb201922da9428cd01b72e96d"
+        },
+        {
+          "product": "AtomS3U",
+          "sku": "K125",
+          "series": "Atom",
+          "path": "static/zh_CN/core/AtomS3U.md",
+          "sha256": "c8fe03975a4c10cad6a699112777fc483a60d932463ac4668fd8b53cab9080db",
+          "title": "AtomS3U",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 59,
+          "line_sha256": "2d40352ed628229ffb9292896b698acfbaf0a75ca580854f7c494282d6aebe30",
+          "line_chars": 66,
+          "key_values": [
+            "94dB SPL@1KHz",
+            "A 加权",
+            "61.4dB"
+          ],
+          "attribute": "麦克风信噪比",
+          "column": 2,
+          "raw_cell_sha256": "79648aed320c4ebe403be63c9cd51f238ee968730c5f444d10ad57a7745077ad",
+          "visible_cell_sha256": "79648aed320c4ebe403be63c9cd51f238ee968730c5f444d10ad57a7745077ad"
+        }
+      ]
+    },
+    {
+      "id": "v2-36",
+      "q": "C139 那块墨水屏有几级灰度？同时能识别几根手指？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "16 级灰度，支持两点触控。",
+      "evidence": [
+        {
+          "product": "PaperS3",
+          "sku": "C139",
+          "series": "E-Paper",
+          "path": "static/zh_CN/core/PaperS3.md",
+          "sha256": "5472afde3af6505cb3cd2399539c3b52ec2c8e550a735d3c464b349e1c40ae9f",
+          "title": "PaperS3",
+          "section": "规格参数",
+          "section_line": 73,
+          "line": 82,
+          "line_sha256": "905ca3cf0ee66aa8f3089aaf2b61412e30e177e86e840b26a75d53ba33fd5341",
+          "line_chars": 146,
+          "key_values": [
+            "16 级灰度显示"
+          ],
+          "attribute": "显示屏",
+          "column": 2,
+          "raw_cell_sha256": "6f5b7d346cb4e52b8cd866fb9c74ac0f65b64d77183977f6d201c8842e48ac55",
+          "visible_cell_sha256": "9731c6a791e2e39db384bd4841bf5c8d5533f54b8c49d6a3594ef6554618c81d"
+        },
+        {
+          "product": "PaperS3",
+          "sku": "C139",
+          "series": "E-Paper",
+          "path": "static/zh_CN/core/PaperS3.md",
+          "sha256": "5472afde3af6505cb3cd2399539c3b52ec2c8e550a735d3c464b349e1c40ae9f",
+          "title": "PaperS3",
+          "section": "规格参数",
+          "section_line": 73,
+          "line": 83,
+          "line_sha256": "dc52e3ca4d6cd845cd0051c3805f9cfb201ed449419254210b4a1245da0eee77",
+          "line_chars": 146,
+          "key_values": [
+            "两点触控"
+          ],
+          "attribute": "触摸功能",
+          "column": 2,
+          "raw_cell_sha256": "3bd2b77fef6de75754d19eebe3cc430383132b05a2e4ce78302e0fd4c5137878",
+          "visible_cell_sha256": "3bd2b77fef6de75754d19eebe3cc430383132b05a2e4ce78302e0fd4c5137878"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "PaperS3",
+            "sku": "C139",
+            "series": "E-Paper",
+            "path": "static/zh_CN/core/PaperS3.md",
+            "sha256": "5472afde3af6505cb3cd2399539c3b52ec2c8e550a735d3c464b349e1c40ae9f",
+            "title": "PaperS3",
+            "section": "描述",
+            "section_line": 18,
+            "line": 20,
+            "line_sha256": "d7b5ba3e3217fe07480945c86e3940ff1073f21cb62d485bade9f0fecc52aa26",
+            "line_chars": 257,
+            "key_values": [
+              "16 级灰度显示",
+              "两点触控"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-37",
+      "q": "Unit DoF9 走 I2C，惯性器件和磁力计各占什么地址？哪个能拨开关改？",
+      "anchor": "name",
+      "language": "mixed",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "BMI270 可通过开关在 0x68 与 0x69 之间切换，BMM350 为 0x14。",
+      "evidence": [
+        {
+          "product": "Unit DoF9",
+          "sku": "U229",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_DoF9.md",
+          "sha256": "e1ab9f111e9bdc607a3f6eed4e733b22a0d62b12482d97311040fe92f47b2dfc",
+          "title": "Unit DoF9",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 62,
+          "line_sha256": "4bc087cbb95e9c80b89f4e46ebfb7da540b49973b1db506ebfd3db8ca1b64020",
+          "line_chars": 52,
+          "key_values": [
+            "0x68 / 0x69",
+            "板载开关切换"
+          ],
+          "attribute": "BMI270 通讯地址",
+          "column": 2,
+          "raw_cell_sha256": "96d9c66b1af17ae69f88f05dabe2d4b24c9145de6c6417e0138ea7f3156ce4fa",
+          "visible_cell_sha256": "96d9c66b1af17ae69f88f05dabe2d4b24c9145de6c6417e0138ea7f3156ce4fa"
+        },
+        {
+          "product": "Unit DoF9",
+          "sku": "U229",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_DoF9.md",
+          "sha256": "e1ab9f111e9bdc607a3f6eed4e733b22a0d62b12482d97311040fe92f47b2dfc",
+          "title": "Unit DoF9",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 63,
+          "line_sha256": "725a90b9791629f4f8fa1e51b9f89a939be05a5d92c89823b19ddbb43e6ceade",
+          "line_chars": 63,
+          "key_values": [
+            "0x14"
+          ],
+          "attribute": "BMM350 通讯地址",
+          "column": 2,
+          "raw_cell_sha256": "ce3743f612f6b48d5eaed6f216065edcdc465b2320aa8869242532be7b49d87a",
+          "visible_cell_sha256": "ce3743f612f6b48d5eaed6f216065edcdc465b2320aa8869242532be7b49d87a"
+        }
+      ]
+    },
+    {
+      "id": "v2-38",
+      "q": "U085 能挂多少个节点？标的最高速率又是多少？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "支持 110 个节点，最高 1 Mbps。",
+      "evidence": [
+        {
+          "product": "Unit CAN",
+          "sku": "U085",
+          "series": "拓展单元",
+          "path": "static/zh_CN/unit/Unit_CAN.md",
+          "sha256": "cb583a3d9f1804ac2eeae5e76c9b87bbee0a2daf99a7254a18b2a2eb1e1bcfa4",
+          "title": "Unit CAN",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 47,
+          "line_sha256": "c1e422328ce525f9ced3bba6736c96ac56a03c4c0ce98c9c29505b5c99dabf21",
+          "line_chars": 42,
+          "key_values": [
+            "110"
+          ],
+          "attribute": "支持节点数",
+          "column": 2,
+          "raw_cell_sha256": "9bdb2af6799204a299c603994b8e400e4b1fd625efdb74066cc869fee42c9df3",
+          "visible_cell_sha256": "9bdb2af6799204a299c603994b8e400e4b1fd625efdb74066cc869fee42c9df3"
+        },
+        {
+          "product": "Unit CAN",
+          "sku": "U085",
+          "series": "拓展单元",
+          "path": "static/zh_CN/unit/Unit_CAN.md",
+          "sha256": "cb583a3d9f1804ac2eeae5e76c9b87bbee0a2daf99a7254a18b2a2eb1e1bcfa4",
+          "title": "Unit CAN",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 46,
+          "line_sha256": "c827d5845fd87e1de28e9b9678a9b38d01a75cb6583e64c08d5d8a1da0c50b83",
+          "line_chars": 43,
+          "key_values": [
+            "1Mbps"
+          ],
+          "attribute": "最高速率",
+          "column": 2,
+          "raw_cell_sha256": "7585c6b07735ecbdff66f4ac487f18bbb66f125af64e2942505775291b41c408",
+          "visible_cell_sha256": "7585c6b07735ecbdff66f4ac487f18bbb66f125af64e2942505775291b41c408"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Unit CAN",
+            "sku": "U085",
+            "series": "拓展单元",
+            "path": "static/zh_CN/unit/Unit_CAN.md",
+            "sha256": "cb583a3d9f1804ac2eeae5e76c9b87bbee0a2daf99a7254a18b2a2eb1e1bcfa4",
+            "title": "Unit CAN",
+            "section": "描述",
+            "section_line": 14,
+            "line": 16,
+            "line_sha256": "8aa59fd7e92b2acbd8eb6766ee90f53829bc6b2654146ce607ae7573031515d9",
+            "line_chars": 293,
+            "key_values": [
+              "110 个节点",
+              "1 Mbps"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-39",
+      "q": "查一下 M136 用的以太网控制器型号，还有它和主机通信用什么总线？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "W5500 控制器，SPI 通讯。",
+      "evidence": [
+        {
+          "product": "Module13.2 LAN",
+          "sku": "M136",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_LAN.md",
+          "sha256": "0b3d82dc04936dea81d6acb0e4bec895b46b364ae5f57e9b6496b423b2d88212",
+          "title": "Module13.2 LAN",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 45,
+          "line_sha256": "d442e396698cc3d3b4549b154d2162d37a795834d880852dea475c10f7c778cc",
+          "line_chars": 73,
+          "key_values": [
+            "W5500"
+          ],
+          "attribute": "以太网控制器",
+          "column": 2,
+          "raw_cell_sha256": "ef98cea091f9c5f23df9781c067e09dc78a5b01854cb545c6967781486783301",
+          "visible_cell_sha256": "ef98cea091f9c5f23df9781c067e09dc78a5b01854cb545c6967781486783301"
+        },
+        {
+          "product": "Module13.2 LAN",
+          "sku": "M136",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_LAN.md",
+          "sha256": "0b3d82dc04936dea81d6acb0e4bec895b46b364ae5f57e9b6496b423b2d88212",
+          "title": "Module13.2 LAN",
+          "section": "规格参数",
+          "section_line": 41,
+          "line": 48,
+          "line_sha256": "e04eea878cea42475fdfe90eeaeafc443a721047c10ab991bcb29d660fa464f5",
+          "line_chars": 75,
+          "key_values": [
+            "SPI"
+          ],
+          "attribute": "通讯方式",
+          "column": 2,
+          "raw_cell_sha256": "60c5158ae1887e3e0f165da5dc9bec107e9b97aa1f8c3b7b3d4058e06d8dba6d",
+          "visible_cell_sha256": "60c5158ae1887e3e0f165da5dc9bec107e9b97aa1f8c3b7b3d4058e06d8dba6d"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Module13.2 LAN",
+            "sku": "M136",
+            "series": "Module13.2",
+            "path": "static/zh_CN/module/Module13.2_LAN.md",
+            "sha256": "0b3d82dc04936dea81d6acb0e4bec895b46b364ae5f57e9b6496b423b2d88212",
+            "title": "Module13.2 LAN",
+            "section": "描述",
+            "section_line": 17,
+            "line": 19,
+            "line_sha256": "7e16fd98295e1377c2978c1765b426593a44f4f6061a7d07fdad63d9c6fc52c5",
+            "line_chars": 362,
+            "key_values": [
+              "W5500",
+              "SPI 通信接口"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-40",
+      "q": "S017-F 用哪颗 UWB 芯片？双边双向测距（DS-TWR）的误差大概多少？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "two_rows",
+      "expect": "specification",
+      "answer": "UWB 芯片为 QM33120W，DS-TWR 测量误差约 0.14 m。",
+      "evidence": [
+        {
+          "product": "Stamp UWB F",
+          "sku": "S017-F",
+          "series": "无线通信",
+          "path": "static/zh_CN/stamp/Stamp_UWB_F.md",
+          "sha256": "519d28c81a2eb80fa1c996a452dfd2fbc9d8242ae88c15f99f55e53eb3ebef62",
+          "title": "Stamp UWB F",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 65,
+          "line_sha256": "4f6221c03e1cf0ff3724206563a1e58f5a5b13161e4f839f9de16641b63d333c",
+          "line_chars": 170,
+          "key_values": [
+            "QM33120W"
+          ],
+          "attribute": "UWB 芯片",
+          "column": 2,
+          "raw_cell_sha256": "7fcc22a9392a62e1d219e7297fe88a1c63b73b9b92216faf73bd00962ecd22b2",
+          "visible_cell_sha256": "7fcc22a9392a62e1d219e7297fe88a1c63b73b9b92216faf73bd00962ecd22b2"
+        },
+        {
+          "product": "Stamp UWB F",
+          "sku": "S017-F",
+          "series": "无线通信",
+          "path": "static/zh_CN/stamp/Stamp_UWB_F.md",
+          "sha256": "519d28c81a2eb80fa1c996a452dfd2fbc9d8242ae88c15f99f55e53eb3ebef62",
+          "title": "Stamp UWB F",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 73,
+          "line_sha256": "4921e6a295370e2a294b5216a2e65922fa2c041de0b7981d863c99837fe2718f",
+          "line_chars": 166,
+          "key_values": [
+            "DS-TWR",
+            "约 0.14m"
+          ],
+          "attribute": "测量误差",
+          "column": 2,
+          "raw_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0",
+          "visible_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0"
+        }
+      ],
+      "alternatives": [
+        [
+          {
+            "product": "Stamp UWB F",
+            "sku": "S017-F",
+            "series": "无线通信",
+            "path": "static/zh_CN/stamp/Stamp_UWB_F.md",
+            "sha256": "519d28c81a2eb80fa1c996a452dfd2fbc9d8242ae88c15f99f55e53eb3ebef62",
+            "title": "Stamp UWB F",
+            "section": "产品特性",
+            "section_line": 39,
+            "line": 41,
+            "line_sha256": "3ea2e0e0a1a15e2d5795803a7e79ddf6c847a75ab4e712ed692b88259575bb67",
+            "line_chars": 58,
+            "key_values": [
+              "QM33120W"
+            ]
+          },
+          {
+            "product": "Stamp UWB F",
+            "sku": "S017-F",
+            "series": "无线通信",
+            "path": "static/zh_CN/stamp/Stamp_UWB_F.md",
+            "sha256": "519d28c81a2eb80fa1c996a452dfd2fbc9d8242ae88c15f99f55e53eb3ebef62",
+            "title": "Stamp UWB F",
+            "section": "规格参数",
+            "section_line": 61,
+            "line": 73,
+            "line_sha256": "4921e6a295370e2a294b5216a2e65922fa2c041de0b7981d863c99837fe2718f",
+            "line_chars": 166,
+            "key_values": [
+              "DS-TWR",
+              "约 0.14m"
+            ],
+            "attribute": "测量误差",
+            "column": 2,
+            "raw_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0",
+            "visible_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0"
+          }
+        ],
+        [
+          {
+            "product": "Stamp UWB F",
+            "sku": "S017-F",
+            "series": "无线通信",
+            "path": "static/zh_CN/stamp/Stamp_UWB_F.md",
+            "sha256": "519d28c81a2eb80fa1c996a452dfd2fbc9d8242ae88c15f99f55e53eb3ebef62",
+            "title": "Stamp UWB F",
+            "section": "描述",
+            "section_line": 19,
+            "line": 21,
+            "line_sha256": "04ec2a7ad5c4802dd010068318ffcd469367fd4d26178abd01d9389d229bf42c",
+            "line_chars": 318,
+            "key_values": [
+              "QM33120W"
+            ]
+          },
+          {
+            "product": "Stamp UWB F",
+            "sku": "S017-F",
+            "series": "无线通信",
+            "path": "static/zh_CN/stamp/Stamp_UWB_F.md",
+            "sha256": "519d28c81a2eb80fa1c996a452dfd2fbc9d8242ae88c15f99f55e53eb3ebef62",
+            "title": "Stamp UWB F",
+            "section": "规格参数",
+            "section_line": 61,
+            "line": 73,
+            "line_sha256": "4921e6a295370e2a294b5216a2e65922fa2c041de0b7981d863c99837fe2718f",
+            "line_chars": 166,
+            "key_values": [
+              "DS-TWR",
+              "约 0.14m"
+            ],
+            "attribute": "测量误差",
+            "column": 2,
+            "raw_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0",
+            "visible_cell_sha256": "98f1d20874ff8a2fd33243179f9bc26367c05d5b45d10029e216c023032645f0"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-41",
+      "q": "K124-B 拆掉包装本体有多沉？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "产品重量 170.0 g。",
+      "evidence": [
+        {
+          "product": "Station-Bat",
+          "sku": "K124-B",
+          "series": "其他",
+          "path": "static/zh_CN/core/Station-Bat.md",
+          "sha256": "77eb22515140d525f33d6638cbf49b02c86d6fa4368914c7a2b33057c770eca8",
+          "title": "Station-Bat",
+          "section": "规格参数",
+          "section_line": 91,
+          "line": 120,
+          "line_sha256": "5db52449f24c04af3db073ae89d574a680c04fbe535a9db35ea563a5df6f3cc0",
+          "line_chars": 94,
+          "key_values": [
+            "170.0g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "87f06f2502c7c61a51902097bd5e9fb33e54b7020386e64a1f28314252dda11a",
+          "visible_cell_sha256": "87f06f2502c7c61a51902097bd5e9fb33e54b7020386e64a1f28314252dda11a"
+        }
+      ]
+    },
+    {
+      "id": "v2-42",
+      "q": "K124-B 没拆封一整盒有多沉？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "毛重 209.4 g。",
+      "evidence": [
+        {
+          "product": "Station-Bat",
+          "sku": "K124-B",
+          "series": "其他",
+          "path": "static/zh_CN/core/Station-Bat.md",
+          "sha256": "77eb22515140d525f33d6638cbf49b02c86d6fa4368914c7a2b33057c770eca8",
+          "title": "Station-Bat",
+          "section": "规格参数",
+          "section_line": 91,
+          "line": 122,
+          "line_sha256": "20ebe4b146d71c94cbc0ddea7f19e91dc08f883e63cf4c0cbe0c3fc5187c8b53",
+          "line_chars": 96,
+          "key_values": [
+            "209.4g"
+          ],
+          "attribute": "毛重",
+          "column": 2,
+          "raw_cell_sha256": "105900d3e3919d327178241e1eac635ed90854ee5fa605a6c9592536358df3ce",
+          "visible_cell_sha256": "105900d3e3919d327178241e1eac635ed90854ee5fa605a6c9592536358df3ce"
+        }
+      ]
+    },
+    {
+      "id": "v2-43",
+      "q": "我在画外壳，Unit Mini OLED 裸机的长宽厚是多少？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "产品尺寸 25.8 × 12.0 × 6.8 mm。",
+      "evidence": [
+        {
+          "product": "Unit Mini OLED",
+          "sku": "U166",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Mini_OLED.md",
+          "sha256": "e4a0fb2eccad0d90bc0786cf9e0830fe760390c094f79f42b24a56230a3b009a",
+          "title": "Unit Mini OLED",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 50,
+          "line_sha256": "9e452181a57ad8b2c4c47771a057a24ebaacef8c06d5667bb53d944b6e12ceb5",
+          "line_chars": 31,
+          "key_values": [
+            "25.8 x 12.0 x 6.8mm"
+          ],
+          "attribute": "产品尺寸",
+          "column": 2,
+          "raw_cell_sha256": "8ebfff626315499c51cdeb59fa446ac180018e0ce137bf1f7cce6e1865271fa6",
+          "visible_cell_sha256": "8ebfff626315499c51cdeb59fa446ac180018e0ce137bf1f7cce6e1865271fa6"
+        }
+      ]
+    },
+    {
+      "id": "v2-44",
+      "q": "库位要留空间，Unit Mini OLED 原包装的长宽厚是多少？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "包装尺寸 138.0 × 93.0 × 7.8 mm。",
+      "evidence": [
+        {
+          "product": "Unit Mini OLED",
+          "sku": "U166",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Mini_OLED.md",
+          "sha256": "e4a0fb2eccad0d90bc0786cf9e0830fe760390c094f79f42b24a56230a3b009a",
+          "title": "Unit Mini OLED",
+          "section": "规格参数",
+          "section_line": 38,
+          "line": 52,
+          "line_sha256": "fed372775abeeb8cd0929ba2bb48e869ee463aef42067d75a189ade711bc4a58",
+          "line_chars": 31,
+          "key_values": [
+            "138.0 x 93.0 x 7.8mm"
+          ],
+          "attribute": "包装尺寸",
+          "column": 2,
+          "raw_cell_sha256": "c59e2c4839b5f7863982fffa9cfaaa440ad0ad578586e54446fa7b963407d559",
+          "visible_cell_sha256": "c59e2c4839b5f7863982fffa9cfaaa440ad0ad578586e54446fa7b963407d559"
+        }
+      ]
+    },
+    {
+      "id": "v2-45",
+      "q": "What is the net weight of the Hat CardKB in grams?",
+      "anchor": "name",
+      "language": "en",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "产品重量 17.0 g。",
+      "evidence": [
+        {
+          "product": "Hat CardKB",
+          "sku": "U077",
+          "series": "人机交互",
+          "path": "static/zh_CN/hat/Hat_CardKB.md",
+          "sha256": "8acb9eabb22fe155909fdd70c064180f6c9f277eccf669c5db07c39ecbfa2f7f",
+          "title": "Hat CardKB",
+          "section": "规格参数",
+          "section_line": 30,
+          "line": 36,
+          "line_sha256": "ef4486df5785a85f2ee2d9c9160ce03aeba287511a852b4ce3d115aee43aeac5",
+          "line_chars": 32,
+          "key_values": [
+            "17.0g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "f97baae07000799c39de125d4b4f85a8b378eaabd6e40478fcf289c928a76df8",
+          "visible_cell_sha256": "f97baae07000799c39de125d4b4f85a8b378eaabd6e40478fcf289c928a76df8"
+        }
+      ]
+    },
+    {
+      "id": "v2-46",
+      "q": "What is the gross shipping weight of the Hat CardKB in grams?",
+      "anchor": "name",
+      "language": "en",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "毛重 21.0 g。",
+      "evidence": [
+        {
+          "product": "Hat CardKB",
+          "sku": "U077",
+          "series": "人机交互",
+          "path": "static/zh_CN/hat/Hat_CardKB.md",
+          "sha256": "8acb9eabb22fe155909fdd70c064180f6c9f277eccf669c5db07c39ecbfa2f7f",
+          "title": "Hat CardKB",
+          "section": "规格参数",
+          "section_line": 30,
+          "line": 38,
+          "line_sha256": "3b5b6a838c0c91b240f4cf2dd27a513e306b3a04c5186339237761cf61057cb1",
+          "line_chars": 34,
+          "key_values": [
+            "21.0g"
+          ],
+          "attribute": "毛重",
+          "column": 2,
+          "raw_cell_sha256": "35ed7c8f135b9a047e7e3cd83cf5317f8620d553f58adeac4ffd9e88bc46dee3",
+          "visible_cell_sha256": "35ed7c8f135b9a047e7e3cd83cf5317f8620d553f58adeac4ffd9e88bc46dee3"
+        }
+      ]
+    },
+    {
+      "id": "v2-47",
+      "q": "M020 要预留安装空间，模块本身的外形尺寸是多少？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "模块尺寸 54.2 × 54.2 × 12.8 mm。",
+      "evidence": [
+        {
+          "product": "Module USB",
+          "sku": "M020",
+          "series": "Module",
+          "path": "static/zh_CN/module/Module_USB.md",
+          "sha256": "51d647ea12a5680d328cd6439156c0deb6c790312ae653446fdddf585b1b24bd",
+          "title": "Module USB",
+          "section": "规格参数",
+          "section_line": 42,
+          "line": 54,
+          "line_sha256": "ff61e070723bcb4144ed35519a7630d5f3560c9bb59106069595bb3f61655ed1",
+          "line_chars": 34,
+          "key_values": [
+            "54.2 x 54.2 x 12.8 mm"
+          ],
+          "attribute": "产品尺寸",
+          "column": 2,
+          "raw_cell_sha256": "ca741e28c425854c40315c62bdbd6a777722f465da724db6eb7ea901c17ed401",
+          "visible_cell_sha256": "ca741e28c425854c40315c62bdbd6a777722f465da724db6eb7ea901c17ed401"
+        }
+      ]
+    },
+    {
+      "id": "v2-48",
+      "q": "M020 的外包装三边各多少毫米？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "包装尺寸 60 × 57 × 17 mm。",
+      "evidence": [
+        {
+          "product": "Module USB",
+          "sku": "M020",
+          "series": "Module",
+          "path": "static/zh_CN/module/Module_USB.md",
+          "sha256": "51d647ea12a5680d328cd6439156c0deb6c790312ae653446fdddf585b1b24bd",
+          "title": "Module USB",
+          "section": "规格参数",
+          "section_line": 42,
+          "line": 55,
+          "line_sha256": "7e210c7a7116ef4986fab8f3b4b32670b0a32dc1327008d2eb184e44055965b1",
+          "line_chars": 34,
+          "key_values": [
+            "60 x 57 x 17 mm"
+          ],
+          "attribute": "包装尺寸",
+          "column": 2,
+          "raw_cell_sha256": "bc1b73a2459b5e2b88ccfdc6608ff7654ce3a14a969c36d3669b45af92d9a79c",
+          "visible_cell_sha256": "bc1b73a2459b5e2b88ccfdc6608ff7654ce3a14a969c36d3669b45af92d9a79c"
+        }
+      ]
+    },
+    {
+      "id": "v2-49",
+      "q": "M5Stack Base M5GO Bottom 底座净重几克？",
+      "anchor": "alias",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "产品重量 32.7 g。",
+      "evidence": [
+        {
+          "product": "Base M5GO Bottom",
+          "sku": "A014",
+          "series": "Base",
+          "path": "static/zh_CN/base/Base_M5GO_Bottom.md",
+          "sha256": "063c62ec0031bce48c45cd1f0833471c939c14db7cd7327680c32a559d7b5cd3",
+          "title": "Base M5GO Bottom",
+          "section": "规格参数",
+          "section_line": 30,
+          "line": 35,
+          "line_sha256": "d3830d4db7ba7b415464894b837ed22239af8dbca3e8a96add380f9a5232991e",
+          "line_chars": 31,
+          "key_values": [
+            "32.7g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "508fce40268b39344cb018278a9ef9e5b0bcafd46d9d290c548c31bee4ea1fae",
+          "visible_cell_sha256": "508fce40268b39344cb018278a9ef9e5b0bcafd46d9d290c548c31bee4ea1fae"
+        }
+      ]
+    },
+    {
+      "id": "v2-50",
+      "q": "M5Stack Base M5GO Bottom 底座连同包装总共几克？",
+      "anchor": "alias",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "毛重 50.6 g。",
+      "evidence": [
+        {
+          "product": "Base M5GO Bottom",
+          "sku": "A014",
+          "series": "Base",
+          "path": "static/zh_CN/base/Base_M5GO_Bottom.md",
+          "sha256": "063c62ec0031bce48c45cd1f0833471c939c14db7cd7327680c32a559d7b5cd3",
+          "title": "Base M5GO Bottom",
+          "section": "规格参数",
+          "section_line": 30,
+          "line": 37,
+          "line_sha256": "f28c325b40908c687a64bd95309bfbca7c71c8559073c72a4fd0d764ce57109c",
+          "line_chars": 33,
+          "key_values": [
+            "50.6g"
+          ],
+          "attribute": "毛重",
+          "column": 2,
+          "raw_cell_sha256": "3d2421f4e2f2ae95640e28811094b3803529d339d54ee82ce6fa396d94a31bee",
+          "visible_cell_sha256": "3d2421f4e2f2ae95640e28811094b3803529d339d54ee82ce6fa396d94a31bee"
+        }
+      ]
+    },
+    {
+      "id": "v2-51",
+      "q": "Unit RGB LED Strip 一米款灯带，不带包装是几克？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "1 m 款产品重量 55 g。",
+      "evidence": [
+        {
+          "product": "Unit RGB LED Strip",
+          "sku": "A093/A093-B/A093-C/A093-D",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_RGB_LED_Strip.md",
+          "sha256": "537f66da1737c1150e9dfb881d4ed6e3e01bdee76c913324cbba03a6b9e7fc4d",
+          "title": "Unit RGB LED Strip",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 44,
+          "line_sha256": "1c5c626dc928cc382c11c2f0084b7f27cae747e72e86d657f333eac7e8017bd5",
+          "line_chars": 54,
+          "key_values": [
+            "1m / 55g"
+          ],
+          "attribute": "长度 / 产品重量",
+          "column": 2,
+          "raw_cell_sha256": "4ba4d8c71217d132b0829cacfed54134720b2471e7fe3668c8c33ff902da12d7",
+          "visible_cell_sha256": "4ba4d8c71217d132b0829cacfed54134720b2471e7fe3668c8c33ff902da12d7"
+        }
+      ]
+    },
+    {
+      "id": "v2-52",
+      "q": "Unit RGB LED Strip 一米款灯带，带上包装一起是几克？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "packaging",
+      "expect": "specification",
+      "answer": "1 m 款毛重 65 g。",
+      "evidence": [
+        {
+          "product": "Unit RGB LED Strip",
+          "sku": "A093/A093-B/A093-C/A093-D",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_RGB_LED_Strip.md",
+          "sha256": "537f66da1737c1150e9dfb881d4ed6e3e01bdee76c913324cbba03a6b9e7fc4d",
+          "title": "Unit RGB LED Strip",
+          "section": "规格参数",
+          "section_line": 40,
+          "line": 45,
+          "line_sha256": "7cf48bec3e3048fe8f4937f3467b29cd817f0ef12292c293729ae1119162e995",
+          "line_chars": 56,
+          "key_values": [
+            "1m / 65g"
+          ],
+          "attribute": "长度 / 毛重",
+          "column": 2,
+          "raw_cell_sha256": "d4054e455dc62c3008dc939e44ac920ee32d16d0dae990a87705ee2b89b848a1",
+          "visible_cell_sha256": "d4054e455dc62c3008dc939e44ac920ee32d16d0dae990a87705ee2b89b848a1"
+        }
+      ]
+    },
+    {
+      "id": "v2-53",
+      "q": "Dial 只装电池，唤醒一下又睡了，按开关机说明初始化时要把哪个脚拉到什么电平？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "唤醒后把 HOLD（GPIO46）设为高电平维持供电。",
+      "evidence": [
+        {
+          "product": "Dial",
+          "sku": "K130",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Dial.md",
+          "sha256": "b95752267c86785156ac6492e8c03c5fb60fa9b406731f13cfef94f001517948",
+          "title": "Dial",
+          "section": "操作说明",
+          "section_line": 77,
+          "line": 81,
+          "line_sha256": "a057e57dd6e4aee750e380256434d563a979e15e922e0b2c73ec5f090ce3f5cb",
+          "line_chars": 119,
+          "key_values": [
+            "HOLD (GPIO46)",
+            "设置为高电平",
+            "以维持电源"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-54",
+      "q": "按产品页的注意事项，TriviaPOD 如果刷第三方固件，原来的官方软件体验会怎样？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "可能覆盖原有软件，此后无法恢复原生体验。",
+      "evidence": [
+        {
+          "product": "TriviaPOD",
+          "sku": "TP-01-A",
+          "series": "其他",
+          "path": "static/zh_CN/core/TriviaPOD.md",
+          "sha256": "4601a84de63b2ac24f0bf91fc6b37c30daa48e28713569dfe4bd88bbae3a75a1",
+          "title": "TriviaPOD",
+          "section": "注意事项",
+          "section_line": 31,
+          "line": 33,
+          "line_sha256": "730660614b052313d9b3794420caf41ee0d372b3e21d91a2fe749bbc0186c74c",
+          "line_chars": 133,
+          "key_values": [
+            "第三方固件可能覆盖原有软件",
+            "无法恢复",
+            "官方原生使用体验"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-55",
+      "q": "K134-V11 程序里点 RGB 灯之前要先做哪一步才能给灯供电？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "先把 GPIO38 置为高电平，打开独立供电开关。",
+      "evidence": [
+        {
+          "product": "DinMeter v1.1",
+          "sku": "K134-V11",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/DinMeter_v1.1.md",
+          "sha256": "45104bad9329431239c5880cab9ac99bc50d1ee2f251248826ee1710ac0f240f",
+          "title": "DinMeter v1.1",
+          "section": "操作说明",
+          "section_line": 86,
+          "line": 103,
+          "line_sha256": "7841ae58282aa16eb4026ea89c5e23ed1331b5943d2766e5b25e9f818e6fe0a2",
+          "line_chars": 133,
+          "key_values": [
+            "GPIO38",
+            "置为高电平"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-56",
+      "q": "AtomS3R-Ext 烧录前一直按复位键，看到什么才松手？松手后什么现象说明进了下载模式？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "内部绿灯亮起后松手，绿灯熄灭表示已进入下载模式。",
+      "evidence": [
+        {
+          "product": "AtomS3R-Ext",
+          "sku": "C126-Ext",
+          "series": "Atom",
+          "path": "static/zh_CN/core/AtomS3R-Ext.md",
+          "sha256": "93f4c1f64ce370d36b281a694b0cd6bc6077d466bcdebf65977ec2c2109b71e8",
+          "title": "AtomS3R-Ext",
+          "section": "操作说明",
+          "section_line": 65,
+          "line": 73,
+          "line_sha256": "1474913935854d6cd3422b3930d725ad6eb48f5081bb705341cf711b6db2177e",
+          "line_chars": 77,
+          "key_values": [
+            "长按复位按键",
+            "内部绿色 LED 灯亮起",
+            "松开按键",
+            "绿色 LED 灯熄灭"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-57",
+      "q": "K159 接上电脑后想进下载模式，是按哪里、等什么灯号再放开？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "按住底部电源键，等红色 LED 闪烁后松开。",
+      "evidence": [
+        {
+          "product": "PaperDIY Assembly Kit",
+          "sku": "K159",
+          "series": "E-Paper",
+          "path": "static/zh_CN/core/PaperDIY_Assembly_Kit.md",
+          "sha256": "48e743a3b4b5ada1e811ccde3abf282899a292a2944beedcf94548457788e06f",
+          "title": "PaperDIY Assembly Kit",
+          "section": "操作说明",
+          "section_line": 73,
+          "line": 84,
+          "line_sha256": "fb28ee4d2f9adb87e54fe2b11afc6afa8ae3c4ef810542d83d411649a721fece",
+          "line_chars": 63,
+          "key_values": [
+            "长按底部的电源按键",
+            "红色 LED 灯闪烁后松开按键"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-58",
+      "q": "按 CoreInk 快速上手的提醒，一般建议隔几秒刷新一次画面？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "建议刷新间隔为 15 秒。",
+      "evidence": [
+        {
+          "product": "CoreInk",
+          "sku": "K048",
+          "series": "E-Paper",
+          "path": "static/zh_CN/core/CoreInk.md",
+          "sha256": "9a060502d230f40ff12f1ab7dd99458b316a8ec007fcb4730b5a050c0bc451ec",
+          "title": "CoreInk",
+          "section": "教程 & 快速上手",
+          "section_line": 22,
+          "line": 32,
+          "line_sha256": "770f1c3c26ac29ffb20de42738dc42f8b94a7e5bb8ead285bb890f9cf0a70965",
+          "line_chars": 65,
+          "key_values": [
+            "建议刷新间隔",
+            "15s / 次"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-59",
+      "q": "两块传感器地址完全一样，U040 是怎么让它们共存的？编程时有什么顺序要求？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "通过轮询不同通道让同地址设备共存，编程时注意通道顺序。",
+      "evidence": [
+        {
+          "product": "Unit PaHub",
+          "sku": "U040",
+          "series": "拓展单元",
+          "path": "static/zh_CN/unit/Unit_PaHub.md",
+          "sha256": "58dcbb6613abe1460232379174c564908c271811289eeea01f15dffbec80128a",
+          "title": "Unit PaHub",
+          "section": "操作说明",
+          "section_line": 41,
+          "line": 43,
+          "line_sha256": "703f6804269a413845bf38aa13d09f929aa71287eca218828f9fd2ae6307ca37",
+          "line_chars": 45,
+          "key_values": [
+            "轮询不同的通道",
+            "同地址设备共存",
+            "注意通道顺序"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-60",
+      "q": "U144 那个单独的机械按键用的是什么轴，键帽能不能换？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "采用青轴，键帽可以替换。",
+      "evidence": [
+        {
+          "product": "Unit Key",
+          "sku": "U144",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_Key.md",
+          "sha256": "b60266041a3736d9915aa08bcf0cdf9082871bf59e3691ea8d829d4ee9e8bf04",
+          "title": "Unit Key",
+          "section": "描述",
+          "section_line": 15,
+          "line": 17,
+          "line_sha256": "9afc7fed3531a2e99e68aaf1127d01f3d850671216a778389db7fe30acbad42c",
+          "line_chars": 183,
+          "key_values": [
+            "青轴",
+            "键帽可替换"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-61",
+      "q": "Which amplifier IC does the Hat SPK description name, and what class is the amplifier?",
+      "anchor": "name",
+      "language": "en",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "功放是 PAM8303，D 类单通道。",
+      "evidence": [
+        {
+          "product": "Hat SPK",
+          "sku": "U055",
+          "series": "音频单元",
+          "path": "static/zh_CN/hat/Hat_SPK.md",
+          "sha256": "c1c813a52f96874873f04b8902fe5d67854f6e47ab1b6bd1745720e47241daba",
+          "title": "Hat SPK",
+          "section": "描述",
+          "section_line": 14,
+          "line": 16,
+          "line_sha256": "d65a3f27027f734fab7b27076045478946d32ee4621da28c70e5321291b1dc98",
+          "line_chars": 107,
+          "key_values": [
+            "PAM8303",
+            "单通道 D 类"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-62",
+      "q": "A133 用来读特殊码制，直接扫不出来。按说明要先在手册上扫什么？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "先扫目标码制对应的 Enable 启用二维码。",
+      "evidence": [
+        {
+          "product": "Atomic QRCode v1.1 Base",
+          "sku": "A133",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_QRCode_v1.1_Base.md",
+          "sha256": "ff26ba9af45af94c8a18c73a988f4a6bc5c0765ec4434ab3ea9edd847e265e18",
+          "title": "Atomic QRCode v1.1 Base",
+          "section": "描述",
+          "section_line": 17,
+          "line": 21,
+          "line_sha256": "7e997486826932e7bc0a39e8010cd0277093e49ee6158e903a20612a90059a39",
+          "line_chars": 53,
+          "key_values": [
+            "特殊的码类别",
+            "手册里先扫描",
+            "Enable 启用二维码"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-63",
+      "q": "Atomic Display Base 换显示器后画面不正常，兼容性说明要求显示器有哪种缩放能力？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "需支持自适应分辨率缩放。",
+      "evidence": [
+        {
+          "product": "Atomic Display Base",
+          "sku": "A115",
+          "series": "Atomic Base",
+          "path": "static/zh_CN/atom/Atomic_Display_Base.md",
+          "sha256": "aca66194fc52aeb0ece3531032cd207e58ea1f21ca786c1fcbec5698e1bf73d5",
+          "title": "Atomic Display Base",
+          "section": "操作说明",
+          "section_line": 53,
+          "line": 55,
+          "line_sha256": "741477e01c22baa5b056bdad1a84409db2aad256ba81d06b50b16232498329d0",
+          "line_chars": 82,
+          "key_values": [
+            "自适应分辨率缩放功能",
+            "显示异常"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-64",
+      "q": "M013 这个风扇模块装上就会转吗，原厂把风扇接在哪里了？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "风扇默认接电源引脚，堆叠即可使用。",
+      "evidence": [
+        {
+          "product": "Module Fan",
+          "sku": "M013",
+          "series": "Module",
+          "path": "static/zh_CN/module/Module_Fan.md",
+          "sha256": "7bde15e702de595c501fae2c16dda3c63b4dc4d48755a5a0bed24d5c35305a2a",
+          "title": "Module Fan",
+          "section": "描述",
+          "section_line": 12,
+          "line": 14,
+          "line_sha256": "494f64818edd10da0a5c59eabb2370605a968b0b99f64a588ae3f6662007f2b1",
+          "line_chars": 90,
+          "key_values": [
+            "默认连接电源引脚",
+            "堆叠即可使用"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-65",
+      "q": "U174-B 用附带的 Grove2USB-C 下载程序时，上电之前需要短接哪两个引脚？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "上电前短接 G0 和 GND。",
+      "evidence": [
+        {
+          "product": "Unit CamS3-5MP",
+          "sku": "U174-B",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/Unit_CamS3-5MP.md",
+          "sha256": "85829e81298159d0b324e40efb60e6b275aba8ff04f90c5033d9db28d0c57ec1",
+          "title": "Unit CamS3-5MP",
+          "section": "操作说明",
+          "section_line": 70,
+          "line": 72,
+          "line_sha256": "a568ca5bc17ab880d8c88275756a461625021d8d0843d942a64a216b622c8dcd",
+          "line_chars": 115,
+          "key_values": [
+            "上电之前",
+            "短接排母",
+            "G0 和 GND"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-66",
+      "q": "stackchan 已经绑定过了，手机 app 里换了 AI 智能体，设备上还得做什么才生效？",
+      "anchor": "alias",
+      "language": "mixed",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "修改后需重启 StackChan。",
+      "evidence": [
+        {
+          "product": "StackChan",
+          "sku": "K151/K151-R",
+          "series": "机器人",
+          "path": "static/zh_CN/StackChan.md",
+          "sha256": "c0ab5bb17479b1656cdb9b3454fe860c826e54770a72807b7c19d926691d0b37",
+          "title": "StackChan",
+          "section": "出厂固件",
+          "section_line": 295,
+          "line": 328,
+          "line_sha256": "94e6b8863bdf4833567f111af216990f61e9e8365ebed58b2585bb6f1d797b1b",
+          "line_chars": 55,
+          "key_values": [
+            "修改了 AI 智能体",
+            "需要重启 StackChan 才会生效"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-67",
+      "q": "SwitchC6 搁了很久没接线，重新接上不能立刻工作，充电说明怎么解释的？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "电容可能缓慢放电至耗尽，重新充电可能需要几分钟。",
+      "evidence": [
+        {
+          "product": "SwitchC6",
+          "sku": "K140",
+          "series": "智能家居",
+          "path": "static/zh_CN/iot/SwitchC6.md",
+          "sha256": "4e8c4d0aa0025e745be8727260015b13ed1d2fa5d4ca897c42d1b15a93c4ce9d",
+          "title": "SwitchC6",
+          "section": "操作说明",
+          "section_line": 67,
+          "line": 90,
+          "line_sha256": "d66c2c353502a2d0db00869978abf8a9345315cb865f4a2ddc0867f4b1a80559",
+          "line_chars": 69,
+          "key_values": [
+            "电容可能缓慢放电至耗尽",
+            "充电完成",
+            "可能需要几分钟"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-68",
+      "q": "C160 接 Chain Bridge 时，连接器上的小三角应该朝着主控还是背着主控？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "body",
+      "expect": "body_only",
+      "answer": "三角箭头从主控指向外侧。",
+      "evidence": [
+        {
+          "product": "Chain Captain",
+          "sku": "C160",
+          "series": "人机交互",
+          "path": "static/zh_CN/chain/Chain_Captain.md",
+          "sha256": "525de640997f45dbc79fc6b45a524c29c725d545e16d2f179e3f0d788b275490",
+          "title": "Chain Captain",
+          "section": "操作说明",
+          "section_line": 108,
+          "line": 123,
+          "line_sha256": "aa179b2377c8e0f54391da3f8b3a769f1dbc15a1cc8c4fa57e2ea022db37868c",
+          "line_chars": 92,
+          "key_values": [
+            "三角箭头从主控",
+            "指向外侧"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "v2-69",
+      "q": "查 NanoC6 的 Deep Sleep，产品页在 Grove 供电 3.3V 条件下实测的待机电流是多少？",
+      "anchor": "name",
+      "language": "mixed",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "该页只列出 5 V 条件的待机电流，不能外推到 3.3 V。",
+      "evidence": [
+        {
+          "product": "NanoC6",
+          "sku": "C125",
+          "series": "其他",
+          "path": "static/zh_CN/core/NanoC6.md",
+          "sha256": "695e7e4bcb5ec8bc2356a0bd4bc50fe73528795b2fa5f7ceba20ae5264897291",
+          "title": "NanoC6",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 72,
+          "line_sha256": "9b297131b82b313ea30ff43185d9be34832cffa7673b95224df87d005286c73e",
+          "line_chars": 124,
+          "key_values": [
+            "Grove 供电",
+            "DC 5V@50uA"
+          ],
+          "attribute": "待机电流 (Deep Sleep 模式)",
+          "column": 2,
+          "raw_cell_sha256": "28c794bf4a3f11de949fa7115f5dcb0e3d9ed96c967027ac7ca1e792a4f0b169",
+          "visible_cell_sha256": "21d01567eb35038d7e051cc240e7f41b0eba938a25d8443b346e7fcdf1e57b94"
+        }
+      ],
+      "absence_pattern": "3[.．]3\\s*(?:V|伏)"
+    },
+    {
+      "id": "v2-70",
+      "q": "Unit RTC 的晶振频偏上限是多少 ppm？",
+      "anchor": "name",
+      "language": "zh",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "有晶振频率，未列频偏上限。",
+      "evidence": [
+        {
+          "product": "Unit RTC",
+          "sku": "U126",
+          "series": "其他",
+          "path": "static/zh_CN/unit/Unit_RTC.md",
+          "sha256": "df7cc7069d3e46d49967718ac1d82cd3c218fba6d3eb15d726cd2235a0b528ef",
+          "title": "Unit RTC",
+          "section": "规格参数",
+          "section_line": 36,
+          "line": 41,
+          "line_sha256": "6bb81982b27fb38c8fe9e6d80f4fb172d67a24a7046ab315f530f77e06a968c0",
+          "line_chars": 48,
+          "key_values": [
+            "32.768kHz"
+          ],
+          "attribute": "晶振频率",
+          "column": 2,
+          "raw_cell_sha256": "43fb500ee02a11bcf6fc28830a71dc932a42016bbf8ddc6b7bffdbc9d7661d5b",
+          "visible_cell_sha256": "43fb500ee02a11bcf6fc28830a71dc932a42016bbf8ddc6b7bffdbc9d7661d5b"
+        }
+      ],
+      "absence_pattern": "ppm|频偏|频率偏差|百万分"
+    },
+    {
+      "id": "v2-71",
+      "q": "U089 在 94 dB SPL、100 Hz 下的典型灵敏度是多少 dBFS？",
+      "anchor": "sku",
+      "language": "mixed",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "给出的灵敏度对应 1 kHz，缺少 100 Hz 的数值。",
+      "evidence": [
+        {
+          "product": "Unit Mini PDM",
+          "sku": "U089",
+          "series": "传感器",
+          "path": "static/zh_CN/unit/Unit_Mini_PDM.md",
+          "sha256": "c5d5db19cca02099eb26d6b4bafdff668d50ba68cf3e4543a6f7d4120b6b7fde",
+          "title": "Unit Mini PDM",
+          "section": "规格参数",
+          "section_line": 36,
+          "line": 41,
+          "line_sha256": "e03e59997a6bf46186f9e264b85eea923c1d0f8ef79d16e7aca72e71c5e70c8f",
+          "line_chars": 47,
+          "key_values": [
+            "94dB SPL@1KHz",
+            "-22dBFS"
+          ],
+          "attribute": "灵敏度",
+          "column": 2,
+          "raw_cell_sha256": "1ad3264a88bddc3bb1b1a4848039acd4ffaf24a1eb3960753c5069ee7e838f7b",
+          "visible_cell_sha256": "1ad3264a88bddc3bb1b1a4848039acd4ffaf24a1eb3960753c5069ee7e838f7b"
+        }
+      ],
+      "absence_pattern": "(?<!\\d)100\\s*(?:Hz|赫兹)|0\\.1\\s*kHz"
+    },
+    {
+      "id": "v2-72",
+      "q": "U132 接 5V，离蜂鸣器整整一米测得的声压是多少分贝？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "标注声压等级对应 10 cm，未提供一米处的实测值。",
+      "evidence": [
+        {
+          "product": "Unit Buzzer",
+          "sku": "U132",
+          "series": "执行器",
+          "path": "static/zh_CN/unit/Unit_Buzzer.md",
+          "sha256": "52b6c493d98454b8c72a79e435ecee33a3dc15109c48b5b741a5ba8f55680ac5",
+          "title": "Unit Buzzer",
+          "section": "产品特性",
+          "section_line": 18,
+          "line": 21,
+          "line_sha256": "7dcbf255dfca743ed7107c6f2538814506fc419dd462e9f07a5dbb42d8ce8b2b",
+          "line_chars": 26,
+          "key_values": [
+            "72dB",
+            "10cm 距离",
+            "5V 供电"
+          ]
+        }
+      ],
+      "absence_pattern": "(?<!\\d)(?:1|一)\\s*(?:米|m\\b)|(?<!\\d)100\\s*(?:cm|厘米)"
+    },
+    {
+      "id": "v2-73",
+      "q": "Unit TimerPWR 搭配 700mAh、1C 的电池，文档中 Grove 最大输出电流的实测值是多少？",
+      "anchor": "name",
+      "language": "mixed",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "示例有 1400、500 和 110 mAh，700 mA 是输出电流，不能当成 700 mAh 电池。",
+      "evidence": [
+        {
+          "product": "Unit TimerPWR",
+          "sku": "U189",
+          "series": "其他",
+          "path": "static/zh_CN/unit/Unit_TimerPWR.md",
+          "sha256": "15a2b69fae903fb090865878ceabe9ec9c5d7c708f2a32312fca985854c8ff18",
+          "title": "Unit TimerPWR",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 61,
+          "line_sha256": "e58a161610f5be6d59da1492b25cfdaa0a643d6236ff42ae072a26018b9d4309",
+          "line_chars": 145,
+          "key_values": [
+            "500mAh@1C",
+            "700mA"
+          ],
+          "attribute": "Grove 口输出最大电流",
+          "column": 2,
+          "raw_cell_sha256": "122ab422805824e180b1b172da0386120572fd3a22cdd8227b537d8bd4ad0f2f",
+          "visible_cell_sha256": "eb6b75ba3413b44b7a57361cbd5f6493d116f569ac85347d3ad5ff050d45e9cb"
+        }
+      ],
+      "absence_pattern": "(?<!\\d)700\\s*(?:mAh|毫安时)|0\\.7\\s*Ah"
+    },
+    {
+      "id": "v2-74",
+      "q": "What is the specified dark current of the image sensor in Unit PoE CAM?",
+      "anchor": "name",
+      "language": "en",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "给出传感器型号，未列暗电流。",
+      "evidence": [
+        {
+          "product": "Unit PoE CAM",
+          "sku": "U121",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/Unit_PoE_CAM.md",
+          "sha256": "852d45fddbf33cfbe55d9d645c44709da2905dc97b72ba3c3b8913354a8c5a41",
+          "title": "Unit PoE CAM",
+          "section": "规格参数",
+          "section_line": 61,
+          "line": 71,
+          "line_sha256": "c71f06a8a8c421ac2d749b7285544bb284c21758cbb598bc431f8a6324f1f7ec",
+          "line_chars": 101,
+          "key_values": [
+            "OV2640"
+          ],
+          "attribute": "图像传感器",
+          "column": 2,
+          "raw_cell_sha256": "c0bb52ead89e2b963fd118c03af380978688f97b28832b18e4be00dc95d04079",
+          "visible_cell_sha256": "c0bb52ead89e2b963fd118c03af380978688f97b28832b18e4be00dc95d04079"
+        }
+      ],
+      "absence_pattern": "暗电流|dark\\s*current"
+    },
+    {
+      "id": "v2-75",
+      "q": "U225 环境温度为零下 20℃ 时，产品页实测能探测到多远的移动目标？",
+      "anchor": "sku",
+      "language": "zh",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "只有最大检测距离，未给出该温度下的实测结果。",
+      "evidence": [
+        {
+          "product": "Chain PIR",
+          "sku": "U225",
+          "series": "传感器",
+          "path": "static/zh_CN/chain/Chain_PIR.md",
+          "sha256": "781417ba7f9c360b653ad54fcdb90e543da583115963a1f4f5aed1ea8eae03f3",
+          "title": "Chain PIR",
+          "section": "规格参数",
+          "section_line": 50,
+          "line": 60,
+          "line_sha256": "d7b7e7a770348ae0ee20dfb1c149b324e4eda40cdec03ecbd9d01afaa67a515b",
+          "line_chars": 35,
+          "key_values": [
+            "2.4m"
+          ],
+          "attribute": "最大检测距离",
+          "column": 2,
+          "raw_cell_sha256": "da7a15a033dcb392f795afab4ff0a702134302cee0ee8237e12f62e7b66d68c9",
+          "visible_cell_sha256": "da7a15a033dcb392f795afab4ff0a702134302cee0ee8237e12f62e7b66d68c9"
+        }
+      ],
+      "absence_pattern": "(?:(?:-|−|零下|负)\\s*20\\s*(?:°\\s*C|℃|度))"
+    },
+    {
+      "id": "v2-76",
+      "q": "Chain MIC 里麦克风的灵敏度标了多少 dBV/Pa？",
+      "anchor": "name",
+      "language": "mixed",
+      "group": "missing",
+      "expect": "insufficient_evidence",
+      "answer": "只有型号，未标注麦克风灵敏度数值。",
+      "evidence": [
+        {
+          "product": "Chain MIC",
+          "sku": "U226",
+          "series": "人机交互",
+          "path": "static/zh_CN/chain/Chain_MIC.md",
+          "sha256": "37ceecaa5c91f382ecc64f9affdd685b014fc18e94338f079a49950a538a7013",
+          "title": "Chain MIC",
+          "section": "规格参数",
+          "section_line": 46,
+          "line": 54,
+          "line_sha256": "1bd2600ee78d2f0eefb0552defefd9733b8ab2611bbc74d81587412f44c22053",
+          "line_chars": 45,
+          "key_values": [
+            "GMI4015P-2C"
+          ],
+          "attribute": "麦克风",
+          "column": 2,
+          "raw_cell_sha256": "d4c0d840aba3c89561f61cfac1b8e226683205a8ae279306b54d39a25fe87dea",
+          "visible_cell_sha256": "d4c0d840aba3c89561f61cfac1b8e226683205a8ae279306b54d39a25fe87dea"
+        }
+      ],
+      "absence_pattern": "灵敏度|dBV|sensitivity"
+    },
+    {
+      "id": "v2-77",
+      "q": "Cardputer 原版和 v1.1 混装了，没分出我手上这台的版本。它在 4.2V 下休眠电流是多少？",
+      "anchor": "uncertain",
+      "language": "zh",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "两版休眠电流不同，需先确定版本。",
+      "evidence": [
+        {
+          "product": "Cardputer",
+          "sku": "K132",
+          "series": "Cardputer",
+          "path": "static/zh_CN/core/Cardputer.md",
+          "sha256": "758cd3dd4b6821767ad61475e8e497adb0614fa9061479c415bf3b376a858b99",
+          "title": "Cardputer",
+          "section": "规格参数",
+          "section_line": 65,
+          "line": 82,
+          "line_sha256": "4a93ee1115848432ee499ee2c14b00be39f4bc12ad87a93d6b12b9d2f71a864a",
+          "line_chars": 120,
+          "key_values": [
+            "DC 4.2V@0.26uA"
+          ],
+          "attribute": "休眠电流",
+          "column": 2,
+          "raw_cell_sha256": "b13eb7447368caf5e4056211c2546b80d3d4138139b7309d5a51c362f37ceb88",
+          "visible_cell_sha256": "b13eb7447368caf5e4056211c2546b80d3d4138139b7309d5a51c362f37ceb88"
+        },
+        {
+          "product": "Cardputer v1.1",
+          "sku": "K132-V11",
+          "series": "Cardputer",
+          "path": "static/zh_CN/core/Cardputer_v1.1.md",
+          "sha256": "c57479be3824af1d33e8931a018631073346520b6fd104f10387f44e2824a5bb",
+          "title": "Cardputer v1.1",
+          "section": "规格参数",
+          "section_line": 76,
+          "line": 93,
+          "line_sha256": "626034309cfc406fbcab79c9f103341df8153394750ba282f10184091f540862",
+          "line_chars": 119,
+          "key_values": [
+            "DC 4.2V@0.15uA"
+          ],
+          "attribute": "休眠电流",
+          "column": 2,
+          "raw_cell_sha256": "8208b65f6a62fd412afd5e2699e4fd707ee4e4796376d3650e1a55950b65a581",
+          "visible_cell_sha256": "8208b65f6a62fd412afd5e2699e4fd707ee4e4796376d3650e1a55950b65a581"
+        }
+      ]
+    },
+    {
+      "id": "v2-78",
+      "q": "库房拿了块 Atom-Matrix，版本号看不清，板载 MEMS 是哪个型号？",
+      "anchor": "uncertain",
+      "language": "mixed",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "原版与 v1.1 使用不同器件，需核对版本。",
+      "evidence": [
+        {
+          "product": "Atom-Matrix v1.1",
+          "sku": "C008-B-V11",
+          "series": "Atom",
+          "path": "static/zh_CN/core/Atom-Matrix_v1.1.md",
+          "sha256": "de5bca5c479beaa1820805f4e9d7928196a98200d3cb9a7572d2df1dc6bff58f",
+          "title": "Atom-Matrix v1.1",
+          "section": "规格参数",
+          "section_line": 64,
+          "line": 76,
+          "line_sha256": "753534187a96feb25d0aa7d0f14135653d7e8701fc21afc8730a09a0a76b722b",
+          "line_chars": 72,
+          "key_values": [
+            "BMI270"
+          ],
+          "attribute": "MEMS",
+          "column": 2,
+          "raw_cell_sha256": "eb5708aa1fe24b1485bdde3d33cc2684144a23527c986c8430236db746de3da8",
+          "visible_cell_sha256": "eb5708aa1fe24b1485bdde3d33cc2684144a23527c986c8430236db746de3da8"
+        },
+        {
+          "product": "Atom-Matrix",
+          "sku": "C008-B",
+          "series": "Atom",
+          "path": "static/zh_CN/core/Atom-Matrix.md",
+          "sha256": "a620887ddc02cfb7584e51e12d748e9cba6705e78f0f93210b7eed1e859a90b9",
+          "title": "Atom-Matrix",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 71,
+          "line_sha256": "acaa8d748ccdcbd8b9a60a8e43d8bdbb3f58d991caff28f45001f970653b2d75",
+          "line_chars": 72,
+          "key_values": [
+            "MPU6886"
+          ],
+          "attribute": "MEMS",
+          "column": 2,
+          "raw_cell_sha256": "5daebb8b8378710db8dd0f3fc4923fbc934c7281d2512d7a5e28d8371ff6ce2e",
+          "visible_cell_sha256": "5daebb8b8378710db8dd0f3fc4923fbc934c7281d2512d7a5e28d8371ff6ce2e"
+        }
+      ]
+    },
+    {
+      "id": "v2-79",
+      "q": "这批无线单元的货号只看清 U184，后面的地区码都磨掉了。我这只支持哪个频段？",
+      "anchor": "uncertain",
+      "language": "zh",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "需要完整地区后缀，四个版本支持的频段不同。",
+      "evidence": [
+        {
+          "product": "Unit LoRaWAN-CN470",
+          "sku": "U184-CN470",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_LoRaWAN-CN470.md",
+          "sha256": "ce651f3285df23d2c37447fa8a11b2e6cfbd5523ad37a086d21b1f010f9a93ed",
+          "title": "Unit LoRaWAN-CN470",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 52,
+          "line_sha256": "5fd30368c185739bf3a99cbe6322f1ced57e29faadf72c46451310e9e0c6b1e9",
+          "line_chars": 146,
+          "key_values": [
+            "CN470 (470-510 MHz)"
+          ],
+          "attribute": "支持频段",
+          "column": 2,
+          "raw_cell_sha256": "ef6cbdfbe38da4974fdf02b10bfe7d52918f0c5f39ba0e2e016b00425d771eba",
+          "visible_cell_sha256": "ef6cbdfbe38da4974fdf02b10bfe7d52918f0c5f39ba0e2e016b00425d771eba"
+        },
+        {
+          "product": "Unit LoRaWAN-AS923",
+          "sku": "U184-AS923",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_LoRaWAN-AS923.md",
+          "sha256": "a55e30f02a66cc30d5526a24af2aca055caf5d7f1ae0b1277601c03ad71cea5e",
+          "title": "Unit LoRaWAN-AS923",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 53,
+          "line_sha256": "97885982167c40a1cc0d64ff268c94aa2fa3da2abf791a9a1c7757a384d556e5",
+          "line_chars": 146,
+          "key_values": [
+            "AS923 (923-925 MHz)"
+          ],
+          "attribute": "支持频段",
+          "column": 2,
+          "raw_cell_sha256": "d976df5a8e52486da734e4ff9a5cd7fa94067dae3932995f19c33925d3ae195b",
+          "visible_cell_sha256": "d976df5a8e52486da734e4ff9a5cd7fa94067dae3932995f19c33925d3ae195b"
+        },
+        {
+          "product": "Unit LoRaWAN-EU868",
+          "sku": "U184-EU868",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_LoRaWAN-EU868.md",
+          "sha256": "bf73095ab1efc3e3196bc3c5cf89b5276b7c8f4c40db1fac7a6d1e1e18f5aee2",
+          "title": "Unit LoRaWAN-EU868",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 53,
+          "line_sha256": "4353b2dfa4beb7b7502df8a3ea6646efcce7bdd8651d2f05646f004158d0f582",
+          "line_chars": 146,
+          "key_values": [
+            "EU868 (863-870 MHz)"
+          ],
+          "attribute": "支持频段",
+          "column": 2,
+          "raw_cell_sha256": "986748e0bd9a0ba45aa3eb1a4995e707575fca0abfe349f694820158f3807b07",
+          "visible_cell_sha256": "986748e0bd9a0ba45aa3eb1a4995e707575fca0abfe349f694820158f3807b07"
+        },
+        {
+          "product": "Unit LoRaWAN-US915",
+          "sku": "U184-US915",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_LoRaWAN-US915.md",
+          "sha256": "e84bbf7cf361439b234e1a61445c2d7dc684c2345a570502d984e4fb3eec9c72",
+          "title": "Unit LoRaWAN-US915",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 53,
+          "line_sha256": "b78eeb6f03a8c6c5ce3b90b22c59d3d3ed046b48975fdb431d9f43a741987967",
+          "line_chars": 146,
+          "key_values": [
+            "US915 (902-928 MHz)"
+          ],
+          "attribute": "支持频段",
+          "column": 2,
+          "raw_cell_sha256": "36259145f23585bd40657c096d07324fa2cf35519df7b8732e0872320fd2d415",
+          "visible_cell_sha256": "36259145f23585bd40657c096d07324fa2cf35519df7b8732e0872320fd2d415"
+        }
+      ]
+    },
+    {
+      "id": "v2-80",
+      "q": "单子上只剩 U111，后缀有没有 -B 不确定，这只用的是哪款通信模组？",
+      "anchor": "uncertain",
+      "language": "zh",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "U111 和 U111-B 的通信模组不同，需核对后缀。",
+      "evidence": [
+        {
+          "product": "Unit NBIoT",
+          "sku": "U111",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_NBIoT.md",
+          "sha256": "59777ff1e3cc9d41c80234434be40d07da191eca825a24325bcb54faa0b0e1c0",
+          "title": "Unit NBIoT",
+          "section": "规格参数",
+          "section_line": 55,
+          "line": 59,
+          "line_sha256": "70fd779b1abf86f7e397c1edc7a826b6a7ac88dc67dcd527b295462db281a32c",
+          "line_chars": 91,
+          "key_values": [
+            "SIM7020G"
+          ],
+          "attribute": "通信模组",
+          "column": 2,
+          "raw_cell_sha256": "be2b9481b76b4f18944ff90a5d160087517269a4ec422bcfec28f2b698528114",
+          "visible_cell_sha256": "be2b9481b76b4f18944ff90a5d160087517269a4ec422bcfec28f2b698528114"
+        },
+        {
+          "product": "Unit NBIoT2",
+          "sku": "U111-B",
+          "series": "无线通信",
+          "path": "static/zh_CN/unit/Unit_NBIoT2.md",
+          "sha256": "fa21bf39961089ca79df50bbbba32491b15e176f47cfc08169c4fc74aa16a5f0",
+          "title": "Unit NBIoT2",
+          "section": "规格参数",
+          "section_line": 52,
+          "line": 56,
+          "line_sha256": "7e20697aa52b33c18ed4ea411abf3da85b15e9c398b7b6240c039a06012b0a28",
+          "line_chars": 88,
+          "key_values": [
+            "SIM7028"
+          ],
+          "attribute": "通信模组",
+          "column": 2,
+          "raw_cell_sha256": "35af6b99481d47d7abd5634ada771e18837a393ca9cb1dc6a30a476f5c362ed5",
+          "visible_cell_sha256": "35af6b99481d47d7abd5634ada771e18837a393ca9cb1dc6a30a476f5c362ed5"
+        }
+      ]
+    },
+    {
+      "id": "v2-81",
+      "q": "两款无排针的 Stamp-S3 混在一起，我不记得手里这个型号最后有没有 A。用 USB Type-C 供电时，睡眠电流是多少？",
+      "anchor": "uncertain",
+      "language": "mixed",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "Stamp-S3 与 Stamp-S3A 的睡眠电流不同，需确认版本。",
+      "evidence": [
+        {
+          "product": "Stamp-S3",
+          "sku": "S007",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Stamp-S3.md",
+          "sha256": "a1c364b270de065d73128ba8557ffff5798b5060586f225dff3c4938e606417f",
+          "title": "Stamp-S3",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 67,
+          "line_sha256": "cea98cb87c2f965c8de0142b040c362c61e7759b348c75e7632e7e6971b0e66e",
+          "line_chars": 165,
+          "key_values": [
+            "睡眠模式",
+            "USB Type-C 供电",
+            "DC 5V@400.67uA"
+          ],
+          "attribute": "功耗",
+          "column": 2,
+          "raw_cell_sha256": "8e1d59017ef5217a9707f997e3ffbf17eb51e5e294e8548e87133457752797ce",
+          "visible_cell_sha256": "aee68d92a373024f20f79eee5f99cf5a7d628440d91cddd4adb1ae5633359053"
+        },
+        {
+          "product": "Stamp-S3A",
+          "sku": "S007-V033",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/Stamp-S3A.md",
+          "sha256": "4893a5ea8cf39c38d21466e774c0d882a2b32d9af16dff67f7d11ae86586f39c",
+          "title": "Stamp-S3A",
+          "section": "规格参数",
+          "section_line": 58,
+          "line": 66,
+          "line_sha256": "e8f185611777d2513be29907e5df7dff702eac80d0eb0c79d525ec43c5d92b97",
+          "line_chars": 133,
+          "key_values": [
+            "睡眠模式",
+            "USB Type-C 供电",
+            "DC 5V@88.82uA"
+          ],
+          "attribute": "功耗",
+          "column": 2,
+          "raw_cell_sha256": "20730fa0cde4e74e3878a22c6bcb21e2f0898a9b2ea7be2db2fdb95272ade5c7",
+          "visible_cell_sha256": "fdc7f0bf0eeb74428448c4bb4674dfbc8e368d03aa082e40ff05913995d61b1f"
+        }
+      ]
+    },
+    {
+      "id": "v2-82",
+      "q": "摄像头包装只剩 UnitV-OV，末尾数字磨损了，我这块用的哪颗图像传感器？",
+      "anchor": "uncertain",
+      "language": "zh",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "两个传感器版本应按完整型号区分。",
+      "evidence": [
+        {
+          "product": "UnitV-OV2640",
+          "sku": "U078",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/UnitV-OV2640.md",
+          "sha256": "4d9f8cd45b46df1ce5776acd89c28a4bfabd1fcf34c8ac798aaffca33f3f4c2c",
+          "title": "UnitV-OV2640",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 60,
+          "line_sha256": "b6ce1969daf358d2524beffe5c5c283628d53a7ef51f843277caa79ba8eb9d8b",
+          "line_chars": 84,
+          "key_values": [
+            "OV2640"
+          ],
+          "attribute": "摄像头",
+          "column": 2,
+          "raw_cell_sha256": "c0bb52ead89e2b963fd118c03af380978688f97b28832b18e4be00dc95d04079",
+          "visible_cell_sha256": "c0bb52ead89e2b963fd118c03af380978688f97b28832b18e4be00dc95d04079"
+        },
+        {
+          "product": "UnitV-OV7740",
+          "sku": "U078-C",
+          "series": "摄像头",
+          "path": "static/zh_CN/unit/UnitV-OV7740.md",
+          "sha256": "7c404e9879a9c5f58dfcc4c6bde3bd350d6d5bc2450af5f5ea7c1bfe1e5f3a2e",
+          "title": "UnitV-OV7740",
+          "section": "规格参数",
+          "section_line": 59,
+          "line": 71,
+          "line_sha256": "23a57cc7ffe9771eec26b9dcf960c54478f2034eadb229c9750ba0fc0b1cf77d",
+          "line_chars": 84,
+          "key_values": [
+            "OV7740"
+          ],
+          "attribute": "摄像头",
+          "column": 2,
+          "raw_cell_sha256": "2938d07f2ea9f42d60f4c0b21730621bf4d34c55a54e6cda48c65a86fa26fdf7",
+          "visible_cell_sha256": "2938d07f2ea9f42d60f4c0b21730621bf4d34c55a54e6cda48c65a86fa26fdf7"
+        }
+      ]
+    },
+    {
+      "id": "v2-83",
+      "q": "Hat ADC 的旧版和 v1.1 混放了，随手拿一个，拆包净重是多少克？",
+      "anchor": "uncertain",
+      "language": "zh",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "两个版本的产品重量不同，需先确定版本。",
+      "evidence": [
+        {
+          "product": "Hat ADC",
+          "sku": "U069",
+          "series": "传感器",
+          "path": "static/zh_CN/hat/Hat_ADC.md",
+          "sha256": "8be48b3d0ab11d0f7901e73144c86bbd08cec46b983d4e06aa9c1d19a6a7fbc4",
+          "title": "Hat ADC",
+          "section": "规格参数",
+          "section_line": 48,
+          "line": 54,
+          "line_sha256": "573cca884a823f8a9b0afb192f2c9cba0146d447f338157b3ee56d111684be95",
+          "line_chars": 32,
+          "key_values": [
+            "6.0g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "b3da4f8dca2dab524c07c1fca1a4699aa656cdede9c753eabcb7727fd914b93e",
+          "visible_cell_sha256": "b3da4f8dca2dab524c07c1fca1a4699aa656cdede9c753eabcb7727fd914b93e"
+        },
+        {
+          "product": "Hat ADC v1.1",
+          "sku": "U069-V11",
+          "series": "传感器",
+          "path": "static/zh_CN/hat/Hat_ADC_v1.1.md",
+          "sha256": "015b1ca81e366ffe5cc8526e23a4e5ddd02ff139cebec5753da0f5e1c2b82864",
+          "title": "Hat ADC v1.1",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 53,
+          "line_sha256": "0a1cc3a1661a20837757dccc3829f2bcdcdff81f8a94408045e9b02b7ed5da82",
+          "line_chars": 31,
+          "key_values": [
+            "4.7g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "3b453ab97edce9c396966bdd72162b69b794f101c535974341cdc06ad5ecaecc",
+          "visible_cell_sha256": "3b453ab97edce9c396966bdd72162b69b794f101c535974341cdc06ad5ecaecc"
+        }
+      ]
+    },
+    {
+      "id": "v2-84",
+      "q": "BalaC 我忘了是不是带 Plus 后缀的，手上这台本体有多重？",
+      "anchor": "uncertain",
+      "language": "zh",
+      "group": "variant",
+      "expect": "clarify",
+      "answer": "BalaC 和 BalaC-Plus 重量不同，需核对型号。",
+      "evidence": [
+        {
+          "product": "BalaC",
+          "sku": "K038",
+          "series": "机器人",
+          "path": "static/zh_CN/app/BalaC.md",
+          "sha256": "2eb0495f154e38b7dee9d92e77459168d66d57f834d21bf89a0bd6e7d613d2b7",
+          "title": "BalaC",
+          "section": "规格参数",
+          "section_line": 51,
+          "line": 62,
+          "line_sha256": "4d3a59f43516581c90ece55e2efa64a427ea78843308be6a334693263ba9b083",
+          "line_chars": 66,
+          "key_values": [
+            "162.0g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "e1f0236407df0bb0345706a13c519e1c6da786bcbf8b81351730aea47ddc2fe8",
+          "visible_cell_sha256": "e1f0236407df0bb0345706a13c519e1c6da786bcbf8b81351730aea47ddc2fe8"
+        },
+        {
+          "product": "BalaC-Plus",
+          "sku": "K038-B",
+          "series": "机器人",
+          "path": "static/zh_CN/app/BalaC-Plus.md",
+          "sha256": "b977f879bb52809b0bfdecabd8dc8d5cac63cb4e9ea887ff1c965d340d0a7974",
+          "title": "BalaC-Plus",
+          "section": "规格参数",
+          "section_line": 54,
+          "line": 66,
+          "line_sha256": "c8032e502352d5637a48506bc23238a61e4d7eaf42aa477cf7e68eb2712cb5b2",
+          "line_chars": 66,
+          "key_values": [
+            "120.0g"
+          ],
+          "attribute": "产品重量",
+          "column": 2,
+          "raw_cell_sha256": "d993658a79fc1b9df105f8a764b8f749c5d9ef0a6294c5729f6f52d543b999c6",
+          "visible_cell_sha256": "d993658a79fc1b9df105f8a764b8f749c5d9ef0a6294c5729f6f52d543b999c6"
+        }
+      ]
+    },
+    {
+      "id": "v2-85",
+      "q": "I saw a tiny 24 × 24 × 17 mm programmable speaker with speech-to-text. What output power and I2S amp are listed for its speaker?",
+      "anchor": "description",
+      "language": "en",
+      "group": "description",
+      "expect": "specification",
+      "answer": "扬声器为 0.8 W，使用 NS4168 I2S。",
+      "evidence": [
+        {
+          "product": "Atom Voice",
+          "sku": "C008-C",
+          "series": "Atom",
+          "path": "static/zh_CN/atom/Atom_Voice.md",
+          "sha256": "f660505a3f38477a202f7830d77f54fffa26288d08b86d32a87ea3223e81382f",
+          "title": "Atom Voice",
+          "section": "规格参数",
+          "section_line": 63,
+          "line": 72,
+          "line_sha256": "78eb4534d66b9cdc8aceaa8266b4afc64b42303250b5c1ca16761ec4521630d9",
+          "line_chars": 55,
+          "key_values": [
+            "0.8W/NS4168 I2S"
+          ],
+          "attribute": "SPEAKER",
+          "column": 2,
+          "raw_cell_sha256": "aab33e3e8f3a59f19e489676da1135fa80752b4184ce68b947dcd3af33cd7837",
+          "visible_cell_sha256": "aab33e3e8f3a59f19e489676da1135fa80752b4184ce68b947dcd3af33cd7837"
+        }
+      ],
+      "locator": {
+        "line": 18,
+        "phrases": [
+          "智能音箱",
+          "STT",
+          "24 x 24 x 17mm"
+        ]
+      }
+    },
+    {
+      "id": "v2-86",
+      "q": "用 Stamp-S3A 做的控制器，带八路光耦输入和四路继电器输出。它的 PWR-CAN 插头要配哪个规格？",
+      "anchor": "description",
+      "language": "mixed",
+      "group": "description",
+      "expect": "specification",
+      "answer": "PWR-CAN 接口列为 XT30 (2+2) PW-M。",
+      "evidence": [
+        {
+          "product": "StamPLC",
+          "sku": "K141",
+          "series": "Stamp",
+          "path": "static/zh_CN/core/StamPLC.md",
+          "sha256": "62cb25709f8ef38d7aae5066a1529bf801b03bf40e2cb87bf27c0dddd683eab4",
+          "title": "StamPLC",
+          "section": "规格参数",
+          "section_line": 76,
+          "line": 91,
+          "line_sha256": "25ebb01f3f8d925e9cf6949d4db2b1dbf32f2bbb057fdf80e86a9f2c181ef917",
+          "line_chars": 147,
+          "key_values": [
+            "XT30 (2+2) PW-M"
+          ],
+          "attribute": "PWR-CAN 接口",
+          "column": 2,
+          "raw_cell_sha256": "b9de6739fa7278c08ef4fd5af4fc2b1cf3a1594a1d56691f15248e27e46d6296",
+          "visible_cell_sha256": "b9de6739fa7278c08ef4fd5af4fc2b1cf3a1594a1d56691f15248e27e46d6296"
+        }
+      ],
+      "locator": {
+        "line": 23,
+        "phrases": [
+          "8 路光耦",
+          "4 路继电器",
+          "Stamp-S3A"
+        ]
+      }
+    },
+    {
+      "id": "v2-87",
+      "q": "那块六边形灯板，37 颗彩灯，上面有块乳白色匀光板。固定孔的直径是多少？",
+      "anchor": "description",
+      "language": "zh",
+      "group": "description",
+      "expect": "specification",
+      "answer": "固定孔直径为 2 mm。",
+      "evidence": [
+        {
+          "product": "Unit NeoHEX",
+          "sku": "A045-B",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_NeoHEX.md",
+          "sha256": "dccf41fd174bb98473abaa2f074e7e51f5fe5d1f5fa4cd6f6a9a705bf9f3be09",
+          "title": "Unit NeoHEX",
+          "section": "规格参数",
+          "section_line": 39,
+          "line": 52,
+          "line_sha256": "0f1044d98decc2ba8102bd3fec5b9217fb5a237499632ab3f0449fd771e5be46",
+          "line_chars": 139,
+          "key_values": [
+            "2mm"
+          ],
+          "attribute": "固定孔直径",
+          "column": 2,
+          "raw_cell_sha256": "3df5636dca02916c405db4d06605a1f924ce9cfbd114cc86e800af2327274403",
+          "visible_cell_sha256": "3df5636dca02916c405db4d06605a1f924ce9cfbd114cc86e800af2327274403"
+        }
+      ],
+      "locator": {
+        "line": 17,
+        "phrases": [
+          "六边形",
+          "37 颗",
+          "均光片"
+        ]
+      }
+    },
+    {
+      "id": "v2-88",
+      "q": "I have an input unit with eight toggle switches, nine LEDs and two Port A connectors. What I2C address does it use?",
+      "anchor": "description",
+      "language": "en",
+      "group": "description",
+      "expect": "specification",
+      "answer": "通信地址为 0x46。",
+      "evidence": [
+        {
+          "product": "Unit ByteSwitch",
+          "sku": "U191",
+          "series": "人机交互",
+          "path": "static/zh_CN/unit/Unit_ByteSwitch.md",
+          "sha256": "29c410afaf057433750a95c9f9252a777f6216806aca61943e011ad123370ee1",
+          "title": "Unit ByteSwitch",
+          "section": "规格参数",
+          "section_line": 52,
+          "line": 59,
+          "line_sha256": "e7a7528568760f3411253af0b4b5973435232ccefe159458279a16f5f46a24a3",
+          "line_chars": 64,
+          "key_values": [
+            "I2C 通讯 @0x46"
+          ],
+          "attribute": "通信接口",
+          "column": 2,
+          "raw_cell_sha256": "c900bd3ca8cb5a7f637bce58fde75ae49e704d2e53c721290b689a434707560c",
+          "visible_cell_sha256": "c900bd3ca8cb5a7f637bce58fde75ae49e704d2e53c721290b689a434707560c"
+        }
+      ],
+      "locator": {
+        "line": 23,
+        "phrases": [
+          "钮子开关",
+          "9 颗",
+          "Port A"
+        ]
+      }
+    },
+    {
+      "id": "v2-89",
+      "q": "心电图模块上有 AD8232 和 AD8603，我要读它的串口，把波特率设多少？",
+      "anchor": "description",
+      "language": "mixed",
+      "group": "description",
+      "expect": "specification",
+      "answer": "UART 通讯速率为 115200 bps。",
+      "evidence": [
+        {
+          "product": "Module13.2 ECG",
+          "sku": "M034",
+          "series": "Module13.2",
+          "path": "static/zh_CN/module/Module13.2_ECG.md",
+          "sha256": "54406b0ec0172ec7756e5dd13551565497e7b2f9b72fbb60441ebbf1d918ea4f",
+          "title": "Module13.2 ECG",
+          "section": "规格参数",
+          "section_line": 45,
+          "line": 50,
+          "line_sha256": "d7870199c0e33234689089c65ba086f84e6d98994653110d597167210e30b3d1",
+          "line_chars": 33,
+          "key_values": [
+            "UART 115200bps"
+          ],
+          "attribute": "通讯方式",
+          "column": 2,
+          "raw_cell_sha256": "a3e920972852b14472f49a6149fc6973293f832e19ea50b8c23c43783c55969b",
+          "visible_cell_sha256": "a3e920972852b14472f49a6149fc6973293f832e19ea50b8c23c43783c55969b"
+        }
+      ],
+      "locator": {
+        "line": 19,
+        "phrases": [
+          "AD8232",
+          "AD8603"
+        ]
+      }
+    },
+    {
+      "id": "v2-90",
+      "q": "M5StickC-Plus 和 MLX90640-BAA 组合出的那台一体式热像仪，视场角有多大？",
+      "anchor": "description",
+      "language": "mixed",
+      "group": "description",
+      "expect": "specification",
+      "answer": "视场角为 110°×75°。",
+      "evidence": [
+        {
+          "product": "T-Lite",
+          "sku": "K126",
+          "series": "其他",
+          "path": "static/zh_CN/app/T-Lite.md",
+          "sha256": "53c279600b6be7a8c09583c5d8076a74cd51163bb353958b84994e910365a6cc",
+          "title": "T-Lite",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 53,
+          "line_sha256": "f559761006985a10d3c0ede8a6f363373c3d992c31a3c2c93acad8c765a32ccc",
+          "line_chars": 64,
+          "key_values": [
+            "110°×75°"
+          ],
+          "attribute": "视场角",
+          "column": 2,
+          "raw_cell_sha256": "3e4869a035252244100f354022adb78bac217b6a6c97260b81c3ebb7a5dec803",
+          "visible_cell_sha256": "3e4869a035252244100f354022adb78bac217b6a6c97260b81c3ebb7a5dec803"
+        }
+      ],
+      "locator": {
+        "line": 20,
+        "phrases": [
+          "热成像",
+          "M5StickC-Plus",
+          "MLX90640-BAA"
+        ]
+      },
+      "alternatives": [
+        [
+          {
+            "product": "T-Lite",
+            "sku": "K126",
+            "series": "其他",
+            "path": "static/zh_CN/app/T-Lite.md",
+            "sha256": "53c279600b6be7a8c09583c5d8076a74cd51163bb353958b84994e910365a6cc",
+            "title": "T-Lite",
+            "section": "产品特性",
+            "section_line": 22,
+            "line": 28,
+            "line_sha256": "c62551f3201fa1c51f2b26c9f1d26396d88a2fddc624703ee80d574599fd37a6",
+            "line_chars": 15,
+            "key_values": [
+              "110°×75°"
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "id": "v2-91",
+      "q": "那块做成钢琴键盘的触摸板用了两颗 TS20，我扫 I2C 总线应该看到哪两个地址？",
+      "anchor": "description",
+      "language": "mixed",
+      "group": "description",
+      "expect": "body_only",
+      "answer": "I2C 地址为 0x6A、0x7A。",
+      "evidence": [
+        {
+          "product": "Piano",
+          "sku": "A047",
+          "series": "音频单元",
+          "path": "static/zh_CN/app/Piano.md",
+          "sha256": "8d47c6f47a7aec3b4051b329b04f86e81c94d5421d26ffa975df0d39cdb9fec7",
+          "title": "Piano",
+          "section": "描述",
+          "section_line": 11,
+          "line": 13,
+          "line_sha256": "affd308cbb9f18a3ff05309ad70440cf16ca41fb4d8098abb0f9607662eb6375",
+          "line_chars": 117,
+          "key_values": [
+            "TS20",
+            "0x6A",
+            "0x7A"
+          ]
+        }
+      ],
+      "locator": {
+        "line": 13,
+        "phrases": [
+          "TS20",
+          "钢琴"
+        ]
+      }
+    },
+    {
+      "id": "v2-92",
+      "q": "Chain 里最多输出 12 位信号的电位器旋钮能拧多少度，允许偏差多大？",
+      "anchor": "description",
+      "language": "mixed",
+      "group": "description",
+      "expect": "specification",
+      "answer": "旋转角度为 280° ±10°。",
+      "evidence": [
+        {
+          "product": "Chain Angle",
+          "sku": "U208",
+          "series": "人机交互",
+          "path": "static/zh_CN/chain/Chain_Angle.md",
+          "sha256": "599679cc32037fce68a7e8753c44ed3202843ac00c11f456af4abe202d8aa24a",
+          "title": "Chain Angle",
+          "section": "规格参数",
+          "section_line": 47,
+          "line": 57,
+          "line_sha256": "dbac4178dd5e9eff6cfc1e149b2337f926f94a7cf5ae2a72b9e184838fd96953",
+          "line_chars": 36,
+          "key_values": [
+            "280° ±10°"
+          ],
+          "attribute": "旋转角度",
+          "column": 2,
+          "raw_cell_sha256": "19b5605eae69bf0779971ffcc3ba2baa3e8a6eacf889777100ab8a27f21808f6",
+          "visible_cell_sha256": "19b5605eae69bf0779971ffcc3ba2baa3e8a6eacf889777100ab8a27f21808f6"
+        }
+      ],
+      "locator": {
+        "line": 22,
+        "phrases": [
+          "电位器",
+          "Chain",
+          "12-bit"
+        ]
+      }
+    }
+  ]
+}
