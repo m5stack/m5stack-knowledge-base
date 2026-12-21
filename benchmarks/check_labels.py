@@ -13,6 +13,7 @@ import json
 import re
 import time
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 
 import httpx
@@ -21,12 +22,13 @@ from fastapi import HTTPException
 from kb.db import canonical
 from ops.product_sync import LIMIT, Bundle, _bytes
 
-from .check_cells import SNAPSHOT, fingerprint
+from .check_cells import SNAPSHOT, _facts, fingerprint
 from .check_facts import run
 from .check_identity import COLLECTION, REVISION, request
 
 HEADERS = {("规格", "参数"), ("主控资源", "参数"), ("项目", "参数"), ("参数", "说明")}
 TEMPLATE = "{product} 的{label}是什么？"
+ADJACENT = "{product} 的{left}和{right}分别是什么？"
 
 
 def fields(source):
@@ -155,9 +157,66 @@ def evaluate(client, cases, rate=30):
     }
 
 
+def _assess_pair(body, page, left, right):
+    if body is None:
+        return "parity"
+    policy = body["retrieval"]
+    if (
+        policy["requested"] != "local"
+        or policy["route"] != "local"
+        or policy["judge"]
+        or policy["embedding"]
+    ):
+        return "wrong_route"
+    for cell in (left, right):
+        status = assess(body, page, *cell)
+        if status not in {"first_cell", "late_cell"}:
+            return status
+    if body["total"] != 2 or len(body["results"]) != 2:
+        return "extra_results"
+    return "both_cells"
+
+
+def adjacent(client, cases, rate=30):
+    """Every successive pair of distinct eligible labels, within a page only."""
+    counts = Counter()
+    pages = set()
+    misses = []
+    for (entry, page, *left), (other, _, *right) in pairwise(cases):
+        if entry != other:
+            continue
+        start = time.monotonic()
+        pages.add(entry)
+        q = ADJACENT.format(product=page.product, left=left[1], right=right[1])
+        try:
+            body = _facts(client, {"q": q, "collections": [COLLECTION], "retrieval": "local"})
+            reason = _assess_pair(body, page, left, right)
+        except (httpx.HTTPError, TypeError, AttributeError, LookupError, ValueError):
+            reason = "request_error"
+        counts[reason] += 1
+        if reason != "both_cells":
+            misses.append({"entry": entry, "lines": [left[0], right[0]], "reason": reason})
+        if wait := max(0, 1 / rate - (time.monotonic() - start)):
+            time.sleep(wait)
+    return {
+        "source_rev": REVISION,
+        "snapshot_sha256": SNAPSHOT,
+        "template": ADJACENT,
+        "tool": "facts",
+        "retrieval": "local",
+        "protocols": ["http", "mcp"],
+        "total": counts.total(),
+        "pages": len(pages),
+        "passed": counts["both_cells"],
+        "counts": dict(sorted(counts.items())),
+        "other": misses,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
+    parser.add_argument("--adjacent", action="store_true", help="Ask for two printed fields at a time")
     parser.add_argument(
         "--pairs-per-second", type=int, choices=range(1, 41), default=30, metavar="1-40"
     )
@@ -167,7 +226,8 @@ def main():
     except (HTTPException, ValueError, OSError, TypeError):
         print(json.dumps({"error": "invalid_source_bundle"}))
         return 2
-    return run(lambda client, _: evaluate(client, cases, args.pairs_per_second))
+    evaluator = adjacent if args.adjacent else evaluate
+    return run(lambda client, _: evaluator(client, cases, args.pairs_per_second))
 
 
 if __name__ == "__main__":

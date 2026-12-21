@@ -92,3 +92,7 @@ def test_paired_raw_citations_across_line_endings(store, admin):
         assert answer["distinct_labels"] == 4 and answer["pages"] == 1
         bad = [(3, page, 7, "颜色", "黑色")]
         assert check_labels.evaluate(http, bad, rate=40)["counts"] == {"different_cell": 1}
+        paired = check_labels.adjacent(http, [*labels, (4, wrong, 6, "毛重", "35g")], rate=40)
+        assert paired["counts"] == {"both_cells": 3}
+        assert paired["total"] == 3 and paired["pages"] == 1
+        assert check_labels.adjacent(http, [labels[1], *bad])["counts"] == {"different_cell": 1}

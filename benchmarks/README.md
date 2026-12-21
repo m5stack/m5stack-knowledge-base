@@ -94,6 +94,12 @@ done
 | `uv run python -m benchmarks.check_semantic --suite acceptance --live` | 独立冻结的[36 道验收题](products-acceptance-blind.json)，覆盖 41 款另外的产品与 24 个系列。只传问题和条数。每题须同时满足证据和双协议一致性要求 |
 | `uv run python -m benchmarks.check_semantic --suite transfer-a --live` | [A 组 50 题](products-transfer-a.json)与 [B 组 50 题](products-transfer-b.json)独立编写，另一组用 `--suite transfer-b`。按源路径 UTF-8 的 SHA-256 首字节奇偶划分，两组共 111 个新产品。每组各 28 道规格、12 道正文、5 道澄清和 5 道缺证，沿用同一评分规则 |
 
+### 成对查原表列出的规格
+
+`uv run --frozen python -m benchmarks.check_labels "$BUNDLE" --adjacent` 对同一页相邻的两个可核对字段提一个问题，共 6,809 题。按上面单字段检查的规则排除重复列名、富文本、空值及过长文本，再在同一页内依序配对。可用 `--pairs-per-second` 控制每秒发出的问题数。每题分别请求 HTTP 和 MCP，固定用 `facts` 和 `retrieval=local`，不调用模型。
+
+必须返回恰好两项原表事实，按型号、SKU、修订、文件摘要、行号、列号、原字段和原值核对，顺序可不同。协议不一致、错源、缺项、多给结果、待澄清和冲突都单独计数。这个结果衡量按已知的表格字段取值，不代表能听懂口语或确认实物规格。自然语言的检索表现另见[独立中英文题集](#同一产品的两项证据)。
+
 ### 原件逐件核对与恢复对照
 
 设置 `RESULTS` 为私有结果目录，以下八个输入变量分别指向[准备命令](../docs/OPERATIONS.md)生成的目录。`CORE_MODEL` 只用于补齐 CoreS3 的元数据，已包含在 `OUT` 的交付检查中。确认服务身份只覆盖允许的集合。针对在用实例与恢复实例分别运行下列循环，切换实例时同时更换接入配置和结果目录。
