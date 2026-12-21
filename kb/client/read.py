@@ -12,8 +12,12 @@ from .fetch_original import (
     checked,
     citation_source,
     client,
+    configuration_error,
+    guard_output,
+    lan_option,
     metadata,
     shared_sources,
+    verify_reader,
 )
 
 
@@ -60,6 +64,7 @@ def from_query(index, *, file=False, sku=None):
 
 def parse(argv):
     parser = Parser(description=__doc__, allow_abbrev=False, prog="kb read")
+    lan_option(parser)
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument(
         "--from-query",
@@ -123,7 +128,11 @@ def parse(argv):
 
 
 def request(http, args):
-    body = {k: v for k, v in vars(args).items() if v is not None and k not in ("mcp", "source")}
+    body = {
+        k: v
+        for k, v in vars(args).items()
+        if v is not None and k not in ("mcp", "source", "lan_readonly")
+    }
     source = getattr(args, "source", None)
     if source:
         # The file and the product page have independent permissions and
@@ -190,21 +199,20 @@ def request(http, args):
         if selection:
             result["source_sku"] = selection["sku"]
             result["source_product"] = selection["product"]
-    token = http.headers["Authorization"].removeprefix("Bearer ")
-    if json.dumps(token)[1:-1] in json.dumps(result, ensure_ascii=False):
-        raise Failure("invalid_response")
+    guard_output(http, result)
     return result
 
 
 def main(argv=None):
     args = parse(argv)
     try:
-        http = client()
+        http = client(lan_readonly=True) if args.lan_readonly else client()
     except (KeyError, ValueError, OSError, httpx.InvalidURL):
-        print(json.dumps({"error": "invalid_configuration"}), file=sys.stderr)
-        return 2
+        return configuration_error(args.lan_readonly)
     try:
         with http:
+            if args.lan_readonly:
+                verify_reader(http)
             result = request(http, args)
     except Failure as exc:
         error = exc.report

@@ -1,6 +1,7 @@
 """Look up cited evidence and, optionally, independent file candidates.
 
-Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. See docs/QUERY.md.
+Set BASE_URL and optionally KB_CA_FILE. Use KB_TOKEN_FILE or explicitly
+choose --lan-readonly for published LAN sources. See docs/QUERY.md.
 """
 
 from __future__ import annotations
@@ -13,7 +14,19 @@ import sys
 
 import httpx
 
-from .fetch_original import ID, Failure, Parser, checked, client, find, metadata
+from .fetch_original import (
+    ID,
+    Failure,
+    Parser,
+    checked,
+    client,
+    configuration_error,
+    find,
+    guard_output,
+    lan_option,
+    metadata,
+    verify_reader,
+)
 
 
 def filters(text):
@@ -25,6 +38,7 @@ def filters(text):
 
 def parse(argv):
     parser = Parser(description=__doc__, allow_abbrev=False, prog="kb query")
+    lan_option(parser)
     parser.add_argument("question", help="Question for search or facts")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--facts", action="store_true", help="Request structured facts")
@@ -267,16 +281,15 @@ def files(http, args):
 def branch(http, args, operation):
     """Failure on either side must not suppress or broaden the other query."""
     try:
+        if args.lan_readonly:
+            verify_reader(http)
         result = operation(http, args)
         result.pop("next_cursor", None)
         if len(result["results"]) > args.limit:
             raise Failure("invalid_response")
         if len(result["results"]) < result["total"]:
             result["truncated"] = True
-        # Reject reflected authorization even in a normally displayable field.
-        token = http.headers["Authorization"].removeprefix("Bearer ")
-        if json.dumps(token)[1:-1] in json.dumps(result, ensure_ascii=False):
-            raise Failure("invalid_response")
+        guard_output(http, result)
         return result
     except Failure as exc:
         outcome = "denied" if exc.report.get("status") in {401, 403} else "error"
@@ -290,10 +303,9 @@ def branch(http, args, operation):
 def main(argv=None):
     args = parse(argv)
     try:
-        http = client()
+        http = client(lan_readonly=True) if args.lan_readonly else client()
     except (KeyError, ValueError, OSError, httpx.InvalidURL):
-        print(json.dumps({"error": "invalid_configuration"}), file=sys.stderr)
-        return 2
+        return configuration_error(args.lan_readonly)
     with http:
         result = {"content": branch(http, args, content)}
         if args.files is not None:

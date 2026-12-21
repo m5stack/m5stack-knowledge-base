@@ -1,10 +1,35 @@
 # 一次查询取证和找文件
 
-`kb query` 用一次命令提交一个内容问题和一个可选的文件问题。两次请求分别鉴权，独立返回结果。客户端不自动下载原件，也不会把内容答案填进文件过滤条件。
+`kb query` 用一次命令提交一个内容问题和一个可选的文件问题。两项操作分别鉴权，独立返回结果。客户端不自动下载原件，也不会把内容答案填进文件过滤条件。
+
+## 选择连接身份
+
+在仓库根目录用 `uv run kb`。已安装项目 wheel 时直接用 `kb`，无需开发目录。仓库内仍兼容 `python -m ops.query`。将服务根地址写入 `BASE_URL`，例如 `https://kb.example.org`，省略 `/mcp`。使用内部 CA 时，通过 `KB_CA_FILE` 指定已核验的证书文件。客户端校验证书并拒绝重定向。
+
+**个人密钥**沿用[原件客户端](FETCH.md)的环境设置，将个人令牌文件的位置写入 `KB_TOKEN_FILE`。请勿把令牌放在命令行参数里。未提供令牌、凭据无效或被撤销时，客户端不会自动切换到内网读者。
+
+**公司内网免登录**需要从获准网段直接访问管理员指定的 HTTPS 地址和端口。对 `kb query`、`kb find`、`kb read` 或 `kb get` 显式加上 `--lan-readonly`。此模式忽略继承的 `KB_TOKEN_FILE`，不发送密钥或 Cookie。客户端在提交问题或取件前通过 `/api/v1/me` 确认“公司内网”只读身份。只能访问服务端开放的同步资料，内部报告和规则另需个人授权。
+
+每条命令单独选择身份，包括管道两端。`--mcp` 可与内网选项同用。
+
+```sh
+uv run kb query --lan-readonly 'CoreS3 的 Flash 多大' --facts --collection products-docs --mcp |
+  uv run kb read --lan-readonly --from-query 1 --before 2 --limit 800 --mcp
+
+uv run kb find --lan-readonly --q 'K128 主机原理图' --collection schematics
+```
+
+确认所需型号、用途和修订后，从同一条 `available` 记录依次输入资产标识和完整 SHA-256。下面的 `--mcp` 用于核对元数据，原件字节仍从同一 HTTPS 服务下载。客户端校验长度和摘要，不覆盖已有文件。
+
+```sh
+read -r asset_id
+read -r sha256
+uv run kb get --lan-readonly --mcp --asset-id "$asset_id" --sha256 "$sha256" --output ./chosen.pdf
+```
+
+收到 `401`、`403` 或 `unexpected_lan_identity` 时，核对命令运行机器的直连网段、主机名、端口与开放集合。下文示例默认使用个人身份。需要免登录访问时，为每条命令加上 `--lan-readonly`。
 
 ## 提问
-
-在仓库根目录用 `uv run kb`。如果已在独立环境安装项目的 wheel，直接用 `kb`，不需要开发目录。仓库内仍兼容 `python -m ops.query`。沿用[原件客户端](FETCH.md)的环境设置。将服务地址写入 `BASE_URL`，将个人令牌文件的位置写入 `KB_TOKEN_FILE`。使用内部 CA 时，通过 `KB_CA_FILE` 指定证书文件。远端须使用 HTTPS，客户端拒绝重定向。请勿把令牌放在命令行参数里。
 
 只查内容时直接输入问题。默认调用 `search`，可返回带出处的事实或段落。指定 `--facts` 可只查结构化事实。
 
@@ -137,4 +162,4 @@ uv run kb read --doc-id "$doc_id" --revision "$revision" --asset-id "$asset_id" 
 
 ## 隔离复验
 
-运行 `uv run pytest -q tests/test_query_cli.py tests/test_citation_read.py`。测试创建临时库、合成资料和独立身份，通过回环服务分别运行 HTTP 与 MCP 命令，并检查授权、撤权、证据行号、冲突、歧义、原件缺失和审计记录。测试不需要现有服务的地址或令牌。
+运行 `uv run pytest -q tests/test_query_cli.py tests/test_citation_read.py tests/test_fetch_original.py tests/test_lan_cli.py`。测试创建临时库、合成资料和独立身份，通过回环服务分别运行 HTTP 与 MCP 命令，并检查授权、撤权、证据行号、冲突、歧义、原件缺失和审计记录。测试不需要现有服务的地址或令牌。

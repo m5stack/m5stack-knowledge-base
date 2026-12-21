@@ -1,6 +1,7 @@
 """Find files, then retrieve an explicitly selected, SHA-256 pinned original.
 
-Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. See docs/FETCH.md.
+Set BASE_URL and optionally KB_CA_FILE. Use KB_TOKEN_FILE or explicitly
+choose --lan-readonly for published LAN sources. See docs/QUERY.md.
 """
 
 from __future__ import annotations
@@ -50,23 +51,58 @@ class Failure(Exception):
             self.report["status"] = status
 
 
-def client():
+def lan_option(parser, *, default=False):
+    parser.add_argument(
+        "--lan-readonly",
+        action="store_true",
+        default=default,
+        help="Use the published LAN sources over HTTPS without a key or cookies",
+    )
+
+
+def configuration_error(lan_readonly):
+    error = {"error": "invalid_configuration"}
+    if not lan_readonly and not os.getenv("KB_TOKEN_FILE"):
+        error["hint"] = (
+            "Set BASE_URL and KB_TOKEN_FILE, or use --lan-readonly on an authorized HTTPS LAN."
+        )
+    elif lan_readonly:
+        error["hint"] = "Use the HTTPS service root in BASE_URL and a trusted KB_CA_FILE if required."
+    print(json.dumps(error), file=sys.stderr)
+    return 2
+
+
+def _anonymous(request):
+    # A previous response can set a cookie between metadata and download,
+    # or between two independent branches of a combined query.
+    for header in ("Authorization", "Proxy-Authorization", "Cookie"):
+        request.headers.pop(header, None)
+
+
+def client(*, lan_readonly=False):
     url = httpx.URL(os.environ["BASE_URL"])
     if url.userinfo or url.query or url.fragment or not url.host:
         raise ValueError
     if url.scheme != "https" and not (
-        url.scheme == "http" and url.host in {"127.0.0.1", "::1", "localhost"}
+        not lan_readonly and url.scheme == "http" and url.host in {"127.0.0.1", "::1", "localhost"}
     ):
         raise ValueError
-    token = Path(os.environ["KB_TOKEN_FILE"]).read_text(encoding="ascii").strip()
-    if not token or not token.isprintable() or " " in token:
-        raise ValueError
+    headers = {"Accept-Encoding": "identity"}
+    if lan_readonly:
+        if url.path != "/":
+            raise ValueError
+    else:
+        token = Path(os.environ["KB_TOKEN_FILE"]).read_text(encoding="ascii").strip()
+        if not token or not token.isprintable() or " " in token:
+            raise ValueError
+        headers["Authorization"] = "Bearer " + token
     return httpx.Client(
         base_url=url,
         trust_env=False,
         follow_redirects=False,
         verify=ssl.create_default_context(cafile=os.getenv("KB_CA_FILE") or None),
-        headers={"Authorization": "Bearer " + token, "Accept-Encoding": "identity"},
+        headers=headers,
+        event_hooks={"request": [_anonymous]} if lan_readonly else None,
         timeout=30,
     )
 
@@ -75,6 +111,28 @@ def checked(response):
     if response.status_code != 200:
         raise Failure("http_error", response.status_code)
     return response
+
+
+def verify_reader(http):
+    """Check the guest contract before sending a question or requesting a file."""
+    actor = checked(http.get("/api/v1/me")).json()
+    if not (
+        isinstance(actor, dict)
+        and actor.get("guest") is True
+        and actor.get("id") == "lan-reader"
+        and actor.get("name") == "公司内网"
+        and isinstance(actor.get("scopes"), list)
+        and all(isinstance(scope, str) for scope in actor["scopes"])
+        and set(actor["scopes"]) == {"files.read", "search", "text.read"}
+    ):
+        raise Failure("unexpected_lan_identity")
+
+
+def guard_output(http, result):
+    """Never display an echoed token in an otherwise valid field."""
+    token = http.headers.get("Authorization", "").removeprefix("Bearer ")
+    if token and json.dumps(token)[1:-1] in json.dumps(result, ensure_ascii=False):
+        raise Failure("invalid_response")
 
 
 def metadata(http, mcp, tool, arguments):
@@ -166,7 +224,11 @@ def notice_file(row, name):
 
 
 def find(http, args):
-    query = {k: v for k, v in vars(args).items() if k not in {"command", "mcp"} and v is not None}
+    query = {
+        k: v
+        for k, v in vars(args).items()
+        if k not in {"command", "mcp", "lan_readonly"} and v is not None
+    }
     body = metadata(http, args.mcp, "find_files", query)
     if (
         body["outcome"] not in {"found", "ambiguous", "not_found"}
@@ -290,12 +352,15 @@ class Parser(argparse.ArgumentParser):
 
 def parse(argv):
     protocol = Parser(add_help=False)
+    lan_option(protocol, default=argparse.SUPPRESS)
     protocol.add_argument(
         "--mcp", action="store_true", default=argparse.SUPPRESS, help="Use MCP for query and metadata"
     )
-    parser = Parser(description=__doc__, parents=[protocol])
+    parser = Parser(description=__doc__, parents=[protocol], allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    search = commands.add_parser("find", parents=[protocol], help="Show candidates without downloading")
+    search = commands.add_parser(
+        "find", parents=[protocol], allow_abbrev=False, help="Show candidates without downloading"
+    )
     search.add_argument("--q", default="")
     search.add_argument("--filters", type=json.loads, default={}, metavar="JSON")
     search.add_argument("--selection", choices=("one", "list"))
@@ -307,7 +372,7 @@ def parse(argv):
     search.add_argument("--cursor")
     search.add_argument("--include-history", action="store_true")
     fetch = commands.add_parser(
-        "get", parents=[protocol], help="Save a verified original at a new path"
+        "get", parents=[protocol], allow_abbrev=False, help="Save a verified original at a new path"
     )
     fetch.add_argument("--asset-id", required=True)
     fetch.add_argument("--sha256", "--expected-sha256", required=True, type=str.lower)
@@ -316,6 +381,7 @@ def parse(argv):
     fetch.add_argument("--attribution-output", help="Save the linked credits at a separate new path")
     args = parser.parse_args(argv)
     args.mcp = getattr(args, "mcp", False)
+    args.lan_readonly = getattr(args, "lan_readonly", False)
     if args.command == "find":
         if not isinstance(args.filters, dict) or not (args.q.strip() or args.filters):
             parser.error("Provide a query or filters")
@@ -344,12 +410,13 @@ def parse(argv):
 def main(argv=None):
     args = parse(argv)
     try:
-        http = client()
+        http = client(lan_readonly=True) if args.lan_readonly else client()
     except (KeyError, ValueError, OSError, httpx.InvalidURL):
-        print(json.dumps({"error": "invalid_configuration"}), file=sys.stderr)
-        return 2
+        return configuration_error(args.lan_readonly)
     try:
         with http:
+            if args.lan_readonly:
+                verify_reader(http)
             result = find(http, args) if args.command == "find" else get(http, args)
     except Failure as exc:
         error = exc.report
