@@ -153,3 +153,115 @@ def test_term_page_readback_is_revision_pinned_and_search_only_cannot_read(store
     checked = client.post(URL + "/search", headers=full, json=read).raise_for_status().json()["read"]
     assert checked["text"] == data[2]
     assert checked["citation"]["page"] == checked["citation"]["page_end"] == 3
+
+
+def test_protocol_title_is_not_a_product_alias_without_the_pinned_parent(pages):
+    add, ask = pages
+    file = add(
+        "Serial.pdf",
+        ["Signals", "LOAD_TIME"],
+        role="protocol",
+        product="Reference serial protocol",
+        source="product-media",
+        evidence_collection=media.PROTOCOLS,
+        evidence_source_rev="a" * 40,
+        evidence_path="parent.md",
+        evidence_sha256="1" * 64,
+    )
+    parent = {
+        "collection": media.PROTOCOLS,
+        "source": "product-media",
+        "source_rev": "a" * 40,
+        "sha256": "1" * 64,
+        "path": "parent.md",
+        "product": "Scout7",
+        "sku": "K700",
+    }
+    q = "Scout7 的串口通信协议里 LOAD_TIME 在哪一页？"
+    assert not ask(q, file)["results"]
+    for change in (
+        {"collection": "unrelated"},
+        {"source": "upload"},
+        {"source_rev": "b" * 40},
+        {"path": "other.md"},
+        {"sha256": "2" * 64},
+        {"sku": "K701"},
+    ):
+        assert not media.protocol_owners([file], [parent | change])
+    assert not media.protocol_owners([file], [])
+    assert not media.protocol_owners([file], [parent, parent])
+    scoped = media.protocol_owners([file], [parent])[file["asset_id"]]
+    (row,) = ask(q, scoped)["results"]
+    assert row["citation"] == knowledge._citation(file, 2, 2, 2)
+    assert scoped["product"] == "Scout7" and file["product"] == "Reference serial protocol"
+
+
+def test_shared_protocol_cannot_combine_a_product_with_another_sku(pages):
+    add, ask = pages
+    file = add(
+        "Shared.pdf",
+        ["Signals", "LOAD_TIME"],
+        role="protocol",
+        product="Serial notes",
+        sku="K700/K701",
+        source="product-media",
+        evidence_collection=media.PROTOCOLS,
+        evidence_source_rev="a" * 40,
+        evidence_path="parent.md",
+        evidence_sha256="1" * 64,
+    )
+    parent = {
+        "collection": media.PROTOCOLS,
+        "source": "product-media",
+        "source_rev": "a" * 40,
+        "sha256": "1" * 64,
+        "path": "parent.md",
+        "protocol_sources": [
+            {"product": "Scout7", "sku": "K700"},
+            {"product": "Scout8", "sku": "K701"},
+        ],
+        "related_products": ["Scout7", "Scout8"],
+    }
+    scoped = media.protocol_owners([file], [parent])[file["asset_id"]]
+    assert not media.protocol_owners([file | {"sku": "K700"}], [parent])
+    assert ask("Scout8 K701 协议 LOAD_TIME 在哪页？", scoped)["total"] == 1
+    assert not ask("Scout8 K700 协议 LOAD_TIME 在哪页？", scoped)["results"]
+    assert not ask("Scout8 K799 协议 LOAD_TIME 在哪页？", scoped)["results"]
+
+
+def test_manual_label_narrows_pages_but_cannot_establish_a_new_board_revision(pages):
+    add, ask = pages
+    named = add("AX700_Timing_Manual.pdf", ["Cover", "signal delay"])
+    sibling = add("AX700X_Timing_Manual.pdf", ["signal delay", "Notes"], product="Scout8")
+    q = "Which page of the AX700 manual explains signal delay?"
+    (hit,) = ask(q, named, sibling)["results"]
+    assert hit["citation"] == knowledge._citation(named, 2, 2, 2)
+    assert not ask(q.replace("AX700", "AX70"), named, sibling)["results"]
+    assert not ask("AX700 manual page 1", named, sibling)["results"]
+
+
+def test_specific_board_revision_never_routed_to_wrong_or_grouped_edition(pages):
+    add, ask = pages
+
+    def board(name, label, **kw):
+        return add(
+            name,
+            ["Cover", label],
+            collection=media.DRAWINGS,
+            role="mainboard",
+            kind="schematic_pdf",
+            **kw,
+        )
+
+    original = board("Original.pdf", "CHIP801", version="v1.0")
+    revised = board("Latest.pdf", "CHIP802", sku="K700-V2A")
+    grouped = board("Other.pdf", "CHIP801", sku="K700/K700-V2A", media={"grouped": True})
+    assert ask("Scout7 v2a 的原理图哪页有 CHIP802？", original, revised)["total"] == 1
+    assert ask("Scout7 v1.0 原理图中 CHIP801 在第几页？", original, revised)["total"] == 1
+    for q in (
+        "Scout7 v1.0 的原理图哪页有 CHIP802？",
+        "Scout7 v2a 原理图里 CHIP801 在第几页？",
+        "Scout7 v4b 原理图中 CHIP801 在第几页？",
+        "Scout7 V2A V1.0 原理图第2页",
+    ):
+        assert not ask(q, original, revised, grouped)["results"]

@@ -223,6 +223,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         allowed = [name for name in allowed if name not in center.GUIDES]
     allowed = media.text_scope(allowed, body, mode)
     visible = by_collection(store, db, allowed, indexed=True)
+    originals = {}
+    if physical and media.PROTOCOLS in allowed and media.PDFS in allowed:
+        parents = [a for a in visible if a["collection"] == media.PROTOCOLS and ready(a)]
+        owners = media.protocol_owners(visible, filter_assets(parents, {}, body.include_history))
+        if owners:
+            originals = {a["asset_id"]: a for a in visible if a["asset_id"] in owners}
+            visible = [owners.get(a["asset_id"], a) for a in visible]
     rows = filter_assets(visible, body.filters, body.include_history)
     physical = physical and any(
         a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
@@ -309,7 +316,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     checked = set()
     for row in [*result["results"], *result.get("identification", [])]:
         cite = row["citation"]
-        asset = candidates[cite["asset_id"]]
+        asset = originals.get(cite["asset_id"]) or candidates[cite["asset_id"]]
         if asset["asset_id"] not in checked:
             verify_index_source(store, db, asset)
             checked.add(asset["asset_id"])

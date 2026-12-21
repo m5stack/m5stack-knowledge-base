@@ -108,7 +108,12 @@ _ASK = re.compile(r"下载|给我|取回|发我|文件|工程|查找|列出|\b(?
 
 def page_number(q):
     match = _PAGE.search(q)
-    if match and (_PDF.search(q) or _SCHEMATIC.search(q) or _MANUAL.search(q) or _PROTOCOL.search(q)):
+    if match and (
+        _PDF.search(q)
+        or _SCHEMATIC.search(q)
+        or _MANUAL.search(q)
+        or re.search(r"协议|\bprotocols?\b", q, _FLAGS)
+    ):
         return int(match[1] or match[2])
     return None
 
@@ -422,6 +427,48 @@ def text_scope(allowed, body, mode):
     return [a for a in allowed if a not in omit]
 
 
+def protocol_owners(assets, proofs):
+    """Match a protocol attachment to a current, caller-visible parent.
+
+    The attachment can carry a full protocol title in its product field.
+    Project its parent's explicit owner pairs only for the search matcher.
+    A matching filename, SKU or title alone is never a relationship.
+    """
+    parents = {}
+    for p in proofs:
+        if p["collection"] != PROTOCOLS or p.get("source") != "product-media":
+            continue
+        key = (p.get("path"), p.get("sha256"), p.get("source_rev"))
+        if all(key):
+            parents[key] = p if key not in parents else None
+    projected = {}
+    for row in assets:
+        if (
+            row["collection"] != PDFS
+            or row.get("source") != "product-media"
+            or row.get("role") != "protocol"
+            or row.get("evidence_collection") != PROTOCOLS
+            or row.get("product_sources")
+        ):
+            continue
+        key = (row.get("evidence_path"), row.get("evidence_sha256"), row.get("evidence_source_rev"))
+        parent = parents.get(key)
+        if not parent:
+            continue
+        owner = {k: parent.get(k) for k in ("product", "sku", "protocol_sources", "related_products")}
+        if sources := owner["protocol_sources"]:
+            # Compare the grouped label, then retain the original owner pairs.
+            # Never turn individual slash-separated codes into new aliases.
+            listed = {part.strip() for part in (row.get("sku") or "").split("/")}
+            codes = {part.strip() for s in sources for part in s["sku"].split("/")}
+            if not codes or "" in codes or codes != listed:
+                continue
+        elif not owner["product"] or owner["sku"] != row.get("sku"):
+            continue
+        projected[row["asset_id"]] = {**row, **owner, "aliases": []}
+    return projected
+
+
 def pdf_candidates(assets, q):
     """Bind a drawing or named manual before considering words printed inside it."""
     rows = [a for a in assets if a.get("path", "").lower().endswith(".pdf")]
@@ -455,10 +502,14 @@ def pdf_candidates(assets, q):
     # PDF whose page number happens to exist. Never partially match a path.
     if re.search(r"\.pdf\b", text, _FLAGS):
         return [], q, selected
-    if _HANDBOOK.search(text):
+    locate = _LOCATION.search(text) and page_number(q) is None
+    bus = re.search(r"协议|\bprotocols?\b", text, _FLAGS)
+    figure = next(
+        ((role, rx) for role, rx in _ROLES if role in ("pinout", "dimension") and rx.search(text)), None
+    )
+    if _HANDBOOK.search(text) and not (locate and "芯片" in text):
         selected["role"] = "manual"
-        text = _HANDBOOK.sub(" ", text)
-    elif _BLOCK_DIAGRAM.search(text) and not (exact and _LOCATION.search(text)):
+    elif _BLOCK_DIAGRAM.search(text) and not (locate and (exact or _MANUAL.search(text))):
         selected["role"] = "block_diagram"
         text = _BLOCK_DIAGRAM.sub(" ", text)
     elif _SCHEMATIC.search(text):
@@ -470,11 +521,35 @@ def pdf_candidates(assets, q):
             rows = matching_attachments(rows, {DRAWINGS}, text)
             selected["role"] = part[0]
             text = part[1].sub(" ", text)
-    elif _MANUAL.search(text) and "使用手册" not in text and "开发手册" not in text:
+    elif figure and not exact and not _MANUAL.search(text):
+        selected["role"] = figure[0]
+        text = figure[1].sub(" ", text)
+    elif _MANUAL.search(text) and not (
+        locate and not re.search(r"数据手册|规格书|\bdata[ -]?sheets?\b", text, _FLAGS)
+    ):
         selected["kind"] = "datasheet"
+    elif (_MANUAL.search(text) or bus) and not exact:
+        # "Manual" includes product documentation and component manuals.
+        # It does not encompass unrelated board drawings.
+        rows = [a for a in rows if a["collection"] in (MANUALS, PDFS)]
     rows = catalog.filter_assets(rows, selected, True)
     if not rows:
         return [], text, selected
+    if bus and not exact:
+        # Protocol titles and their PDFs can also be linked as ordinary
+        # manuals. Other documents with a word like "frame" are not owners.
+        linked = [
+            r
+            for r in rows
+            if r.get("role") == "protocol"
+            or re.search(
+                r"协议|protocol",
+                r.get("filename", "") + " " + (r.get("media", {}).get("label") or ""),
+                _FLAGS,
+            )
+        ]
+        if catalog.names_in_query(linked, text):
+            rows = linked
     products, target, rest = catalog.shared_target(rows, text)
     if products:
         hints = catalog.resolve_query(rows, text)
@@ -487,7 +562,9 @@ def pdf_candidates(assets, q):
                 selected[field] = hints[field]
         rows = catalog.filter_assets(rows, selected, True)
         text = rest
-    if rows and not _SCHEMATIC.search(q) and "role" not in selected:
+    if locate and not exact and rows and not _SCHEMATIC.search(q):
+        rows, text = pdf_query.heading_terms(rows, text)
+    if rows and not _SCHEMATIC.search(q) and "role" not in selected and not bus:
         parts = [
             {
                 **r,
@@ -507,6 +584,8 @@ def pdf_candidates(assets, q):
             text = strip
     role = None
     if _SCHEMATIC.search(q):
+        if products:
+            rows, text = pdf_query.editions(rows, text)
         if re.search("主机|主板|mainboard", q, _FLAGS):
             role = "mainboard"
         elif re.search("底座|base", q, _FLAGS) and not products:
