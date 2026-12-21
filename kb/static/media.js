@@ -35,8 +35,26 @@ export function uiFlowLabel(asset) {
   return '';
 }
 
+export function contextLabel(media) {
+  switch (media?.context) {
+    case 'comparison': return '产品对比图';
+    case 'illustrated_manual': return '图片版使用手册';
+    case 'protocol_section': return '通信协议附件';
+    default: return '';
+  }
+}
+
+export function contextNote(media) {
+  switch (media?.context) {
+    case 'comparison': return '来自产品对比表，图片可能展示其他型号。请核对原表列名。';
+    case 'protocol_section': return '来自通信协议章节，请核对模块与指令的适用范围。';
+    default: return '';
+  }
+}
+
 export function versionNote(media) {
   const note = compact([media?.legacy ? '历史版本资料，请核对硬件版本。' : '',
+    contextNote(media),
     media?.grouped ? '多个型号共用同一产品页，请核对具体型号。' : '']);
   return note && el('p', 'media-note', note);
 }
@@ -105,7 +123,8 @@ export function previewImage(pin) {
   if (!canPreviewImage(pin)) return;
   const { panel, content, signal } = dialog('预览图片', 'picture-viewer');
   const message = status();
-  const role = Object.hasOwn(mediaRoles, pin.media.role) ? mediaRoles[pin.media.role] : '附图';
+  const role = contextLabel(pin.media) ||
+    (Object.hasOwn(mediaRoles, pin.media.role) ? mediaRoles[pin.media.role] : '附图');
   const name = el('h3', '', pin.product ? compact([pin.product, role]) : pin.filename);
   name.title = pin.filename;
   const caption = el('div', 'media-caption', name,

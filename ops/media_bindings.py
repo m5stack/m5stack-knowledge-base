@@ -56,7 +56,32 @@ def _filename(row):
     return stem + "." + ext
 
 
+def _context(row):
+    """Only the section re-parsed from the pinned Markdown establishes this context."""
+    section = row.get("section", "").split(" / ")
+    if (
+        row.get("kind") == "image"
+        and row.get("role") == "illustration"
+        and section[0] in {"产品对比", "产品比较", "新旧版本对比"}
+    ):
+        return "comparison"
+    if row.get("role") != "manual":
+        return
+    if any(s in {"通信协议", "通讯协议"} for s in section):
+        return "protocol_section"
+    if (
+        row.get("kind") == "image"
+        and section[0] == "操作说明"
+        and section[-1] in {"使用说明书", "使用手册", "电子说明手册"}
+    ):
+        return "illustrated_manual"
+
+
 def _sku(row):
+    # A comparison can picture an entirely different board. Its filename
+    # is never a narrower edition binding, even if it starts with a page SKU.
+    if _context(row) == "comparison":
+        return row["sku"]
     choices = [x for x in _skus(row) if "/" not in x]
     if len(choices) < 2:
         return row["sku"]
@@ -155,6 +180,7 @@ def _proof(row):
 
 def _properties(row):
     return {
+        "context": _context(row),
         "role": row["role"],
         "filename": row["filename"],
         "link_sha256": digest(row["url"]),
@@ -206,7 +232,12 @@ def _metadata(row, group, old=None):
         src["series"] = row["series"]
     name_label = subject if group_proofs else row["product"]
     label = row["label"] or name
-    title = f"{name_label} · {ROLES[row['role']]} · {label}"
+    context = {
+        "comparison": "产品对比图",
+        "protocol_section": "通信协议附件",
+        "illustrated_manual": "图片版使用手册",
+    }.get(media["context"], ROLES[row["role"]])
+    title = f"{name_label} · {context} · {label}"
     values = {
         **src,
         "title": title[:256],
@@ -406,6 +437,15 @@ def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None):
 
     def add(collection, key, meta, h):
         name = meta["path"]
+        # Correct the scope of a comparison in place. A historic directory
+        # prefix isn't evidence and need not break the original download path.
+        old_path = prior.get((collection, key))
+        if (
+            old_path
+            and meta.get("media", {}).get("context") == "comparison"
+            and old_path.rsplit("/", 1)[-1] == name.rsplit("/", 1)[-1]
+        ):
+            name = meta["path"] = old_path
         # Preserve the prior primary and disambiguated names when the same
         # links trade places, but still derive the suffix from the verified type.
         prefix, _, filename = name.rpartition("/")

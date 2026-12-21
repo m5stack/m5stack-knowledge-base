@@ -274,6 +274,9 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     # identify a synchronized source at the same revision as the target.
     if media := item.get("media"):
         item["media"] = {k: v for k, v in media.items() if k not in {"text_sha256", "link_sha256"}}
+        if media.get("context") in {"comparison", "protocol_section"}:
+            item["review_required"] = True
+            item["match_scope"] = media["context"]
     origin = item.pop("evidence_collection", "products-docs")
     path = item.pop("evidence_path", None)
     line = item.pop("evidence_line", None)
@@ -498,6 +501,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             media.order_attachments(result, query.q)
             if result["outcome"] == "not_found":
                 _page_choices(db, user, assets, query, raw, result)
+            if attachment[1].get("role") == "manual" and query.selection != "list":
+                media.review_handbook(result)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result, assets, query.q)
     if result["outcome"] == "not_found" and user.allowed("search") and not (guide or example):

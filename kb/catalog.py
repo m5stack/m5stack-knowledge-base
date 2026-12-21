@@ -664,6 +664,9 @@ def _filter(
     for row in assets:
         if path and path not in {_fold(row.get("path")), _fold(row.get("path_in_repo"))}:
             continue
+        if sku and row.get("media", {}).get("context") == "comparison":
+            # The page identifies the comparison owner, not the pictured model.
+            continue
         if (product or sku) and (sources := _shared(row)):
             # Keep identity, explicit filters and query aliases on the same relationship.
             # A SKU known from a different document never grants a new binding here.

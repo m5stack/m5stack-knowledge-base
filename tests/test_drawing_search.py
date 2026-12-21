@@ -256,3 +256,57 @@ def test_page_only_media_requires_current_parent_and_explicit_review(
     newer = sync.bundle(tmp_path, monkeypatch, page + "\nNew note.\n", sku="X128/X128-V2", rev="2")
     sync.sync_products(store, newer)
     assert search(client, auth, q)["outcome"] == "not_found"
+
+
+def test_manual_images_are_bound_to_the_instruction_section(store, client, key, tmp_path, monkeypatch):
+    page = """# Point
+## 操作说明
+### 使用说明书
+![Page 1](usage.png)
+## 软件开发
+### 通信协议
+![Port](port.png)
+[Controller AT commands](at.pdf)
+"""
+    files = {"usage.png": sync.png(), "port.png": sync.png(2), "at.pdf": sync.pdf("AT commands")}
+    auth = publish(store, key, tmp_path, monkeypatch, page, files, sku="X128")
+    for phrase in ("Point 使用手册图片", "X128 电子说明手册 PNG", "Point 使用说明书"):
+        params = {"collections": [media.IMAGES]} if phrase == "Point 使用说明书" else {}
+        found = search(client, auth, phrase, **params)
+        assert found["outcome"] == "found"
+        assert [r["filename"] for r in found["results"]] == ["usage.png"]
+        assert found["results"][0]["media"]["context"] == "illustrated_manual"
+    protocol = search(client, auth, "Point 用户手册 PDF")
+    assert protocol["outcome"] == "ambiguous" and protocol["review_required"]
+    assert protocol["match_scope"] == "protocol_section"
+    assert "links" not in protocol["results"][0]
+    assert protocol["results"][0]["filename"] == "at.pdf"
+    exact = search(client, auth, "at.pdf")
+    assert exact["outcome"] == "found" and exact["results"][0]["review_required"]
+    assert "links" in exact["results"][0]
+    restricted = key(scopes=["files.read"], files_collections=[media.PDFS])
+    assert search(client, restricted, "Point 用户手册 图片")["outcome"] == "not_found"
+
+
+def test_comparison_graphic_is_not_a_variant_photo(store, client, key, tmp_path, monkeypatch):
+    page = """# Point
+## 描述
+Point 是一款测试开发板。
+![Point](front.png)
+## 产品对比
+![Other](X128-Lite-02.png)
+"""
+    files = {"front.png": sync.png(), "X128-Lite-02.png": sync.png(2)}
+    auth = publish(store, key, tmp_path, monkeypatch, page, files, sku="X128/X128-V1B")
+    for phrase in ("Point 图片", "Point 附图"):
+        assert [r["filename"] for r in search(client, auth, phrase)["results"]] == ["front.png"]
+    result = search(client, auth, "Point 产品对比图")
+    assert result["outcome"] == "found"
+    (row,) = result["results"]
+    assert row["filename"] == "X128-Lite-02.png"
+    assert row["sku"] == "X128/X128-V1B"
+    assert row["media"]["context"] == row["match_scope"] == "comparison"
+    assert row["review_required"] and row["media"]["grouped"]
+    assert not catalog.filter_assets([row], {"sku": "X128"})
+    assert search(client, auth, "X128 图片")["outcome"] == "not_found"
+    assert search(client, auth, "X128 对比图")["outcome"] == "not_found"

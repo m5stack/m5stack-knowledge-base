@@ -127,13 +127,28 @@ def test_named_manual_is_primary_and_component_evidence_remains_addressable():
         ("Scout7 产品照片 webp，放进产品手册", media.IMAGES, {"role": "gallery", "ext": "webp"}),
         ("Scout7 原理图的图片", media.IMAGES, {"role": "schematic"}),
         ("Scout7 尺寸图纸 PDF", media.PDFS, {"role": "dimension"}),
-        ("Scout7 用户手册", media.PDFS, {"role": "manual"}),
+        ("Scout7 用户手册 PDF", media.PDFS, {"role": "manual"}),
+        ("Scout7 使用说明书 图片", media.IMAGES, {"role": "manual"}),
+        ("Scout7 产品对比图", media.IMAGES, {"role": "illustration"}),
     ],
 )
 def test_attachment_constraints(q, collection, filters):
     allowed, terms, remaining, _ = media.media_terms(q)
     assert allowed == {collection} and terms == filters
     assert "Scout7" in remaining and "放进" not in remaining
+
+
+def test_unspecified_handbook_includes_only_identified_manual_images():
+    q = "Scout7 用户手册"
+    where, terms, remaining, _ = media.media_terms(q)
+    assert where == {media.IMAGES, media.PDFS} and terms == {"role": "manual"}
+    assert "Scout7" in remaining
+    rows = [
+        {"collection": media.IMAGES, "media": {"context": context}}
+        for context in ("comparison", "protocol_section", None, "illustrated_manual")
+    ]
+    rows.append({"collection": media.PDFS})
+    assert media.matching_attachments(rows, where, q) == rows[-2:]
 
 
 @pytest.mark.parametrize(

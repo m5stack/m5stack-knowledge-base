@@ -701,6 +701,28 @@ def attachment(row, ref, bundle):
     """Match the exposed file and its extraction class to the reference, not a generated path or ID."""
     media = row["media"]
     image = ref["kind"] == "image"
+    section = ref.get("section", "")
+    context = None
+    if (
+        image
+        and ref["role"] == "illustration"
+        and re.match(r"^(?:产品对比|产品比较|新旧版本对比)(?: / |$)", section)
+    ):
+        context = "comparison"
+        require(ref["sku"] == row.get("sku"), "comparison_scope")
+    if ref["role"] == "manual":
+        if re.search(r"(?:^| / )通[讯信]协议(?: / |$)", section):
+            context = "protocol_section"
+        elif image and re.fullmatch(
+            r"操作说明 / (?:.+ / )?(?:使用说明书|使用手册|电子说明手册)", section
+        ):
+            context = "illustrated_manual"
+    require(media.get("context") == context, "media_context")
+    if context in {"protocol_section", "comparison"}:
+        require(
+            row.get("review_required") is True and row.get("match_scope") == context,
+            "missing_context_warning",
+        )
     if image:
         location, kind = IMAGES, "image"
         props = {"width": ref["width"], "height": ref["height"], "method": "image"}

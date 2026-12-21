@@ -5,7 +5,7 @@ export { canDownload, downloadButton, getBytes, requestDownload } from './transf
 import { canEdit } from './access.js';
 import { readText } from './evidence.js';
 import { canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
-  distributionNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
+  contextLabel, distributionNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
 import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, onlinePage } from './center.js';
 
 export const availability = {
@@ -188,7 +188,7 @@ export function openAsset(id, navigate, selection, expected) {
       const meta = info([
         ['文档标题', center || uiFlow || asset.collection === 'product-protocols' ? asset.title : ''],
         ['所属集合', collectionName(asset.collection)], ['相对路径', asset.path],
-        ['资料类型', centerLabel(asset) || uiFlowLabel(asset) || compact([kindName(asset.kind), roleName(asset.role)])],
+        ['资料类型', centerLabel(asset) || uiFlowLabel(asset) || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)])],
         [linked ? '引用产品' : '适用对象', compact([asset.subject, asset.product !== asset.subject && asset.product || '', asset.sku])],
         ['来源文件名', media && media.filename !== asset.filename ? media.filename : null],
         ['原文标签', media?.label && ![asset.filename, media.filename].includes(media.label) ? media.label : null],
@@ -261,7 +261,7 @@ export function openAsset(id, navigate, selection, expected) {
       content.replaceChildren(
         el('div', 'object-heading', icon(iconFor(asset)), el('h3', '', asset.filename), !redacted && stateLabel(asset)),
         media ? el('div', 'media-facts', el('strong', '', mediaSummary(asset)),
-          el('span', '', compact([roleName(media.role), bytes(asset.size_bytes), `修订 ${asset.revision}`]))) : '',
+          el('span', '', compact([contextLabel(media) || roleName(media.role), bytes(asset.size_bytes), `修订 ${asset.revision}`]))) : '',
         versionNote(media),
         distributionNotice(asset) && el('p', 'media-note', distributionNotice(asset)),
         catalogNotice(asset) || '', redacted ? copyNotice() : '',

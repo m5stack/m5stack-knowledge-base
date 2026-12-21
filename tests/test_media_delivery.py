@@ -477,6 +477,7 @@ def test_base_owner_preserves_full_sources_in_unfiltered_directory():
         ("related", ["Dock"], "incomplete_media_coverage"),
         ("label", "other", "attachment_label"),
         ("method", "ocr", "media_binding"),
+        ("context", "comparison", "media_context"),
         ("disclosure", "0" * 64, "media_disclosure"),
     ],
 )
@@ -491,7 +492,7 @@ def test_digest_alone_cannot_certify_ownership(sealed, guest, field, value, labe
         row["related_products"] = value
     elif field == "disclosure":
         row["media"]["text_sha256"] = value
-    elif field in ("label", "method"):
+    elif field in ("label", "method", "context"):
         row["media"][field] = value
     else:
         row[field] = value

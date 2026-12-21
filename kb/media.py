@@ -61,7 +61,12 @@ _BLOCK_DIAGRAM = re.compile(
     r"(?:总体|整体|系统|硬件|电路|架构)?(?:设计)?框图|\b(?:overall[ _-]+)?(?:design[ _-]+)?block[ _-]+diagram\b",
     _FLAGS,
 )
-_HANDBOOK = re.compile(r"(?:用户|使用|操作|安装)手册|产品使用说明书|\buser(?:'s)?\s+manual\b", _FLAGS)
+_HANDBOOK = re.compile(
+    r"(?:用户|使用|操作|安装)手册|(?:产品)?使用说明书|电子说明手册|\buser(?:'s)?\s+manual\b", _FLAGS
+)
+_COMPARISON = re.compile(
+    r"(?:产品|新旧版本)?(?:对比|比较)(?:图片|配图|图)|\bcomparison images?\b", _FLAGS
+)
 _FORMAT = re.compile(r"(?<![\w.])(?:png|webp|jpe?g|gif|bmp)(?!\w)", _FLAGS)
 _ORDINAL = re.compile(r"第\s*([零一二三四五六七八九十]|[0-9]{1,3})\s*张")
 _DRAWING = re.compile(r"(?<!尺寸)图纸(?:在哪(?:里|儿)?|怎么下(?:载)?|地址|链接)?")
@@ -227,7 +232,16 @@ def media_terms(q):
         r"如何|怎么|什么|哪(?:个|些)|有无|多久|能否|是多少|怎么用|方法|步骤",
         catalog.delivery_target(q),
     ):
-        return {PDFS}, {"role": "manual"}, _HANDBOOK.sub(" ", _delivery(q)), False
+        text = _HANDBOOK.sub(" ", _delivery(q))
+        picture = _PICTURE.search(text) or _FORMAT.search(text)
+        if picture:
+            if _PDF.search(q):
+                return set(), {"role": "manual"}, text, False
+            return _image_request(q, "manual", _HANDBOOK)
+        where = {PDFS} if _PDF.search(q) else {PDFS, IMAGES}
+        return where, {"role": "manual"}, text, False
+    if _COMPARISON.search(q) and not _PDF.search(q):
+        return _image_request(q, "illustration", _COMPARISON)
     for role, pattern in _ROLES:
         if pattern.search(q):
             return _image_request(q, role, pattern)
@@ -338,6 +352,19 @@ def files(allowed, raw, literal):
 
 
 def matching_attachments(assets, where, q):
+    if IMAGES in where:
+        comparing = bool(_COMPARISON.search(q))
+        handbook = bool(_HANDBOOK.search(q))
+        assets = [
+            a
+            for a in assets
+            if (a.get("media", {}).get("context") == "comparison") == comparing
+            and (
+                not handbook
+                or a["collection"] != IMAGES
+                or a.get("media", {}).get("context") == "illustrated_manual"
+            )
+        ]
     if where == {DRAWINGS} and (part := _board_part(q)):
         # Embedded controllers share a role with expansion boards. Only the
         # printed link label proves which particular part was requested.
@@ -383,6 +410,23 @@ def order_attachments(result, q):
             rows[:] = rows[n - 1 : n] if n > 0 else []
             result.update(outcome="found" if rows else "not_found")
             result.pop("clarification", None)
+
+
+def review_handbook(result):
+    """A protocol section can contain a product manual or just AT commands."""
+    if not result["results"] or result.get("match_scope"):
+        return
+    if any(
+        r.get("media", {}).get("context") == "protocol_section"
+        and not _HANDBOOK.search(r["media"].get("label") or "")
+        for r in result["results"]
+    ):
+        result.update(
+            outcome="ambiguous",
+            review_required=True,
+            match_scope="protocol_section",
+            clarification="候选中有通信协议附件，无法确认是整机使用手册。请核对附件名称与适用模块。",
+        )
 
 
 def same_original(result, assets, q):

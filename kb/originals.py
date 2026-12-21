@@ -133,6 +133,7 @@ class Media(Model):
     link_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     legacy: bool = False
     grouped: bool = False
+    context: Literal["comparison", "illustrated_manual", "protocol_section"] | None = None
     validation: Short | None = None
     label: Short | None = None
     method: Literal["image", "text", "mixed", "ocr", "restricted", "empty", "unreadable"]
@@ -416,6 +417,15 @@ def metadata(collection, key, values):
             "Invalid extraction identity",
         )
     if media := m.media:
+        if media.context:
+            expected_role = "illustration" if media.context == "comparison" else "manual"
+            check(
+                m.role == media.role == expected_role
+                and (media.method == "image" or media.context == "protocol_section")
+                and collection in {"product-images", "product-pdfs"},
+                400,
+                "Inconsistent product media context",
+            )
         check(
             (m.evidence_sha256 and m.evidence_source_rev or m.product_sources)
             and m.source == "product-media"
