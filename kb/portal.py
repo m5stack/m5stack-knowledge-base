@@ -56,15 +56,12 @@ _GROUPS = (
     "向量 嵌入 embedding embeddings",
     "分数 评分 得分 打分",
     "原理图",
-    "核验 校验 验证",
+    "核验 校验",
     "查不到 找不到 搜不到 目录为空",
     "告警 警告",
-    "单独 独立",
     "分享 交接 发给 转交",
-    "用户 使用者",
     "创建 签发",
     "写入 写权限",
-    "保存 保管",
     "代理 proxy",
     "代码 code",
     "插件 extension extensions plugin plugins",
@@ -549,7 +546,11 @@ class _Query:
         def join(m):
             left, right = m.groups()
             name = left + right
-            if name in self.labels and left not in self.labels:
+            if name in self.labels and (
+                left not in self.labels
+                or right not in self.labels
+                and any(name in p.names for p in self.pages)
+            ):
                 return name
             return m[0]
 
@@ -567,6 +568,12 @@ class _Query:
             "知识库" in self.words
             and _LIBRARY.search(self.raw) is not None
             and not re.search(r"公司\s*api|用.{0,5}知识库查|在.{0,5}知识库搜", self.raw)
+            # A different named service can link to, or itself provide,
+            # a knowledge base. Require the two together in that guide.
+            and not (
+                (self.names - _SHARED) & _names(_terms(text.partition("知识库")[0]))
+                and any(self.names <= p.names and "知识库" not in p.labels for p in self.pages)
+            )
             and any("知识库" in p.title for p in self.pages)
         )
         self.landing = self.library and bool(_INTRO.fullmatch(self.raw))
@@ -599,6 +606,7 @@ class _Query:
         )
         self.contact = self.library and bool(_CONTACT.search(self.raw))
         self.grant = self.library and bool(_GRANT.search(self.raw))
+        self.catalog_task = bool(_CATALOG_TASK.search(self.raw))
         self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
         if self.measurement:
             unit = self.measurement[0]
@@ -659,6 +667,15 @@ class _Query:
             return None
         matched = self.words & evidence
         if not matched or self.required - evidence:
+            return None
+        if (
+            not self.names
+            and not self.provider
+            and len(self.words - matched) >= 5
+            and matched <= {"权限", "注册", "授权", "访问"}
+        ):
+            # A generic request to apply for access cannot establish that
+            # the requested subject is a known, documented service.
             return None
         if (
             passage
@@ -731,7 +748,17 @@ class _Query:
                 specificity += 3 + 2 * ("搜索" in heading and "搜索" in self.words)
         # A sample prompt often repeats the product name. Prefer a documented
         # task or error over another mention of the same application.
-        specificity += 2 * bool(direct & {"历史", "分享", "告警"})
+        if not self.names and matched & page.labels & {"图像", "视频", "音频", "代理"}:
+            specificity += 1
+        if (
+            self.names
+            and (matched & page.title) - _COMMON - self.names
+            and self.names <= direct
+            and len(direct - self.names) >= 3
+        ):
+            specificity += 0.5
+        if self.library or self.catalog_task:
+            specificity += 2 * bool(direct & {"历史", "分享", "告警"})
         return (
             self.exact(page),
             len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic) + specificity,
@@ -830,7 +857,7 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         public
         and not boards
         and passages
-        and _CATALOG_TASK.search(query.raw)
+        and query.catalog_task
         and any(query.names <= p.names and (query.words & p.labels) - query.names for p in query.pages)
     ):
         # A visible title is not enough if its body is absent or disabled.
@@ -980,7 +1007,7 @@ def joint_evidence(db, query, ready, *, examined=None):
             # still needs a named guide and a matching task in that section.
             if (
                 terms & _CATALOG_TERMS
-                and _CATALOG_TASK.search(query.raw)
+                and query.catalog_task
                 and query.names <= _names(_terms(asset["title"]))
                 and terms & _CATALOG_TERMS & (body | _terms(row["heading"]))
             ):
@@ -1218,16 +1245,16 @@ def _rank(db, query):
         rank = (
             check,
             bool(item),
-            score[1] + 2 * focus + instruction + 6 * action - 4 * hints.links,
+            score[1] + 2 * focus + instruction + 6 * action - 4 * (query.library and hints.links),
             *score[2:],
             len(query.names) > 1 and query.names <= body,
-            not bare,
+            query.library and not bare,
             -start if query.library else 0,
             *tail,
         )
         if sid not in excerpts or rank > excerpts[sid][0]:
             excerpts[sid] = (rank, row)
-        if not bare and not hints.links and len(query.words & body) >= 2:
+        if query.library and not bare and not hints.links and len(query.words & body) >= 2:
             paragraphs[sid, start] = row
     ranked = _strongest(
         [
@@ -1236,7 +1263,9 @@ def _rank(db, query):
             if sid in best
         ]
     )
-    return [(a, _section_excerpt(db, a, row, paragraphs)) for a, row in ranked]
+    if query.library:
+        return [(a, _section_excerpt(db, a, row, paragraphs)) for a, row in ranked]
+    return [(a, row.read(db, a) if isinstance(row, Hit) else row) for a, row in ranked]
 
 
 def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached, examined=None) -> dict:

@@ -203,6 +203,33 @@ def test_reference_questions_dont_replace_file_delivery():
     assert not portal.library_help("MCP 读取参数，并下载原件")
 
 
+def test_library_can_be_a_feature_of_a_different_named_app(db):
+    app = add(db, "one.md", "BrightDesk 使用指南", "打开知识库，核对资料的版本号。")
+    incidental = add(db, "two.md", "Bright 使用", "请查使用说明。")
+    library = add(db, "lib.md", "企业知识库指南", "如何检索？\n\n## 找示例\n\n选择 PlainKit 积木工程。")
+    kit = add(db, "kit.md", "PlainKit 开发指南", "从项目页选择积木工程。")
+    docs = [library, app, incidental, kit]
+    _paired_excerpt(db, docs, "Bright Desk 的知识库怎么用", app, 3)
+    _paired_excerpt(db, docs, "通过知识库如何获取 PlainKit 积木工程", library, 7)
+
+
+def test_unknown_subject_cannot_be_answered_by_generic_grant_actions(db):
+    admin = add(db, "access.md", "知识库权限", "如果需要更多权限请联系负责人申请。")
+    for q in ["公司月面飞船如何申请飞行权限", "公司远洋货轮怎么申请登船权限"]:
+        assert not portal.search(db, [admin], q, 1)["results"]
+
+
+def test_service_task_labels_distinguish_links_from_the_actual_service(db):
+    directory = add(db, "links.md", "Atlas 教程", "要生成视频，参阅视频制作教程。")
+    app = add(db, "service.md", "素材生成平台教程", "在时间线中生成视频。", aliases=["视频"])
+    _paired_excerpt(db, [directory, app], "给我一个生成视频的教程", app, 3)
+
+
+def test_table_references_are_preserved_in_general_guides(db):
+    guide = add(db, "a.md", "PaintFox 教程", "## 输出示例\n\n画布尺寸 · 导出比例")
+    _paired_excerpt(db, [guide], "PaintFox 导出比例", guide, 5)
+
+
 def test_mixed_script_alias_boundaries_and_longest_match():
     # Keep the simple longest-first implementation as the reference for
     # each alias and its boundaries. The lookup uses separate automata.
