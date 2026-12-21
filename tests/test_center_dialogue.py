@@ -135,6 +135,19 @@ def test_only_a_visible_ready_tutorial_can_change_the_mixed_route(site, store):
     assert ask()["retrieval"]["reason"] != "docs_center"
 
 
+def test_api_release_question_does_not_borrow_a_legacy_tutorial(site, store):
+    item(
+        store,
+        "zh_CN/guide/buttons.md",
+        "# UIFlow1.0 按键教程\n\n使用 BtnA 连接按键，判断是否按下。\n",
+    )
+    assert worker.run(store, once=True)["ready"] == 1
+    for q in ["UIFlow1.0 怎么判断 BtnA 是否按下", "UIFlow 2.5 Button.isPressed()"]:
+        result = mixed.ask(site, q=q)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert mixed.ask(site, q="UIFlow1.0 按键教程")["results"]
+
+
 def test_bus_in_an_unrelated_product_name_cannot_hide_a_warning(db):
     target = page(
         db,

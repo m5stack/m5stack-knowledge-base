@@ -214,6 +214,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             and not related
             and not body.attribute.strip()
             and not (physical and set(allowed) - center.GUIDES)
+            and not (set(allowed) - center.GUIDES and uiflow.unsupported_api(body.q))
             and (guide := center.manual(store, db, allowed, body, search_text=True, examined=examined))
             and not _product_field(store, db, allowed, body)
         ):
