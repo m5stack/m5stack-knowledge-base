@@ -51,7 +51,10 @@ def main():
     repair = commands.add_parser("repair")
     repair.add_argument("sha256", help="Object digest reported by 'kb incidents'")
     repair.add_argument("source", type=Path, help="Trusted replacement with the exact original bytes")
-    commands.add_parser("backup").add_argument("target", type=Path)
+    snapshot = commands.add_parser("backup")
+    snapshot.add_argument("target", type=Path)
+    snapshot.add_argument("--link-from", type=Path, help="Reuse verified objects from a closed backup")
+    snapshot.add_argument("--manifest-sha256", help="Trusted manifest digest for --link-from")
     inspect = commands.add_parser("verify-backup")
     inspect.add_argument("snapshot", type=Path)
     inspect.add_argument("--manifest-sha256", help="Expected digest from a trusted backup receipt")
@@ -125,7 +128,9 @@ def main():
             from .recovery import backup, incidents, repair_original, restore, verify, verify_backup
 
             if args.action == "backup":
-                report = backup(store, args.target)
+                report = backup(
+                    store, args.target, link_from=args.link_from, expected=args.manifest_sha256
+                )
             elif args.action == "verify-backup":
                 report = verify_backup(args.snapshot, expected=args.manifest_sha256)
             elif args.action == "restore":

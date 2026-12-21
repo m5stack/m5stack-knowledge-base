@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
+import stat
 import tempfile
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
+from itertools import combinations, groupby
 from pathlib import Path
 
 from . import knowledge, pdf_index
@@ -232,14 +236,319 @@ def copy_objects(db, source, dest):
     return _report(db, blobs)
 
 
-def backup(store, target):
-    with new_directory(target) as out:
+def _stamp(info):
+    # Adding a hard link changes ctime and link count, but never these fields.
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
+
+
+def _state(info):
+    return _stamp(info), info.st_ctime_ns, info.st_nlink
+
+
+def _backup_stamp(path):
+    metadata = (path / "snapshot.sqlite", path / "backup.json")
+    check(
+        path.resolve() == path.absolute()
+        and not any(
+            os.path.lexists(path / name)
+            for name in (
+                "manifest.sqlite",
+                "manifest.sqlite-wal",
+                "manifest.sqlite-shm",
+                "manifest.sqlite-journal",
+                "index.sqlite",
+                "snapshot.sqlite-wal",
+                "snapshot.sqlite-shm",
+                "snapshot.sqlite-journal",
+            )
+        )
+        and all(stat.S_ISREG(p.lstat().st_mode) for p in metadata),
+        409,
+        "Expected a closed backup",
+    )
+    return tuple(_state(p.lstat()) for p in (path, *metadata))
+
+
+def _live_stamp(root):
+    manifest = root / "manifest.sqlite"
+    info = manifest.lstat()
+    check(
+        root.resolve() == root.absolute() and stat.S_ISREG(info.st_mode),
+        409,
+        "Unexpected live manifest or directory",
+    )
+    for ext in ("wal", "shm", "journal"):
+        try:
+            sidecar = (root / f"manifest.sqlite-{ext}").lstat()
+        except FileNotFoundError:
+            continue
+        check(stat.S_ISREG(sidecar.st_mode), 409, "Unexpected live manifest sidecar")
+    # Its contents may legitimately advance after SQLite takes the snapshot.
+    return _stamp(root.lstat())[:2], _stamp(info)[:2]
+
+
+@contextmanager
+def _directory(name, parent=None, *, create=False):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(name, flags, dir_fd=parent)
+    except FileNotFoundError:
+        if not create:
+            raise
+        os.mkdir(name, 0o700, dir_fd=parent)
+        fd = os.open(name, flags, dir_fd=parent)
+    try:
+        yield fd
+        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        check(os.path.samestat(current, os.fstat(fd)), 409, "Backup directory changed")
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _link_destination(target):
+    # Anchor publication and failure cleanup to the same parent, even if an
+    # ancestor is renamed or replaced while prior objects are being checked.
+    with ExitStack() as stack:
+        parent = stack.enter_context(_directory(target.anchor))
+        for part in target.parts[1:-1]:
+            parent = stack.enter_context(_directory(part, parent, create=True))
+        check(not os.path.lexists(target), 409, "Choose an unused destination")
+        temp = target.with_name(".kb-partial-" + secrets.token_hex(16))
+        os.mkdir(temp.name, 0o700, dir_fd=parent)
+        initial = _object_stat(parent, temp.name)
+        try:
+            check(os.path.samestat(initial, temp.lstat()), 409, "Destination changed")
+            yield Store(temp)
+            check(
+                not os.path.lexists(target)
+                and temp.resolve() == temp
+                and os.path.samestat(initial, temp.lstat())
+                and os.path.samestat(initial, _object_stat(parent, temp.name)),
+                409,
+                "Destination changed",
+            )
+            os.rename(temp.name, target.name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        except BaseException:
+            shutil.rmtree(temp.name, dir_fd=parent, ignore_errors=True)
+            raise
+
+
+def _buckets(rows):
+    # Inventory order bounds open descriptors without reopening three levels
+    # of directories for every object. Validate the full name before slicing.
+    def prefix(row):
+        sha = row[0]
+        check(isinstance(sha, str) and re.fullmatch("[0-9a-f]{64}", sha), 409, "Invalid object name")
+        return sha[:2]
+
+    return groupby(rows, key=prefix)
+
+
+@contextmanager
+def _bucket(root, prefix, *, create=False):
+    with (
+        _directory(root) as base,
+        _directory("sources", base, create=create) as objects,
+        _directory(prefix, objects, create=create) as bucket,
+    ):
+        yield bucket
+
+
+def _object_stat(folder, name):
+    return os.stat(name, dir_fd=folder, follow_symlinks=False)
+
+
+@contextmanager
+def _object_file(folder, sha, *, create=False):
+    if create:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    else:
+        check(stat.S_ISREG(_object_stat(folder, sha).st_mode), 409, "Expected regular object")
+        flags = os.O_RDONLY | os.O_NONBLOCK
+    fd = os.open(sha, flags | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    try:
+        before = os.fstat(fd)
+        check(stat.S_ISREG(before.st_mode), 409, "Expected regular object")
+        with os.fdopen(fd, "wb" if create else "rb", closefd=False) as stream:
+            yield stream, before
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _checked_object(folder, sha, size):
+    with _object_file(folder, sha) as (stream, before):
+        check(
+            before.st_size == size
+            and hashlib.file_digest(stream, "sha256").hexdigest() == sha
+            and _state(os.fstat(stream.fileno()))
+            == _state(before)
+            == _state(_object_stat(folder, sha)),
+            409,
+            "Missing, damaged or changing backup input",
+        )
+        yield stream, before
+        check(_state(_object_stat(folder, sha)) == _state(before), 409, "Backup input changed")
+
+
+def _copy_object(reader, folder, sha):
+    reader.seek(0)
+    with _object_file(folder, sha, create=True) as (out, _):
+        shutil.copyfileobj(reader, out)
+        out.flush()
+        os.fchmod(out.fileno(), 0o400)
+        os.fsync(out.fileno())
+        return os.fstat(out.fileno())
+
+
+class _Reuse:
+    """One invocation only. Links can originate only in this pinned archive."""
+
+    def __init__(self, source, path, expected):
+        self.path = path
+        self.storage = _live_stamp(source.root)
+        self.expected = expected
+        self.stamp = _backup_stamp(path)
+        _, blobs = _backup_inventory(path, expected)
+        self.previous = {}
+        self.live = {}
+        self.outputs = {}
+        self.reused = self.reused_bytes = 0
+        # Check even objects absent from the new inventory before making a link.
+        for prefix, batch in _buckets(blobs):
+            with _bucket(path, prefix) as folder:
+                for sha, size in batch:
+                    with _checked_object(folder, sha, size) as (_, info):
+                        check(stat.S_IMODE(info.st_mode) == 0o400, 409, "Expected 0400 backup object")
+                        self.previous[sha] = info
+        self.check_manifest()
+
+    def check_manifest(self):
+        check(
+            _backup_stamp(self.path) == self.stamp
+            and checksum(self.path / "snapshot.sqlite") == self.expected,
+            409,
+            "Prior backup changed",
+        )
+
+    def link(self, sha, source, folder, destination):
+        prior = self.previous.get(sha)
+        if prior is None:
+            return None
+        check(not os.path.samestat(source, prior), 409, "Prior backup aliases live storage")
+        check(source.st_size == prior.st_size, 409, "Conflicting object sizes")
+        if prior.st_dev != os.fstat(destination).st_dev:
+            return None
+        with _object_file(folder, sha) as (held, before):
+            check(_state(before) == _state(prior), 409, "Prior object changed")
+            try:
+                os.link(sha, sha, src_dir_fd=folder, dst_dir_fd=destination, follow_symlinks=False)
+            except OSError as exc:
+                if exc.errno not in {
+                    errno.EXDEV,
+                    errno.EMLINK,
+                    errno.EPERM,
+                    errno.EACCES,
+                    errno.ENOSYS,
+                    errno.ENOTSUP,
+                    errno.EOPNOTSUPP,
+                    errno.EROFS,
+                }:
+                    raise
+                return None
+            linked = _object_stat(destination, sha)
+            check(
+                _stamp(linked) == _stamp(prior)
+                and linked.st_nlink == prior.st_nlink + 1
+                and _state(linked) == _state(os.fstat(held.fileno()))
+                and _state(linked) == _state(_object_stat(folder, sha)),
+                409,
+                "Unexpected linked object",
+            )
+            self.previous[sha] = linked
+            self.reused += 1
+            self.reused_bytes += linked.st_size
+            return linked
+
+    def copy(self, db, source, dest):
+        blobs = _restorable_objects(db)
+        available = {sha[:2] for sha in self.previous}
+        for prefix, batch in _buckets(blobs):
+            with (
+                _bucket(source.root, prefix) as live,
+                _bucket(dest.root, prefix, create=True) as folder,
+                _bucket(self.path, prefix) if prefix in available else nullcontext() as prior,
+            ):
+                for sha, size in batch:
+                    with _checked_object(live, sha, size) as (reader, info):
+                        linked = self.link(sha, info, prior, folder)
+                        self.outputs[sha] = linked or _copy_object(reader, folder, sha)
+                        self.live[sha] = info
+                os.fsync(folder)
+        if blobs:
+            sync_dir(dest.root / "sources")
+        return _report(db, blobs)
+
+    def finish(self, source, dest, report):
+        sync_dir(dest.root)
+        stamp = _backup_stamp(dest.root)
+        verify_backup(dest.root, expected=report["manifest_sha256"])
+        for root, objects in (
+            (source.root, self.live),
+            (dest.root, self.outputs),
+            (self.path, self.previous),
+        ):
+            for prefix, batch in _buckets(objects.items()):
+                with _bucket(root, prefix) as folder:
+                    for sha, info in batch:
+                        check(
+                            _state(_object_stat(folder, sha)) == _state(info),
+                            409,
+                            "Backup object changed",
+                        )
+        self.check_manifest()
+        check(_live_stamp(source.root) == self.storage, 409, "Live storage changed")
+        check(_backup_stamp(dest.root) == stamp, 409, "New backup changed")
+        report.update(reused_blobs=self.reused, reused_bytes=self.reused_bytes)
+
+
+def backup(store, target, *, link_from=None, expected=None):
+    if link_from is None and expected is None:
+        return _backup(store, target)
+    check(
+        link_from is not None and isinstance(expected, str) and re.fullmatch("[0-9a-f]{64}", expected),
+        409,
+        "Supply both --link-from and its trusted --manifest-sha256",
+    )
+    try:
+        roots = [Path(p).absolute() for p in (store.root, link_from, target)]
+        check(
+            all(".." not in p.parts and p.resolve() == p for p in roots)
+            and all(
+                not a.is_relative_to(b) and not b.is_relative_to(a) for a, b in combinations(roots, 2)
+            ),
+            409,
+            "Use separate storage and backup paths without symbolic links",
+        )
+        check(not os.path.lexists(roots[2]), 409, "Choose an unused destination")
+        return _backup(store, roots[2], _Reuse(store, roots[1], expected))
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        check(False, 409, "Unsafe or unavailable backup path or object")
+
+
+def _backup(store, target, reuse=None):
+    staging = new_directory(target) if reuse is None else _link_destination(target)
+    with staging as out:
+        if reuse is not None:
+            check(_live_stamp(store.root) == reuse.storage, 409, "Live storage changed")
         with store.connect() as db, out.connect(create=True) as dest:
             db.backup(dest)
             # Browser sessions never survive a restore. Keep the published backup read-only.
             dest.execute("DELETE FROM sessions")
             dest.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            report = copy_objects(dest, store, out)
+            report = copy_objects(dest, store, out) if reuse is None else reuse.copy(dest, store, out)
         manifest = out.root / "manifest.sqlite"
         report.update(created_at=now(), manifest_sha256=checksum(manifest))
         with (out.root / "backup.json").open("x") as summary:
@@ -248,6 +557,8 @@ def backup(store, target):
             os.fsync(summary.fileno())
         # A backup is not a live state directory and cannot be served by accident.
         manifest.rename(out.root / "snapshot.sqlite")
+        if reuse is not None:
+            reuse.finish(store, out, report)
     return report
 
 
