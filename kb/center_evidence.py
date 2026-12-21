@@ -29,6 +29,22 @@ _COMMAND = re.compile(
     r"\b(?:commands?|shell|terminal|compile|build|execute|install|curl|cli)\b",
     re.ASCII,
 )
+_DEFAULT = re.compile(
+    r"默认|出厂(?:配置|设置)|出荷時設定|初期(?:の|設定)|デフォルト|"
+    r"\b(?:defaults?|factory (?:configuration|settings?))\b",
+    re.ASCII,
+)
+_INSTALL = re.compile(r"安装|怎么装|インストール|導入|\binstall(?:s|ing|ation)?\b", re.ASCII)
+_AFTER = re.compile(
+    r"已经|安装.{0,24}(?:后|完成)|切换后|インストール(?:後|した|してから)|"
+    r"\b(?:after|once|already|then)\b",
+    re.ASCII,
+)
+_PACKAGE_COMMAND = re.compile(
+    r"^\s*(?:[$>]\s*)?(?:sudo\s+)?(?:python\d?\s+-m\s+)?"
+    r"(?:apt(?:-get)?|pip\d?|npm|brew)\s+install\s+([\w.-]+)",
+    re.ASCII,
+)
 _FAULT = re.compile(
     r"失败|错误|报错|故障|不能|无法|エラー|失敗|できな|対処|"
     r"\b(?:errors?|fails?|failed|failure|unable|troubleshoot\w*|invalid)\b",
@@ -156,15 +172,23 @@ def parents(db, rows, tokens, words):
 
 @dataclass(frozen=True)
 class _Focus:
+    defaults: bool
+    install: bool
     command: bool
     parameters: bool
     port: bool
     tools: frozenset[str]
 
 
+def installation(text, *, literal=False):
+    return bool(_INSTALL.search(text) and (literal or not (_FAULT.search(text) or _AFTER.search(text))))
+
+
 def focus(query):
     text = fold(query)
     return _Focus(
+        bool(_DEFAULT.search(text) and not _AFTER.search(text)),
+        installation(text),
         bool(_COMMAND.search(text)),
         bool(_DETAIL.search(text)),
         bool(re.search(r"串口|端口|ポート|\bport\b", text, re.ASCII)),
@@ -214,6 +238,14 @@ def emphasis(row, heading, body, asset, labels, weights, detail):
         # The invocation itself is more useful than a description of the
         # named client in a quick-start paragraph.
         score += value(body) + 1.5 * value(detail.tools & body)
+    # An explicit factory setting describes the initial state. A later
+    # example of changing it can mention more of the same device names.
+    if detail.defaults and _DEFAULT.search(content):
+        score += value(body)
+    # Favor installing the requested package over a subsequent setup
+    # command. Merely invoking a package manager is not enough.
+    if detail.install and (install := _PACKAGE_COMMAND.match(content)):
+        score += 2.0 * value(body.intersection(knowledge._tokens(install[1])))
     if _BARE.fullmatch(row["snippet"]):
         score *= 0.8
     return score, value(details & body)

@@ -33,6 +33,7 @@ _LITERALS = re.compile(
     r"(?<![\w.])v?[0-9]+(?:\.[0-9]+){2,3}(?!\w|\.[0-9])",
     re.ASCII,
 )
+_PACKAGE = re.compile(r"(?<![\w-])[a-z][a-z0-9]+(?:-[a-z0-9]{2,}){3,}(?![\w-])", re.ASCII)
 _NAMED = re.compile(
     r"\b(?:named|called)\s+([a-z][\w-]+)\b|"
     r"\b([a-z][a-z0-9]*)[ -](?:cli|helper|plugin|sdk|utility)\b",
@@ -994,6 +995,15 @@ def _candidates(db, assets, query, words):
     return ranked
 
 
+def _alternative(text, boards):
+    return any(
+        {left, right} == boards
+        for left, right in re.findall(
+            r"\b(\w+)\s*(?:或(?:者)?|または|\bor\b)\s*(\w+)\b", fold(text), re.ASCII
+        )
+    )
+
+
 def _references(db, assets, query, words):
     """A neutral manual can explicitly discuss a model outside its title.
 
@@ -1003,16 +1013,23 @@ def _references(db, assets, query, words):
     if not words or query.account or query.download or not query.required:
         return []
     boards = {t for t in query.required if _BOARD.fullmatch(t) and t not in _ANCHORS}
-    if len(boards) != 1:
+    paired = len(boards) == 2 and _alternative(query.text, boards)
+    if len(boards) != 1 and not paired:
         return []
-    (model,) = boards
-    if re.fullmatch(r"[akmuf]\d{3}\w*", model) or model.startswith(("uiflow", "ezdata")):
+    if any(
+        re.fullmatch(r"[akmuf]\d{3}\w*", model) or model.startswith(("uiflow", "ezdata"))
+        for model in boards
+    ):
         return []
     candidates = []
     for a in assets:
         if a.get("family") in {"start", "protocol"}:
             continue
         keys = _keys(a)[1]
+        # Two explicitly alternative boards need a neutral guide on the
+        # named topic. Both models must occur in the same passage below.
+        if paired and (a.get("related_products") or words.isdisjoint(_keys(a)[0])):
+            continue
         if query.required - keys != boards:
             continue
         other = {t for t in keys - _ANCHORS if _BOARD.fullmatch(t)}
@@ -1040,6 +1057,10 @@ def _code_symbols(text: str, products) -> set[str]:
     normalized = _normalize(text)
     original = fold(text)
     symbols = set(_LITERALS.findall(original))
+    if center_evidence.installation(normalized, literal=True):
+        # A full package name in an installation question is a literal,
+        # not an invitation to substitute a different release or size.
+        symbols.update(name for name in _PACKAGE.findall(original) if not _NOISE.search(name))
     if _NATIVE.search(normalized) and not _PYTHON.search(normalized):
         symbols.update(_CALL.findall(original))
     if products and "_" in original:
@@ -1067,7 +1088,12 @@ def _literal_support(symbols):
     # assignment on a later page, even inside a longer object expression.
     def matches(row, owner):
         text = fold(row["snippet"])
-        return symbols.issubset(_MEMBER.findall(text) + _FIELD.findall(text) + _LITERALS.findall(text))
+        return symbols.issubset(
+            _MEMBER.findall(text)
+            + _FIELD.findall(text)
+            + _LITERALS.findall(text)
+            + _PACKAGE.findall(text)
+        )
 
     return matches
 
@@ -1192,7 +1218,43 @@ def _search_pages(db, assets, query, symbols):
     # Remove terms fixed by page identity. "Arduino" on every line of an
     # Arduino example says little about the requested task.
     words = query.words - query.required
+    # A hyphen can split a model number or a Roman edition off a
+    # recognized family. Keep the edition on the same owner. Uncatalogued
+    # names must at least show the qualifier in the title or excerpt.
+    # Keep its original weight in passages that compare several editions.
+    versions = re.findall(r"\b([a-z][a-z0-9]+)-(\d{3,}|[ivx]{1,6})\b", _normalize(query.text), re.ASCII)
+    if versions:
+        suffixes = {v for _, v in versions if v in query.words}
+        owner = query.required | {v for stem, v in versions if stem in query.required}
+        query = replace(query, required=owner, identifiers=(query.identifiers | suffixes) - owner)
     ranked = _candidates(db, assets, query, words)
+    # The setup instructions can name a requested library in a step
+    # rather than the title. Require both the IDE and the task in the
+    # page identity, and the library in the cited step. Never relax a board.
+    references = set()
+    libraries = query.required & _TOOLS
+    framework = query.required - libraries
+    if (
+        len(libraries) == 1
+        and framework
+        and framework <= (_DEPENDENCIES & _ANCHORS)
+        and not (query.account or query.download or symbols)
+        and center_evidence.installation(fold(query.text))
+    ):
+        guides = [
+            a
+            for a in assets
+            if not a.get("related_products")
+            and a.get("family") not in {"start", "protocol"}
+            and framework <= _keys(a)[1]
+            and not libraries <= _keys(a)[1]
+            and not words.isdisjoint(_keys(a)[0])
+        ]
+        if additional := _body_pages(db, guides, libraries):
+            ranked.extend(additional)
+            references = {a["asset_id"] for a in additional}
+            words |= libraries
+            query = replace(query, identifiers=query.identifiers | libraries)
     if not symbols and query.products:
         platforms, evidence = _platforms(db, assets, query, words)
         if platforms and not any(
@@ -1200,17 +1262,16 @@ def _search_pages(db, assets, query, symbols):
             for a in ranked
         ):
             return platforms, evidence
-    reference = False
     if not ranked:
         ranked = _references(db, assets, query, words)
-        reference = bool(ranked)
-        if reference:
+        references = {a["asset_id"] for a in ranked}
+        if references:
             words = words | {t for t in query.required if _BOARD.fullmatch(t)}
     if not words or not ranked:
         if symbols:
             ranked = []
         return ranked, {}
-    paired = None if symbols or reference else _paired_calls(db, ranked, query)
+    paired = None if symbols or references else _paired_calls(db, ranked, query)
     examples = []
     if paired:
         parts, examples = paired
@@ -1280,13 +1341,32 @@ def _search_pages(db, assets, query, symbols):
         if bare:
             body = set()
         matches = head | body
-        if reference:
-            missing = query.required - _keys(scope[sid])[1]
+        if sid in references:
+            topic, keys, _ = _keys(scope[sid])
+            missing = query.required - keys
+            if missing & _TOOLS or len(missing) > 1:
+                # A neutral guide should not stand in for a missing
+                # platform, transport or tool. Ignore CJK bigrams that
+                # merely cross a particle into text already in the quote.
+                seen = set("".join(keys) + row["heading"] + row["snippet"])
+                if any(
+                    t.isascii() or re.fullmatch("[㐀-鿿ァ-ヿ]{2}", t) and seen.isdisjoint(t)
+                    for t in words - matches - keys
+                ):
+                    continue
+            if missing & _TOOLS and not (
+                missing <= body and center_evidence.installation(fold(row["snippet"]))
+            ):
+                continue
+            if len(missing) > 1 and not (
+                _alternative(row["snippet"], missing) and (body - query.required) & topic
+            ):
+                continue
             if not missing <= matches or not matches - query.required:
                 continue
             if re.search(
-                r"不适用|不支持|不兼容|非対応|対象外|"
-                r"\b(?:not|except|excluded|without|incompatible|unsupported|cannot (?:use|be used))\b",
+                r"不适用|不支持|不兼容|不能|不可|非対応|対象外|できません|できない|"
+                r"\b(?:not|except|excluded|without|incompatible|unsupported|cannot|can['’]t)\b",
                 fold(row["heading"] + " " + row["snippet"]),
                 re.ASCII,
             ):
@@ -1353,7 +1433,7 @@ def _search_pages(db, assets, query, symbols):
     # hundreds of pages merely repeating a common word obscures useful hits.
     def support(a):
         index = best.get(a["asset_id"])
-        if (reference or symbols or examples) and not index:
+        if (a["asset_id"] in references or symbols or examples) and not index:
             return 0
         common = words.intersection(_keys(a)[1]) if a.get("family") != "start" else set()
         if index:
