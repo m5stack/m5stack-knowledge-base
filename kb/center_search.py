@@ -22,6 +22,13 @@ _INTENT = re.compile(
     re.ASCII,
 )
 _PLATFORM = re.compile(r"\b(?:arduino|espidf|uiflow[12]?|m5unified|m5gfx)\b", re.ASCII)
+_NATIVE = re.compile(r"\b(?:arduino|espidf)\b", re.ASCII)
+_PYTHON = re.compile(r"\b(?:uiflow[12]?|micropython|python)\b", re.ASCII)
+_MEMBER = re.compile(r"\b[a-z_]\w*(?:\.[a-z_]\w*)+\b", re.ASCII)
+_CALL = re.compile(_MEMBER.pattern + r"(?=\s*\()", re.ASCII)
+_FIELD = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.ASCII)
+_SELECT = re.compile(r"选择|选中|选取|選択|を選|\b(?:choose|pick|select)\b", re.ASCII)
+_CHOICE = re.compile(_SELECT.pattern + r"|选哪|该选|应选|选什么|\bwhich\b", re.ASCII)
 _SERVICE = re.compile(
     r"固件恢复|恢复(?:初始|原厂)固件|出荷時|初期ファームウェア|ファームウェア.{0,10}復元|"
     r"串口驱动|云平台|语音(?:合成|识别)|デバイス(?:登録|管理)|クラウドサービス|"
@@ -139,8 +146,10 @@ def _normalize(text):
 def intent(q: str) -> bool:
     """Conservative positive signal for callers that also search product documents."""
     text = _normalize(q)
-    if re.search(r"\b[a-z]\w*(?:\.[a-z_]\w*)+\s*\(", text, re.ASCII):
-        return False
+    if _CALL.search(text):
+        # A bare method normally belongs to an API reference. An explicit
+        # native toolchain identifies the corresponding programming guide.
+        return bool(_NATIVE.search(text) and not _PYTHON.search(text))
     if _SERVICE.search(text) or (
         _TECHNICAL.search(q)
         and not re.search(
@@ -468,6 +477,18 @@ def _references(db, assets, query, words):
     return _body_pages(db, candidates, boards)
 
 
+def _code_symbols(text: str) -> set[str]:
+    """Only treat a symbol as code in a native programming question."""
+    normalized = _normalize(text)
+    if not _NATIVE.search(normalized) or _PYTHON.search(normalized):
+        return set()
+    original = fold(text)
+    # Preserve the original spelling before brand and separator folding.
+    symbols = set(_CALL.findall(original))
+    symbols.update(name for name in _FIELD.findall(original) if _normalize(name) not in _ANCHORS)
+    return symbols
+
+
 def _search_pages(db, assets, query):
     # Numeric names can be firmware commands, chip numbers or versioned
     # options. Require these on the same page, without treating every such
@@ -510,6 +531,9 @@ def _search_pages(db, assets, query):
         return [], {}
     rows, _ = knowledge._passages(db, scope, " ".join(sorted(words)), 300)
     best = {}
+    symbols = _code_symbols(query.text)
+    choosing = _CHOICE.search(fold(query.text))
+    steps = {}
     registering = query.account and _REGISTER.search(fold(query.text))
     for row in rows:
         sid = row["citation"]["asset_id"]
@@ -524,6 +548,12 @@ def _search_pages(db, assets, query):
         bare = bool(re.fullmatch(r"#{1,6}\s+[^\n]+", row["snippet"]))
         if bare:
             body = set()
+        if symbols:
+            # Component tokens are useful for recall, but "row" and "count"
+            # in different phrases cannot establish a row_count declaration.
+            snippet = fold(row["snippet"])
+            if not symbols.issubset(_MEMBER.findall(snippet) + _FIELD.findall(snippet)):
+                continue
         matches = head | body
         if reference:
             missing = query.required - _keys(scope[sid])[1]
@@ -557,12 +587,20 @@ def _search_pages(db, assets, query):
         )
         if sid not in best or score > best[sid][0]:
             best[sid] = (score, row, matches)
+        if choosing and not bare and _SELECT.search(fold(row["snippet"])):
+            # A repeated article heading can outweigh the actual selection
+            # instruction. Compare the remaining task words inside this page
+            # without changing its score relative to other documents.
+            details = body - _keys(scope[sid])[0]
+            rank = (sum(weights.get(t, 1.0) for t in sorted(details)), score)
+            if details and (sid not in steps or rank > steps[sid][0]):
+                steps[sid] = (rank, row)
 
     # Require support for the actual task as well as its framework. Showing
     # hundreds of pages merely repeating a common word obscures useful hits.
     def support(a):
         index = best.get(a["asset_id"])
-        if reference and not index:
+        if (reference or symbols) and not index:
             return 0
         common = words.intersection(_keys(a)[1]) if a.get("family") != "start" else set()
         if index:
@@ -580,7 +618,7 @@ def _search_pages(db, assets, query):
         return exact, quality, preferred, title, role, intro, size
 
     ranked.sort(key=order, reverse=True)
-    return ranked, {sid: r for sid, (_, r, _) in best.items()}
+    return ranked, {sid: steps[sid][1] if sid in steps else r for sid, (_, r, _) in best.items()}
 
 
 def _result(rows, total):

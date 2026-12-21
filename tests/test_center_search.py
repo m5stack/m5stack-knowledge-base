@@ -596,3 +596,91 @@ def test_goal_in_manual_and_model_example_have_distinct_subjects(db):
 )
 def test_instruction_topics_without_explicit_word_tutorial(q):
     assert center_search.intent(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Arduino 按钮初始化示例中 Panel.readState() 的参数是什么？",
+        "In ESP-IDF, which argument should I pass to status.begin()?",
+    ],
+)
+def test_explicit_native_toolchain_disambiguates_qualified_methods(q):
+    assert center_search.intent(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Panel.readState()",
+        "UIFlow2 里 Panel.readState() 与 Arduino 的示例一致吗？",
+        "Micropython 里的传感器接口 probe.start() 对应哪一个 ESP-IDF 方法？",
+        "Does Python support the Arduino example's status.begin() method?",
+    ],
+)
+def test_bare_and_python_method_queries_stay_out_of_native_guides(q):
+    assert not center_search.intent(q)
+
+
+def test_qualified_method_passage_outranks_a_short_instruction(db):
+    manual = page(
+        db,
+        "zh_CN/arduino/board7/button.md",
+        "Board7 按钮状态",
+        "# Board7 按钮状态\n\nBoard7 读取按钮状态的例程。"
+        "\n\n## readState\n\n- 初始化按钮\n\n调用 Panel.readState(true) 可以捕获边沿。",
+    )
+    q = "Board7 Arduino 按钮状态教程中 Panel.readState() 怎么完成初始化？"
+    result = center_search.search(db, [manual], q, 1)
+    first = result["results"][0]
+    assert first["citation"] == knowledge._citation(manual, 9, 9)
+    assert "Panel.readState(true)" in first["snippet"]
+    for other in ("Display.readState", "Panel.readStateFast"):
+        assert not center_search.search(db, [manual], q.replace("Panel.readState", other), 1)["results"]
+
+
+def test_native_code_field_requires_a_whole_identifier_on_an_authorized_page(db):
+    actual = page(
+        db,
+        "en/arduino/board7/capture.md",
+        "Board7 Capture",
+        "# Board7 Capture\n\nBoard7 Capture examples for your project."
+        "\n\n## Settings\n\nThe frame position controls how many rows to skip."
+        "\n\n~~~cpp\nsensor.frame_position = PIXEL_CENTER;\n~~~",
+    )
+    other = page(
+        db,
+        "en/arduino/board7/fast.md",
+        "Board7 Capture",
+        "# Board7 Capture\n\nSet frame position using the frame_position_raw member.",
+    )
+    hidden = page(
+        db,
+        "en/arduino/board7/notes.md",
+        "Board7 Capture",
+        "# Board7 Capture\n\nSet frame_position = INVALID;",
+        collection="internal-docs",
+    )
+    q = "Board7 Arduino capture example code: where do I assign frame_position?"
+    assert not center_search.search(db, [other, hidden], q, 5)["results"]
+    rows = center_search.search(db, [other, actual, hidden], q, 5)["results"]
+    assert [r["citation"] for r in rows] == [knowledge._citation(actual, 10, 10)]
+    assert rows[0]["snippet"] == "sensor.frame_position = PIXEL_CENTER;"
+
+
+def test_menu_choice_uses_the_requested_task_beyond_a_repeated_article_title(db):
+    manual = page(
+        db,
+        "zh_CN/guide/board7/audio.md",
+        "Board7 语音播报播放器",
+        "# Board7 语音播报播放器\n\n使用下载器为 Board7 语音播报播放器烧录固件。"
+        "\n\n## 固件烧录\n\n- 1. 选择设备类型为开发版，选取固件名为录音机。"
+        "\n\n- 2. 选择设备端口并烧录。",
+    )
+    for q, n in [
+        ("给 Board7 语音播报播放器烧录固件，下载器里该选什么设备类型和固件名？", 7),
+        ("Board7 语音播报播放器应该选择哪个设备端口？", 9),
+        ("Board7 语音播报播放器", 3),
+    ]:
+        row = center_search.search(db, [manual], q, 1)["results"][0]
+        assert row["citation"] == knowledge._citation(manual, n, n)
