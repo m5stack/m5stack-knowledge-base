@@ -158,6 +158,16 @@ _LOCATION = re.compile(
     r"\bwhere\b.{0,60}\b(?:saved|logged|written)\b",
     re.ASCII,
 )
+_GENERATED = re.compile(
+    r"保存|写入|导出|输出|日志|录音|测量|照片|截图|録音|ログ|写真|"
+    r"\b(?:saved|logged|written|exported|logs?|measurements?|recordings?|screenshots?|photos?)\b",
+    re.ASCII,
+)
+_ARTIFACT = re.compile(
+    r"结构文件|固件|源文件|源码|源代码|图纸|手册|ファームウェア|"
+    r"\b(?:firmware|source code|mechanical|cad|step|stl|manuals?)\b",
+    re.ASCII,
+)
 _NETWORK = re.compile(
     r"浏览器|网页|网络服务|ブラウザ|ウェブ|"
     r"\b(?:browser|web page|web app|dashboard|server|localhost)\b",
@@ -330,8 +340,13 @@ def _procedure(text):
             return True
     # A menu choice, save location or service port is an operational
     # question even if the caller does not say "tutorial" or "setup".
+    # Distinguish data produced by an operation from an existing catalog
+    # item. "Which directory" alone says nothing about a tutorial.
     if _LOCATION.search(text):
-        return True
+        if _ARTIFACT.search(text):
+            return False
+        if _GENERATED.search(text):
+            return True
     screen = _SCREEN.search(text)
     if screen and re.search(r"哪个|哪里|どの|どこ|\b(?:which|what|where)\b", text, re.ASCII):
         return True
