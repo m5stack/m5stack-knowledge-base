@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter, defaultdict
 
-from . import lexical, literal, packaging, pdf_index, prose, technical, titles, uiflow, variants
+from . import lexical, literal, media, packaging, pdf_index, prose, technical, titles, uiflow, variants
 from .catalog import (
     _BRAND,
     _skus,
@@ -791,10 +791,20 @@ def _scope(assets, q, resolved, members, *, field_db=None):
         names = names_in_query([_owner_record(a) for a in catalog], q)
         if owner := _field_owner(field_db, assets, catalog, names, q):
             names = [owner]
-        if not names and not resolved.get("series"):
+        # A component manual can name the chip used by several differently
+        # rated boards. An explicit model stem must still ask which board.
+        component = (
+            len(names) == 1
+            and not resolved
+            and not media.document_request(q)
+            and not any(a["collection"] != media.MANUALS and _owner(a) in names for a in catalog)
+        )
+        if (not names or component) and not resolved.get("series"):
             selected = bool(resolved.get("product") or resolved.get("sku"))
             products = [a for a in catalog if a["collection"] == "products-docs"]
-            names, q = variants.variant_candidates(products, q, selected=selected)
+            choices, remainder = variants.variant_candidates(products, q, selected=selected)
+            if choices:
+                names, q = choices, remainder
             if not names:
                 other = [a for a in catalog if a["collection"] != "products-docs"]
                 names, q = technical.rated_family(other, q, selected=selected)
@@ -918,6 +928,29 @@ def _single_product_page(scope, members, resolved):
     ):
         return None
     return page
+
+
+def _reading_scope(scope, members, resolved, request):
+    """An attached PDF is not another edition of the product's instructions."""
+    if (
+        len(scope) < 2
+        or not (resolved.get("product") or resolved.get("sku"))
+        or resolved.keys() - {"product", "sku"}
+        or request.get("include_history")
+        or media.document_request(request.get("q") or "")
+        or not all(
+            a["collection"] == media.PRODUCTS
+            or (
+                a["collection"] in media.PDF_COLLECTIONS
+                and a.get("media")
+                and a.get("path", "").lower().endswith(".pdf")
+            )
+            for a in scope.values()
+        )
+        or not (page := _single_product_page(scope, members, resolved))
+    ):
+        return scope
+    return {page["asset_id"]: page}
 
 
 def _related(db, scope, members, resolved, rest, unknown, limit):
@@ -1201,10 +1234,18 @@ def query(
                 conflict |= competing
         else:
             items, conflict = _fact_results(db, scope, keys, rest.strip() or q, assembly=assembly)
+    # Detect facts and conflicts across *all* sources first. Only single-page
+    # interpretation may ignore ambient PDFs. Preserve ordinary file search,
+    # mixed-source answers, and model eligibility checks on the original scope.
+    reading = scope
+    if mode == "search" and scoped and not (api_scope or family or attribute or conflict):
+        reading = _reading_scope(scope, assets if members is None else members, resolved, request)
+        if any(item["citation"]["asset_id"] not in reading for item in items):
+            reading = scope
     if (
         mode == "search"
         and scoped
-        and len(scope) == 1
+        and len(reading) == 1
         and not (items or conflict or exact or unknown or attribute or family or api_question)
         and not request.get("include_history")
         and not {"series", "products", "attribute"}.intersection(resolved)
@@ -1217,9 +1258,9 @@ def query(
         ).fetchone()
     ):
         # Look for explicitly labelled amperes only after the direct field fails.
-        rows, competing = _fact_results(db, scope, [], "")
-        if not competing and (reading := literal.power_reading(db, rows, *current)):
-            items, keys = [reading], [reading["matched_key"]]
+        rows, competing = _fact_results(db, reading, [], "")
+        if not competing and (measurement := literal.power_reading(db, rows, *current)):
+            items, keys = [measurement], [measurement["matched_key"]]
     response = {"resolved_filters": resolved}
     wants_fact = bool(mode == "facts" or attribute or (keys and not api_question))
     # For an untyped count the lexical resolver must confirm a quantity.
@@ -1343,13 +1384,13 @@ def query(
         assembly
         and mode == "search"
         and scoped
-        and len(scope) == 1
+        and len(reading) == 1
         and not (unknown or family or conflict or api_question or ask_condition or attribute)
         and not any(r.get("matched_key", r.get("key")) == "product_weight" for r in items)
     ):
         passages, count = _passages(
             db,
-            scope,
+            reading,
             _terms(rest + " 重量 净重 裸机 主机 weight weighs"),
             2,
             support=lambda row, owner: (
@@ -1366,7 +1407,7 @@ def query(
     required = unknown
     # On a single page lexical refinement enforces both dimensions on
     # the same operating point, regardless of the multiplication sign.
-    if len(scope) == 1 and re.search(
+    if len(reading) == 1 and re.search(
         r"帧率|每秒.{0,6}帧|帧每秒|\bfps\b", rest, re.IGNORECASE | re.ASCII
     ):
         required = [w for w in unknown if not re.fullmatch(r"\d{2,5}x\d{2,5}", w)]
@@ -1394,7 +1435,7 @@ def query(
         initial = dict(
             response, total=len(items) if passage_count is None else passage_count, results=items
         )
-        refined = lexical.refine(db, scope, rest, keys, mode, initial, limit=limit, required=required)
+        refined = lexical.refine(db, reading, rest, keys, mode, initial, limit=limit, required=required)
         if refined is not initial:
             items = refined["results"]
             passage_count = refined["total"]
@@ -1415,7 +1456,9 @@ def query(
         initial = dict(
             response, total=len(items) if passage_count is None else passage_count, results=items
         )
-        explanation = prose.refine(db, scope, rest, keys, mode, initial, limit=limit, required=unknown)
+        explanation = prose.refine(
+            db, reading, rest, keys, mode, initial, limit=limit, required=unknown
+        )
         if explanation is not initial:
             if context is not None:
                 context["prose"] = True

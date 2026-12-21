@@ -388,6 +388,16 @@ def same_original(result, assets, q):
         result.pop("clarification", None)
 
 
+def document_request(q):
+    return bool(
+        _PDF.search(q)
+        or _MANUAL.search(q)
+        or _SCHEMATIC.search(q)
+        or page_request(q)
+        or _PROTOCOL.search(q)
+    )
+
+
 def text_scope(allowed, body, mode):
     """Keep ambient technical documents out of routine product field lookup."""
     q = body.q
@@ -405,13 +415,7 @@ def text_scope(allowed, body, mode):
     }:
         return allowed
     omit = {IMAGES}
-    if mode == "facts" or not (
-        _PDF.search(q)
-        or _MANUAL.search(q)
-        or _SCHEMATIC.search(q)
-        or page_request(q)
-        or _PROTOCOL.search(q)
-    ):
+    if mode == "facts" or not document_request(q):
         omit.add(PDFS)
     if not _PROTOCOL.search(q):
         omit.add(PROTOCOLS)

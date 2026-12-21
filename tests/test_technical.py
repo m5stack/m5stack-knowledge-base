@@ -46,6 +46,70 @@ def absent(response):
     assert response["results"] == [] and response["total"] == 0
 
 
+def test_chip_manual_cannot_choose_a_board_variant_or_reveal_an_invisible_one(sandbox):
+    add, ask = sandbox
+    pages = [add(SPEC + f"| 量程 | {n}A |", name=f"{GROUP}-{n}A") for n in (2, 6)]
+    chip = add("芯片说明", name=None, collection="datasheets", subject="Meter87")
+    question = "Unit Meter87 的量程是多少"
+    before = ask(question, pages)
+    assert before["outcome"] == "ambiguous"
+    assert ask(question) == before
+    for response in (
+        ask(question, [chip]),
+        ask(question, [pages[0], chip]),
+        ask("Unit Meter87 芯片数据手册里的量程"),
+        ask("Meter87 的量程"),
+    ):
+        assert response["resolved_filters"] == {"product": "Meter87"}
+        assert not response.get("candidate_products")
+    actual = ask("Unit Meter87-6A 的量程是多少")
+    assert actual["resolved_filters"] == {"product": "Unit Meter87-6A"}
+
+
+def test_drawings_do_not_disable_operating_conditions_or_instructions(sandbox):
+    add, ask = sandbox
+    text = "安装排线时应将标记面朝向主控，按下锁扣后确认排线已固定。"
+    board = add(
+        "## 排线的标记面\n\n"
+        + text
+        + "\n\n"
+        + SPEC
+        + "|主控|QX110|\n|工作功耗|81mA|\n"
+        + "|USB-A 接口|5x USB-A 端口 (2x 外部接口 + 3x 内部板载接口)|"
+    )
+    questions = [
+        "Probe7 内部 USB-A 口有几个",
+        "Probe7 工作电流是多少",
+        "Probe7 把排线装到主控时，标记面应该朝向哪里？",
+    ]
+    before = [ask(q, limit=1) for q in questions]
+    assert before[0]["results"][0]["matched_condition"] == "3x 内部板载接口"
+    assert before[1]["results"][0]["value"] == "81mA"
+    assert before[2]["results"][0]["snippet"] == text
+    # Text is synthetic. Use the same passage index and attachment metadata as a drawing.
+    drawing = add("扩展板排线标记面\n", collection="schematics", media={"pages": 1})
+    drawing["path"] = "board.pdf"
+    assert [ask(q, limit=1) for q in questions] == before
+    assert ask(questions[0], [drawing])["outcome"] != "found"
+    for options in ({"include_history": True}, {"filters": {"source": "drawing"}}):
+        assert ask(questions[0], **options)["outcome"] != "found"
+    assert ask(questions[0] + "，请根据原理图 PDF")["outcome"] != "found"
+    add("第二版", indexed_revision=0)
+    assert ask(questions[0])["outcome"] != "found"
+    assert ask(questions[0], [board, drawing]) == before[0]
+
+
+def test_drawing_does_not_hide_conflicting_observations(sandbox):
+    add, ask = sandbox
+    add(SPEC + "|Flash|16MB|")
+    add(SPEC + "|Flash|8MB|", collection="schematic-desc")
+    drawing = add("配件信息", collection="schematics", media={"pages": 1})
+    drawing["path"] = "board.pdf"
+    result = ask("Probe7 的 Flash 多大？")
+    assert result["outcome"] == "conflict"
+    assert {r["value"] for r in result["results"]} == {"8MB", "16MB"}
+
+
 def test_operating_points_keep_row_and_exact_excerpt(sandbox):
     add, ask = sandbox
     light = "负载 40g，DC 9V / 48mA，转速 430rpm"
