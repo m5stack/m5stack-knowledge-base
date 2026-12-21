@@ -490,10 +490,24 @@ def _resolve(table, wanted):
             and not row["unit"]
             and re.fullmatch(r"[1-9][0-9]*", row["value"].strip())
         )
-        if not bare_baud and not all(unit.search(value) for unit in units):
+        # Pulse widths and servo deadbands can be printed as durations.
+        # This exception applies only to a time reading in that column.
+        # A specific unit in the question still passes through reading_filter.
+        timed_width = (
+            len(units) == 1
+            and attribute.endswith(("脉冲宽度", "死区宽度"))
+            and re.fullmatch(
+                lexical._NUMBER + r"\s*(?:[mμn]?s|[毫微纳]?秒)",
+                lexical._reading(row["value"] + " " + (row["unit"] or "")).strip(),
+            )
+        )
+        if not (bare_baud or timed_width) and not all(unit.search(value) for unit in units):
             return None
         parts = list(lexical._measurements(row["value"]))
-        if len(parts) > 1 and lexical._switch_states(parts, "") is not None:
+        # A list of mode names (有源… / 无源…) is itself the requested
+        # answer. Keep the state checks for any alternative readings.
+        modes = attribute.endswith("模式") and all(re.fullmatch(r"[\u3400-\u9fff]+", p) for p in parts)
+        if not modes and len(parts) > 1 and lexical._switch_states(parts, "") is not None:
             return None
         return row["key"]
     return None

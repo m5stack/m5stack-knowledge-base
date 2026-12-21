@@ -171,3 +171,41 @@ def test_failed_measurement_label_cannot_complete_two_untyped_questions(page, mo
         assert result["outcome"] == "insufficient_evidence"
         assert not result["results"]
         assert set(result["coverage"]["missing_attributes"][NAME]) == {"外壳颜色", "通信频率范围"}
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_whole_labels_keep_named_mode_lists_and_widths_with_time_units(page, mode):
+    ask = page(
+        "| 支持工作模式 | 有源触发 / 无源触发 |\n"
+        "| 继电器通道数 | 2x (COM, NO 接口) |\n"
+        "| 死区宽度 | 12 μs |\n"
+        "| 脉冲宽度 | 0.5 ms |\n"
+        "| 输出扭矩 | 2.7 kg·cm |\n"
+    )
+    for a, b, expected in (
+        ("支持工作模式", "继电器通道数", [7, 8]),
+        ("死区宽度", "输出扭矩", [9, 11]),
+        ("脉冲宽度", "输出扭矩", [10, 11]),
+    ):
+        for q in (f"{a}是什么？{b}是什么？", f"{a}和{b}分别是什么？"):
+            body = ask(q, mode)
+            assert body["outcome"] == "found", q
+            assert [r["citation"]["line_start"] for r in body["results"]] == expected
+    for q in ("死区宽度多少毫米？输出扭矩是什么？", "脉冲宽度多少米？输出扭矩是什么？"):
+        body = ask(q, mode)
+        assert body["outcome"] != "found"
+        assert not any("宽度" in item.get("attribute", "") for item in body["results"])
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_mode_names_and_timed_width_cannot_license_unrelated_readings(page, mode):
+    ask = page(
+        "| 工作模式 | 有负载 2 A / 无负载 1 A |\n"
+        "| 外壳宽度 | 12 μs |\n"
+        "| 脉冲宽度 | 8 mA |\n"
+        "| 接口材质 | 铜 |\n"
+    )
+    for label in ("工作模式", "外壳宽度", "脉冲宽度"):
+        body = ask(f"{label}是什么？接口材质是什么？", mode)
+        assert body["outcome"] == "insufficient_evidence", label
+        assert [r["value"] for r in body["results"]] == ["铜"]
