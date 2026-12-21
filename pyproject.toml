@@ -21,6 +21,12 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["kb"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"docs/AGENT-SETUP.md" = "kb/_integration/docs/AGENT-SETUP.md"
+"skills/m5stack-knowledge-base/SKILL.md" = "kb/_integration/skills/m5stack-knowledge-base/SKILL.md"
+"skills/m5stack-knowledge-base/agents/openai.yaml" = "kb/_integration/skills/m5stack-knowledge-base/agents/openai.yaml"
+"skills/m5stack-knowledge-base/scripts/mcp_client.py" = "kb/_integration/skills/m5stack-knowledge-base/scripts/mcp_client.py"
+
 [dependency-groups]
 dev = [
     "pytest>=8",

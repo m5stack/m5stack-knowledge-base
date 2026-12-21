@@ -6,7 +6,7 @@
 |---|---|
 | Codex 桌面或命令行，服务有自签名证书 | [安装 Skill 和本地桥接](#用-codex-和独立客户端) |
 | 其他支持 Streamable HTTP 并信任服务证书的客户端 | [直接接入 MCP](#直接接入-mcp) |
-| 只想在终端查资料或领取原件 | [独立客户端示例](#先查再读最后领取)或已安装的 [kb 命令行](QUERY.md) |
+| 只想在终端查资料或领取原件 | [独立客户端示例](#先查再读最后领取)或已安装的 [kb 命令行](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/QUERY.md) |
 
 ## 先为 Agent 创建独立身份
 
@@ -22,7 +22,7 @@
 | `applicable_rules` | 对 `rules` 有 `search` |
 | `write_document`、`get_write_job` | 对至少一个上传集合、指定文档或目录前缀有有效写入授权 |
 
-管理操作保留在网页和管理 API。只有管理权限的密钥可能看到 **0 个 MCP 工具**。写入授权也不会自动授予读取权限。工具按身份列出，具体文档和修订仍逐次鉴权。详见[授权模型](ACCESS-AND-FILES.md)与[协作写入](OPERATIONS.md#agent-接入)。
+管理操作保留在网页和管理 API。只有管理权限的密钥可能看到 **0 个 MCP 工具**。写入授权也不会自动授予读取权限。工具按身份列出，具体文档和修订仍逐次鉴权。详见[授权模型](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/ACCESS-AND-FILES.md)与[协作写入](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/OPERATIONS.md#agent-接入)。
 
 ## 用 Codex 和独立客户端
 
@@ -30,14 +30,21 @@
 
 ### 1. 安装 Skill
 
-从本仓库根目录复制[技能目录](../skills/m5stack-knowledge-base/SKILL.md)到 Codex 的[用户级 Skill 目录](https://developers.openai.com/codex/skills/)。已有同名目录时先确认版本，保留自己的修改，避免装两份。
+- **从网页安装**　在“接入”中点击“下载 Skill 包”。使用至少有一个集合检索或原件读取权限的身份。核对网页显示的 SHA-256，macOS 可运行 `shasum -a 256 m5stack-knowledge-base.zip`，Linux 可运行 `sha256sum m5stack-knowledge-base.zip`。摘要不一致时停止安装。解压到空目录，进入同时包含 `AGENT-SETUP.md` 和 `m5stack-knowledge-base/` 的目录。包内不包含使用者凭据、证书或实际服务地址。
+- **从源码安装**　进入知识库仓库根目录，确认已检出要安装的[技能版本](https://github.com/m5stack/m5stack-knowledge-base/blob/main/skills/m5stack-knowledge-base/SKILL.md)。
+
+两种来源都可以用下列命令复制到 Codex 的[用户级 Skill 目录](https://developers.openai.com/codex/skills/)。已有同名目录时先核对旧版，保留自己的修改。
 
 ```sh
 skill_dir="$HOME/.agents/skills/m5stack-knowledge-base"
 client="$skill_dir/scripts/mcp_client.py"
 mkdir -p "$HOME/.agents/skills"
 if [ ! -e "$skill_dir" ] && [ ! -L "$skill_dir" ]; then
-  cp -R skills/m5stack-knowledge-base "$skill_dir"
+  src="m5stack-knowledge-base"
+  if [ -f "skills/$src/SKILL.md" ]; then
+    src="skills/$src"
+  fi
+  cp -R "$src" "$skill_dir"
 fi
 python3 -I "$client" --help
 ```
@@ -114,7 +121,7 @@ printf '%s\n' '{"q":"找一下 K128 的原理图","collections":["schematics"]}'
   python3 -I "$client" --profile "$profile" call find_files
 ```
 
-- `facts` 适合查表格字段。自然语言与工况用 `search`。2.0 的 `retrieval` 可选 `auto`、`local`、`semantic`。默认按需调用模型，`local` 只查本地，`semantic` 请求语义检索，仍受授权、索引和可用性限制。查看顶层 `retrieval` 了解本次实际走过的路径。
+- `facts` 适合查表格字段。自然语言与工况用 `search`。2.0 的 `search` 和 `facts` 都支持 `retrieval`，可选 `auto`、`local`、`semantic`。默认按需调用模型，`local` 只查本地，`semantic` 请求语义检索，仍受授权、索引和可用性限制。响应的 `retrieval.route`、`retrieval.reason`、`retrieval.embedding` 与 `retrieval.judge` 解释实际路径、决策和模型使用情况。
 - 每条的 `title` 是层级标题。`title_source` 可追溯文档标题、章节、字段及适用的原文行。`scores.title` 与 `scores.content` 分别表示标题与正文的查询词覆盖率，范围为 0 到 1。全文检索可另有 `bm25_title`、`bm25_content`。语义检索可另有标题向量余弦相似度 `title_cosine`、融合分 `rrf` 与判断分 `jev`。不同分数的量纲不同，不能相加解读成真实性概率。判断能否作答仍需检查 `outcome`、`coverage`、`degraded` 和 `review_required`。
 - 从所选证据的 `citation` 取 `doc_id`、`asset_id`、`revision` 与 `line_start`，调用 `read` 时将起始行传给 `line`。`review_required` 的摘录须核对原文和工况。缺证或来源冲突时保留状态。
 - `find_files` 出现 `ambiguous` 时先确认用途及版次。`reference_only` 只指向来源，`unavailable` 表示当前不可取。选定 `available` 那一项后，从同一行取得 `asset_id` 和完整的 `sha256`。以下命令要求输入的是**资产标识和摘要**。
@@ -126,7 +133,7 @@ python3 -I "$client" --profile "$profile" get \
   --asset-id "$asset_id" --sha256 "$sha256" --output ./chosen.pdf
 ```
 
-`get` 通过 `get_original_file` 锁定修订，再从同源 HTTP 接口下载，逐次鉴权、检查长度及 SHA-256，通过后才创建目标文件，不覆盖已有路径。此命令只领一份文件。若需同时保存许可与署名，使用 [kb get](FETCH.md#结构扩展模板与封装)。
+`get` 通过 `get_original_file` 锁定修订，再从同源 HTTP 接口下载，逐次鉴权、检查长度及 SHA-256，通过后才创建目标文件，不覆盖已有路径。此命令只领一份文件。若需同时保存许可与署名，使用 [kb get](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/FETCH.md#结构扩展模板与封装)。
 
 ## 常见问题
 
@@ -140,4 +147,8 @@ python3 -I "$client" --profile "$profile" get \
 | `429`、超时 | 降低并发，检查同一身份的配额。桥接不会自动重试。写入超时后先核对原提交 |
 | MCP 调用返回 HTTP 200 却没有结果 | 检查 `isError` 和 `structuredContent.status`。工具调用成功时还要检查业务 `outcome` |
 
-开发者可运行 `uv run --frozen python -m pytest -q tests/test_agent_setup.py`。测试使用隔离身份、临时 HTTPS 服务和真实 MCP SDK，无需现有服务或密钥。
+## 发布与复验
+
+下载接口为 `GET /api/v1/integrations/skill.zip`，响应头 `X-Content-SHA256` 是整个 ZIP 的十六进制摘要。服务按固定清单打包 Skill 的三份文件与本指南。更新时审核变动，核对每份文件的 SHA-256 后同步更新 `kb/integration.py` 的清单并重新构建 wheel。缺件、内容变化或路径包含符号链接时服务拒绝打包。
+
+开发者可运行 `uv run --frozen python -m pytest -q tests/test_agent_setup.py tests/test_integration_archive.py`。测试使用隔离身份、临时服务和真实 MCP SDK，无需现有服务或密钥。

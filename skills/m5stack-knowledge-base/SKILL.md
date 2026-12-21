@@ -14,7 +14,9 @@ description: 查询 M5Stack 企业知识库，通过 MCP 按型号、SKU、工�
 3. 按 `citation` 中的 `doc_id`、`asset_id`、`revision` 和 `line_start` 调用 `read`，将最后一项传给 `line`。核对表头、列、原始值、`matched_condition` 及单位。`review_required` 或 `related=true` 的片段需要原文核对。仅有类似工况、其他型号或题外数据时，保留缺证。
 4. 答复标明产品、资料及修订、行号或 PDF 页码，区分文档声明与设备实测。多产品比较逐个核实。
 
-需要解释检索结果时，查看顶层 `retrieval` 和每项的层级 `title`、`title_source`，分清文档、章节、字段与各自的出处。`scores.title` 和 `scores.content` 分别反映标题与正文的查询词覆盖率，可选 `title_cosine`、`rrf`、`jev` 是排序信号，不能视为事实正确率。
+2.0 的 `search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
+
+用 `title` 和 `title_source` 区分文档、章节、字段与各自出处。`scores.title`、`scores.content` 分别是标题和正文的查询词覆盖率。按适用性另有 `bm25_title`、`bm25_content`、`title_cosine`、`rrf`、`jev`。JEV 判断证据相关性，不能据此推断事实正确率。
 
 ## 找文件与取件
 
