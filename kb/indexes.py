@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from time import monotonic
 
-from . import knowledge, titles
+from . import knowledge, pdf_index, titles
 from .db import Store, advance, audit, canonical, check, digest, generation, transaction
 from .originals import ASSET, as_asset, verified_bytes
 from .recovery import checksum, new_directory
@@ -48,10 +48,12 @@ def fingerprint(rows):
     )
 
 
-def validate(idx, rows, parser):
+def validate(idx, rows, parser, *, complete_pages=False):
     check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Index integrity failure")
     versions = dict(idx.execute("SELECT asset_id,parser FROM extracted"))
     check(versions == dict.fromkeys(rows, parser), 409, "Index does not cover all ready revisions")
+    pages = pdf_index.validated_count(idx, complete=complete_pages)
+    check(pages is not None, 409, "Invalid PDF page index")
     if parser not in {"local-1", "local-2", "local-3"}:
         check(
             titles.valid(idx, rows, exact=True, sealed=parser != "local-4"), 409, "Invalid title index"
@@ -122,11 +124,12 @@ def validate(idx, rows, parser):
             409,
             "Incomplete full-text index",
         )
+    return pages
 
 
-def seal(target, rows, parser):
+def seal(target, rows, parser, *, complete_pages=False):
     with target.connect(index=True) as idx:
-        validate(idx, rows, parser)
+        pages = validate(idx, rows, parser, complete_pages=complete_pages)
         idx.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
         if idx.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_fts'").fetchone():
             idx.execute("INSERT INTO pdf_fts(pdf_fts) VALUES('integrity-check')")
@@ -142,6 +145,7 @@ def seal(target, rows, parser):
         "parser": parser,
         "inputs": fingerprint(rows),
         "indexed_revisions": len(rows),
+        "pdf_pages": pages,
         "index_sha256": checksum(target.root / "index.sqlite"),
     }
     with (target.root / "index.json").open("x", encoding="utf-8") as out:
@@ -176,7 +180,75 @@ def build_index(store: Store, target: Path):
                     break
             else:
                 check(False, 409, "Sources still changing, repeat build")
-        return {**seal(staged, rows, knowledge.PARSER_VERSION), "passes": iteration}
+        return {
+            **seal(staged, rows, knowledge.PARSER_VERSION, complete_pages=True),
+            "passes": iteration,
+        }
+
+
+def backfill_pdf_pages(store: Store):
+    """Upgrade PDF offsets in place without reindexing the library or changing its generation.
+
+    Reparse verified sources before adding or repairing entries. Existing
+    complete seals can be rechecked from the published text alone. Each
+    short write transaction rechecks the exact extraction it will address.
+    """
+    parser = knowledge.PARSER_VERSION
+    report = {"documents": 0, "pages": 0, "updated": 0}
+    with store.connect() as db, store.connect(index=True) as idx:
+        with transaction(idx):
+            pdf_index.init(idx)
+        sources = db.execute(
+            ASSET
+            + """AND parse_status='ready' AND availability='available'
+                  AND indexed_version=? AND lower(json_extract(metadata,'$.path')) LIKE '%.pdf'
+                  ORDER BY asset_id""",
+            (parser,),
+        ).fetchall()
+        for source in sources:
+            asset = as_asset(source)
+            sid = asset["asset_id"]
+            current = idx.execute(
+                "SELECT text,page_starts FROM extracted WHERE asset_id=? AND parser=?", (sid, parser)
+            ).fetchone()
+            check(current, 409, "Missing PDF extraction, rebuild the index")
+            text, starts = current
+            entries = list(pdf_index.positions(sid, parser, text, starts))
+            report["documents"] += 1
+            report["pages"] += len(entries)
+            if pdf_index.matches(idx, sid, entries):
+                continue
+            data = verified_bytes(store, db, asset)
+            try:
+                parsed = parse_source(store, db, asset, data)
+            except Exception:  # noqa: BLE001 - do not expose untrusted parser output
+                check(False, 409, "Cannot verify PDF extraction")
+            check(
+                parsed.text == text and parsed.page_starts == json.loads(starts),
+                409,
+                "Changed PDF extraction, rebuild the index",
+            )
+            with transaction(idx):
+                check(
+                    db.execute(
+                        ASSET
+                        + """AND a.asset_id=? AND parse_status='ready'
+                                   AND availability='available' AND indexed_version=?
+                                   AND a.sha256=? AND a.size_bytes=? AND a.metadata=?""",
+                        (sid, parser, source["sha256"], source["size_bytes"], source["metadata"]),
+                    ).fetchone()
+                    and idx.execute(
+                        """SELECT 1 FROM extracted WHERE asset_id=? AND parser=?
+                           AND text=? AND page_starts=?""",
+                        (sid, parser, text, starts),
+                    ).fetchone(),
+                    409,
+                    "PDF extraction changed, repeat backfill",
+                )
+                pdf_index.discard(idx, sid)
+                pdf_index.insert(idx, entries)
+            report["updated"] += 1
+    return report
 
 
 def copy_index(source, target):
@@ -236,7 +308,9 @@ def switch_index(store: Store, source: Path, *, previous=None, parser=None):
                 409,
                 "Ready revisions changed, repeat build",
             )
-            validate(idx, rows, parser)
+            pages = validate(idx, rows, parser)
+            advertised = report.get("pdf_pages", pages)
+            check(type(advertised) is int and advertised == pages, 409, "Incomplete PDF page index")
             with store.connect(index=True, create=True) as live:
                 if previous is not None:
                     save_current(live, previous, rows)

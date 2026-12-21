@@ -12,7 +12,7 @@ import tempfile
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import knowledge
+from . import knowledge, pdf_index
 from .db import Store, advance, audit, canonical, check, now, setting, transaction
 from .importer import read_local
 from .originals import (
@@ -289,6 +289,7 @@ def rebuild(store):
             )
         advance(db, "index_generation")
         check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Index check failed")
+        check(pdf_index.validated_count(idx, complete=True) is not None, 409, "Invalid PDF page index")
     return counts
 
 
@@ -402,6 +403,7 @@ def verify(store: Store):
         if ready:
             with store.connect(index=True) as idx:
                 check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Invalid index")
+                check(pdf_index.validated_count(idx) is not None, 409, "Invalid PDF page index")
                 from .titles import valid
 
                 check(valid(idx, [r["asset_id"] for r in ready]), 409, "Invalid title index")

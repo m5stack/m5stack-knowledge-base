@@ -41,6 +41,7 @@ def main():
     options.add_argument("--status", action="store_true")
     options.add_argument("--watch", action="store_true", help="Keep up with new title revisions")
     commands.add_parser("build-index").add_argument("target", type=Path)
+    commands.add_parser("backfill-pdf-pages", help="Verify and populate PDF page offsets in place")
     switch = commands.add_parser("switch-index")
     switch.add_argument("source", type=Path)
     switch.add_argument("--save-current", type=Path)
@@ -97,6 +98,16 @@ def main():
                 parser.error(str(exc) if isinstance(exc, Unavailable) else "Title cache unavailable")
             finally:
                 rt.close()
+        elif args.action == "backfill-pdf-pages":
+            import sqlite3
+
+            from .db import canonical
+            from .indexes import backfill_pdf_pages
+
+            try:
+                print(canonical(backfill_pdf_pages(store)))
+            except sqlite3.Error:
+                parser.error("PDF index unavailable or damaged, check the current index")
         elif args.action in ("build-index", "switch-index"):
             from .db import canonical
             from .indexes import build_index, switch_index

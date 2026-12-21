@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import lexical, literal, packaging, prose, technical, titles, uiflow, variants
+from . import lexical, literal, packaging, pdf_index, prose, technical, titles, uiflow, variants
 from .catalog import (
     _BRAND,
     _skus,
@@ -59,6 +59,7 @@ CREATE INDEX IF NOT EXISTS facts_asset ON facts(asset_id, key)
 def init_index(db: sqlite3.Connection) -> None:
     for statement in [*_SCHEMA.split(";"), *titles.SCHEMA.split(";")]:
         db.execute(statement)
+    pdf_index.init(db)
 
 
 _WORD = re.compile(
@@ -102,6 +103,7 @@ def _table(asset):
 
 
 def discard(db: sqlite3.Connection, sid: str) -> None:
+    pdf_index.discard(db, sid)
     db.execute("DELETE FROM title_seals WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM table_headers WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
@@ -181,17 +183,20 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
             for f in parsed.facts
         ),
     )
+    starts = json.dumps(parsed.page_starts)
     db.execute(
         "INSERT OR REPLACE INTO extracted VALUES(?,?,?,?,?,?)",
         (
             sid,
             PARSER_VERSION,
             parsed.text,
-            json.dumps(parsed.page_starts),
+            starts,
             len(parsed.passages),
             length,
         ),
     )
+    if parsed.page_starts:
+        pdf_index.insert(db, pdf_index.positions(sid, PARSER_VERSION, parsed.text, starts))
 
 
 def _citation(asset: dict, first: int, last: int, page: int | None = None) -> dict:
@@ -231,21 +236,34 @@ def read_text(
     """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
     if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
         raise ValueError("Invalid text range")
-    row = db.execute(
-        "SELECT text,page_starts FROM extracted WHERE asset_id=? AND parser=?",
-        (asset["asset_id"], PARSER_VERSION),
-    ).fetchone()
-    if row is None:
-        return None
-    text = row["text"]
-    pages = json.loads(row["page_starts"])
-    boundary = len(text)
+    part = None
+    if type(page) is int and 1 <= page <= pdf_index.MAX_PAGES and line is None and not before:
+        part = pdf_index.read(db, asset["asset_id"], PARSER_VERSION, page)
+    if part is not None:
+        text, base, first, total = part
+        pages = None
+        boundary = base + len(text)
+    else:
+        row = db.execute(
+            "SELECT text,page_starts FROM extracted WHERE asset_id=? AND parser=?",
+            (asset["asset_id"], PARSER_VERSION),
+        ).fetchone()
+        if row is None:
+            return None
+        text, starts = row
+        pages = json.loads(starts)
+        base, first = 0, 1
+        total = boundary = len(text)
     if page is not None:
-        if line is not None or before or type(page) is not int or not 1 <= page <= len(pages):
+        start = base
+        if pages is not None and (
+            line is not None or before or type(page) is not int or not 1 <= page <= len(pages)
+        ):
             raise ValueError("Choose one physical PDF page or a line")
-        start = _line_offset(text, pages[page - 1], allow_end=True)
-        if page < len(pages):
-            boundary = _line_offset(text, pages[page], allow_end=True) - 1
+        if pages is not None:
+            start = _line_offset(text, pages[page - 1], allow_end=True)
+            if page < len(pages):
+                boundary = _line_offset(text, pages[page], allow_end=True) - 1
         offset = offset or start
         if not start <= offset <= boundary:
             raise ValueError("Offset outside PDF page")
@@ -260,18 +278,20 @@ def read_text(
             offset = earlier
     elif before:
         raise ValueError("Context requires a line number")
-    segment = text[offset : min(boundary, offset + limit)]
-    first = text.count("\n", 0, offset) + 1
+    segment = text[offset - base : min(boundary, offset + limit) - base]
+    first += text.count("\n", 0, offset - base)
     last = first + segment[:-1].count("\n")
     cite = _citation(asset, first, last)
-    if pages:
+    if pages is None:
+        cite.update(page=page, page_end=page)
+    elif pages:
         cite.update(page=bisect_right(pages, first), page_end=bisect_right(pages, last))
     end = offset + len(segment)
     return {
         "text": segment,
         "offset": offset,
         "limit": limit,
-        "total": len(text),
+        "total": total,
         "next_offset": end if end < boundary else None,
         **({"page_end_offset": boundary} if page is not None else {}),
         "citation": cite,
