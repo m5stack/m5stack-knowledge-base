@@ -97,6 +97,7 @@ def _refresh_catalog(cache, db):
         ):
             changed = {key for key, delta in changes.items() if delta}
             cache.pop("pdf_proofs", None)
+            cache.pop("portal_index", None)
             for key in changed:
                 cache["collections"].pop(key, None)
                 cache["parts"].pop(key, None)

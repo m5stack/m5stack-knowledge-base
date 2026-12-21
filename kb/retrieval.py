@@ -103,7 +103,10 @@ def _guides(store, db, user, body, snapshot, collection):
     candidates = {r["asset_id"]: r for r in rows if ready(r)}
     try:
         with store.connect(index=True) as idx:
-            result = engine.search(idx, list(candidates.values()), body.q.strip(), body.limit)
+            options = {"index": engine.document_index(store)} if collection == center.INTERNAL else {}
+            result = engine.search(
+                idx, list(candidates.values()), body.q.strip(), body.limit, **options
+            )
             titles.score(idx, body.q, result["results"], knowledge._tokens)
     except sqlite3.DatabaseError:
         result = {

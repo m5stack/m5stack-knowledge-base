@@ -1,8 +1,10 @@
-"""On-device lookup of approved staff guides. No private vocabulary or query cache."""
+"""Local lookup of approved staff guides. No hard-coded staff names or query cache."""
 
 from __future__ import annotations
 
+import hashlib
 import re
+import threading
 from dataclasses import dataclass
 
 from . import center_search, knowledge
@@ -365,6 +367,42 @@ def _terms(text):
     return words.union(w for w in knowledge._tokens(text) if len(w) > 1)
 
 
+class DocumentIndex:
+    """Bounded sets of source terms. Look up only text just read from an authorized row."""
+
+    capacity = 2048
+
+    def __init__(self):
+        self.rows = {}
+        self.lock = threading.Lock()
+
+    def __call__(self, sid, text):
+        if not text:
+            return frozenset()
+        if len(text) > 1024:
+            return _terms(text)
+        key = (sid, hashlib.sha256(text.encode()).digest())
+        if (words := self.rows.get(key)) is not None:
+            return words
+        words = frozenset(_terms(text))
+        with self.lock:
+            if len(self.rows) < self.capacity:
+                self.rows[key] = words
+        return words
+
+
+def document_index(store):
+    # Tied to this store and its current catalog, never to a user session.
+    with store.catalog_lock:
+        if "portal_index" not in store.catalog:
+            store.catalog["portal_index"] = DocumentIndex()
+        return store.catalog["portal_index"]
+
+
+def _uncached(sid, text):
+    return _terms(text)
+
+
 def _names(words):
     return {w for w in words if w.isascii() and not w.isdigit() and not _GENERIC.fullmatch(w)}
 
@@ -390,15 +428,17 @@ class _Page:
     names: set
 
 
-def _page(a):
-    title = _terms(a.get("title"))
+def _page(a, index=_uncached):
+    sid = a["asset_id"]
+    title = index(sid, a.get("title"))
     aliases = [a.get("family") or "", a["path"].rsplit(".", 1)[0], *(a.get("aliases") or [])]
-    return _Page(a, title, title | _terms(" ".join(aliases)), _names(title))
+    return _Page(a, title, title | index(sid, " ".join(aliases)), _names(title))
 
 
 class _Query:
-    def __init__(self, assets, q):
-        self.pages = [_page(a) for a in _visible(assets)]
+    def __init__(self, assets, q, index=_uncached):
+        self.source_terms = index
+        self.pages = [_page(a, index) for a in _visible(assets)]
         self.raw = fold(q)
         self.measurement = _measurement(self.raw)
         self.phrase = _phrase(q)
@@ -593,11 +633,11 @@ def _topic_match(query):
     return False
 
 
-def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
+def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> bool:
     """Use visible labels, plus a joint evidence check for ambiguous text searches."""
     if not q.strip():
         return False
-    query = _Query(assets, q)
+    query = _Query(assets, q, index)
     if not query.pages:
         return False
     if any(query.exact(p) for p in query.pages):
@@ -728,7 +768,7 @@ def joint_evidence(db, query, ready):
     usable = [p.asset for p in query.pages if ready(p.asset)]
     if not usable:
         return False
-    ranked = _rank(db, _Query(usable, query.raw))
+    ranked = _rank(db, _Query(usable, query.raw, query.source_terms))
     if query.names and all(center_search.intent(w) for w in query.names):
         # A public service plus "flash firmware" describes many guides.
         # Require actual task words, not the service or a hardware example.
@@ -771,10 +811,10 @@ def _rank(db, query):
         page = scope[sid]
         section = "" if row["heading"] == page.asset.get("title") else row["heading"]
         if section not in sections:
-            sections[section] = _terms(section), _phrase(section)
+            sections[section] = query.source_terms(sid, section), _phrase(section)
         heading, phrase = sections[section]
         bare = bool(_HEADING.fullmatch(row["snippet"]))
-        body = set() if bare else _terms(row["snippet"])
+        body = set() if bare else query.source_terms(sid, row["snippet"])
         if not query.words.intersection(heading | body):
             continue
         # A guide may introduce its subject once and discuss it in a later
@@ -789,7 +829,9 @@ def _rank(db, query):
         ):
             if sid not in introductions:
                 lead = center_search._introduction(db, page.asset)
-                introductions[sid] = query.names & _terms(lead["snippet"]) if lead else set()
+                introductions[sid] = (
+                    query.names & query.source_terms(sid, lead["snippet"]) if lead else set()
+                )
             introduced = introductions[sid]
         if query.measurement and not query.words.intersection(body | heading) - _QUANTIFIERS:
             continue
@@ -841,11 +883,11 @@ def _rank(db, query):
     )
 
 
-def search(db, assets: list[dict], q: str, limit: int) -> dict:
+def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached) -> dict:
     """One original, revision-bound excerpt per page, with no path or URL enrichment."""
     if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(q, str) or len(q) > 2048:
         raise ValueError("Invalid question or limit")
-    query = _Query(assets, q)
+    query = _Query(assets, q, index)
     if query.directory:
         ranked = [(page.asset, None) for page in query.directory_pages()]
     elif not q.strip() or query.local and not query.words:
@@ -859,7 +901,10 @@ def search(db, assets: list[dict], q: str, limit: int) -> dict:
             # Ambiguous one-word tasks are useful navigation, weak evidence.
             broad = query.directory or len(ranked) > 1 and len(query.words) == 1 and not query.names
             terms = query.words - query.names
-            supported = _page(asset).labels | _terms(row["heading"]) | _terms(row["snippet"])
+            sid = asset["asset_id"]
+            supported = (
+                _page(asset, index).labels | index(sid, row["heading"]) | index(sid, row["snippet"])
+            )
             if broad or _HEADING.fullmatch(row["snippet"]) or terms and terms.isdisjoint(supported):
                 row["review_required"] = True
             results.append(center_search._annotate(row, asset))

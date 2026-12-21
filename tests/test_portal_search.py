@@ -40,6 +40,48 @@ def test_mixed_script_alias_boundaries_and_longest_match():
             assert portal._terms(example) == slow(example)
 
 
+def test_guide_terms_never_memoize_queries_or_search_results(db, manuals, tmp_path, monkeypatch):
+    from kb.db import Store
+
+    store = Store(tmp_path)
+    index = portal.document_index(store)
+    query = "DawnPad 桌面版怎样配置配色"
+    expected = portal.search(db, manuals, query, 5)
+    assert expected["results"]
+    other = [a for a in manuals if a["path"] != "b.md"]
+    filtered = portal.search(db, other, query, 5)
+    assert expected != filtered
+    seen = []
+    original = portal._terms
+
+    def track(text):
+        seen.append(text)
+        return original(text)
+
+    monkeypatch.setattr(portal, "_terms", track)
+    assert portal.search(db, manuals, query, 5, index=index) == expected
+    assert "在“偏好设置”内选择配色。" in seen
+    seen.clear()
+    assert portal.search(db, manuals[::-1], query, 5, index=index) == expected
+    assert "在“偏好设置”内选择配色。" not in seen
+    assert any("dawnpad" in word and "配色" in word for word in seen)
+    assert portal.search(db, other, query, 5, index=index) == filtered
+    assert portal.search(db, [], query, 5, index=index)["results"] == []
+    assert portal.document_index(store) is index
+    assert portal.document_index(Store(tmp_path)) is not index
+    assert not any(isinstance(v, str) for v in index.rows.values())
+
+
+def test_document_terms_track_source_data_and_bound_growth(monkeypatch):
+    index = portal.DocumentIndex()
+    monkeypatch.setattr(index, "capacity", 2)
+    for sid, value in [("x", "变量名"), ("x", "已改名"), ("y", "变量名"), ("z", "另一个标题")]:
+        assert index(sid, value) == portal._terms(value)
+        assert len(index.rows) <= 2
+    assert len(index.rows) == 2
+    assert all(isinstance(v, frozenset) for v in index.rows.values())
+
+
 @pytest.fixture
 def db():
     with sqlite3.connect(":memory:") as conn:
@@ -363,9 +405,7 @@ def test_authoritative_guide_beats_one_extra_term_in_a_client_description(db):
         aliases=["开通"],
         role="service",
     )
-    intro = add(
-        db, "reader.md", "AtlasBox 使用", "无需申请 API Key 就能浏览。", aliases=["注册"]
-    )
+    intro = add(db, "reader.md", "AtlasBox 使用", "无需申请 API Key 就能浏览。", aliases=["注册"])
     for q, page in (
         ("CloverAI 搜索接入方法，能否联网？", guide),
         ("如何申请 API Key？", issuer),

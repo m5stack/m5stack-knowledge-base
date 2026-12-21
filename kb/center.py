@@ -105,7 +105,12 @@ def manual(store, db, allowed, body, *, search_text=False):
 
             if visible and (
                 filters.keys() & {"path", "path_in_repo", "asset_id", "family", "filename"}
-                or portal.preferred(visible, body.q, passages=passage_match if search_text else None)
+                or portal.preferred(
+                    visible,
+                    body.q,
+                    passages=passage_match if search_text else None,
+                    index=portal.document_index(store),
+                )
             ):
                 return INTERNAL
     return CENTER if preferred(store, db, allowed, body) else None

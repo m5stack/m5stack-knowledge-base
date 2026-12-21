@@ -181,3 +181,23 @@ def test_scope_hints_never_extend_the_lifetime_of_changed_rows(store, admin):
     add(api, "guide", 2)
     assert not view(product)
     assert view("schematics") is not empty
+
+
+def test_staff_terms_are_dropped_on_index_and_catalog_changes(store, admin):
+    from kb import portal
+    from kb.db import advance
+    from kb.files import by_collection
+
+    def access():
+        with store.connect() as db:
+            by_collection(store, db, [portal.COLLECTION])
+        return portal.document_index(store)
+
+    for generation in ("index_generation", "catalog_generation"):
+        terms = access()
+        terms("old", "旧版本")
+        assert access() is terms
+        with store.connect() as db, transaction(db):
+            advance(db, generation, collection=portal.COLLECTION)
+        assert access() is not terms
+        assert not access().rows
