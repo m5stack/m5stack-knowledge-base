@@ -401,7 +401,7 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
                 continue
             if ambiguous:
                 item["_ask_condition"] = True
-        if supports and not supports(item):
+        if not lexical.rate_supported(item) or (supports and not supports(item)):
             continue
         items.append(item)
     if not keys and q and items:
@@ -1168,7 +1168,7 @@ def query(
                 page = _single_product_page(scope, assets if members is None else members, resolved)
                 if page:
                     labels = {page["asset_id"]: page}
-            if literal_key := literal.key(db, labels, rest, keys):
+            if literal_key := literal.key(db, labels, rest, keys, question=q):
                 # The entire request, including any acronyms, was a single
                 # printed label on this exact product. Keep the normal checks
                 # for alternative observations of the same attribute.

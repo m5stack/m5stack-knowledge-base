@@ -424,7 +424,36 @@ def _electrical_load(table, part):
     )
 
 
-def key(db, scope, rest, keys):
+def _compound_key(db, scope, rest, keys):
+    """Retain a whole printed compound, without reinterpreting it as one of its parts."""
+    if not set(keys) <= {"sensitivity", "snr", "gas_accuracy"}:
+        return None
+    text = _TAIL.sub("", _PREFIX.sub("", fold(rest).strip(" ,。?!")))
+    name = _name(text)
+    wave = "灵敏度" in name and name.endswith(("波长", "波长典型值"))
+    pair = "灵敏度" in name and name.endswith(("/信噪比", "与信噪比"))
+    mixture = "gas_accuracy" in keys and "eco2" in name and re.search(r"与|和|/|、", name)
+    if not (wave or pair or mixture):
+        return None
+    table = _labels(db, scope)
+    if len(rows := table.get(name, ())) != 1 or _name(rows[0]["key"]) != name:
+        return None
+    # Only a literal, untyped heading. A peak wavelength is not a dB
+    # reading and equivalent CO2 is not a direct CO2 measurement.
+    value = fold(rows[0]["value"])
+    if wave and not re.search(r"\d\s*(?:nm|μm|纳米|微米)", value):
+        return None
+    if pair and len(re.findall(r"\d\s*db", value)) < 2:
+        return None
+    if mixture and (
+        "eco2" not in value
+        or not set(re.findall(r"[a-z][a-z0-9]+", name)) <= set(re.findall(r"[a-z][a-z0-9]+", value))
+    ):
+        return None
+    return _resolve(table, [name])
+
+
+def key(db, scope, rest, keys, *, question=""):
     """Resolve a single literal field on one authorized page, with no extra conditions.
 
     A printed field can describe a material or a component without containing
@@ -441,11 +470,21 @@ def key(db, scope, rest, keys):
         table = _labels(db, scope)
         return _resolve(table, [_name(label)]) if _electrical_load(table, label) else None
     if set(keys) & _QUALIFIED:
-        return None
+        return _compound_key(db, scope, rest, keys)
     wanted = dict.fromkeys(_candidates(rest))
     if not wanted:
         return None
-    return _resolve(_labels(db, scope), wanted)
+    table = _labels(db, scope)
+    if not keys and question and len(question) <= 200 and not wanted.keys() & table.keys():
+        # Product names are removed during scoping. Some printed labels
+        # repeat the name. Only restore it if the entire label is present.
+        owner = fold(next(iter(scope.values())).get("product"))
+        text = _TAIL.sub("", _PREFIX.sub("", fold(question).strip(" ,。?!")))
+        if owner and text.startswith(owner):
+            label = re.sub(r"^" + re.escape(owner) + r"\s*的\s*", "", text, count=1)
+            if label.startswith(owner):
+                wanted[_name(label)] = None
+    return _resolve(table, wanted)
 
 
 def _labels(db, scope):
@@ -523,7 +562,12 @@ def _resolve(table, wanted):
                 lexical._reading(row["value"] + " " + (row["unit"] or "")).strip(),
             )
         )
-        if not (bare_baud or timed_width) and not all(unit.search(value) for unit in units):
+        # Image transfer can be specified as a frame rate, whereas a bus
+        # transfer or an explicit bit rate still requires the data rate.
+        frames = len(units) == 1 and lexical.frame_rate(
+            attribute, lexical._reading(row["value"] + " " + (row["unit"] or ""))
+        )
+        if not (bare_baud or timed_width or frames) and not all(unit.search(value) for unit in units):
             return None
         parts = list(lexical._measurements(row["value"]))
         # A list of mode names (有源… / 无源…) is itself the requested

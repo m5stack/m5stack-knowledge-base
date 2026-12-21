@@ -707,3 +707,47 @@ def test_current_in_ampere_hours_cannot_take_a_nearby_battery_value(sandbox, mod
     both = ask("Probe7 的工作电流和电池容量分别是多少", mode=mode)
     assert both["outcome"] == "found"
     assert {v["value"] for v in both["results"]} == {"32mA", "800mAh"}
+
+
+@pytest.mark.parametrize(
+    "header,value,unrelated",
+    [
+        ("最大灵敏度波长", "840 nm", "接收灵敏度"),
+        ("峰值灵敏度波长典型值", "595 nm", "典型灵敏度"),
+        ("麦克风灵敏度 / 信噪比", "-31 dB / 65 dB", "红外灵敏度"),
+        ("TVOC 与 eCO2 测量精度", "TVOC: 3 ppb，eCO2: 30 ppm", "CO2 测量精度"),
+    ],
+)
+def test_compound_field_is_not_a_single_qualified_measurement(sandbox, header, value, unrelated):
+    add, ask = sandbox
+    add(SPEC + f"| {header} | {value} |")
+    exact = ask(f"Probe7 的{header}是什么？")
+    assert exact["outcome"] == "found"
+    (item,) = exact["results"]
+    assert item["type"] == "fact" and item["attribute"] == header and item["value"] == value
+    absent(ask("Probe7 " + unrelated))
+    absent(ask(f"Probe7 {header}是多少 mA？"))
+
+
+def test_compound_heading_never_stands_in_for_a_conditional_value(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| GPS 跟踪和捕捉灵敏度 | 跟踪：-128 dBm，捕捉：-123 dBm |")
+    assert ask("Probe7 GPS 跟踪和捕捉灵敏度")["outcome"] != "found"
+
+
+def test_model_also_in_label(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| Probe7 默认图像传输速率 | 24 fps |")
+    for q in ("Probe7 默认图像传输速率", "Probe7 的 Probe7 默认图像传输速率是什么"):
+        first = ask(q)["results"][0]
+        assert first["type"] == "fact" and first["value"] == "24 fps"
+    unknown = ask("Probe7 的 Probe8 默认图像传输速率是什么")
+    assert unknown["outcome"] == "not_found" and not unknown["results"]
+
+
+def test_frame_rate_must_not_fill_a_data_rate_or_broken_format_label(sandbox):
+    add, ask = sandbox
+    add(SPEC + "| 默认总线传输速率 | 18 fps |\n| 支持最大图像传输速率 | RGB565，YCbCr |")
+    for field in ("默认总线传输速率", "支持最大图像传输速率"):
+        result = ask("Probe7 的" + field + "是什么")
+        assert not any(row["type"] == "fact" for row in result["results"])

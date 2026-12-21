@@ -148,6 +148,31 @@ _BASIC = {
 }
 
 # The right column is evidence syntax, never a conversion or a guessed unit.
+_DATA_RATE = r"[kmg]?b(?:it)?(?:ps|\s*/\s*s)|baud"
+_DATA_READING = re.compile(_NUMBER + r"\s*(?:" + _DATA_RATE + r")(?![a-z])")
+_IMAGE_RATE = re.compile(r"(?:图片|图像|视频)传输(?:速率|速度)$")
+_FRAMES = re.compile(_NUMBER + r"\s*(?:fps|帧\s*/\s*秒)")
+
+
+def frame_rate(label, value):
+    return _IMAGE_RATE.search(label) and _FRAMES.fullmatch(value.strip())
+
+
+def rate_supported(item):
+    """A format list such as RGB565 is not a transfer rate."""
+    label = item["attribute"]
+    if not label.endswith(("传输速率", "传输速度")):
+        return True
+    reading = _reading(item["value"] + " " + (item.get("unit") or ""))
+    if _DATA_READING.search(reading):
+        return True
+    if _IMAGE_RATE.search(label):
+        return bool(_FRAMES.fullmatch(reading.strip()))
+    # Some sources give separate uplink and downlink readings without a
+    # unit. Leave their interpretation to the directional checks.
+    return not _FRAMES.fullmatch(reading.strip())
+
+
 _UNITS = [
     (re.compile(question), re.compile(_NUMBER + r"\s*(?:" + unit + r")(?![a-z])"))
     for question, unit in (
@@ -168,7 +193,7 @@ _UNITS = [
         (r"湿度", r"%(?:\s*rh)?"),
         (
             r"波特率|比特率|(?:传输|上行|下行|读写|读取|写入)(?:速率|速度)",
-            r"[kmg]?b(?:it)?(?:ps|\s*/\s*s)|baud",
+            _DATA_RATE,
         ),
         (r"视场角|角度|几度", r"°|度"),
         (
