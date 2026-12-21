@@ -580,7 +580,8 @@ export function explorer(mode, navigate, source) {
       if (data.structured_coverage && hasGaps) note.push('相关原文尚未补全结构化规格。');
       const insufficient = data.outcome === 'insufficient_evidence' || facts === 'insufficient_evidence';
       if (insufficient && !hasGaps) {
-        note.push('证据不足，当前资料无法确认结论。');
+        note.push(data.retrieval?.reason === 'product_page' && data.clarification
+          ? '证据不足。' + data.clarification : '证据不足，当前资料无法确认结论。');
       }
       if (gaps.length) {
         const details = gaps.slice(0, 8).map(([product, keys]) =>

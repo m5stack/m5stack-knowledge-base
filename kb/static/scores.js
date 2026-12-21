@@ -59,6 +59,7 @@ const routes = { local: '本地检索', hybrid: '混合检索', fallback: '已�
 const reasons = {
   docs_center: '检索产品教程的标题、路径和正文',
   product_protocol: '已核对设备、总线和控制协议中的原文',
+  product_page: '已按产品页登记型号、原文标题和规格行查找',
   pdf_pages: '按原件和物理页码检索 PDF',
   internal_docs: '检索内部文档的标题、路径和正文',
   requested: '已选择仅本地', disabled: '服务未启用模型', scope: '本次查询范围不适用语义检索',

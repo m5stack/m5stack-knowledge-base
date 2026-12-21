@@ -186,6 +186,35 @@ def journey(browser, width, shots, limited=False):
 
     expect(scope.locator("option[value=schematics]")).to_contain_text("仅文件")
     expect(page.locator(".suggestions button")).to_have_count(4)
+    comparison = {
+        "type": "passage",
+        "citation": {"collection": "products-docs", "line_start": 42, "line_end": 47},
+        "snippet": "| SKU | X12-B | X12 | X12-Lite |\n…\n| 显示屏 | <img src=x> | 2” | 无 |",
+        "match_scope": "sku",
+        "matched_skus": ["X12"],
+        "source_lines": [42, 47],
+    }
+    ask("X12 的显示屏", answer(comparison))
+    table = results.locator("table.edition-table")
+    expect(table.locator("caption")).to_have_text("型号对比表节选 · 第 42、47 行")
+    expect(table.locator("th.selected-sku")).to_have_text("X12")
+    expect(table.locator("td.selected-sku")).to_have_text("2”")
+    expect(table.locator("td").first).to_have_text("<img src=x>")
+    expect(results.locator("img")).to_have_count(0)
+    results.locator(".edition-source summary").click()
+    expect(results.locator("blockquote")).to_have_text(comparison["snippet"])
+    capture("comparison")
+    rows = {**comparison, "snippet": "| SKU | 名称 | 天线座 |\n…\n| X12 | 模块 | 有 |"}
+    ask("X12 天线座", answer(rows))
+    expect(table.locator('th[scope="row"].selected-sku')).to_have_text("X12")
+    expect(table.locator("td.selected-sku")).to_have_text(["模块", "有"])
+    ask("X12 颜色", answer({**comparison, "match_scope": "product_page", "review_required": True}))
+    expect(table).to_have_count(1)
+    expect(table.locator(".selected-sku")).to_have_count(0)
+    expect(results.locator(".review-required")).to_have_count(1)
+    ask("X12 规格", answer({**comparison, "source_lines": [42, 43, 47]}))
+    expect(table).to_have_count(0)
+    expect(results.locator("blockquote")).to_have_text(comparison["snippet"])
     original = ask(MIXED, answer(FACT, files=FIRST))
     assert original == {"q": MIXED, "limit": 20, "filters": {}, "include_history": False}
     expect(results.locator(".fact-value")).to_have_text("5 V")

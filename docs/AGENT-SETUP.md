@@ -38,6 +38,10 @@
 
 使用同一个 `search` 工具或 `POST /api/v1/search`。例如 `{"q":"CoreS3 K128-V1B 原理图"}`、`{"q":"CoreS3 产品图","selection":"list"}`。`files.results` 给出文件版本、摘要及来源，`media.filename` 是原链接中的文件名，存储路径按实际图像格式确定。用确切 SKU 区分不同硬件。可通过 `collections` 限定 `schematics`、`datasheets`、`product-pdfs`、`product-images` 或 `product-protocols`。
 
+多型号共页时，保留精确 SKU。例如 `{"q":"K128 和 K128-V1B 有什么区别"}`。先看 `outcome`，再看 `match_scope`。范围为 `sku` 时，按 `matched_skus` 对齐表头和数值，`source_lines` 标出节选所在的原文行。单一匹配的 `selected_sku` 标明提问所指型号。`citation.sku` 记录原文登记信息，可能是整组或主型号。范围为 `product_page` 或带有 `review_required` 时，先对照原文，保留未证实的部分。
+
+附件可能是 `media.context="illustrated_manual"` 的图片版手册。`comparison` 是对比图，可能展示其他型号。`protocol_section` 是通信协议附件，需核实适用模组。查特定文件类型时明确写 PNG 或 PDF。只匹配到共用产品页时，`files.match_scope="product_page"`，普通查询先给候选，核对后可用 `selection="list"` 列出已授权文件。
+
 查页时可问 `{"q":"SHT40 手册里的 Humidity 在第几页"}`。从 HTTP 的 `results` 或 MCP 的 `structuredContent.results` 引用中复制 `doc_id`、`asset_id`、`revision` 和 `page`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1,"limit":4000}}`。物理页从 1 开始，含封面和空白页，可能与印刷页码不同。下一次保留 `page`，把 `read.next_offset` 作为 `offset`，直至为空。不要同时传 `page` 和 `line`。`citation.extraction` 标明 `text` 或 `ocr`。尺寸、引脚、寄存器及电气参数必须回看原图，机器识别可能出错。受限、空白或无法提取的文件可以按文件名查找，`media.method` 标明情况。
 
 确认 `availability` 与 `distribution_notice`。`reference_only` 只提供来源，`source_only` 表示原件的使用范围待确认。此时可以回读产品页的 `source_citation`，不提供原件下载或正文。`intranet_only` 仅供公司内部查阅，勿外传或交给外部模型。文件的复制权限与上述范围分别检查。

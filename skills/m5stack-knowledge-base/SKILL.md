@@ -27,8 +27,9 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 2. 先检查 `outcome`。`ambiguous` 时列出区分项，`conflict` 时并列来源，`insufficient_evidence` 时标明缺项。`degraded` 要说明检索范围可能不完整。用 `coverage` 核对未覆盖字段。
 3. 按 `citation` 中的 `doc_id`、`asset_id`、`revision` 和 `line_start` 回读原文，将最后一项传给 `line`。核对表头、列、原始值、`matched_condition` 及单位。`review_required` 或 `related=true` 的片段需要原文核对。仅有类似工况、其他型号或题外数据时，保留缺证。
 4. 答复标明产品、资料及修订、行号或 PDF 页码，区分文档声明与设备实测。多产品比较逐个核实。
-5. PDF 用 `search` 查页，例如 `{"q":"SHT40 手册里的 Humidity 在第几页"}`。从同一条引用复制标识与修订，用 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1}}` 读取物理页。保留 `page` 并传回 `next_offset` 作为 `offset`，直到该页读完。`extraction=ocr` 表示机器识别，需对照原件核实参数、引脚和图纸标注。`media.method=restricted` 或 `empty` 的附件只有原件，不能据此推断正文。
-6. `distribution_notice=source_only` 或 `availability=reference_only` 时只能提供出处，不绕过限制取件。`distribution_notice=intranet_only` 只供公司内部查阅，保留提示，禁止转发给外部模型。
+5. 多型号共页时，对照 `matched_skus`、单款的 `selected_sku` 和 `source_lines`。`citation.sku` 只记录原文登记信息。`match_scope="product_page"` 不能证明单款适用。保留比较表的 SKU 行和列序，不从数值排列猜型号。分散在清单和规格表的证据应同时回读。
+6. PDF 用 `search` 查页，例如 `{"q":"SHT40 手册里的 Humidity 在第几页"}`。从同一条引用复制标识与修订，用 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1}}` 读取物理页。保留 `page` 并传回 `next_offset` 作为 `offset`，直到该页读完。`extraction=ocr` 表示机器识别，需对照原件核实参数、引脚和图纸标注。`media.method=restricted` 或 `empty` 的附件只有原件，不能据此推断正文。
+7. `distribution_notice=source_only` 或 `availability=reference_only` 时只能提供出处，不绕过限制取件。`distribution_notice=intranet_only` 只供公司内部查阅，保留提示，禁止转发给外部模型。
 
 `search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
 
@@ -38,6 +39,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 
 - UIFlow2 先用 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` 查方法和上下文。要 Python 示例或积木工程，按完整名称查，例如 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。区分 `.py` 和 `.m5f2`，重名时补全路径。查到示例不代表已验证设备运行。
 - 产品相册可查 `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}`。按 SKU 区分单一型号和联合页面，勿从图片推断硬件兼容。协议正文可限定 `product-protocols`，寄存器、地址与生效条件一起读。
+- 核对 `media.context`。`illustrated_manual` 为图片版手册，`protocol_section` 为通信协议章节附件，`comparison` 为产品对比图，需回原表确认型号。
 - 找手册保留完整文件名和空格。`files.distinct_originals=1` 只说明同一版字节有多条出处，核实适用产品时回读相应的页面。优先报告可查的原文和行号，缺少图纸页或清晰标注时明确说明。
 
 ## 找文件与取件

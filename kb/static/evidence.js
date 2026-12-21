@@ -13,6 +13,50 @@ function position(citation) {
     c.refdes && '位号 ' + c.refdes]);
 }
 
+// This is a small, rectangular source excerpt, never general Markdown or HTML.
+// Preserve all columns, even when only one variant was requested.
+function comparisonTable(result) {
+  const { citation: c, matched_skus: codes, source_lines: lines, snippet, match_scope: scope } = result;
+  if (c?.collection !== 'products-docs' || result.type !== 'passage'
+      || !(scope === 'sku' || (scope === 'product_page' && result.review_required === true))
+      || !Array.isArray(codes) || !codes.length || codes.some(v => typeof v !== 'string' || !v.trim())
+      || !Array.isArray(lines) || lines.length < 2 || lines.length > 60
+      || lines[0] !== c.line_start || lines.at(-1) !== c.line_end
+      || lines.some((n, i) => !Number.isSafeInteger(n) || n <= (lines[i - 1] || 0))
+      || typeof snippet !== 'string' || snippet.includes('\\|')) return;
+  const rows = snippet.split('\n').filter(line => line !== '…');
+  if (rows.length !== lines.length || rows.some(line => !/^\|.*\|$/.test(line))) return;
+  const matrix = rows.map(line => line.slice(1, -1).split('|').map(s => s.trim()));
+  const header = matrix[0];
+  if (header[0].toUpperCase() !== 'SKU' || header.length < 2 || header.length > 12
+      || matrix.some(row => row.length !== header.length || !row[0])) return;
+  const wanted = codes.map(code => code.toUpperCase());
+  const indexes = (cells, code) => cells.flatMap((value, i) =>
+    i && value.toUpperCase().split('/').some(s => s.trim() === code) ? [i] : []);
+  const columns = wanted.flatMap(code => indexes(header, code));
+  const labels = matrix.map(row => row[0]);
+  const horizontal = columns.length > 0;
+  if (wanted.some(code => indexes(horizontal ? header : labels, code).length !== 1)) return;
+  const table = el('table', 'edition-table');
+  const caption = el('caption', '', '型号对比表节选 · 第 ' + lines.join('、') + ' 行');
+  const head = el('thead'), body = el('tbody');
+  const exact = scope === 'sku' && !result.review_required;
+  matrix.forEach((row, i) => {
+    const tr = el('tr');
+    row.forEach((value, j) => {
+      const mark = exact && (horizontal ? columns.includes(j) : i && wanted.includes(row[0].toUpperCase()));
+      const cell = el(i && j ? 'td' : 'th', mark ? 'selected-sku' : '', value);
+      if (!i || !j) cell.scope = i ? 'row' : 'col';
+      tr.append(cell);
+    });
+    (i ? body : head).append(tr);
+  });
+  table.append(caption, head, body);
+  const wrap = el('div', 'table-wrap edition-wrap', table);
+  wrap.tabIndex = 0;
+  return wrap;
+}
+
 // A related passage is a reading lead. Only render the source text, without
 // the value fields or the field-specific label used by ordinary spec excerpts.
 export function relatedPassage(item, openAsset) {
@@ -41,6 +85,9 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   const name = el('h3', '', title || '原文证据');
   const body = preview ? el('article', 'evidence guide-preview', el('header', '', name, label))
     : el('article', 'evidence', label, name, catalogNotice(c));
+  const matched = result.match_scope === 'sku' && !result.review_required && Array.isArray(result.matched_skus)
+    ? result.matched_skus.join(' / ') : '';
+  if (matched) body.append(el('p', 'sub', '原文对应型号　' + matched));
   if (copy) body.append(copyNotice());
   const warning = sourceReview(c) || sourceReview(result) || distributionNotice(c) || distributionNotice(result);
   if (warning) body.append(el('p', 'media-note', warning));
@@ -65,7 +112,12 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     body.append(values);
   } else if (result.value != null) body.append(el('p', 'fact-value', result.value));
   if (!review && result.condition) body.append(el('p', 'sub', '适用条件　' + result.condition));
-  if (result.snippet && (review || result.type !== 'fact')) body.append(el('blockquote', '', result.snippet));
+  if (result.snippet && (review || result.type !== 'fact')) {
+    const table = comparisonTable(result);
+    const original = el('blockquote', '', result.snippet);
+    if (table) body.append(table, el('details', 'edition-source', el('summary', '', '查看原文节选'), original));
+    else body.append(original);
+  }
   const scores = !browse && scoreDetails(result);
   if (scores) body.append(scores);
   if (c.doc_id) {
@@ -84,7 +136,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
       ['出处', preview ? summary : ''],
       ['文档标识', c.doc_id], [copy ? '副本标识' : '原件标识', c.asset_id], ['SHA-256', c.sha256],
       ['规格原文', result.type === 'fact' ? result.snippet : null],
-      ['SKU', c.sku], ['快照', c.source_rev !== c.commit && c.source_rev || ''],
+      [matched || result.page_skus ? '产品页登记 SKU' : 'SKU', c.sku],
+      ['快照', c.source_rev !== c.commit && c.source_rev || ''],
       ['仓库', c.repo], ['提交', c.commit], ['解析器', c.parser_version],
     ]));
     body.append(el('footer', 'source', details, actions));
