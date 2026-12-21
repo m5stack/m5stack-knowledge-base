@@ -96,11 +96,23 @@ function skillPackage() {
       throw new Error('下载包校验失败，请重试或从仓库安装。');
     }
     requestDownload({ filename: 'm5stack-knowledge-base.zip' }, data);
-    notify(message, 'SHA-256 校验通过，已发起下载。', 'success');
+    notify(message, 'SHA-256 校验通过，已发起下载。', 'success', el('code', '', checksum));
   }), 'outline', 'download');
   return el('div', 'skill-package', el('div', 'actions', download,
-    el('p', 'sub', '解压后，将 m5stack-knowledge-base 文件夹复制到 ~/.agents/skills/。内附接入指南。')), message);
+    el('p', 'sub', '请核对下方 SHA-256，解压后进入包含 AGENT-SETUP.md 的目录。')), message);
 }
+
+// Accept the extracted archive and a checkout. Do not merge into an existing
+// Skill directory or follow a dangling symlink at the destination.
+const installSkill = `(
+  src=m5stack-knowledge-base
+  target="$HOME/.agents/skills/$src"
+  [ -f "$src/SKILL.md" ] || src="skills/$src"
+  [ -f "$src/SKILL.md" ] &&
+    [ ! -e "$target" ] && [ ! -L "$target" ] &&
+    mkdir -p "$HOME/.agents/skills" &&
+    cp -R "$src" "$target"
+)`;
 
 export function agentGuide(navigate) {
   const address = new URL('/mcp', location.origin);
@@ -108,6 +120,9 @@ export function agentGuide(navigate) {
   const guide = externalLink('完整接入指南', $('#login .guide-link').href);
   const manager = has('admin.write');
   const guest = person.guest;
+  // Only interpolate a validated HTTPS authority into a shell command. The
+  // standalone LAN client refuses HTTP, even on a loopback development site.
+  const lanOrigin = guest && /^https:\/\/[a-z0-9.:\[\]-]+$/i.test(location.origin) ? location.origin : '';
   const keys = button(guest ? '登录管理密钥' : manager ? '前往密钥管理' : '了解密钥权限', () => {
     navigate('admin', { keys: true });
     $('#sections [aria-current]')?.focus({ preventScroll: true });
@@ -121,7 +136,9 @@ export function agentGuide(navigate) {
         button('复制地址', () => copy(address.href, copyStatus), 'primary', 'link')),
       copyStatus,
       el('p', '', guest
-        ? '在获准的公司内网选择 Streamable HTTP，使用上方 HTTPS 地址，无需填写密钥。可查找文件、检索、阅读和下载资料。自签名证书需先核对并信任。'
+        ? lanOrigin
+          ? '让 Agent 从获准的公司内网直连。选择 Streamable HTTP，填入上方地址，无需填写密钥。自签名证书需先核对并信任。'
+          : '内网免登录客户端需要 HTTPS。请先打开经核对的 HTTPS 站点，再复制接入地址。'
         : '选择 Streamable HTTP，在客户端凭据设置中填写单独签发的 Bearer 密钥。自签名证书需先核对并信任。'),
       el('div', 'actions',
         el('p', 'sub', guest ? '免登录访问仅限只读。内网以外、写入、管理、自定义权限或独立审计需要单独签发的密钥。'
@@ -131,17 +148,18 @@ export function agentGuide(navigate) {
     el('div', 'panel pad',
       el('div', 'skill-title', el('h2', '', '安装 Codex Skill'), skill),
       skillPackage(),
-      el('p', '', '从仓库安装时，请在项目根目录执行以下命令。已有同名 Skill 时请先核对版本。'),
-      command('复制安装命令', 'mkdir -p "$HOME/.agents/skills"\n'
-        + 'test ! -e "$HOME/.agents/skills/m5stack-knowledge-base" && \\\n'
-        + '  cp -R skills/m5stack-knowledge-base "$HOME/.agents/skills/"'),
-      el('p', '', '在客户端环境中配置以下变量，再运行检查命令。'),
+      el('p', '', '在解压目录或源码仓库根目录执行以下命令。已有同名 Skill 时请先核对版本，命令不会覆盖已有目录。'),
+      command('复制安装命令', installSkill),
+      el('p', '', lanOrigin
+        ? '使用 Python 3.11 或更高版本检查连接。命令已包含本站地址。需要指定证书时，请先设置 KB_CA_FILE。'
+        : '请在客户端环境中配置以下变量，再使用 Python 3.11 或更高版本检查连接。'),
       info([
-        [el('code', '', 'BASE_URL'), el('code', '', location.origin)],
+        [el('code', '', 'BASE_URL'), guest && !lanOrigin ? '经核对的 HTTPS 服务根地址' : el('code', '', location.origin)],
         [el('code', '', 'KB_TOKEN_FILE'), guest ? '' : '仅当前用户可读的密钥文件绝对路径'],
-        [el('code', '', 'KB_CA_FILE'), '可选，已核对的服务证书 PEM 文件绝对路径'],
+        [el('code', '', 'KB_CA_FILE'), '已核对的 PEM 证书绝对路径。系统信任服务证书时可省略'],
       ]),
-      command('复制检查命令', 'python3 -I "$HOME/.agents/skills/m5stack-knowledge-base/scripts/mcp_client.py" '
+      command('复制检查命令', (lanOrigin ? `BASE_URL='${lanOrigin}' ` : '')
+        + 'python3 -I "$HOME/.agents/skills/m5stack-knowledge-base/scripts/mcp_client.py" '
         + (guest ? '--lan-readonly check' : 'check')),
       el('p', 'sub', '重启 Codex 或打开新会话，使用 $m5stack-knowledge-base 试查已授权的产品。安装 Skill 不会改变访问权限。')));
   return { root };

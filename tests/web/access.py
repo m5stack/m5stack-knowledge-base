@@ -149,6 +149,10 @@ def skill_package(page, base):
         artifact.delete()
         page.remove_listener("download", observe)
     expect(page.locator(".skill-package .success")).to_contain_text("SHA-256 校验通过")
+    expect(page.locator(".skill-package .success code")).to_have_text(
+        reply.value.headers["x-content-sha256"]
+    )
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 def take_secret(page):
@@ -470,13 +474,17 @@ def journey(browser, base, auth, width, output):
         check_tools(page, base, TOOLS)
         capture("agent")
         for label, expected in (
-            ("复制安装命令", 'cp -R skills/m5stack-knowledge-base "$HOME/.agents/skills/"'),
+            ("复制安装命令", 'cp -R "$src" "$target"'),
             ("复制检查命令", 'scripts/mcp_client.py" check'),
         ):
             command = page.locator(".skill-command").filter(has_text=label)
             btn(command, label).click()
             text = command.get_by_label("待复制的内容").input_value()
             assert text == command.locator("code").text_content() and expected in text
+            if label == "复制安装命令":
+                assert "src=m5stack-knowledge-base" in text
+                assert '[ -f "$src/SKILL.md" ] || src="skills/$src"' in text
+                assert '[ ! -e "$target" ] && [ ! -L "$target" ]' in text
         logout(page)
         page.goto(base + "/#keys")
         login(page, auth["auditor"])

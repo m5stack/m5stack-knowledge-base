@@ -229,7 +229,7 @@ export function openAsset(id, navigate, selection, expected) {
           actions.append(button('预览结构', () => previewStructure(asset), 'outline', 'chip'));
         }
         actions.append(button('复制站内链接', () => copy(`${location.origin}/#file/${idPart(id)}`, message,
-          '已复制固定修订链接。接收者需用自己的账户登录。'), 'outline', 'link'));
+          '已复制固定修订链接。链接不附带授权，接收者按自己的权限访问。'), 'outline', 'link'));
       }
       if (canReadText(asset.collection) && asset.availability === 'available' && asset.parse_status === 'ready') {
         actions.append(button('读正文', () => readText(asset), 'outline', 'book'));

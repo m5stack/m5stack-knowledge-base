@@ -154,9 +154,21 @@ def journey(browser, base, auth, asset, width, output):
         expect(page.get_by_role("dialog")).to_have_count(0)
 
         with closing(context.new_page()) as shared:
+            # Capture only this test tab's copy action, without touching the OS clipboard.
+            shared.add_init_script("""Object.defineProperty(navigator, "clipboard", {
+                value: { writeText: async text => { window.copiedLink = text; } }
+            });""")
             shared.goto(base + "/#file/" + asset)
             detail = shared.get_by_role("dialog", name="原件详情")
             expect(detail).to_contain_text("sample.md")
+            btn(detail, "复制站内链接").click()
+            expect(detail.locator(".success")).to_contain_text("链接不附带授权")
+            link = shared.evaluate("window.copiedLink")
+            assert link == base + "/#file/" + asset
+            with closing(context.new_page()) as recipient:
+                recipient.goto(link)
+                guest_view(recipient)
+                expect(recipient.get_by_role("dialog", name="原件详情")).to_contain_text("sample.md")
             with shared.expect_download() as event:
                 btn(detail, "下载").click()
             try:
@@ -172,6 +184,8 @@ def journey(browser, base, auth, asset, width, output):
             assert onboarding(agents, base, profile)["tools"] == 6
             expect(agents.locator(".agent-guide")).not_to_contain_text("KB_TOKEN_FILE")
             expect(agents.locator(".agent-guide")).to_contain_text("--lan-readonly check")
+            expect(agents.locator(".agent-guide")).to_contain_text("内网免登录客户端需要 HTTPS")
+            expect(agents.locator(".skill-command").last).not_to_contain_text(base)
             btn(agents, "登录管理密钥").click()
             expect(agents.locator("#auth-title")).to_have_text("登录管理界面")
             btn(agents, "返回内网只读浏览").click()
@@ -209,7 +223,17 @@ def journey(browser, base, auth, asset, width, output):
             expect(page.get_by_label("管理栏目")).to_have_value(section)
             expect(page.locator(".admin-records")).to_have_attribute("aria-busy", "false")
             expect(btn(page, "创建密钥")).to_be_visible()
+            btn(page, "MCP 与 Skill 接入").click()
+            btn(page, "前往密钥管理").click()
+            expect(page.locator(".key-table")).to_be_visible()
             logout(page)
+            # History entries from this same tab must not restore a signed-in view.
+            start = len(calls)
+            for action in (page.go_back, page.go_forward):
+                action()
+                guest_view(page)
+                expect(page.locator("#access-key")).to_have_value("")
+            assert not any("/admin/" in path for _, path in calls[start:])
 
         page.goto(base + "/#login")
         login(page, auth["editor"])

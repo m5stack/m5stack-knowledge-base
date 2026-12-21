@@ -232,6 +232,15 @@ def onboarding(page, origin, profile):
         digest = hashlib.sha256(data).hexdigest()
         assert data == skill_archive() and digest == reply.value.headers["x-content-sha256"]
         expect(page.locator(".skill-package .success")).to_contain_text("SHA-256 校验通过")
+        expect(page.locator(".skill-package .success code")).to_have_text(digest)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if profile.get("guest") and origin.startswith("https://"):
+            command = page.locator(".skill-command").filter(has_text="复制检查命令").locator("code")
+            expect(command).to_have_text(
+                f"BASE_URL='{origin}' "
+                'python3 -I "$HOME/.agents/skills/m5stack-knowledge-base/scripts/mcp_client.py" '
+                "--lan-readonly check"
+            )
     finally:
         artifact.delete()
     return {"tools": len(tools), "skill_sha256": digest}
