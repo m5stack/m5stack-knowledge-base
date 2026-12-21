@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
+import shutil
+import tempfile
 from collections import Counter
 from pathlib import Path
 
@@ -13,7 +17,7 @@ from kb import models
 from kb.db import canonical
 from ops.product_sync import Bundle
 
-from .media_samples import FIXTURE, load, sha
+from .media_samples import FIXTURE, load, picture_type, sha
 from .multimodal import dot, encode, key, metrics, rank
 
 SERIES = "b9747879229295dc29333bb6a23e661b1da4d8f987a363f70b02eae88ffdf136"
@@ -27,12 +31,13 @@ def accepts(scores, gap):
     return first >= 0.8 and first > second and first - second >= gap
 
 
-def compare(images, series):
+def compare(images, series, *, samples=None):
     if set(images) != set(series) or any(len(v) not in (1, 2) for v in images.values()):
         raise ValueError("Expected one or two views for each labeled product")
     sizes = Counter(series.values())
     policies = {gap: Counter(correct=0, wrong=0, absent_accepted=0) for gap in (0, 0.05, 0.1)}
     trials = []
+    ids = {name: i for i, name in enumerate(images)}
     for name, views in images.items():
         if len(views) != 2:
             continue
@@ -40,6 +45,20 @@ def compare(images, series):
         local = {k: v for k, v in scores.items() if series[k] == series[name]}
         position = rank(scores, {name})
         trials.append((position, rank(local, {name}), sizes[series[name]]))
+        if samples is not None:
+            # A sixth item keeps five after withholding the true match. Place
+            # the answer last on ties, as in the aggregate rank calculation.
+            def top(s, answer=name):
+                order = sorted(s, key=lambda k: (-s[k], k == answer, ids[k]))
+                return [[ids[k], s[k]] for k in order[:6]]
+
+            samples.append(
+                {
+                    "id": ids[name],
+                    "ranks": list(trials[-1][:2]),
+                    "banks": [top(scores), top(local)],
+                }
+            )
         absent = {k: v for k, v in scores.items() if k != name}
         for gap, counts in policies.items():
             if accepts(scores, gap):
@@ -59,10 +78,50 @@ def compare(images, series):
     }
 
 
+def export_review(destination, names, bundle, pictures, samples):
+    """Export only pinned public photos and scores. Never copy the vector cache."""
+    project = Path(__file__).resolve().parents[1]
+    destination = destination.absolute()
+    if destination.resolve().is_relative_to(project) or destination.is_symlink():
+        raise ValueError("Review must be outside the repository")
+    if destination.exists():
+        raise FileExistsError(destination)
+    pages = {page.product: page for page in bundle.pages}
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        folder = Path(tmp) / "review"
+        assets = folder / "assets"
+        assets.mkdir(mode=0o700, parents=True)
+        shutil.copyfile(project / "kb/static/logo.svg", assets / "logo.svg")
+        products = []
+        for name in names:
+            page = pages[name]
+            product = {"name": name, "series": page.series, "sku": page.sku}
+            for i, kind in enumerate(("cover", "query")):
+                if (name, i) not in pictures:
+                    continue
+                mime, data = pictures[name, i]
+                if picture_type(data) != mime:
+                    raise ValueError("Unexpected photo")
+                filename = sha(data) + "." + mime.split("/")[1]
+                (assets / filename).write_bytes(data)
+                product[kind] = filename
+            products.append(product)
+        data = json.dumps({"products": products, "samples": samples}, separators=(",", ":"))
+        # The template has a single script. JSON strings cannot close it or
+        # inject HTML, and the content policy pins its exact inline bytes.
+        html = Path(__file__).with_name("photo_review.html").read_text(encoding="utf-8")
+        html = html.replace("__REVIEW_DATA__", data.replace("<", r"\u003c"))
+        script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        (folder / "index.html").write_bytes(html.replace("__SCRIPT_HASH__", digest, 1).encode())
+        folder.rename(destination)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("work", type=Path)
+    parser.add_argument("--review", type=Path, help="Export a new offline gallery outside the repo")
     parser.set_defaults(fetch=False, prepare_extras=None, extras=False)
     args = parser.parse_args()
     try:
@@ -76,9 +135,12 @@ def main():
             name: [vectors[key(pictures[name, i])] for i in (0, 1) if (name, i) in pictures]
             for name in names
         }
-        report = compare(images, series)
+        samples = [] if args.review else None
+        report = compare(images, series, samples=samples)
+        if args.review:
+            export_review(args.review, names, bundle, pictures, samples)
     except (HTTPException, OSError, KeyError, TypeError, ValueError):
-        print(json.dumps({"error": "Check the pinned catalog, images and offline vector cache"}))
+        print(json.dumps({"error": "Check the catalog, offline cache and unused output path"}))
         return 2
     report.update(
         model=models.EMBEDDING,

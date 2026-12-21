@@ -1,6 +1,9 @@
 """The optional benchmark has no ambient network or model credentials."""
 
+import base64
+import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -34,6 +37,38 @@ def test_shortlist_does_not_decide_on_a_tie_or_a_single_candidate():
     assert not shortlist.accepts({"a": 0.9, "b": 0.88}, 0.05)
     assert not shortlist.accepts({"a": 0.79, "b": 0.2}, 0.05)
     assert shortlist.accepts({"a": 0.91, "b": 0.8}, 0.1)
+
+
+def test_review_ranks_ties_conservatively_and_retains_a_sixth_distractor():
+    names = "ABCDEFG"
+    groups = {n: [(1.0, 0.0)] for n in names}
+    groups["A"].append((1.0, 0.0))
+    series = {n: "small" if n in "AB" else "other" for n in names}
+    samples = []
+    report = shortlist.compare(groups, series, samples=samples)
+    assert report == shortlist.compare(groups, series)
+    (trial,) = samples
+    assert trial["id"] == 0 and trial["ranks"] == [7, 2]
+    assert [v[0] for v in trial["banks"][0]] == [1, 2, 3, 4, 5, 6]
+    assert [v[0] for v in trial["banks"][1]] == [1, 0]
+
+
+def test_review_exports_local_assets_and_safe_labels_without_overwriting(tmp_path):
+    name = "</script><img src=x>"
+    bundle = SimpleNamespace(pages=[SimpleNamespace(product=name, series="Demo", sku="D0")])
+    image = b"\x89PNG\r\n\x1a\nexample"
+    args = [tmp_path / "offline", [name], bundle, {(name, 0): ("image/png", image)}, []]
+    shortlist.export_review(*args)
+    html = (tmp_path / "offline/index.html").read_text(encoding="utf-8")
+    assert html.count("</script>") == 1 and name not in html and r"\u003c/script>" in html
+    code = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    digest = base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()
+    assert f"script-src 'sha256-{digest}'" in html and "default-src 'none'" in html
+    assert sorted(p.suffix for p in (tmp_path / "offline/assets").iterdir()) == [".png", ".svg"]
+    with pytest.raises(FileExistsError):
+        shortlist.export_review(*args)
+    with pytest.raises(ValueError):
+        shortlist.export_review(Path(__file__).parent / "review", *args[1:])
 
 
 def test_locked_dataset_and_distinct_answer_sets():
