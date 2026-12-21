@@ -31,6 +31,11 @@ _OWNER = re.compile(
 _BUS = re.compile(r"\b(?:i2c|uart|esp[- ]?now|at|rs-?485|can|spi|i2s|modbus)\b|串口", _FLAGS)
 _VERSION = re.compile(r"(?<![a-z0-9])v[ ]?\d+(?:\.\d+)*(?![.a-z0-9])", _FLAGS)
 _NESTED = re.compile(r"协议(?:文档|页|正文)|\bprotocol pages?\b", _FLAGS)
+_REFERENCES = re.compile(
+    r"协议(?:文档|页|正文).{0,8}(?:引用|所引|列出|链接)|协议页的?附件|"
+    r"\b(?:cited|linked|referenced) (?:by|on|in) (?:the )?(?:\w+ )?protocol page\b",
+    _FLAGS,
+)
 _DIRECT = re.compile(r"产品页|协议章(?:节)?|\bproduct pages?\b", _FLAGS)
 
 
@@ -111,7 +116,8 @@ def _proof(pages, owner):
         and owner.get("evidence_line")
         and ref.get("source_rev") == owner.get("evidence_source_rev")
         and ref.get("sha256") == owner.get("evidence_sha256")
-        and (ref.get("product"), ref.get("sku")) == (owner["product"], owner["sku"])
+        and ref.get("product") == owner["product"]
+        and owner["sku"] in catalog._skus(ref)
     ):
         return ref
 
@@ -141,7 +147,7 @@ def _plain(s):
 def _target(text):
     text = _LIST.sub(" ", text)
     text = re.sub(
-        r"所在产品页|产品页|章节|协议页|协议文档|引用的?|内置固件|里的?|中的?|附图|附件|图片?|文件|原件|的|版协议",
+        r"所在产品页|产品页|章节|协议页|协议文档|协议正文|引用的?|内置固件|里的?|中的?|附图|附件|图片?|文件|原件|的|版协议",
         lambda m: "协议" if m[0] == "版协议" else " ",
         text,
     )
@@ -154,6 +160,26 @@ def _target(text):
     return text.strip(" ?？。")
 
 
+def _other_owner(parent, owner, label, specific):
+    """Retain withdrawn labels as exclusions only. Never infer a new binding."""
+    pairs = parent.get("_published_owners") or [
+        (p["product"], p["sku"]) for p in parent.get("protocol_sources", ())
+    ]
+    if not pairs:
+        return False
+    # Protect overlapping labels such as T1 / T1-V11 and Tool / Tool v1.1.
+    text = catalog._spelling(label).replace("_", " ")
+    for index, field in ((1, "sku"), (0, "product")):
+        if field == "product" and not specific and not re.search("专用|仅限|only", text):
+            continue
+        names = sorted({catalog._spelling(p[index]) for p in pairs}, key=len, reverse=True)
+        pattern = r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, names)) + r")(?![a-z0-9])"
+        mentioned = set(re.findall(pattern, text, _FLAGS))
+        if mentioned and catalog._spelling(owner[field]) not in mentioned:
+            return True
+    return False
+
+
 def _matches(store, db, row, parent, page, owner, rest):
     """Resolve qualifiers locally. Never drop an unknown module, version or bus."""
     markdown = row["collection"] == media.PROTOCOLS
@@ -164,6 +190,7 @@ def _matches(store, db, row, parent, page, owner, rest):
         return False
     firmware = "内置固件" in rest
     requested = {_plain(bus) for bus in _BUS.findall(rest)}
+    versions = {_plain(v) for v in _VERSION.findall(rest)}
     if firmware and (embedded or markdown):
         return False
     if not embedded and not markdown:
@@ -181,24 +208,19 @@ def _matches(store, db, row, parent, page, owner, rest):
         if not requested <= listed:
             return False
     if not markdown:
-        label = row.get("media", {}).get("label", "")
+        label = row.get("media", {}).get("label") or ""
         phrases.append(label)
         mentioned = {_plain(bus) for bus in _BUS.findall(label.replace("_", " "))}
         # A request for the references *on* a given bus page includes
         # all links on that page. A request for the protocol itself
         # must not return a clearly different bus or a sibling product.
-        qualified = embedded and requested and not _NESTED.search(rest)
-        if qualified:
-            if mentioned and not requested <= mentioned:
+        if embedded and not _REFERENCES.search(rest):
+            if requested and mentioned and not requested <= mentioned:
                 return False
-            named = {
-                p["product"]
-                for p in parent.get("protocol_sources", ())
-                if re.search(
-                    r"(?<![a-z0-9])" + re.escape(p["product"]) + r"(?![a-z0-9])", label, _FLAGS
-                )
-            }
-            if named and owner["product"] not in named:
+            if _other_owner(parent, owner, label, bool(requested or versions)):
+                return False
+            labeled = {_plain(v) for v in _VERSION.findall(label.replace("_", " "))}
+            if versions and labeled and not versions <= labeled:
                 return False
         if not embedded and row["collection"] != media.IMAGES and not requested <= mentioned:
             return False
@@ -216,7 +238,6 @@ def _matches(store, db, row, parent, page, owner, rest):
             return False
     if diagram and not any(re.search("协议图|时序|寄存器|帧格式|数据帧", phrase) for phrase in phrases):
         return False
-    versions = {_plain(v) for v in _VERSION.findall(rest)}
     if versions and not versions <= {_plain(v) for phrase in phrases for v in _VERSION.findall(phrase)}:
         return False
     if not qualifier:
@@ -243,7 +264,14 @@ def select(store, db, assets, sources, query, *, citation):
     parents = media.protocol_parents(items, sources, images=True)
     pages = {r["path"]: r for r in sources if r["collection"] == media.PRODUCTS}
     text = _OWNER.sub("", catalog._spelling(query.q))
-    targets, rest = _target_owner(sources, assets.protocol_records if assets else (), text)
+    targets, rest = _target_owner(
+        [*sources, *parents.values()], assets.protocol_records if assets else (), text
+    )
+    # A whole-page request may include a narrower, explicitly published file.
+    # Never turn its sibling's code into an equivalent spelling.
+    for page in pages.values():
+        if (page.get("product"), page.get("sku")) in targets and "/" in (page.get("sku") or ""):
+            targets.update((page["product"], sku) for sku in catalog._skus(page))
     rows = []
     pairs = set()
     for row in items:
@@ -273,7 +301,7 @@ def select(store, db, assets, sources, query, *, citation):
                 # the attachment must still lead to its own protocol line.
                 match["protocol_origin"] = {
                     "product": owner["product"],
-                    "sku": owner["sku"],
+                    "sku": page["sku"],
                     "citation": citation(
                         page, media.PRODUCTS, page["source_rev"], owner["evidence_line"]
                     ),

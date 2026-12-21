@@ -14,7 +14,7 @@ _BUS = {
     "UART": re.compile(r"\buart\b|串口", _FLAGS),
     "AT": re.compile(r"\bat(?=\s*(?:指令|命令|(?:控制)?协议|command|protocol|\+))", _FLAGS),
     "ESP-NOW": re.compile(r"\besp[-_ ]?now\b", _FLAGS),
-    "CAN": re.compile(r"\bcan\b", _FLAGS),
+    "CAN": re.compile(r"\bcan\b(?!\s+(?:i|we|you)\b)", _FLAGS),
     "SPI": re.compile(r"\bspi\b", _FLAGS),
     "RS485": re.compile(r"\brs-?485\b", _FLAGS),
     "I2S": re.compile(r"\bi2s\b", _FLAGS),
@@ -127,7 +127,7 @@ def _in_product(db, rows, body):
                 if frame:
                     if table and not command_table:
                         continue
-                    if not (_HEX.search(text) or re.search("帧头|帧尾|数据帧|帧格式", text)):
+                    if not (table and _HEX.search(text) or re.search("帧头|帧尾|数据帧|帧格式", text)):
                         continue
                 if target:
                     first = text.strip("|").split("|", 1)[0].strip()

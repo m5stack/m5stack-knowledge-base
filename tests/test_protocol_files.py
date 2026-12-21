@@ -352,3 +352,97 @@ def test_version_in_shared_title_cannot_replace_the_product_version(
         assert b["protocol_origin"]["citation"]["line_start"] == 4
     assert not fetch("Point v1.1", filters={"sku": "T1"})["results"]
     assert not fetch("Point v1")["results"]
+
+
+def test_shared_titles_do_not_override_explicit_attachment_evidence(
+    store, admin, tmp_path, monkeypatch
+):
+    protocol = """# Devices UART 协议 V2.1
+
+## 寄存器表
+
+| 地址 | 说明 |
+| --- | --- |
+| 0x81 | SPEED |
+
+[Point 专用 UART 协议](point_only.pdf)
+[T1 专用 UART 协议](sku_only.pdf)
+[Point 专用 I2C 协议](other_bus.pdf)
+[Tool UART V2.11 专用协议](other_version.pdf)
+"""
+    point = "# Point\n" + SECTION + "固定总线地址为 0x41。\n\n" + fixture.EMBED
+    tool = "# Tool\n" + SECTION + fixture.EMBED
+    monkeypatch.setattr(fixture, "PROTOCOL", protocol.encode())
+    folder = fixture.bundle(tmp_path, monkeypatch, point, tool)
+    fixture.sync_products(store, folder)
+    fixture.pack(folder, {})
+    fixture.pack(
+        folder,
+        {
+            f"{name}.pdf": fixture.pdf(name)
+            for name in ("point_only", "sku_only", "other_bus", "other_version")
+        },
+        part="protocol-media",
+    )
+    fixture.apply(store, folder)
+    assert not worker.run(store, once=True).get("failed")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{PRODUCTS},{PDFS},{PROTOCOLS}")
+    with session(create_app(store)) as http:
+
+        def selected(q):
+            result = ask(http, q=q, selection="list")
+            assert "_published_" not in json.dumps(result)
+            return {r["media"]["filename"] for r in result["files"]["results"]}
+
+        assert selected("T1 UART 协议 PDF") == {"point_only.pdf", "sku_only.pdf"}
+        assert not ask(http, q="T1 的通信帧格式")["results"]
+        for stage_no in (1, 2):
+            if stage_no == 2:
+                updated = fixture.bundle(tmp_path, monkeypatch, "# Point\n没有协议。\n", tool, rev="2")
+                fixture.sync_products(store, updated)
+                assert not selected("T1 UART 协议 PDF")
+                assert "_published_" not in json.dumps(ask(http, q="U1 UART 协议 Markdown"))
+            for term in ("协议", "协议文档", "协议正文"):
+                assert selected(f"U1 UART {term} PDF") == {"other_version.pdf"}, (stage_no, term)
+            assert not selected("U1 UART V2.1 协议 PDF")
+            assert not selected("U1 V2.1 协议 PDF")
+            assert selected("U1 UART V2.11 协议 PDF") == {"other_version.pdf"}
+            assert len(selected("列出 U1 UART 协议页引用的 PDF 附件")) == 4
+            assert (
+                "SPEED"
+                in ask(http, q="Can I read register 0x81 in the U1 UART protocol?")["results"][0][
+                    "snippet"
+                ]
+            )
+            assert not ask(http, q="U1 UART 和 CAN 协议寄存器 0x81")["results"]
+
+
+def test_joint_page_with_two_concrete_sku_bindings(store, admin, tmp_path, monkeypatch):
+    point = "# Point\n\n" + SECTION + "\n[T2 专用 UART 协议](T2-uart.pdf)\n\n" + fixture.EMBED
+    protocol = "# Point UART 控制协议\n\n[T2 专用 UART 通信协议](T2-guide.pdf)\n"
+    monkeypatch.setattr(fixture, "PROTOCOL", protocol.encode())
+    folder = fixture.bundle(tmp_path, monkeypatch, point, sku="T1/T2")
+    fixture.sync_products(store, folder)
+    fixture.pack(folder, {"T2-uart.pdf": fixture.pdf("direct")})
+    fixture.pack(folder, {"T2-guide.pdf": fixture.pdf("embedded")}, part="protocol-media")
+    fixture.apply(store, folder)
+    assert not worker.run(store, once=True).get("failed")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{PRODUCTS},{PDFS},{PROTOCOLS}")
+    with session(create_app(store)) as http:
+        for query in ("T2 UART 协议 PDF", "Point UART 协议 PDF", "T1/T2 UART 协议 PDF"):
+            data = files.file_results(ask(http, q=query, selection="list")["files"])
+            assert data["outcome"] == "found" and len(data["results"]) == 2
+            assert {x["sku"] for x in data["results"]} == {"T2"}
+            idx, item = next((i, x) for i, x in enumerate(data["results"], 1) if "protocol_origin" in x)
+            assert item["protocol_origin"]["sku"] == "T1/T2"
+            monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(data).encode())))
+            via = read.request(http, read.parse(["--from-file", str(idx), "--source-sku", "T1/T2"]))
+            assert via["text"].startswith("<MarkdownPreview")
+        assert not ask(http, q="T1 UART 协议 PDF")["files"]["results"]
+        assert not ask(http, q="T2 UART 协议 PDF", filters={"sku": "T1"})["files"]["results"]
+        assert not ask(http, q="T2 UART 协议 Markdown")["files"]["results"]
+        assert ask(http, q="T1/T2 UART 协议 Markdown")["files"]["total"] == 1

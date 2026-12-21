@@ -234,7 +234,7 @@ def _current_protocols(db, rows):
                     item,
                     protocol_sources=live,
                     related_products=[x["product"] for x in live],
-                    _published_codes=tuple(x["sku"] for x in peers),
+                    _published_owners=tuple((x["product"], x["sku"]) for x in peers),
                 )
         elif not current(item):
             continue
@@ -321,7 +321,7 @@ def _shared_sources(db, pages, sources, item, filters):
 
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None):
-    item = {k: v for k, v in asset.items() if k not in {"indexed_version", "_published_codes"}}
+    item = {k: v for k, v in asset.items() if k not in {"indexed_version", "_published_owners"}}
     # Several separately cited product paths may contain the very same
     # export. Keep their IDs and citations separate. Only report equality
     # inside the authorized collection, without disclosing sibling names.

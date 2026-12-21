@@ -616,12 +616,26 @@ def protocol_parents(assets, proofs, *, images=False):
             # Compare the grouped label, then retain the original owner pairs.
             # Never turn individual slash-separated codes into new aliases.
             listed = {part.strip() for part in (row.get("sku") or "").split("/")}
-            published = parent.get("_published_codes") or [s["sku"] for s in sources]
+            published = [sku for _, sku in parent.get("_published_owners", ())] or [
+                s["sku"] for s in sources
+            ]
             codes = {part.strip() for label in published for part in label.split("/")}
             if not codes or "" in codes or codes != listed:
                 continue
-        elif not owner["product"] or owner["sku"] != row.get("sku"):
+        elif not owner["product"]:
             continue
+        elif owner["sku"] != row.get("sku"):
+            # Only the attachment resolver can narrow a joint SKU. The
+            # Markdown parent itself still describes the whole product page.
+            if (
+                not images
+                or row.get("media", {}).get("grouped") is not False
+                or not row.get("sku")
+                or "/" in row["sku"]
+                or row["sku"] not in catalog._skus(parent)
+            ):
+                continue
+            parent = dict(parent, sku=row["sku"])
         parents_by_file[row["asset_id"]] = parent
     return parents_by_file
 
