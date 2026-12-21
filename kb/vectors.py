@@ -116,6 +116,7 @@ def allowed_sources(db, settings):
 def eligible(a, allowed):
     return (
         a["collection"] in allowed
+        and not a.get("distribution_notice")
         and a["revision"] == a["current_revision"]
         and a["availability"] == "available"
         and a["parse_status"] == "ready"
@@ -159,7 +160,7 @@ def scan(store, db, settings, *, verify=False):
             ASSET + " AND revision=current_revision AND collection IN (SELECT value FROM json_each(?))",
             (json.dumps(sorted(allowed)),),
         ):
-            asset = as_asset(r)
+            asset = store.pdf_review.project(as_asset(r))
             if eligible(asset, allowed):
                 if verify:
                     verified_bytes(store, db, asset)

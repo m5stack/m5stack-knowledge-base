@@ -19,8 +19,12 @@ export const productPdf = file => pdfCollections.includes(file.collection) && fi
   && positive(synced(file)?.pages);
 export const pageCitation = c => pdfCollections.includes(c.collection) && positive(c.pages)
   && positive(c.page) && c.page <= c.pages && ['ocr', 'text'].includes(c.extraction);
-export const sourceReview = item => ['mislabeled_report', 'model_conflict', 'marked_nonpublic'].includes(item.source_review)
-  ? '原件待复核，仅供追溯文档出处，请勿用作规格依据。' : '';
+export const sourceReview = item => item.distribution_notice === 'source_only'
+  ? '原件的使用范围待确认，目前仅展示来源。'
+  : ['mislabeled_report', 'model_conflict', 'marked_nonpublic'].includes(item.source_review)
+    ? '原件待复核，仅供追溯文档出处，请勿用作规格依据。' : '';
+export const distributionNotice = item => item.distribution_notice === 'intranet_only'
+  ? '仅限公司内部查阅，请勿外传或提交给外部模型。' : '';
 
 export function uiFlowLabel(asset) {
   if (asset.collection !== 'uiflow2-docs') return '';
@@ -50,6 +54,7 @@ export function mediaSummary(asset) {
     ocr: 'OCR 识别', mixed: `含 ${media.ocr_pages?.length || 0} 页 OCR`, text: '文字层',
     restricted: '限制复制', empty: '无文字层', unreadable: '未提取正文',
   };
+  if (asset.distribution_notice === 'source_only') return '仅提供出处';
   return compact([`${media.pages} 页`, label[media.method]]);
 }
 

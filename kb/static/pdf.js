@@ -1,6 +1,6 @@
 import { api, button, canReadFile, canReadText, compact, dialog, el, idPart, input,
   notify, run, setBusy, status } from './core.js';
-import { pageCitation, productPdf, versionNote } from './media.js';
+import { distributionNotice, pageCitation, productPdf, versionNote } from './media.js';
 import { getBytes, pinnedFile, requestDownload } from './transfer.js';
 
 const segmentSize = 8000;
@@ -104,6 +104,7 @@ export function readPdf(pin) {
     source.textContent = ocr ? 'OCR 识别' : 'PDF 文字层';
     note.textContent = ocr ? '文字由图像识别生成，数值和符号请与 PDF 原页核对。' : '';
     if (!part.text.trim()) note.textContent = '此页没有可提取的文字，请对照 PDF 原页。';
+    note.textContent = compact([distributionNotice(c), note.textContent]);
     note.hidden = !note.textContent;
     lines.textContent = `第 ${c.line_start}–${c.line_end} 行`;
     prior.disabled = !earlier.length;

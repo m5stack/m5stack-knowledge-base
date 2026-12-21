@@ -615,3 +615,32 @@ def test_bad_seal_fails_before_network_without_echoing_input(sealed, monkeypatch
     output = capsys.readouterr()
     assert json.loads(output.out)["error"] == "different_bundle"
     assert "never-echo-untrusted" not in output.out + output.err
+
+
+def test_independent_pdf_review_checks_every_binding_and_denial(sealed, tmp_path, store, guest):
+    from dataclasses import replace
+
+    from kb.pdf_review import Review
+
+    policy = tmp_path / "policy.json"
+    unreviewed = check.Bundle(sealed)
+    by_digest = {h: "approved" for h in unreviewed.receipts}
+    blocked = next(h for h, v in unreviewed.receipts.items() if v["method"] == "mixed")
+    allowed = next(h for h, v in unreviewed.receipts.items() if v["method"] == "text")
+    by_digest.update({blocked: "source_only", allowed: "intranet_only"})
+    put(policy, by_digest)
+    bundle = check.Bundle(sealed, review=policy)
+    assert bundle.seal != unreviewed.seal
+    with pytest.raises(check.Mismatch, match="wrong_pdf_decision"):
+        check.run(guest, bundle)
+    policy_store = replace(store, pdf_review=Review(by_digest))
+    with TestClient(create_app(policy_store), base_url=SITE, client=("127.0.0.1", 12345)) as h:
+        view = check.Reader(h, check.Pace(70))
+        check.run(view, bundle, originals="all", pdf_pages="all")
+        assert view.counts["source_only_denied"] == view.counts["intranet_only"] == 1
+        assert view.counts["direct_bindings"] == 5
+        assert view.counts["originals"] == 7
+        assert view.counts["ocr_pages"] == 0
+    put(policy, {allowed: "intranet_only"})
+    with pytest.raises(check.Mismatch, match="incomplete_pdf_review"):
+        check.Bundle(sealed, review=policy)

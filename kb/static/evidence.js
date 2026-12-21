@@ -1,7 +1,7 @@
 import { api, button, canReadFile, canReadText, collectionName, compact, dialog, el, field,
   heading, icon, idPart, info, input, notify, setBusy, status } from './core.js';
 import { scoreDetails } from './scores.js';
-import { pageCitation, productPdf, sourceReview } from './media.js';
+import { distributionNotice, pageCitation, productPdf, sourceReview } from './media.js';
 import { readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
 
@@ -42,7 +42,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   const body = preview ? el('article', 'evidence guide-preview', el('header', '', name, label))
     : el('article', 'evidence', label, name, catalogNotice(c));
   if (copy) body.append(copyNotice());
-  const warning = sourceReview(c) || sourceReview(result);
+  const warning = sourceReview(c) || sourceReview(result) || distributionNotice(c) || distributionNotice(result);
   if (warning) body.append(el('p', 'media-note', warning));
   const pdf = pageCitation(c);
   if (pdf) {
@@ -51,6 +51,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     const link = canReadText(c.collection) ? button(title, () => readText(c), 'text', 'book') : el('strong', '', title);
     if (canReadText(c.collection)) link.setAttribute('aria-label', `读第 ${c.page} 页`);
     body.append(el('div', 'pdf-evidence', link, el('span', '', c.extraction === 'ocr' ? 'OCR 识别' : 'PDF 文字层')));
+    if (c.extraction === 'ocr') body.append(el('p', 'sub', '数值、引脚号和单位请与 PDF 原页核对。'));
   }
   const review = result.review_required === true;
   if (review) {

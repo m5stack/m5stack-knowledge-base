@@ -5,7 +5,7 @@ export { canDownload, downloadButton, getBytes, requestDownload } from './transf
 import { canEdit } from './access.js';
 import { readText } from './evidence.js';
 import { canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
-  sourceReview, uiFlowLabel, versionNote } from './media.js';
+  distributionNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
 import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, onlinePage } from './center.js';
 
 export const availability = {
@@ -35,6 +35,7 @@ export const roleName = role => Object.hasOwn(roles, role) ? roles[role] : role;
 export function stateLabel(asset) {
   const state = asset.availability;
   if (sourceReview(asset)) return el('span', 'state reference', icon('alert'), '待复核');
+  if (distributionNotice(asset) && state === 'available') return el('span', 'state reference', icon('alert'), '仅限内部');
   if (isCopy(asset) && state === 'available') {
     return Object.assign(el('span', 'state reference', '脱敏副本'), {
       title: '疑似密钥已替换，大小与 SHA-256 均以副本为准。',
@@ -262,6 +263,7 @@ export function openAsset(id, navigate, selection, expected) {
         media ? el('div', 'media-facts', el('strong', '', mediaSummary(asset)),
           el('span', '', compact([roleName(media.role), bytes(asset.size_bytes), `修订 ${asset.revision}`]))) : '',
         versionNote(media),
+        distributionNotice(asset) && el('p', 'media-note', distributionNotice(asset)),
         catalogNotice(asset) || '', redacted ? copyNotice() : '',
         note && el('p', review ? 'media-note' : 'sub', note), actions, message, productSources(asset, selection) || '', meta,
       );

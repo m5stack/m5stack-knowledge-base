@@ -33,7 +33,7 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 1. PDF 命中后，从同一条 `results[].citation` 复制 `doc_id`、`asset_id`、`revision` 和 `page`。HTTP 返回这些字段，MCP 客户端可从 `structuredContent` 读取。物理页从 1 开始，包含封面与空页。
 2. 继续向同一接口发送 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":2,"limit":4000}}`，替换示例值。长页保留 `page`，每次把 `read.next_offset` 作为 `offset`，直到读完。不要把跨页偏移或行号传给该页。`extraction=ocr` 的内容需对照原件核实。表格、图纸、引脚和电气参数尤其要看原页。
-3. 要原件时保留完整文件名、空格和版次。`files.distinct_originals=1` 表示同一版手册的多个可见出处指向相同字节。核对适用产品时仍要看每个出处。`media.method=restricted` 表示仅能按授权取件。没有页码依据时不猜测。
+3. 要原件时保留完整文件名、空格和版次。`files.distinct_originals=1` 表示同一版手册的多个可见出处指向相同字节。核对适用产品时仍要看每个出处。`media.method=restricted` 表示仅能按授权取件。没有页码依据时不猜测。`distribution_notice=source_only` 只展示来源，`intranet_only` 只供公司内部查阅，勿转发给外部模型。
 4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
 5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
 

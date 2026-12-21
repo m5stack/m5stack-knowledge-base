@@ -138,6 +138,23 @@ def guard_output(http, result):
         raise Failure("invalid_response")
 
 
+def distribution(row):
+    if "distribution_notice" not in row:
+        return {}
+    mode = row["distribution_notice"]
+    if (
+        mode not in ("source_only", "intranet_only")
+        or mode == "source_only"
+        and (
+            row.get("availability") != "reference_only"
+            or row.get("parse_status") != "skipped"
+            or {"links", "page", "page_end"}.intersection(row)
+        )
+    ):
+        raise Failure("invalid_response")
+    return {"distribution_notice": mode}
+
+
 def guide_fields(row):
     """Validate a manual link as metadata only. Never fetch it or forward credentials."""
     from ..center import GUIDES, INTERNAL, portal_url, source_url
@@ -369,7 +386,7 @@ def file_results(body):
             or (item["availability"] == "available" and not SHA.fullmatch(item["sha256"]))
         ):
             raise Failure("invalid_response")
-        item.update(guide_fields(row))
+        item.update(guide_fields(row), **distribution(row))
         if "source_review" in row:
             item["source_review"] = reviewed_reference(row)
         if "source_unavailable" in row:
@@ -418,6 +435,7 @@ def original(http, mcp, identifier, sha):
     asset = metadata(http, mcp, "get_original_file", {"asset_id": identifier})
     if asset["asset_id"] != identifier:
         raise Failure("identity_mismatch")
+    distribution(asset)
     if asset["availability"] != "available" or "source_review" in asset:
         raise Failure("not_available")
     if asset["sha256"] != sha:
@@ -436,6 +454,7 @@ def deliver(http, asset, output):
         "outcome": "verified",
         **{k: asset[k] for k in ("asset_id", "sha256", "size_bytes")},
         **guide_fields(asset),
+        **distribution(asset),
     }
 
 

@@ -350,6 +350,8 @@ class Client:
         item = self.call("get_original_file", {"asset_id": asset_id})
         require(item["asset_id"] == asset_id, "identity_mismatch")
         require(item["availability"] == "available", "not_available")
+        notice = item.get("distribution_notice")
+        require(notice in (None, "intranet_only"), "not_available")
         require(item["sha256"] == expected, "digest_mismatch")
         path = f"/api/v1/files/{asset_id}/original"
         size = item["size_bytes"]
@@ -370,7 +372,10 @@ class Client:
             staged.seek(0)
             require(hashlib.file_digest(staged, "sha256").hexdigest() == expected, "digest_mismatch")
             os.link(staged.name, output, follow_symlinks=False)
-        return {"outcome": "verified", "asset_id": asset_id, "sha256": expected, "size_bytes": size}
+        receipt = {"outcome": "verified", "asset_id": asset_id, "sha256": expected, "size_bytes": size}
+        if notice:
+            receipt["distribution_notice"] = notice
+        return receipt
 
 
 def error(identifier, code, label, details=None):

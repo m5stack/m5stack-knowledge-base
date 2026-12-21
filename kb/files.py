@@ -125,8 +125,12 @@ def by_collection(store, db, allowed, *, indexed=False):
           (SELECT v FROM settings WHERE k='index_generation'),
           (SELECT v FROM settings WHERE k='cursor_secret')""").fetchone()
         )
+        # A replacement Store can share this cache across app instances.
+        if store.catalog.get("pdf_review") is not store.pdf_review:
+            store.catalog.clear()
         if store.catalog.get("version") != version:
             _refresh_catalog(store.catalog, db)
+            store.catalog["pdf_review"] = store.pdf_review
         if indexed:
             key = tuple(allowed)
             views = store.catalog["views"]
@@ -149,7 +153,7 @@ def by_collection(store, db, allowed, *, indexed=False):
                 for r in db.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'")
             }
             for row in db.execute(sql, (canonical(missing),)):
-                asset = as_asset(row)
+                asset = store.pdf_review.project(as_asset(row))
                 collection = asset["collection"]
                 if collection in heads:
                     asset["is_current"] = asset.get("commit") == heads[collection]
@@ -478,11 +482,11 @@ def directory(store, db, user: Identity, query: Directory, *, snapshot):
     }
 
 
-def authorize_asset(db, user, asset_id):
+def authorize_asset(store, db, user, asset_id):
     user.require("files.read")
     item = lookup(db, asset_id)
     check(item and item["collection"] in user.allowed("files.read"), 404, "Original not found")
-    return item
+    return store.pdf_review.project(item)
 
 
 def revision_header(value, expected=None):
@@ -608,7 +612,7 @@ def register_files(app, store):
     @router.get("/files/{asset_id}")
     def detail(req: Request, asset_id: str):
         with store.connect() as db:
-            asset = authorize_asset(db, req.state.identity, asset_id)
+            asset = authorize_asset(store, db, req.state.identity, asset_id)
             req.state.audit.update(asset)
             return project(store, db, req.state.identity, asset)
 
@@ -616,10 +620,10 @@ def register_files(app, store):
     def original(req: Request, asset_id: str):
         with store.connect() as db:
             user = req.state.identity
-            asset = authorize_asset(db, user, asset_id)
+            asset = authorize_asset(store, db, user, asset_id)
             data = verified_bytes(store, db, asset)
             user.recheck(db)
-            authorize_asset(db, user, asset_id)
+            authorize_asset(store, db, user, asset_id)
             req.state.audit.update(asset)
             return Response(
                 data,

@@ -76,6 +76,8 @@ def enrich(db, user, citation, asset):
                 citation["path_in_repo"] = asset["path_in_repo"]
         else:
             citation["path"] = asset.get("path_in_repo") or asset["path"]
+    if notice := asset.get("distribution_notice"):
+        citation["distribution_notice"] = notice
     if (page := citation.get("page")) and (media := asset.get("media")):
         last = citation.get("page_end", page)
         citation["pages"] = media["pages"]
@@ -322,6 +324,7 @@ def read(store, db, user, body: TextRequest):
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
     )
     check(item and item["collection"] in user.allowed("text.read"), 404, "Unknown revision")
+    item = store.pdf_review.project(item)
     check(body.asset_id is None or body.asset_id == item["asset_id"], 409, "Citation mismatch")
     check(ready(item), 409, "Text unavailable for this revision")
     verify_index_source(store, db, item)

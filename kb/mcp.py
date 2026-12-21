@@ -222,7 +222,7 @@ def invoke(store, db, user, name, arguments, req):
     if name == "list_files":
         return directory(store, db, user, body)
     if name == "get_original_file":
-        asset = authorize_asset(db, user, body.asset_id)
+        asset = authorize_asset(store, db, user, body.asset_id)
         req.state.audit.update(asset)
         return project(store, db, user, asset)
     if name == "read":

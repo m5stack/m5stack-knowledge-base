@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from fastapi import HTTPException
 
+from .pdf_review import Review
+
 if TYPE_CHECKING:
     from .models import Runtime
 
@@ -124,6 +126,7 @@ class Store:
     catalog: dict = field(default_factory=dict, repr=False, compare=False)
     catalog_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     models: Runtime | None = field(default=None, repr=False, compare=False)
+    pdf_review: Review = field(default_factory=Review.from_env, repr=False, compare=False)
 
     @classmethod
     def from_env(cls):

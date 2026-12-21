@@ -106,7 +106,7 @@ def markdown(raw):
     return raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def rejections(path):
+def rejections(path, *, codes=REVIEW_CODES):
     def unique(pairs):
         result = dict(pairs)
         require(len(result) == len(pairs), "duplicate_rejection")
@@ -121,7 +121,7 @@ def rejections(path):
     require(
         isinstance(data, dict)
         and all(
-            SHA.fullmatch(sha) and isinstance(reason, str) and reason in REVIEW_CODES
+            SHA.fullmatch(sha) and isinstance(reason, str) and reason in codes
             for sha, reason in data.items()
         ),
         "invalid_rejection_map",
@@ -161,9 +161,14 @@ def verify_line(text, row):
 class Bundle:
     """Use source Markdown, attachment manifests and extraction receipts as the oracle."""
 
-    def __init__(self, root, rejected=None):
+    def __init__(self, root, rejected=None, review=None):
         self.root = root
         self.seals = {}
+        self.decisions = {}
+        if review is not None:
+            self.decisions, self.seals["pdf-review.json"] = rejections(
+                review, codes={"approved", "source_only", "intranet_only"}
+            )
         self.rejected, self.rejected_rows = {}, []
         if rejected is not None:
             self.rejected, self.seals["rejections.json"] = rejections(rejected)
@@ -290,6 +295,8 @@ class Bundle:
             if key not in extra and row["status"] != "ok":
                 require(row["status"] in {"blocked", "invalid", "unavailable"}, "unreviewed_link")
                 self.excluded[row["status"]] += 1
+        if review is not None:
+            require(self.receipts.keys() <= self.decisions.keys(), "incomplete_pdf_review")
         self.seal = digest(canonical(self.seals))
         self.stats = {
             "input_sha256": self.seal,
@@ -304,6 +311,7 @@ class Bundle:
             "originals": len(self.objects),
             "original_bytes": sum(self.objects.values()),
             "pdf_methods": Counter(r["method"] for r in self.receipts.values()),
+            "pdf_decisions": Counter(self.decisions.get(h, "unconfigured") for h in self.receipts),
             "readable_pages": sum(
                 r["pages"] for r in self.receipts.values() if r["method"] in {"text", "ocr", "mixed"}
             ),
@@ -439,6 +447,19 @@ def check_file(item, current=True):
         and (rev == item["current_revision"] if current else rev < item["current_revision"]),
         "stale_revision",
     )
+    if current and item.get("distribution_notice") == "source_only":
+        require(
+            item.get("availability") == "reference_only"
+            and item.get("parse_status") == "skipped"
+            and item.get("source") == "product-media"
+            and item.get("ext") == "pdf"
+            and SHA.fullmatch(item.get("sha256") or "")
+            and type(item.get("size_bytes")) is int
+            and item["size_bytes"] > 0
+            and not {"links", "page", "page_end", "source_review"}.intersection(item),
+            "invalid_source_only",
+        )
+        return
     if current and item.get("availability") == "reference_only":
         require(
             item.get("sha256") is None
@@ -575,6 +596,21 @@ class Reader:
         require(ID.fullmatch(asset_id), "bad_citation_asset")
         return self.pair("get_original_file", {"asset_id": asset_id})
 
+    def denied(self, row):
+        """Check direct access using a known ID. Missing download buttons are insufficient."""
+        require(canonical(self.detail(row["asset_id"])) == canonical(row), "source_only_detail")
+        request = {k: row[k] for k in ("doc_id", "asset_id", "revision")}
+        url = f"/api/v1/docs/{row['doc_id']}/revisions/{row['revision']}/text"
+        require(self.http.get(f"{FILES}/{row['asset_id']}/original").status_code == 410, "pdf_download")
+        require(self.http.get(url, params={"page": 1}).status_code == 409, "pdf_text")
+        try:
+            metadata(self.http, True, "read", {**request, "page": 1})
+        except Failure as exc:
+            require(exc.report == {"error": "tool_error", "status": 409}, "unexpected_read_error")
+        else:
+            require(False, "pdf_mcp_read")
+        self.counts["source_only_denied"] += 1
+
     def original(self, row, *, history=False):
         if not history:
             require(canonical(self.detail(row["asset_id"])) == canonical(row), "detail_mismatch")
@@ -607,6 +643,8 @@ class Reader:
         args = {k: row[k] for k in ("asset_id", "doc_id", "revision")}
         args["limit"] = CHUNK
         expected = citation(row)
+        if "distribution_notice" in row:
+            expected["distribution_notice"] = row["distribution_notice"]
         if page is not None:
             media = row["media"]
             args["page"] = page
@@ -677,6 +715,8 @@ def attachment(row, ref, bundle):
         props = {"pages": receipt["pages"], "method": receipt["method"]}
         require(media.get("ocr_pages", []) == (receipt["ocr_pages"] or []), "ocr_page_metadata")
     status = "ready" if props["method"] in {"ocr", "text", "mixed"} else "skipped"
+    if bundle.decisions.get(ref["sha256"]) == "source_only":
+        status = "skipped"
     match(
         row,
         {
@@ -821,6 +861,17 @@ def reconcile(reader, bundle, rows):
     require(all(row.get("sha256") not in bundle.rejected for row in rows), "rejected_original_visible")
     items = {}
     for row in rows:
+        decision = bundle.decisions.get(row.get("sha256"), "approved")
+        require(
+            row.get("distribution_notice") == (None if decision == "approved" else decision),
+            "wrong_pdf_decision",
+        )
+        if decision == "source_only":
+            require(row["availability"] == "reference_only", "pdf_review_bypassed")
+            reader.denied(row)
+        elif decision == "intranet_only":
+            require(row["availability"] == "available", "missing_intranet_pdf")
+            reader.counts["intranet_only"] += 1
         collection = row["collection"]
         if collection not in (PRODUCTS, PROTOCOLS):
             continue
@@ -850,7 +901,7 @@ def reconcile(reader, bundle, rows):
         reader.context = {
             "binding_sha256": digest(canonical([row["collection"], row["path"], row.get("sha256")]))
         }
-        if row["availability"] == "reference_only":
+        if row["availability"] == "reference_only" and row.get("distribution_notice") != "source_only":
             rejected = reviewed_reference(reader, bundle, row, items)
             require(rejected not in retained, "duplicate_reference")
             retained.add(rejected)
@@ -1046,6 +1097,9 @@ def main():
         action="store_true",
         help="Print phase and request totals to stderr every 30 seconds",
     )
+    parser.add_argument(
+        "--pdf-review", type=Path, help="Independent PDF decisions included in the input digest"
+    )
     args = parser.parse_args()
     if args.full:
         args.originals = args.pdf_pages = "all"
@@ -1053,7 +1107,7 @@ def main():
     start = time.monotonic()
     reader = None
     try:
-        bundle = Bundle(args.bundle, args.rejections)
+        bundle = Bundle(args.bundle, args.rejections, args.pdf_review)
         report["input"] = bundle.stats
         require(args.expect is None or args.expect == bundle.seal, "different_bundle")
         pace = Pace(args.qps, args.progress)

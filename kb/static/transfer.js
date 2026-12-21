@@ -2,7 +2,8 @@ import { api, apiResponse, button, bytes, canReadFile, el, idPart, notify, run, 
 import { isCatalog, isCopy } from './center.js';
 
 export const canDownload = asset => canReadFile(asset.collection) && asset.availability === 'available'
-  && !asset.source_review && asset.links?.original === `/api/v1/files/${asset.asset_id}/original`;
+  && !asset.source_review && asset.distribution_notice !== 'source_only'
+  && asset.links?.original === `/api/v1/files/${asset.asset_id}/original`;
 
 const downloadPath = asset => `/files/${idPart(asset.asset_id)}/original`;
 // A citation can identify a file, never authorize a download by itself.
