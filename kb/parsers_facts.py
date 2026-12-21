@@ -95,6 +95,10 @@ def requested_keys(q: str, attribute: str) -> list[str]:
     if attribute:
         return [key_for(attribute)]
     keys = packaging.requested(fold(q))
+    if packaging.assembly(q):
+        if "product_weight" not in keys and not packaging.paired_parts(q):
+            keys.append("product_weight")
+        q = packaging.without_parts(q)
     keys.extend(k for k, rx in QUESTIONS.items() if k not in packaging.CUES and rx.search(q))
     for specific, generic in [
         ("runtime", "battery_capacity"),
@@ -184,11 +188,17 @@ def _cell_signature(item):
     )
 
 
-def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict], bool]:
+def choose_facts(
+    items: list[dict], keys: list[str], q: str, *, assembly=None
+) -> tuple[list[dict], bool]:
     """Keep competing sources. A comparison table cannot overwrite a product spec."""
     candidates = []
     for item in items:
         key = item.get("matched_key", item["key"])
+        if assembly and (key == "product_weight" or key not in keys):
+            if not packaging.mass_row(item, assembly):
+                continue
+            key = "product_weight"
         value = item["value"]
         # The raw-label fallback can find 重量 inside an accessory question.
         # Do not let it bypass the subject selected above.
@@ -233,8 +243,6 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
             value + (item["unit"] or ""),
             re.IGNORECASE,
         ):
-            continue
-        if key == "product_weight" and "裸机" in q and "裸机" not in item["attribute"] + value:
             continue
         # A frequency band alone cannot establish a requested protocol generation.
         if (

@@ -112,6 +112,10 @@ def _policy(rt, ctx, result, body, mode):
         or not titles.public_text(rest)
     ):
         return "input_policy"
+    # An unqualified mass or a related paragraph cannot fill a missing
+    # assembly condition. Preserve separate gross-weight evidence and gaps.
+    if ctx.get("assembly"):
+        return "structured"
     if mode == "facts" and (body.retrieval != "semantic" or not result["results"]):
         return "structured"
     if ctx["unresolved"] and not ctx["scoped"] and not discovery.applies(ctx, mode, rt):

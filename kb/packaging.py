@@ -164,3 +164,128 @@ def requested(text):
     text = _PAIRED.sub(lambda m: "包装和本体" if m.lastgroup else " ", text)
     keys = {key for s in re.split(r"[?？。;；!\n]", text) for key in _fields(s)}
     return [k for k in CUES if k in keys]
+
+
+# A box is a packaging qualifier. A removable part establishes a different
+# measurement. Match its name and inclusion independently of the page title.
+_PART_NAMES = {
+    "plate": r"底板|\bbase plate\b",
+    "base": r"底座|基座|\b(?:base|dock)\b",
+    "stand": r"支架|\b(?:stand|bracket)\b",
+    "battery": r"电池(?:组|包)?|\bbatter(?:y|ies)\b",
+    "antenna": r"天线|\bantennas?\b",
+    "cable": r"线缆|线材|(?:数据|电源|充电|连接)线|\bcables?\b",
+    "strap": r"表带|腕带|\bstraps?\b",
+    "case": r"外壳|保护套|\b(?:case|enclosure)\b",
+    "parts": r"配件|附件|\baccessor(?:y|ies)\b",
+    "other": rf"{ACCESSORY}|键盘|电源适配器|充电器|麦克风|扬声器|喇叭|摄像头|屏幕|手柄|风扇",
+}
+_PART = "|".join(f"(?P<{k}>{v})" for k, v in _PART_NAMES.items())
+_ASSEMBLY = re.compile(
+    r"(?:(?P<minus>不(?:包括|包含|含|带|算上?|计入?|加|装)|未(?:包括|包含|装|含|加|带)|无|没有|去掉?|去除|"
+    r"拆下|拆除|拆掉?|拆去|卸下|卸掉|移除|拿掉|取下|扣除|扣掉|减去|除去|\b(?:without|excluding|minus|not including)\b)"
+    r"|(?P<plus>含有?|包含|包括|带上?|加上?|连同|连|(?<!包)装上?|算上|计入|搭配|\b(?:with|including|plus)\b))"
+    rf"\s*(?:了|原装|标配|随附|the |a |its )?\s*(?:{_PART})",
+    _FLAGS,
+)
+_AFTER = re.compile(
+    rf"(?:{_PART})\s*(?:被|已)?\s*(?:(?P<minus>拆下|拆除|拆掉|卸下|去掉|移除|取下|拿掉|removed|excluded)"
+    r"|(?P<plus>装上|加上|安装后|included|installed))",
+    _FLAGS,
+)
+_BARE = re.compile(
+    r"裸机|光机|(?:只(?:有|算|看|称|要)?|仅(?:有|算|称)?|单独|独立|单看|单个)\s*(?:主机|机身|本体)"
+    r"|(?:主机|机身)(?:单独|单体|本身)"
+    r"|\b(?:bare (?:unit|device|board)|(?:only|just) (?:the )?(?:main )?unit|(?:main )?unit (?:alone|only))\b",
+    _FLAGS,
+)
+_MAIN_ONLY = re.compile(r"(?:^|[（(])\s*(?:主机|main unit)\s*(?:重量|净重|weight|[)）]|$)", _FLAGS)
+_MASS = re.compile(r"(?<![a-z0-9.])\d+(?:\.\d+)?\s*(?:千克|公斤|克|(?:m|k)?g\b|grams?\b)", _FLAGS)
+_MASS_WORD = re.compile(rf"净重|自重|{_WEIGHT}", _FLAGS)
+
+
+def _configuration(text):
+    result = set()
+    for pattern in (_ASSEMBLY, _AFTER):
+        for m in pattern.finditer(text):
+            part = m["other"] or next(name for name in _PART_NAMES if m[name])
+            result.add((part, bool(m["plus"])))
+    if _BARE.search(text):
+        result.add(("body", False))
+    return result
+
+
+def assembly(text):
+    """Return only qualifiers on a mass request, never on a size alone."""
+    if not _MASS_WORD.search(text):
+        return set()
+    parts = [
+        part
+        for part in _JOIN.split(text)
+        if _MASS_WORD.search(part) or not re.search(_SIZE, part, _FLAGS)
+    ]
+    return _configuration(" ".join(parts))
+
+
+def paired_parts(text):
+    """Do not collapse 'with and without' into one attachment state."""
+    return any(not m.lastgroup for m in _PAIRED.finditer(text))
+
+
+def without_parts(text):
+    """A battery qualifying the mass does not ask for its capacity."""
+    return _ASSEMBLY.sub(" ", _AFTER.sub(" ", text))
+
+
+def _supports(required, source):
+    actual = _configuration(source)
+    if _MAIN_ONLY.search(source) and not any(included for _, included in actual):
+        actual.add(("body", False))
+    return required <= actual and not any((name, not included) in actual for name, included in required)
+
+
+def mass_row(item, required):
+    """Keep the full cell and bind any selected original subreading to it."""
+    label = item["attribute"]
+    if item["key"] != "product_weight":
+        if not _MASS_WORD.search(label) or re.search(r"毛重|包装|负载|承重|\bgross\b", label, _FLAGS):
+            return False
+        if not (_configuration(label) or _MAIN_ONLY.search(label)):
+            return False
+    context = label + " " + (item.get("condition") or "")
+    parts = re.split(r"\s+/\s+|[;；\n]", item["value"])
+    matched = [
+        p.strip()
+        for p in parts
+        if len(_MASS.findall(p + " " + (item.get("unit") or ""))) == 1
+        and _supports(required, context + " " + p)
+    ]
+    if len(matched) != 1:
+        return False
+    if len(parts) > 1:
+        item["matched_condition"] = matched[0]
+    return True
+
+
+def mass_prose(snippet, required):
+    """Require a stated mass and its qualifier in one affirmative sentence."""
+    for sentence in re.split(r"[。！？；;\n]|(?<!\d)\. ", snippet):
+        if "|" in sentence or sentence.startswith("#"):
+            continue
+        if re.search(_PACKED, re.sub(_EXCLUDED, "", sentence, flags=_FLAGS), _FLAGS):
+            continue
+        if re.search(
+            r"毛重|未提供|未知|不详|并非|不是|可以|可选|可拆|支持拆",
+            sentence,
+            _FLAGS,
+        ):
+            continue
+        if (
+            len(_MASS.findall(sentence)) == 1
+            and re.search(
+                r"重量|重约|重为|净重|总重|裸机|主机|\b(?:weighs?|weight|mass)\b", sentence, _FLAGS
+            )
+            and _supports(required, sentence)
+        ):
+            return True
+    return False

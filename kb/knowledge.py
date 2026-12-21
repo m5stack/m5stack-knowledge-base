@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import lexical, literal, prose, technical, titles, variants
+from . import lexical, literal, packaging, prose, technical, titles, variants
 from .catalog import _BRAND, _skus, filter_assets, has_spoken_label, names_in_query, spoken_labels
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
@@ -228,7 +228,7 @@ def _ids(assets: dict[str, dict]) -> str:
     return json.dumps(list(assets), separators=(",", ":"))
 
 
-def _fact_results(db, assets, keys, q):
+def _fact_results(db, assets, keys, q, *, assembly=None):
     values = [_ids(assets), PARSER_VERSION]
     sql = """
         SELECT f.* FROM facts f JOIN extracted e USING(asset_id)
@@ -237,7 +237,9 @@ def _fact_results(db, assets, keys, q):
     # New short labels are matched at query time, without changing already
     # published facts. This branch is limited to explicitly named products.
     semantic = bool(set(keys).intersection(technical.TERMS))
-    if keys and not semantic:
+    # A qualifier may be printed in an original field label that predates
+    # the query vocabulary. Retain those rows for local, in-cell validation.
+    if keys and not semantic and not assembly:
         sql += " AND f.key IN (SELECT value FROM json_each(?))"
         lookup = list(keys)
         if "microphone_count" in keys:
@@ -325,7 +327,7 @@ def _fact_results(db, assets, keys, q):
         # "输入电压" is more specific than "电压".
         longest = max(len(x["attribute"]) for x in items)
         items = [x for x in items if len(x["attribute"]) == longest]
-    return choose_facts(items, keys, q)
+    return choose_facts(items, keys, q, assembly=assembly)
 
 
 # SQLite's built-in bm25() uses global document frequencies, even after a SQL
@@ -814,12 +816,24 @@ def query(
             "results": [],
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
+    assembly = packaging.assembly(rest) if not attribute or "product_weight" in keys else set()
+    # If a catalog name also spells the requested measurement, removing
+    # multiple names may have consumed the entire quantity phrase.
+    if not keys and (
+        (assembly and packaging.paired_parts(rest)) or (len(names) > 1 and packaging.assembly(q))
+    ):
+        return {
+            "resolved_filters": resolved,
+            "outcome": "insufficient_evidence",
+            "total": 0,
+            "results": [],
+        }
     literal_key = None
     if scoped and not attribute and not procedure and not resolved.get("series"):
         if not api_question:
             keys = technical.properties(rest, keys)
             unknown = technical.scoped_identifiers(unknown, keys)
-        if not family and not resolved.get("products"):
+        if not assembly and not family and not resolved.get("products"):
             literal_key = literal.key(db, scope, rest, keys)
             if literal_key:
                 # The entire request, including any acronyms, was a single
@@ -837,7 +851,7 @@ def query(
         and (keys or not technical.tare(rest))
         and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
     ):
-        items, conflict = _fact_results(db, scope, keys, rest.strip() or q)
+        items, conflict = _fact_results(db, scope, keys, rest.strip() or q, assembly=assembly)
     if (
         mode == "search"
         and scoped
@@ -967,6 +981,30 @@ def query(
                 ]
                 response["outcome"] = "found"
                 passage_count = None
+    # A single explicit sentence is a reviewable excerpt, never a new
+    # fact. Keep independent fields (in particular gross weight) alongside it.
+    if (
+        assembly
+        and mode == "search"
+        and scoped
+        and len(scope) == 1
+        and not (unknown or family or conflict or api_question or ask_condition or attribute)
+        and not any(r.get("matched_key", r.get("key")) == "product_weight" for r in items)
+    ):
+        passages, count = _passages(
+            db,
+            scope,
+            _terms(rest + " 重量 净重 裸机 主机 weight weighs"),
+            2,
+            support=lambda row, owner: (
+                not _REVIEW_SKIP.search(row["heading"])
+                and packaging.mass_prose(row["snippet"], assembly)
+            ),
+        )
+        if count == 1:
+            passages[0].update(matched_keys=["product_weight"], review_required=True)
+            items.extend(passages)
+            response["outcome"] = "found"
     # A bus immediately followed by 的 can resemble a second model name.
     # Keep it mandatory in FTS and require it in the supporting cell or sentence.
     required = unknown
@@ -988,6 +1026,7 @@ def query(
             scoped=scoped,
             unresolved=unresolved,
             literal=bool(literal_key),
+            assembly=bool(assembly),
             raw_count=raw_count,
             procedure=bool(procedure),
         )
