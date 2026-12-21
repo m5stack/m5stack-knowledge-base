@@ -253,6 +253,10 @@ function fileEvidence(data, showDetail) {
 
 function clarifyFiles(data, notice, list) {
   const prompt = data.clarification || '有多份匹配。请核对对象和版次，选定其中一份。';
+  if (!data.results.length || (data.match_scope === 'product_page'
+      && data.results.every(item => item.collection === 'products-docs'))) {
+    return notify(notice, prompt, 'warn');
+  }
   notify(notice, prompt, 'warn', button('列出全部', list, 'text'));
 }
 

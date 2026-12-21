@@ -50,6 +50,61 @@ def library(store, admin, monkeypatch):
         yield http
 
 
+@pytest.mark.parametrize("query", ["列出 Guide Rail 的所有资料", "Guide Rail 全部文件"])
+def test_product_name_before_guide_vocabulary_in_inventory(library, query):
+    result = ask(library, q=query)["files"]
+    assert result["total"] == 1
+    assert result["resolved_filters"] == {"product": "Guide Rail"}
+
+
+def test_shared_page_is_an_inventory_lead_not_a_sibling_file(library):
+    args = {"q": "列出 X320-B 的全部资料"}
+    result = ask(library, **args)["files"]
+    assert result["outcome"] == "ambiguous" and result["total"] == 1
+    assert result["match_scope"] == "product_page" and result["review_required"]
+    assert result["requested_sku"] == "X320-B"
+    assert result["resolved_filters"] == {"sku": "X320-B"}
+    assert result["results"][0]["collection"] == "products-docs"
+    assert "X320-B" in result["clarification"]
+    for extra in ({"filters": {"sku": "X320-B"}}, {"include_history": True}):
+        assert not ask(library, **args, **extra)["files"]["results"]
+    for term in ("X320-BC", "X320-B XL", "X320-B v2", "X320-B Lite", "X320-B 的固件"):
+        assert not ask(library, q=f"列出 {term} 的全部资料")["files"]["results"]
+
+
+@pytest.mark.parametrize("grant", [None, "search", "text.read"])
+def test_page_inventory_lead_needs_access_to_cited_text(store, client, key, grant):
+    add(store)
+    policy = {"scopes": ["files.read"], "files_collections": ["products-docs"]}
+    if grant:
+        policy["scopes"].append(grant)
+        policy["search_collections" if grant == "search" else "text_collections"] = ["products-docs"]
+    response = client.post(
+        "/api/v1/search",
+        headers=key(**policy),
+        json={"q": "列出 X320-B 所有资料", "mode": "files"},
+    )
+    assert response.status_code == 200
+    info = response.json()["files"]
+    assert info["outcome"] == "not_found" and not info["results"]
+
+
+def test_inventory_never_guesses_between_shared_pages_or_uses_an_old_heading(library, store):
+    q = "X320-B 资料列表"
+    assert ask(library, q=q)["files"]["total"] == 1
+    other = add(store, name="Second Rail", key="second")
+    assert ask(library, q=q)["files"]["total"] == 0
+    add(
+        store,
+        DOC.replace("X320-B", "X320-C"),
+        name="Second Rail",
+        key="second",
+        expected=other["revision"],
+    )
+    result = ask(library, q=q)["files"]
+    assert result["total"] == 1 and result["results"][0]["product"] == "Guide Rail"
+
+
 @pytest.mark.parametrize(
     "q",
     [

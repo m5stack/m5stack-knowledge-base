@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import re
+import sqlite3
 from typing import Literal
 from urllib.parse import quote
 
@@ -388,6 +389,66 @@ def named_file(q, hints=None):
     return any(extension(hints.get(k, "")) in TEXT_TYPES | BINARY_TYPES for k in ("filename", "path"))
 
 
+_INVENTORY = re.compile(
+    r"(?:请\s*)?(?:帮我\s*)?(?:列出|列一下|查找|查一下|找一下|给我|查|找)?\s*"
+    r"(.{1,160}?)\s*(?:的\s*)?(?:(?:所有|全部)\s*(?:的\s*)?(?:产品\s*)?(?:资料|文件)|"
+    r"(?:产品\s*)?(?:资料|文件)列表)\s*[?？。]?"
+)
+
+
+def inventory_target(store, db, allowed, query):
+    """A whole product can be named Guide Rail or contain a staff tool's name."""
+    if media.PRODUCTS not in allowed or not ("资料" in query.q or "文件" in query.q):
+        return
+    if not (match := _INVENTORY.fullmatch(" ".join(query.q.split()))):
+        return
+    from . import product_pages
+
+    subject = match[1].strip()
+    if product_pages._SKU.fullmatch(subject):
+        return subject
+    pages = by_collection(store, db, [media.PRODUCTS], indexed=True)
+    if product_pages.named(pages, subject):
+        return subject
+
+
+def _inventory_page(store, user, query, subject, assets, result):
+    """Offer the product page itself for a printed variant with no files of its own."""
+    from . import product_pages
+    from .retrieval import ready
+
+    if (
+        query.filters
+        or query.include_history
+        or not product_pages._SKU.fullmatch(subject)
+        or media.PRODUCTS not in user.allowed("text.read") & user.allowed("search")
+        or query.evidence_collections
+        and media.PRODUCTS not in query.evidence_collections
+    ):
+        return
+    pages = {a["asset_id"]: a for a in assets if a["collection"] == media.PRODUCTS and ready(a)}
+    if not pages:
+        return
+    try:
+        with store.connect(index=True) as idx:
+            matches = list(product_pages._headers(idx, pages, subject))
+    except sqlite3.Error:
+        return
+    if len(matches) != 1 or len(matches[0][1]) < 2:
+        return
+    page, codes, _, _ = matches[0]
+    code = next(c for c in codes if c.casefold() == subject.casefold())
+    result.update(
+        outcome="ambiguous",
+        resolved_filters={"sku": code},
+        match_scope="product_page",
+        requested_sku=code,
+        review_required=True,
+        clarification=f"{code} 与其他型号共用产品页。未找到已确认属于 {code} 的独立文件。",
+        results=[page],
+    )
+
+
 def _page_choices(db, user, assets, query, raw, result):
     """An exact SKU miss may suggest its verified page, never a sibling SKU."""
     filters = result["resolved_filters"]
@@ -471,7 +532,12 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     literal = named_file(query.q)
     attachment = not literal and media.media_terms(query.q)
     example = uiflow_examples.request(query.q)
-    guide = None if literal or attachment or example else center.manual(store, db, allowed, query)
+    inventory = inventory_target(store, db, allowed, query)
+    guide = (
+        None
+        if literal or attachment or example or inventory
+        else center.manual(store, db, allowed, query)
+    )
     if example:
         allowed = [name for name in allowed if name == media.UIFLOW]
         assets = by_collection(store, db, allowed, indexed=True)
@@ -514,6 +580,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
                 media.review_handbook(result)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result, assets, query.q)
+        if inventory and result["outcome"] == "not_found":
+            _inventory_page(store, user, query, inventory, assets, result)
     if result["outcome"] == "not_found" and user.allowed("search") and not (guide or example):
         from .retrieval import follow_component
 

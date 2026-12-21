@@ -1470,6 +1470,21 @@ def select_files(assets: list[dict], request: dict) -> dict:
     if selection not in ("one", "list"):
         raise ValueError("selection must be one or list")
     _merge_hints(assets, filters, intent)
+    # "This product" is not a scope. A request without a product must not
+    # turn into a list of every readable file after stripping filler words.
+    if (
+        intent.many
+        and not intent.products
+        and not intent.terms
+        and not filters.keys() & {"product", "sku", "doc_id", "asset_id", "path"}
+        and re.search(r"(?:这个|这款|该|此)\s*(?:产品|型号)", q)
+    ):
+        return {
+            "outcome": "ambiguous",
+            "resolved_filters": filters,
+            "results": [],
+            "clarification": "请提供具体产品型号或 SKU，再列出对应资料。",
+        }
     related = (
         intent.purpose in {"base", "adapter", "template", "footprint"}
         or _fold(filters.get("role")) in _AUXILIARY

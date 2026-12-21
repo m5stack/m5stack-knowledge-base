@@ -7,7 +7,7 @@ import re
 from . import center, center_search, knowledge, media, portal, semantic, technical, uiflow
 from .catalog import design_delivery, file_location_target, names_in_query, resolve_query, shared_target
 from .db import check, consistent_read
-from .files import FileQuery, by_collection, find_files, named_file
+from .files import FileQuery, by_collection, find_files, inventory_target, named_file
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers_facts import fold, requested_keys
 from .retrieval import COMPONENTS, ContentQuery, SearchQuery, TextRequest, UnifiedQuery, read, search
@@ -45,6 +45,7 @@ _QUESTION = re.compile(
 )
 _FILE_TARGET = re.compile(
     r"(?:固件|手册|文件|模型|工程|图纸|结构件|封装|源码|硬件设计|"
+    r"(?:所有|全部)\s*(?:的\s*)?(?:产品\s*)?资料|资料列表|"
     r"\b(?:pcb(?:\s*模板|\s+templates?)|(?:3[ -]?d|mechanical)\s+models?)|"
     r"\b(?:firmware|pcb|hardware design|source code|manuals?|step|stp|stl|cad|pdf))\s*[?？]?$",
     re.IGNORECASE | re.ASCII,
@@ -102,7 +103,11 @@ def _file_request(q):
 
 def _implicit_file(store, db, user, scope, body):
     q = body.q
-    if not q.strip() or scope.intersection(center.GUIDES) or not _file_request(q):
+    if not q.strip() or scope.intersection(center.GUIDES):
+        return False
+    if inventory_target(store, db, scope or user.allowed("files.read"), body):
+        return True
+    if not _file_request(q):
         return False
     # A download guide describes how to obtain something. Returning its
     # Markdown file as the requested deliverable would be misleading.

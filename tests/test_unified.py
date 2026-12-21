@@ -493,6 +493,41 @@ def test_explicit_files_use_the_catalog(site, q):
 
 
 @pytest.mark.parametrize(
+    "q", ["列出 Magnolia 的所有资料", "Magnolia 全部产品资料？", "Magnolia 资料列表", "D-007 所有资料"]
+)
+def test_whole_product_inventory_is_a_file_list_in_the_single_search_tool(site, q):
+    result = ask(site, q=q)
+    assert result["retrieval"]["reason"] == "files"
+    assert result["files"] == tool(site, "find_files", q=q)
+    assert result["outcome"] == "found"
+    assert {x["product"] for x in result["files"]["results"]} == {"Magnolia"}
+    assert "Magnolia.step" in {x["path"] for x in result["files"]["results"]}
+
+
+def test_product_inventory_preserves_missing_and_explicit_constraints(site):
+    question = "列出这个产品的所有资料"
+    task = ask(site, q=question)
+    assert task["outcome"] == "ambiguous"
+    assert not task["files"]["results"] and "型号" in task["files"]["clarification"]
+    assert task["files"] == tool(site, "find_files", q=question)
+    narrowed = ask(site, q=question, filters={"product": "Magnolia"}, limit=1)
+    assert narrowed["outcome"] == "found"
+    assert narrowed["files"]["total"] > 1
+    assert narrowed["files"]["next_cursor"]
+    assert ask(site, q="列出 Magnolia XL71 的所有资料")["outcome"] == "not_found"
+    assert (
+        ask(site, q="列出 Magnolia 所有资料", filters={"product": "Jasmine"})["outcome"] == "not_found"
+    )
+
+
+@pytest.mark.parametrize(
+    "q", ["如何上传所有资料", "Magnolia 所有资料里的重量是多少？", "如何导出全部资料？"]
+)
+def test_inventory_words_alone_cannot_override_a_question(site, q):
+    assert "files" not in ask(site, q=q, retrieval="local")
+
+
+@pytest.mark.parametrize(
     "q",
     [
         "Magnolia 结构文件在哪？",
