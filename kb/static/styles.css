@@ -417,6 +417,24 @@ th { background: var(--m5-surface-subtle); font-weight: 550; }
 table button { white-space: nowrap; }
 td { max-width: 360px; min-width: 100px; width: auto; overflow-wrap: anywhere; }
 td:not(:has(button)) { min-width: 132px; }
+.edition-view .edition-table td { min-width: 0; }
+.edition-view .edition-toggle { display: none; }
+@media (max-width: 700px) {
+  .edition-view .edition-toggle { display: inline-flex; padding-inline: 0; font-size: 13px; }
+  .edition-focus:not(.all-columns) { width: 100%; table-layout: fixed; }
+  .edition-focus:not(.all-columns) :is(th, td) { padding: 8px 6px; font-size: 13px; }
+  .edition-focus:not(.all-columns) tr > :not(:first-child, .selected-sku) { display: none; }
+  .edition-focus:not(.all-columns) th:first-child { width: 40%; }
+  .edition-focus:not(.all-columns) .selected-sku { text-align: center; }
+  .edition-rows, .edition-rows :is(caption, tbody, tr) { display: block; width: 100%; }
+  .edition-rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .edition-rows tbody :is(th:first-child, td) {
+    position: static; display: grid; grid-template-columns: 48% 1fr; gap: 12px;
+    max-width: none; padding: 9px 10px; border-right: 0; align-items: center; font-size: 13px;
+  }
+  .edition-rows tbody :is(th, td)::before { content: attr(data-field); font-weight: 500; color: var(--m5-ink); }
+  .edition-rows tbody th:first-child { border-top: 1px solid var(--m5-line-strong); }
+}
 
 @media (hover: hover) and (pointer: fine) {
   .file-row:not(.columns):hover, button.folder-entry:hover { background: var(--m5-surface-subtle); }

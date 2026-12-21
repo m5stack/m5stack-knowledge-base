@@ -46,6 +46,7 @@ function comparisonTable(result) {
     row.forEach((value, j) => {
       const mark = exact && (horizontal ? columns.includes(j) : i && wanted.includes(row[0].toUpperCase()));
       const cell = el(i && j ? 'td' : 'th', mark ? 'selected-sku' : '', value);
+      if (!horizontal && i) cell.dataset.field = header[j];
       if (!i || !j) cell.scope = i ? 'row' : 'col';
       tr.append(cell);
     });
@@ -54,7 +55,22 @@ function comparisonTable(result) {
   table.append(caption, head, body);
   const wrap = el('div', 'table-wrap edition-wrap', table);
   wrap.tabIndex = 0;
-  return wrap;
+  const view = el('div', 'edition-view', wrap);
+  if (!horizontal) {
+    table.classList.add('edition-rows');
+  } else if (exact && new Set(columns).size <= 2) {
+    table.classList.add('edition-focus');
+    if (new Set(columns).size < header.length - 1) {
+      const toggle = button('显示全部型号', () => {
+        const all = table.classList.toggle('all-columns');
+        toggle.setAttribute('aria-expanded', String(all));
+        toggle.textContent = all ? '只看所问型号' : '显示全部型号';
+      }, 'text edition-toggle');
+      toggle.setAttribute('aria-expanded', 'false');
+      view.append(toggle);
+    }
+  }
+  return view;
 }
 
 // A related passage is a reading lead. Only render the source text, without

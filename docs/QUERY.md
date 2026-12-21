@@ -168,7 +168,7 @@ uv run kb query 'M5Burner MacOS' --lan-readonly --collection docs-center \
 
 `match_scope="sku"` 表示返回的证据能定位到 `matched_skus`。单一型号另有 `selected_sku`。`citation.sku` 是原文登记的 SKU，可能是整组或先登记的主型号。使用 `source_lines` 核对节选中的原始行号，表格只压缩对齐空格，省略的非空行用省略号表示。点“读正文”或把对应行号传给 `read.line` 可回读原文。多型号文章的简介可带 `page_skus`、`page_header_line` 和 `identification`，仅说明页面关联。
 
-网页按原有顺序展示对比表，突出所问型号所在的行或列。点击“查看原文节选”可对照表格文本。`match_scope="product_page"` 和 `review_required=true` 需要回读原文。不要根据多项数值的排列顺序给每个型号分配一个值。单查结构化字段时，只有同款原始单元格才能支持明确的型号结论。要同时核对清单、说明或版本记录，直接用一句话搜索。
+网页按原有顺序展示对比表，突出所问型号所在的行或列。小屏幕优先展示所问型号，可以点“显示全部型号”展开其他列。点击“查看原文节选”可对照表格文本。`match_scope="product_page"` 和 `review_required=true` 需要回读原文。不要根据多项数值的排列顺序给每个型号分配一个值。单查结构化字段时，只有同款原始单元格才能支持明确的型号结论。要同时核对清单、说明或版本记录，直接用一句话搜索。
 
 附件的 `media.context` 可标记图片版手册 `illustrated_manual`、协议章节附件 `protocol_section`、产品对比图 `comparison`。通信协议可能仅涉及某颗芯片。检索具体型号时，对比图的文件名和历史目录都不能证明兼容性。
 
