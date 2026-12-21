@@ -62,11 +62,11 @@ _PROTOCOL = re.compile(
     r"\b(?:0x[0-9a-f]+|protocols?|registers?|commands?|packet format|command set|baud rate|opcodes?)\b",
     re.ASCII,
 )
-_INTERFACE = re.compile(
-    r"串口|通信|通讯|制御|レジスタ|寄存器|"
-    r"\b(?:i2c|uart|spi|modbus|rs485|communication|esp[\s-]?now|[akmu]\d{3})\b",
+_BUS = re.compile(
+    r"串口|通信|通讯|\b(?:i2c|uart|spi|modbus|rs485|communication|esp[\s-]?now)\b",
     re.ASCII,
 )
+_INTERFACE = re.compile(_BUS.pattern + r"|制御|レジスタ|寄存器|\b[akmu]\d{3}\b", re.ASCII)
 _PERIPHERAL = re.compile(
     r"(?:外设|传感器|扩展板|ユニット|モジュール)|"
     r"\b(?:unit|module|hat|chain|faces|peripheral|sensor|actuator)\b",
@@ -115,10 +115,10 @@ _TARGET = re.compile(
     re.ASCII,
 )
 _SOFTWARE = re.compile(
-    r"固件(?:更新|还原|重置)|ファームウェア.{0,8}(?:更新|書込|戻)|"
+    r"固件(?:更新|还原|重置)|重刷|刷机|刷入|刷回|刷成|ファームウェア.{0,8}(?:更新|書込|戻)|"
     r"编程模式|调试模式|音声アシスタント|"
     r"\b(?:firmware (?:update|upgrade|restor\w*|flashing)|upload mode|download mode|"
-    r"flashing tool|cli|command line|shell command|curl|adb|pip install|"
+    r"reflash\w*|flashing tool|cli|command line|shell command|curl|adb|pip install|"
     r"(?:terminal|boot|usb|programming|recovery) mode|ssh|"
     r"voice assistant|device registration|account activat\w*)\b",
     re.ASCII,
@@ -128,6 +128,39 @@ _INSTRUCTIONS = re.compile(
     r"読み出|読み取|書き込|送信|切り替|応答|戻り値|チェックサム|"
     r"\b(?:commands?|read|write|send|transmit|query|opcode|responses?|frame|packet|"
     r"checksum|crc\d*|offset|byte order)\b",
+    re.ASCII,
+)
+_PAYLOAD = re.compile(
+    r"打包|对齐|位域|字节序|取值范围|バイト境界|バイト順|ビット幅|設定値|"
+    r"\b(?:align(?:ment)?|endianness|bit fields?|(?:low|high|first|last) bytes?|"
+    r"(?:default|allowed|valid)\b.{0,60}\b(?:range|settings?|values?|limits?))\b",
+    re.ASCII,
+)
+_SCREEN = re.compile(
+    r"菜单|界面|对话框|メニュー|ダイアログ|画面|"
+    r"\b(?:menu|submenu|dialog|checkbox|drop[ -]?down|screen control)\b",
+    re.ASCII,
+)
+_OPTION = re.compile(
+    r"选项|固件|插件|選択肢|ファームウェア|"
+    r"\b(?:options?|settings?|installer|firmware|bin|ide)\b",
+    re.ASCII,
+)
+_INTERACT = re.compile(
+    r"点击|双击|点哪|选哪|选什么|打开|按哪|返回|退出|进入|切换|开启|"
+    r"を押|タップ|クリック|選択|選ぶ|を開|切り替|戻る|"
+    r"\b(?:click|tap|open|choose|go back|press|switch|select)\b",
+    re.ASCII,
+)
+_LOCATION = re.compile(
+    r"(?:哪个|什么|哪一|哪条).{0,6}(?:目录|文件夹)|保存先|保存場所|"
+    r"\b(?:which|what)\s+(?:[\w-]+ ){0,2}(?:directory|folder)\b|"
+    r"\bwhere\b.{0,60}\b(?:saved|logged|written)\b",
+    re.ASCII,
+)
+_NETWORK = re.compile(
+    r"浏览器|网页|网络服务|ブラウザ|ウェブ|"
+    r"\b(?:browser|web page|web app|dashboard|server|localhost)\b",
     re.ASCII,
 )
 _SOFTWARE_CONTEXT = re.compile(
@@ -288,6 +321,31 @@ def _procedure(text):
             return True
         if _PERIPHERAL.search(text) and _CONTROL.search(text):
             return True
+        # A SKU on its own is not a protocol or data bus.
+        if (protocol or _BUS.search(text)) and _PAYLOAD.search(text):
+            return True
+    # A menu choice, save location or service port is an operational
+    # question even if the caller does not say "tutorial" or "setup".
+    if _LOCATION.search(text):
+        return True
+    screen = _SCREEN.search(text)
+    if screen and re.search(r"哪个|哪里|どの|どこ|\b(?:which|what|where)\b", text, re.ASCII):
+        return True
+    if (screen or _OPTION.search(text)) and _INTERACT.search(text):
+        return True
+    if _NETWORK.search(text) and re.search(
+        r"端口|访问地址|ポート|\b(?:port|url|access)\b", text, re.ASCII
+    ):
+        return True
+    if (
+        _NATIVE.search(text)
+        and not _PYTHON.search(text)
+        and (
+            _CONTROL.search(text)
+            or re.search(r"读写|调用|読む|書く|押す|呼び出|\b(?:invoke|call)\b", text, re.ASCII)
+        )
+    ):
+        return True
     if re.search(
         r"フレーム.{0,8}(?:構成|書式|形式|長さ)|(?:帧|报文)格式|校验和|"
         r"\b(?:(?:request|response|data) frame|byte order|checksum (?:example|calculation)|"
@@ -421,6 +479,10 @@ def _query(q, assets):
     # Keep the CAN bus acronym while removing auxiliary verbs in questions.
     if "CAN" not in q:
         text = re.sub(r"\bcan\b", " ", text, flags=re.ASCII)
+    # In an access question "on the same LAN" describes the caller's
+    # location, not the name of a component or mandatory command.
+    if _NETWORK.search(text):
+        text = re.sub(r"\bsame lan\b", " ", text, flags=re.ASCII)
     text = re.sub(
         r"\b(?:could|would|should|does|my|me|need|want|there|it|this|which|its|their|from|get|"
         r"we|our|your|you|any|be|must|these|that|when|via|into|lets?|needed|required|at|up)\b|"
@@ -926,7 +988,6 @@ def _search_pages(db, assets, query, symbols):
     best = {}
     choosing = _CHOICE.search(fold(query.text))
     detail = center_evidence.focus(query.text)
-    steps = {}
     focus = {}
     registering = query.account and _REGISTER.search(fold(query.text))
     for row in rows:
@@ -983,24 +1044,16 @@ def _search_pages(db, assets, query, symbols):
         local = center_evidence.emphasis(
             row, head, body, scope[sid], _keys(scope[sid])[0], weights, detail
         )
-        anchor = (local[0] + context - 1.5 * label, not bare and not label, local[1], score)
+        relevance = local[0] + context - 1.5 * label
+        if choosing and not bare and _SELECT.search(fold(row["snippet"])):
+            # Double the weight of task words on a matching selection step.
+            # A generic "select" elsewhere in the manual must not veto a
+            # section that actually explains the available choices.
+            details = body - _keys(scope[sid])[0]
+            relevance += sum(weights.get(t, 1.0) for t in sorted(details))
+        anchor = (relevance, not bare and not label, local[1], score)
         if sid not in focus or anchor > focus[sid][0]:
             focus[sid] = (anchor, row)
-        if choosing and not bare and _SELECT.search(fold(row["snippet"])):
-            # A repeated article heading can outweigh the actual selection
-            # instruction. Compare the remaining task words inside this page
-            # without changing its score relative to other documents.
-            details = body - _keys(scope[sid])[0]
-            rank = (
-                sum(weights.get(t, 1.0) for t in sorted(details)),
-                local[0],
-                0 if details else -row["citation"]["line_start"],
-                score,
-            )
-            if (details or body and not head - _keys(scope[sid])[0]) and (
-                sid not in steps or rank > steps[sid][0]
-            ):
-                steps[sid] = (rank, row)
 
     # Require support for the actual task as well as its framework. Showing
     # hundreds of pages merely repeating a common word obscures useful hits.
@@ -1026,7 +1079,7 @@ def _search_pages(db, assets, query, symbols):
         return exact, quality, preferred, title, role, intro, size
 
     ranked.sort(key=order, reverse=True)
-    return ranked, {sid: steps.get(sid, item)[1] for sid, item in focus.items()}
+    return ranked, {sid: item[1] for sid, item in focus.items()}
 
 
 def _result(rows, total):

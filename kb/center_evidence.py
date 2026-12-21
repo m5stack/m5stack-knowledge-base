@@ -20,7 +20,7 @@ _INDEX = re.compile(
     r"目次|目录|总览|一覧表|一覧表示|\b(?:overview|table of contents|index|summary)\b", re.ASCII
 )
 _DETAIL = re.compile(
-    r"参数|请求|字段|字节|分量|返回|取值|选项|データ|パラメータ|リクエスト|"
+    r"参数|请求|字段|字节|分量|返回|取值|选项|データ|パラメータ|リクエスト|フィールド|オプション|"
     r"\b(?:parameters?|options?|fields?|values?|arguments?|flags?|bytes?)\b",
     re.ASCII,
 )
@@ -58,6 +58,12 @@ _TOOL = re.compile(
 _INVOKE = re.compile(r"^\s*(?:[$>]\s*)?(?:sudo\s+)?([a-z0-9]+)(?:\.[\w.-]+)?\s+\S", re.ASCII)
 _STEP = re.compile(r"^[-*]?\s*([0-9]{1,2})\\?[.、)．]\s*")
 _PORT = re.compile(r"\b(?:tty\w*[./]|com[0-9]+)\w+", re.ASCII)
+_PORT_NUMBER = re.compile(r"(?:\bport\b|端口|ポート)[*`\s:：=]{0,10}\d{1,5}\b", re.ASCII)
+_SETTING = re.compile(
+    r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}\b|"
+    r"\b\w+\s*=\s*\w+(?:(?:\.|->)\w+)+\s*[;(]",
+    re.ASCII,
+)
 _SEQUENCE = re.compile(
     r"步骤|操作流程|手順|流れ|\b(?:steps|instructions|workflow|procedure|walkthrough)\b",
     re.ASCII,
@@ -155,6 +161,16 @@ def emphasis(row, heading, body, asset, labels, weights, detail):
             score *= 1.35 if detail.parameters else 1.1
     if detail.port and _PORT.search(content):
         score *= 1.3
+    # Within this page, prefer a concrete value or assignment when
+    # requested. A repeated heading without matching body text is not
+    # evidence of the requested field, flag or service port.
+    if body and (
+        detail.parameters
+        and _SETTING.search(row["snippet"])
+        or detail.port
+        and _PORT_NUMBER.search(content)
+    ):
+        score += value(body)
     if detail.command and (call := _INVOKE.match(content)) and call[1] in detail.tools:
         # The invocation itself is more useful than a description of the
         # named client in a quick-start paragraph.
