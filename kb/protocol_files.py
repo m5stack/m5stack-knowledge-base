@@ -54,27 +54,50 @@ def request(q):
     return None
 
 
-def _owners(row, text, filters):
+def _target_owner(sources, rows, text):
+    """Resolve the complete device label before filtering by files or chip titles.
+
+    A shared protocol title can contain a hardware version too. A shorter
+    owner must never consume that version as a qualifier on the protocol.
+    """
+    best = 0
+    owners = set()
+    for row in (*sources, *rows):
+        if row.get("evidence_collection") == media.PROTOCOLS:
+            continue
+        for owner in row.get("protocol_sources") or (row,):
+            pair = owner.get("product"), owner.get("sku")
+            if not all(pair) or pair in owners:
+                continue
+            names = list(pair)
+            if "所在产品页" in text:
+                names.extend(s.strip() for s in pair[1].split("/"))
+            for label in map(catalog._spelling, names):
+                n = len(label)
+                if n < best or not n or not text.startswith(label):
+                    continue
+                if re.match(r"[a-z0-9._+-]", text[n:]):
+                    continue
+                if n > best:
+                    best = n
+                    owners.clear()
+                owners.add(pair)
+    rest = text[best:].strip()
+    if re.match(r"(?:v\s*\d|(?:pro|lite|plus|adv|mini|max)\b)", rest, _FLAGS):
+        return set(), rest
+    return owners, rest
+
+
+def _owners(row, pairs, filters):
     """Only complete published pairs. Never cross-join a shared file's lists."""
     for owner in row.get("protocol_sources") or (row,):
-        if not all(owner.get(k) for k in ("product", "sku")):
+        if (owner.get("product"), owner.get("sku")) not in pairs:
             continue
-        if any(
-            k in filters and catalog._spelling(filters[k]) != catalog._spelling(owner[k])
+        if all(
+            k not in filters or catalog._spelling(filters[k]) == catalog._spelling(owner[k])
             for k in ("product", "sku")
         ):
-            continue
-        names = [owner["product"], owner["sku"]]
-        if "所在产品页" in text:
-            names.extend(s.strip() for s in owner["sku"].split("/"))
-        for label in sorted(map(catalog._spelling, names), key=len, reverse=True):
-            if not text.startswith(label):
-                continue
-            rest = text[len(label) :]
-            if not label or re.match(r"[a-z0-9._+-]", rest):
-                continue
-            yield owner, rest.strip()
-            break
+            yield owner
 
 
 def _proof(pages, owner):
@@ -188,6 +211,7 @@ def select(store, db, assets, sources, query, *, citation):
     parents = media.protocol_parents(items, sources, images=True)
     pages = {r["path"]: r for r in sources if r["collection"] == media.PRODUCTS}
     text = _OWNER.sub("", catalog._spelling(query.q))
+    targets, rest = _target_owner(sources, assets.protocol_records if assets else (), text)
     rows = []
     pairs = set()
     for row in items:
@@ -201,7 +225,7 @@ def select(store, db, assets, sources, query, *, citation):
             or not row.get("evidence_line")
         ):
             continue
-        for owner, rest in _owners(parent or row, text, criteria):
+        for owner in _owners(parent or row, targets, criteria):
             page = _proof(pages, owner)
             if row["collection"] != media.PROTOCOLS and not page:
                 continue

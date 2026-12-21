@@ -227,3 +227,49 @@ def test_text_uses_only_the_matching_section_and_table_key(catalog):
         assert not ask(catalog, q=f"Point {label} 控制的通信帧格式")["results"]
     assert "UART" in ask(catalog, q="Tool 的 UART 协议")["results"][0]["snippet"]
     assert not ask(catalog, q="Tool 的 UART 协议波特率是多少")["results"]
+
+
+def test_version_in_shared_title_cannot_replace_the_product_version(
+    store, client, key, tmp_path, monkeypatch
+):
+    # Both revisions really do link the same bytes at different lines.
+    products = fixture.products
+    monkeypatch.setattr(products, "BASE", [products.item(), products.item("Point v1.1", "T1-V11")])
+    monkeypatch.setattr(fixture, "PROTOCOL", PROTOCOL.replace("ModuleCAN", "Point v1.1").encode())
+    root = fixture.bundle(
+        tmp_path,
+        monkeypatch,
+        "# Point\n" + SECTION + fixture.EMBED,
+        "# Point v1.1\n\n" + SECTION + fixture.EMBED,
+    )
+    fixture.sync_products(store, root)
+    fixture.pack(root, {})
+    fixture.pack(
+        root, {"commands.pdf": fixture.pdf("v1.1"), "plot.png": fixture.png()}, part="protocol-media"
+    )
+    fixture.apply(store, root)
+    assert not worker.run(store, once=True).get("failed")
+
+    auth = key(
+        scopes=["search", "text.read", "files.read"],
+        text_collections=ALL,
+        files_collections=ALL,
+        search_collections=ALL,
+    )
+
+    def fetch(name, **kw):
+        query = {"q": f"列出 {name} 的通信协议附件", **kw}
+        return (
+            client.post("/api/v1/search", headers=auth, json=query).raise_for_status().json()["files"]
+        )
+
+    first = fetch("Point")["results"]
+    second = fetch("Point v1.1")["results"]
+    assert len(first) == len(second) == 2
+    for a, b in zip(first, second, strict=True):
+        assert a["source_citation"] == b["source_citation"] and a["asset_id"] == b["asset_id"]
+        assert a["protocol_origin"]["sku"] == "T1" and b["protocol_origin"]["sku"] == "T1-V11"
+        assert a["protocol_origin"]["citation"]["line_start"] == 3
+        assert b["protocol_origin"]["citation"]["line_start"] == 4
+    assert not fetch("Point v1.1", filters={"sku": "T1"})["results"]
+    assert not fetch("Point v1")["results"]
