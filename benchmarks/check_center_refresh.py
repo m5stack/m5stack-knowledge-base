@@ -223,7 +223,7 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
                 "page_metadata",
             )
             content = read_local(folder, "pages/" + p.path, store.max_bytes)
-            asset = files.authorize_asset(db, reader, item["asset_id"])
+            asset = files.authorize_asset(store, db, reader, item["asset_id"])
             require(
                 verified_bytes(store, db, asset) == content
                 and hashlib.sha256(content).hexdigest() == p.sha256,
@@ -242,13 +242,13 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
                     "withdrawn_blob",
                 )
                 try:
-                    files.authorize_asset(db, reader, prior["asset_id"])
+                    files.authorize_asset(store, db, reader, prior["asset_id"])
                 except HTTPException as exc:
                     require(exc.status_code == 404, "withdrawn_status")
                 else:
                     raise Mismatch("withdrawn_visible")
             elif path not in current or prior["asset_id"] != current[path]["asset_id"]:
-                pinned = files.authorize_asset(db, reader, prior["asset_id"])
+                pinned = files.authorize_asset(store, db, reader, prior["asset_id"])
                 require(
                     all(
                         pinned[k] == prior[k]
