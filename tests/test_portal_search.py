@@ -1,10 +1,43 @@
 """Synthetic guides only. Use the same parser, index and citation path as live reads."""
 
+import re
 import sqlite3
 
 import pytest
 
 from kb import knowledge, portal, titles
+
+
+def test_mixed_script_alias_boundaries_and_longest_match():
+    # Keep the simple longest-first implementation as the reference for
+    # each alias and its boundaries. The lookup uses separate automata.
+    reference = re.compile(
+        "|".join(
+            rf"\b{re.escape(w)}\b" if w.isascii() else re.escape(w)
+            for w in sorted(portal._SAME, key=lambda w: (-len(w), w))
+        ),
+        re.ASCII,
+    )
+
+    def slow(text):
+        found = set()
+
+        def take(match):
+            found.add(portal._SAME[match[0]])
+            return " "
+
+        text = re.sub(r"[_+.-]+", " ", portal.fold(text))
+        text = re.sub(r"\bknowledge\s+base\b", "knowledgebase", text, flags=re.ASCII)
+        return found.union(w for w in knowledge._tokens(reference.sub(take, text)) if len(w) > 1)
+
+    for word in portal._SAME:
+        for example in (
+            word,
+            "A" + word + "7",
+            "登录" + word.upper() + "客户端",
+            word + ".knowledge-base",
+        ):
+            assert portal._terms(example) == slow(example)
 
 
 @pytest.fixture

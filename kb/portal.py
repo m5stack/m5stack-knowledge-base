@@ -66,10 +66,15 @@ _GROUPS = (
 )
 _EXPAND = {words[0]: words for words in map(str.split, _GROUPS)}
 _SAME = {name: key for key, names in _EXPAND.items() for name in names}
-_ALIAS = re.compile(
-    "|".join(rf"\b{w}\b" if w.isascii() else w for w in sorted(_SAME, key=lambda x: (-len(x), x))),
-    re.ASCII,
+_SORTED = sorted(_SAME, key=lambda x: (-len(x), x))
+# Split disjoint alphabets so the regex engine can skip non-matching
+# prefixes. Only one pair of word boundaries is needed for ASCII.
+_ASCII = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in _SORTED if w.isascii()) + r")\b", re.ASCII
 )
+_CJK = re.compile("|".join(re.escape(w) for w in _SORTED if not w.isascii()))
+_SEP = re.compile(r"[_+.-]+")
+_KNOWLEDGE_BASE = re.compile(r"\bknowledge\s+base\b", re.ASCII)
 _LOCAL = re.compile(
     r"内网|内部|公司|局域网|同事|员工|文档中心|企业内|团队私有|\b(?:intranet|internal|staff)\b",
     re.ASCII,
@@ -325,8 +330,12 @@ def _terms(text):
         words.add(_SAME[m[0]])
         return " "
 
-    text = re.sub(r"[_+.-]+", " ", fold(text))
-    text = _ALIAS.sub(collect, re.sub(r"\bknowledge\s+base\b", "knowledgebase", text, flags=re.ASCII))
+    text = _SEP.sub(" ", fold(text))
+    if "knowledge" in text:
+        text = _KNOWLEDGE_BASE.sub("knowledgebase", text)
+    text = _ASCII.sub(collect, text)
+    if not text.isascii():
+        text = _CJK.sub(collect, text)
     return words.union(w for w in knowledge._tokens(text) if len(w) > 1)
 
 
@@ -707,6 +716,7 @@ def _rank(db, query):
     best = {}
     excerpts = {}
     introductions = {}
+    sections = {}
     for sid, page in scope.items():
         if not query.measurement and (score := query.score(page, passage=True)):
             best[sid] = score
@@ -719,7 +729,9 @@ def _rank(db, query):
         sid = row["citation"]["asset_id"]
         page = scope[sid]
         section = "" if row["heading"] == page.asset.get("title") else row["heading"]
-        heading = _terms(section)
+        if section not in sections:
+            sections[section] = _terms(section), _phrase(section)
+        heading, phrase = sections[section]
         bare = bool(_HEADING.fullmatch(row["snippet"]))
         body = set() if bare else _terms(row["snippet"])
         if not query.words.intersection(heading | body):
@@ -740,7 +752,7 @@ def _rank(db, query):
             introduced = introductions[sid]
         if query.measurement and not query.words.intersection(body | heading) - _QUANTIFIERS:
             continue
-        score = query.score(page, heading, body, _phrase(section), passage=True, introduced=introduced)
+        score = query.score(page, heading, body, phrase, passage=True, introduced=introduced)
         if not score or (bare and row["snippet"].startswith("# ") and sid in best):
             continue
         # Select an excerpt independently from the document score. Prefer
