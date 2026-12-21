@@ -1,81 +1,265 @@
-# 产品附图、PDF 与内嵌协议
+# 更新产品附图、PDF 与内嵌协议
 
-采集器面向已审核的 `products-v1` 产品包。每条记录描述某一版产品页在特定行列的一处引用。产品页、协议正文、附件字节各自有摘要。相同链接可以出现在多个页面，同一份原件也可以有多个来源链接。引用同一协议或同一张图不能证明硬件兼容。
+每次发布都从固定提交准备完整产品包，再按产品页的实际引用收集协议、图片和 PDF。先在隔离副本走完发布和回读，再在目标库重新预览、批准。**产品页与媒体分两次提交。** 第二步失败时，第一步已经生效。提前保存可验证的备份，给修复和回读留出维护时间。
 
-## 准备环境
+- 准备资料时读第 1 至 4 节。只有采集公开附件的 `fetch` 步骤需要访问资料站。文字提取在本机离线完成。
+- 接收封存包时先按第 3、4 节核对审核决定和文件布局，按第 5 节入库、第 6 节回读。复测采集过程需要另存的采集工作目录。
+- 例行更新、链接失效或下架见第 7 节。[产品页同步](PRODUCT-SYNC.md)和[部署运维](OPERATIONS.md)分别说明产品检查点、索引切换与恢复。
 
-在仓库根目录使用项目开发环境。采集和离线核验图片需要 Pillow，PDF 需要 Poppler 的 `pdfinfo`。示例用 `uv run --no-sync --with pillow` 临时加载图片依赖，可换成已经装好依赖的 Python。工具不会读取模型密钥，也不需要登录知识库。以下路径是示例，输出目录应在版本库之外、仅当前用户可读。
+## 1. 固定文档与工具版本
+
+在对应发布版的源码根目录分段执行，遇到失败或需要审核的摘要就停下。下文 `REPLACE_` 均为占位值。各段沿用同一终端里的变量，换终端时从受控记录恢复目录和已核准的摘要。记录实际提交、工具版本、审批摘要、回执和差异。清单、原件、正文、隔离件和审核材料均放在仓库外，不提交到 Git。
+
+维护环境使用 Python 3.11 或更高版本和项目锁文件中的开发依赖，包括 Pillow 和 `pypdfium2==5.15.2`。采集、核验 PDF 时还需 Poppler 的 `pdfinfo`。线上精简环境可能没有这些依赖，给维护命令单独准备同版本环境，不改运行中的服务环境。
 
 ```sh
 umask 077
-PRODUCTS=../approved-products
-DOCS=../docs-checkout
-OUT=../product-media
-uv run --no-sync python -m ops.product_media prepare "$PRODUCTS" "$OUT"
+DOCS=../REPLACE_DOCS_CHECKOUT
+WORK=../REPLACE_NEW_RELEASE
+BUNDLE="$WORK/bundle"
+RUN="$WORK/review"
+mkdir -m 700 "$WORK" "$BUNDLE" "$RUN"
+export UV_PROJECT_ENVIRONMENT="$WORK/environment"
+uv sync --frozen --no-install-project
+PY="$UV_PROJECT_ENVIRONMENT/bin/python"
+PRODUCTS="$BUNDLE/products"
+MAIN="$BUNDLE/media"
+PROTOCOLS="$BUNDLE/protocols"
+PROTO_MEDIA="$BUNDLE/protocol-media"
+TARGET=REPLACE_FULL_TARGET_COMMIT
+PREVIOUS=REPLACE_FULL_PUBLISHED_COMMIT
+"$PY" -m ops.product_sync prepare "$PRODUCTS" "$DOCS" "$TARGET" \
+    --from-commit "$PREVIOUS" > "$RUN/products-prepared.json"
 ```
 
-`prepare` 只读本地文件。它核对公开产品路径、每页 SHA-256、占位内容和重复路径，并写出 `inventory.json`。检查清单里的来源域、文档版本、拒收项和数量。将核准的摘要保存到独立记录，后续使用该值。每次源版本更新都另建输出目录。
+提交号用完整 Git 哈希。首次从空库导入时省略 `--from-commit`。两个来源检查点不同时，为每个起点各写一次该参数。检查起点、目标、入选与跳过项，独立留存 `bundle_sha256`。工具只读本地 Git 对象，不采集未提交的工作区文件。
+
+有 `MarkdownPreview` 明确引用的中文协议时，从同一提交准备 `protocols`，并配套生成 `protocol-media`。只跟随产品页声明的 `static/zh_CN/protocol` 下的路径。核对 `protocol_sha256`、父包 `products_sha256` 和 `references`。引用方共用协议或多 SKU 页面并不能证明各硬件版次兼容。无协议的首次导入只运行下段中的主包 `prepare`，跳过后续协议命令。已发布过协议时先检查撤链影响。
 
 ```sh
-INVENTORY_SHA=REPLACE_WITH_APPROVED_INVENTORY_SHA256
-uv run --no-sync --with pillow python -m ops.product_media fetch "$PRODUCTS" "$OUT" \
-    --docs "$DOCS" --expect "$INVENTORY_SHA" --workers 4 --gib 14
-MANIFEST_SHA=REPLACE_WITH_RECORDED_MANIFEST_SHA256
-uv run --no-sync --with pillow python -m ops.product_media verify "$PRODUCTS" "$OUT" \
+"$PY" -m ops.product_media_protocol "$PRODUCTS" "$DOCS" "$PROTOCOLS" \
+    > "$RUN/protocols-prepared.json"
+"$PY" -m ops.product_media prepare "$PRODUCTS" "$MAIN" > "$RUN/main-inventory.json"
+"$PY" -m ops.product_media prepare "$PROTOCOLS" "$PROTO_MEDIA" --products "$PRODUCTS" \
+    > "$RUN/protocol-inventory.json"
+```
+
+## 2. 逐处核对引用，再采集和验件
+
+`prepare` 从页面重建 `inventory.json`。分别核准两份 `inventory_sha256`。逐项确认来源域、固定版本、产品页摘要、角色、未获准的来源与引用总量。`path`、`line`、`column` 指向源文档，行列从 1 开始。引用式链接记录使用位置。`label`、`section`、`role` 辅助定位相册、引脚、尺寸、原理图和手册，保留多型号原文。
+
+```sh
+INVENTORY_SHA=REPLACE_APPROVED_MAIN_INVENTORY_SHA256
+PROTOCOL_INVENTORY_SHA=REPLACE_APPROVED_PROTOCOL_INVENTORY_SHA256
+"$PY" -m ops.product_media fetch "$PRODUCTS" "$MAIN" --docs "$DOCS" \
+    --expect "$INVENTORY_SHA" --workers 4 --gib 14 --review-oversize
+"$PY" -m ops.product_media fetch "$PROTOCOLS" "$PROTO_MEDIA" --products "$PRODUCTS" \
+    --docs "$DOCS" --expect "$PROTOCOL_INVENTORY_SHA" --workers 4 --gib 14
+```
+
+`--gib` 按输出目录分别计量，先检查总空间。普通原件上限 64 MiB。仅在有隔离复核需求时加 `--review-oversize`，允许将至多 256 MiB 的可识别异常文件放进 `.review`。`.review/items` 的键由 `source_rev`、单个零字节和 URL 顺次按 UTF-8 编码后计算 SHA-256 得到。`.review/objects` 与普通原件分开。HTML 错误页不存档。不要执行附件、自动渲染隔离件或将其算入可交付原件。
+
+采集仅允许代码列明的公开 HTTPS 域和路径，部分厂商 PDF 精确到 URL。获准的 GitHub 分支解析到提交并记录 `resolved_rev`。相对路径仅从固定提交的 `static/zh_CN` 读取。拒绝附带参数、身份信息、签名、越界路径或重定向的地址。不得发送凭据、跟随登录页或关闭 TLS 校验。遇到迁站先核实官方出处，再审查允许列表并重建清单。
+
+取数后对照 `manifest.json`、`summary.json` 与来源差异。单独记录核准的 `manifest_sha256`，随包的 `.sha256` 仅供排查传输错误。以下命令离线重建清单，读取每份原件，复算摘要并检查格式、权限、重复引用和汇总。
+
+```sh
+MANIFEST_SHA=REPLACE_REVIEWED_MAIN_MANIFEST_SHA256
+PROTOCOL_MANIFEST_SHA=REPLACE_REVIEWED_PROTOCOL_MANIFEST_SHA256
+"$PY" -m ops.product_media verify "$PRODUCTS" "$MAIN" \
     --expect "$INVENTORY_SHA" --manifest-sha256 "$MANIFEST_SHA"
+"$PY" -m ops.product_media verify "$PROTOCOLS" "$PROTO_MEDIA" --products "$PRODUCTS" \
+    --expect "$PROTOCOL_INVENTORY_SHA" --manifest-sha256 "$PROTOCOL_MANIFEST_SHA"
 ```
 
-`fetch` 和 `verify` 都会从原文重建清单，摘要不符即停止。`verify` 在本地逐个读取原件、复算摘要、检查类型和权限信息，再核对来源、重复引用的一致性和汇总。`.sha256` 文件可发现意外改动，独立留存的可信摘要才能用于比对整包被替换的情况。核验成功表示清单与实物一致，仍需检查 `summary.json` 中未成功的项目。
+| 查什么 | 如何判断 |
+|---|---|
+| 来源和计数 | `product-media-v1` 的 `source_rev` 为 Git 提交，`products_sha256` 绑定各自的 `products.json`。按来源域、角色、状态、MIME 查看引用次数、独立 URL、独立 SHA-256 和最大页数。`object_bytes` 按内容去重，`referenced_bytes` 按引用累计，各组有交集 |
+| 成功项 | `status=ok` 对应 `objects/<摘要前两位>/<完整摘要>`。按实际字节判别 MIME，逐项核对 `extension_mismatch`。同一版本同一 URL 的状态、原因、内容摘要和解析提交必须一致。不同 URL 指向同一内容时，各处引证都要保留 |
+| 图片 | 核对宽高和首帧，普通动画不保证逐帧核验。超过 6,400 万像素的静态 PNG 只支持非交错 8 位编码的有界流式核验，检查 CRC、行滤波和解压长度。上限 4 亿像素、展开量 1,200,000,000 字节，单文件限时 20 秒。`streamed_png` 要单独检查预览限制 |
+| PDF | 检查页数、加密、`copyable` 和 `printable`。允许 `%PDF-` 开头或紧贴它的 UTF-8 BOM，后者标为 `pdf_bom`。常规文件末尾 4 KiB 内必须有 `%%EOF`。保留原始字节。页数或复制权限未知先停下复核 |
+| 失败项 | `blocked` 为来源未获准，`unavailable` 为取件失败，`invalid` 为格式或容量不合格。核对 `reason` 和原文位置。初始就被拦截的链接不保存 URL 或原始标签。即使 `verify` 成功，也须逐项处置未成功的引用 |
 
-## 同步内嵌协议
+## 3. 复核补充包和禁止发布项
 
-部分产品页通过 `MarkdownPreview` 嵌入通信协议。仅跟随原页中明确声明的 `/zh_CN/protocol/` 路径，从同一 Git 提交提取对应的 Markdown 文件。采集器不会把该目录中其他独立文件自动加入补充包。
+### 选用的大 GIF、特殊 PDF 与历史附件
+
+`large` 只处理主包中 `invalid`、`too_large` 且文件名以 `.gif` 结尾的直接引用。确认隔离件齐备再离线生成。没有合格候选时跳过。复核仍需主包原始清单、`inventory.json` 和 `.review/items`。
 
 ```sh
-PROTOCOLS=../protocol-pages
-MEDIA=../protocol-media
-uv run --no-sync python -m ops.product_media_protocol "$PRODUCTS" "$DOCS" "$PROTOCOLS"
-uv run --no-sync python -m ops.product_media prepare "$PROTOCOLS" "$MEDIA" --products "$PRODUCTS"
-PROTOCOL_INVENTORY_SHA=REPLACE_WITH_APPROVED_PROTOCOL_INVENTORY_SHA256
-uv run --no-sync --with pillow python -m ops.product_media fetch "$PROTOCOLS" "$MEDIA" \
-    --products "$PRODUCTS" --docs "$DOCS" --expect "$PROTOCOL_INVENTORY_SHA"
-PROTOCOL_MANIFEST_SHA=REPLACE_WITH_RECORDED_PROTOCOL_MANIFEST_SHA256
-uv run --no-sync --with pillow python -m ops.product_media verify "$PROTOCOLS" "$MEDIA" \
-    --products "$PRODUCTS" --expect "$PROTOCOL_INVENTORY_SHA" --manifest-sha256 "$PROTOCOL_MANIFEST_SHA"
+LARGE="$BUNDLE/large"
+"$PY" -m ops.product_media_gif "$PRODUCTS" "$MAIN" "$LARGE" --expect "$MANIFEST_SHA"
+GIF_SHA=REPLACE_REVIEWED_GIF_MANIFEST_SHA256
+"$PY" -m ops.product_media_gif "$PRODUCTS" "$MAIN" "$LARGE" \
+    --expect "$MANIFEST_SHA" --verify --manifest-sha256 "$GIF_SHA"
 ```
 
-`products-protocol-v1` 的 `products.json` 关联原产品清单摘要和固定提交。正文在 `pages/static/zh_CN/protocol/` 下。`pages` 用协议标题和引用方原始 SKU 文本辅助检索。`references` 逐处列出原页路径、行列、SKU、原页摘要、协议路径及摘要。处理共享协议时按 `references` 回到各原页，不能从汇总 SKU 拆出兼容关系。该补充包必须单独导入，不能替代产品目录快照。
+只接受超过 64 MiB 且不超过 100 MiB 的 GIF。逐帧解码，画布最多 1,600 万像素，最多 256 帧，总像素不超过 5.12 亿。检查 `gif_frames`、帧数、时长、总像素与各帧矩形面积之和。`auto_preview=false` 表示禁止自动预览。主清单保留原原因，补充包按同一处行列替代失败项，只计一次。不改变通用上传上限。
 
-## 清单和原件
+另两类补充包只接收已独立审核的 `product-media-v1` 清单与对应原件，当前没有通用生成命令。
 
-- `product-media-v1` 的 `source_rev` 是文档 Git 提交，`products_sha256` 对应本包输入的 `products.json`。`entries` 按引用位置排列。`path` 是源仓库路径，`line` 和 `column` 从 1 开始。Markdown 引用式链接记录使用位置。
-- `label`、`section` 和 `role` 来自原文标签、章节和组件。`gallery`、`pinout`、`dimension`、`schematic`、`diagram`、`manual`、`datasheet` 等角色只用于导航。`sku` 保持多型号原文。
-- `status=ok` 的 `sha256` 指向 `objects/<摘要前两位>/<完整摘要>`。每次接收按实际字节判别 MIME。扩展名差异见 `extension_mismatch`。图片记录宽高，BMP 还需核对文件头长度。PDF 必须以 `%PDF-` 或紧贴它的 UTF-8 BOM 起始，末尾 4 KiB 内须有 `%%EOF`。带 BOM 的文件另标记 `validation=pdf_bom`，原件不改写。PDF 记录页数、加密标记、`copyable` 与 `printable`。权限无法确认时使用 `null`。只有 `copyable=true` 的文件才进入后续文字处理。采集器只运行元信息检查，不解密、不提取正文。
-- `blocked`、`unavailable`、`invalid` 分别涵盖未获准来源、下载失败和格式或容量不合格。`reason` 记录简短分类。未获准的初始链接不保存 URL 或原始标签。不要把失败记录或隔离文件当作可用原件。
-- `summary.json` 分域名、角色、状态、MIME 和种类给出引用次数、独立 URL 数、独立 SHA-256 数、字节数和最大页数。`object_bytes` 按内容去重，`referenced_bytes` 按引用累计。各组可能共享原件，不能直接相加。
+- `exceptions` 仅可补主包的 `missing_pdf_eof`。核对本次产品清单摘要、提交、页面摘要和位置。`reviewed_xref_tail` 只适用于 [reviewed_tail](../kb/pdf_text.py) 固定的单一摘要和长度，要求 `%%EOF` 后 10,533 字节完全匹配已审查的尾部形式。不得截断、改写原件或借此接纳其他异常文件。
+- `legacy-media` 仅用于可追溯的旧版 PDF。库内必须有较早的可用产品页修订，路径、摘要、提交及重新解析的文中引用均须匹配。先在保留历史的副本中复核。不具备历史页的空库不能直接套用旧包。旧型号手册不构成当前版次适用的证明。
 
-## 传输与复核
+### 同一份人工决定，两个独立检查
 
-仅允许代码列明的公开 HTTPS 域和路径，少数厂商 PDF 精确到 URL。GitHub 只解析已批准仓库的公开分支，固定提交后读取并记录 `resolved_rev`。本地相对路径限定在源提交的 `static/zh_CN/`，不回退到工作区文件。拒收带参数、身份信息、签名、路径穿越或重定向的地址。不发送凭据，不跟随登录页，不跳过 TLS 验证。若服务迁移，先核对官方出处，审查允许列表再重新准备清单。
+在生成正文前核对原件标题、器件、型号、版本和公开范围。按完整小写 SHA-256 记录禁止发布的字节及理由。`mislabeled_report` 表示报告与标签不符，`model_conflict` 表示型号冲突，`marked_nonpublic` 表示原件标记为非公开。换文件名或增加别名不会改变决定。链接换成新字节后重新审核。
 
-每个来源最多同时两个请求，起始间隔至少 150 毫秒。只对暂时性故障有限重试。较长的限流指示会暂停本轮该域的后续请求。重跑原命令可复用 `.media-cache` 已校验的收据。中断下载需强 ETag、已知总长、分段摘要和正确的 `Content-Range` 才能续传。缓存不能证明远端在同一 URL 下未换文件。需要重新采样时使用新目录并比对两次摘要。
+- 发布端由 [media_policy.py](../ops/media_policy.py) 的 `REJECTED` 执行。新决定需经代码审核并部署到执行同步的版本。`media_sync` 不读取 `--rejections`。预览会核验被拒原件的输入摘要，发布时跳过所有相同字节及其派生正文。
+- 验收端独立保留由人工审核记录形成的私有 JSON 对象，以原件摘要为键，以上述原因代码为值。`check_media_delivery --rejections` 独立校验它，既不从部署代码生成预期，也不打开被拒原件和对应正文对象。拒收表文件摘要参与验收。两端不一致先核对审核原始记录。
 
-普通文件上限为 64 MiB。可为 `fetch` 增加 `--review-oversize`，仅为隔离复核接收至多 256 MiB 的可识别二进制文件。超限文件不能被自动发布或渲染。普通图片检查首帧解码，未对动画的所有帧作保证。超过 6,400 万像素的静态 PNG 仅对受支持的非交错 8 位编码做有界流式校验，检查分块 CRC、行滤波和解压长度，以 64 KiB 块为单位，限制为 4 亿像素和 1,200,000,000 字节展开量，单文件流式检查设 20 秒截止时间。通过时标记 `validation=streamed_png`，下游应按像素限制预览。
-
-`.review/objects/` 与普通对象分开保存，`.review/items/` 的记录用 `SHA256(UTF8(source_rev + "\0" + url))` 对应原始引用，其中分隔符是单个零字节。可识别的异常二进制原件和大型图纸留在这里，HTML 错误页不存档。清单、收据、原件、隔离件和复核记录均留在私有工作目录，不能提交到代码仓库。
-
-下游渲染可复制且允许打印的 PDF 时，应给渲染进程提供可读的字体配置和可写的独立缓存。先分别测量首次和重复渲染，再排查超时。图纸可能没有文本层，需保留原件和页面预览入口。
-
-## 超大 GIF 的受限补充包
-
-审核主清单后，可单独验证已隔离的产品 GIF。输入为直接源链接、超过 64 MiB 且不超过 100 MiB 的原件。此步骤离线执行，无法替代主清单的 `verify`。如无适用文件，无需运行。
+可在维护环境先检查两份决定是否一致。此步骤只核对映射，后续仍须单独验收。
 
 ```sh
-LARGE=../product-media-large
-uv run --no-sync --with pillow python -m ops.product_media_gif "$PRODUCTS" "$OUT" "$LARGE" \
-    --expect "$MANIFEST_SHA"
-uv run --no-sync --with pillow python -m ops.product_media_gif "$PRODUCTS" "$OUT" "$LARGE" \
-    --expect "$MANIFEST_SHA" --verify --manifest-sha256 REPLACE_WITH_RECORDED_GIF_MANIFEST_SHA256
+REJECTIONS="$RUN/rejections.json"
+"$PY" - "$REJECTIONS" <<'PY'
+import sys
+from pathlib import Path
+from benchmarks.check_media_delivery import rejections
+from ops.media_policy import REJECTED
+
+reviewed, digest = rejections(Path(sys.argv[1]))
+print(len(reviewed), digest)
+raise SystemExit(int(reviewed != REJECTED))
+PY
 ```
 
-每个文件单独逐帧解码核验，限制画布为 1,600 万像素、最多 256 帧、总像素不超过 5.12 亿，检查每帧矩形和文件尾。输出 `validation=gif_frames`、`frames`、`duration_ms`、`total_pixels`（画布宽 × 高 × 帧数）和 `encoded_pixels`（实际帧矩形面积之和）。`auto_preview=false` 表示禁止自动预览。主清单仍保留 `too_large`，补充包不能绕过通用上传限制。按同一来源位置合并统计时，不能重复计算引用。
+`media_extract` 不读取拒收表，会处理清单内所有成功的 PDF。私有采集、提取与发布的授权范围应分别确认。若禁止处理某份原件，停止该包，先解决来源或工具隔离问题。不要通过修改成功状态、手工删行或外发文件完成同步。
+
+## 4. 提取文字、重新绑定与封存
+
+在允许处理原件的 Mac 上用系统 Swift 和 Vision 离线识别。没有 OCR 需求时跳过编译并去掉 `--vision "$VISION"`，只处理原生文字层。所有包保持相同的提取版本和 OCR 设置。跨环境只交付已核验的数据，不运行随资料传入的程序。
+
+```sh
+VISION="$RUN/pdf-vision"
+swiftc -O ops/pdf_vision.swift -o "$VISION"
+for part in media protocol-media exceptions legacy-media
+do
+    test -d "$BUNDLE/$part" || continue
+    "$PY" -m ops.media_extract "$BUNDLE/$part" "$BUNDLE/text" \
+        --vision "$VISION" --workers 3 > "$RUN/$part-extract.log" || exit 1
+done
+```
+
+- 先核对原件大小、摘要、PDF 结构与复制权限。`copyable=false` 只留原件，禁止提取、OCR 或解密。允许复制时再由 PDFium 检查页数和实际复制位。`printable` 单独记录，工具不以它作为 OCR 开关。有额外渲染限制时先停下复核。
+- 原生文字去掉空白后不足 8 个字符的页才尝试 Vision。灰度图长边最多 2,240 像素，最大 4 倍缩放，按最多 8 页一批识别简体中文和英文。仅采用比原文字更长的非空结果。`ocr_pages` 记录实际采用的物理页号，从 1 起，含封面与空页。核对型号、引脚、单位和数值时，回到同一摘要的原件相应页。
+- 核对每包 `documents`、`pages`、`counts`、`ocr_pages` 和 `unknown_page_count`。`text`、`ocr`、`mixed` 可读正文，`empty` 未取得文字，`restricted` 只保留原件。`error` 或权限、页数冲突须先查清。检查 PDFium 版本、原件、字体、缓存权限和 Vision 超时，修复后重跑。
+- 每个有成功 PDF 的分包都要有 `text/<该包 manifest.json 的 SHA-256>.json`，即使全是受限件或拒收件。可读正文保存为 `text/objects/<原件摘要前两位>/<原件摘要>.json.gz`。文件名用原件摘要，正文压缩字节用回执内的 `text_sha256` 核对。
+
+**重新绑定清单与正文。** 更换产品提交、引用位置、下载结果或补充包后，重建受影响的候选并重新执行提取命令。工具按新清单摘要写回执，可复用 `text/receipts` 下原件、版本、权限、页数和 Vision 启用状态均匹配的缓存。不要将旧回执重命名为新摘要。更换 Vision 程序或识别环境时使用新的 `text` 目录重跑所有分包，缓存只区分是否启用 Vision。同一 PDF 在多个包内必须有一致的检查与正文结果。
+
+封存时保留下面的相对布局。只复制本次需要的清单、受控原件和正文对象，核对每个文件的大小与摘要。禁止符号链接。另存工作目录中的 `inventory.json`、`summary.json`、摘要旁证、`.review`、`.media-cache` 和提取缓存。仅凭精简交付包无法重跑采集核验。
+
+| 相对目录 | 交付内容 |
+|---|---|
+| `products`、选用的 `protocols` | 各自的 `products.json` 与 `pages` |
+| `media`、与协议配套的 `protocol-media` | 各自的 `manifest.json` 与 `objects` |
+| 选用的 `large`、`exceptions`、`legacy-media` | 各自的 `manifest.json` 与 `objects`，只含对应的受审材料 |
+| `text` | 本次各分包的提取回执，以及发布所需的正文对象 |
+
+精简包仍可能含仅供审查的原件，应按受控输入保管，不能当作读者下载目录。使用完整五包时，先执行第 6 节离线验收，独立保存 `input.input_sha256`。
+
+## 5. 预览、批准、索引与复核
+
+在与服务同版本的源码根目录，使用服务账号和独立维护环境。重新设置本机的 `PY`、`BUNDLE`、`RUN` 和 `REJECTIONS`，将回执写入新的私有目录。`KB_HOME` 要与本次目标一致，先确认是隔离副本还是正式库。命令行不会自动继承服务的配置。新空库先按[初始化和授权](OPERATIONS.md#初始化和授权)准备。
+
+```sh
+umask 077
+PY=REPLACE_MAINTENANCE_PYTHON
+BUNDLE=REPLACE_REVIEWED_BUNDLE
+RUN=REPLACE_NEW_REVIEW_DIRECTORY
+REJECTIONS=REPLACE_REVIEWED_JSON_FILE
+export KB_HOME=REPLACE_VERIFIED_STATE_DIRECTORY
+test -f "$KB_HOME/manifest.sqlite" || exit 1
+mkdir -m 700 "$RUN"
+PRODUCTS="$BUNDLE/products"
+BACKUP=REPLACE_NEW_BACKUP_DIRECTORY
+"$PY" -m kb.cli backup "$BACKUP" > "$RUN/backup.json"
+BACKUP_SHA=REPLACE_RECORDED_BACKUP_MANIFEST_SHA256
+"$PY" -m kb.cli verify-backup "$BACKUP" --manifest-sha256 "$BACKUP_SHA" \
+    > "$RUN/backup-check.json"
+"$PY" -m ops.product_sync preview "$PRODUCTS" > "$RUN/product-review.json"
+```
+
+核对备份回执、产品包摘要和每个检查点。逐项核查 `changes` 中的 `citations_to_review`。确认 `blocked` 为空，再人工取本次产品预览的 `preview_sha256` 批准。以下两次 `worker --once` 适合未运行常驻解析进程的维护窗口。已有同版本 worker 时，等它处理完并检查任务状态即可。
+
+```sh
+PRODUCT_APPROVAL=REPLACE_APPROVED_PRODUCT_PREVIEW_SHA256
+"$PY" -m ops.product_sync apply "$PRODUCTS" --expect "$PRODUCT_APPROVAL" \
+    > "$RUN/product-receipt.json"
+"$PY" -m kb.cli worker --once
+"$PY" -m ops.media_sync preview "$BUNDLE" > "$RUN/media-review.json"
+```
+
+两个产品来源检查点都须指向本次目标，产品页需全部可用且 `ready`，数量、摘要、产品名、系列与 SKU 均应匹配。只更新同一提交的附件且已满足这些条件时，可以直接做媒体预览。媒体预览和应用都会重新验证输入，由 Pillow 和 PDFium 核对实际文件与申报信息。既有原件也要通过完整性检查。
+
+| 预览字段 | 审核重点 |
+|---|---|
+| `target`、`summary.packages`、`coverage` | 比对提交、分包摘要和每个集合的候选摘要。确认使用了同一份已审资料 |
+| `summary` | 核对 `links`、`accepted`、`excluded`、`excluded_references`、`distinct_originals` 和 `methods`。按路径和行列逐处核对排除原因。一次引用成功不代表文件获准发布 |
+| `collections`、`counts` | 分清引用位置、独立原件、发布记录与私有 `pdf-extractions`。`added` 新增，`metadata` 元数据更新，`content` 内容换版，`promoted` 旧引用补齐实物，`withheld` 旧引用保留受审提示，`unchanged` 沿用已有修订 |
+| `changes` | 核对旧修订、前后摘要、差异字段和引证。新增项与仅推进 `source_rev` 的元数据变化不会逐条出现在这里，同时查 `counts` 和原清单 |
+| `blocked`、`preview_sha256` | 有阻塞、命令失败或未返回批准摘要就停止。不得将产品批准摘要、文件摘要或离线验收摘要用作媒体批准摘要 |
+
+试点旧记录回绑时，程序从首版 `src-` 记录核对产品页、文件名、集合、SKU、所有引用方及已有摘要。底板图还需所属产品的直接引证。冲突须复核原版证据。仅有单一来源、被拒收且原本就是 `reference_only` 的特定旧记录可保留出处提示，不能提供下载或作为规格依据。
+
+```sh
+MEDIA_APPROVAL=REPLACE_APPROVED_MEDIA_PREVIEW_SHA256
+"$PY" -m ops.media_sync apply "$BUNDLE" --expect "$MEDIA_APPROVAL" \
+    > "$RUN/media-receipt.json"
+"$PY" -m kb.cli worker --once
+"$PY" -m kb.cli backfill-pdf-pages > "$RUN/backfill.json"
+"$PY" -m kb.cli verify > "$RUN/verify.json"
+"$PY" -m ops.media_sync preview "$BUNDLE" > "$RUN/media-noop.json"
+```
+
+1. 比对 `published`、各集合数量及覆盖摘要。查看管理页的待处理、失败任务和原件故障。`verify` 校验原件和已就绪索引，仍需单独确认解析任务已完成。
+2. 页码回填针对当前解析版本已就绪、可用的 PDF，包含符合条件的历史修订。核对 `documents`、`pages`、`updated`。已完整时 `updated=0` 正常。若现有正文和重算结果不一致，按[索引切换](OPERATIONS.md#更换解析器与切换索引)排查，勿直接改页码。
+3. 重复预览应无阻塞、无差异，`counts` 只剩 `unchanged`，目标、分包和集合覆盖摘要一致。需要验证重复应用时，单独批准这次无变化预览并核对 `published=0`，不能复用首次批准值。
+
+```sh
+NOOP_APPROVAL=REPLACE_APPROVED_NOOP_PREVIEW_SHA256
+"$PY" -m ops.media_sync apply "$BUNDLE" --expect "$NOOP_APPROVAL" \
+    > "$RUN/media-noop-receipt.json"
+```
+
+## 6. 从读者端独立验收
+
+[check_media_delivery](../benchmarks/check_media_delivery.py) 当前面向存量五包，要求 `products`、`protocols`、`media`、`protocol-media`、`large`、`exceptions`、`legacy-media` 和相应 `text` 都齐备。同步工具可接受部分补充包缺省，验收脚本的输入更严格。缺包时按实际范围逐项回读并记录未覆盖部分，不填造空包，不声称通过五包验收。
+
+```sh
+"$PY" -m benchmarks.check_media_delivery "$BUNDLE" --offline \
+    --rejections "$REJECTIONS" > "$RUN/offline.json"
+CHECK_SHA=REPLACE_APPROVED_INPUT_SHA256
+"$PY" -m benchmarks.check_media_delivery "$BUNDLE" --offline \
+    --rejections "$REJECTIONS" --expect "$CHECK_SHA" > "$RUN/offline-recheck.json"
+```
+
+首次离线验收核对 `passed`、`scope` 和 `input`。按产品和协议原文、历史附件、补充位置、拒收决定、独立原件、PDF 方法和可读页数对账。独立留存 `input.input_sha256`。换机或重新封存后用受信值复核。离线通过只说明输入通过检查，历史产品页仍须在目标库复验。
+
+读者需要访问 `products-docs`、`product-protocols`、`product-images`、`product-pdfs`、`schematics`、`datasheets` 六个集合。不要开放 `pdf-extractions`。在已授权的可信 HTTPS 环境设置服务根地址 `BASE_URL` 和按需使用的 `KB_CA_FILE`。下例先验证局域网匿名只读身份。使用受控只读身份时，配置 `KB_TOKEN_FILE` 并去掉 `--lan-readonly`，分别验证其文件和正文读取权限。不要将凭据写入命令、报告或仓库。
+
+```sh
+"$PY" -m benchmarks.check_media_delivery "$BUNDLE" --rejections "$REJECTIONS" \
+    --expect "$CHECK_SHA" --lan-readonly --qps 20 --progress > "$RUN/delivery-sample.json"
+"$PY" -m benchmarks.check_media_delivery "$BUNDLE" --rejections "$REJECTIONS" \
+    --expect "$CHECK_SHA" --lan-readonly --qps 20 --progress --full > "$RUN/delivery-full.json"
+```
+
+- 每轮都由 HTTP 和 MCP 遍历目录并比对同一代际、原件元数据、正文和来源行。产品与协议 Markdown 全文回读。两端元数据一致后，原件字节流通过 HTTP 读取并校验。发现被拒摘要仍在已发布目录时立即失败。
+- 默认按来源、集合、角色、格式和提取方式抽样原件。每个可读 PDF 绑定抽查首、中、末页和全部 OCR 页，并覆盖可选的空页与长页。`--originals all --pdf-pages unique` 校验所有原件并对每份独立可读 PDF 逐页检查，其余绑定仍抽样。`--full` 按每份绑定回读全部可读页。受限件和无正文的文件不读取正文。
+- 按服务负载设置 `--qps`，允许 1 至 74。核对退出状态、`passed=true`、`scope=delivery`、覆盖模式和各项计数。另用实际检索核对产品相册、尺寸图、主板原理图、共享手册和协议。按返回修订及物理页号复查 OCR 文字，多页长文沿 `next_offset` 读完。验收脚本不评价检索排序、图纸语义或 OCR 内容准确度。
+
+## 7. 周期更新、换图与撤链
+
+每次产品文档发布后按新提交准备完整候选。即使 Git 未变化，也按资料更新频率安排独立的远端重采，识别同一 URL 下的新原件。命令不会自行定时发布。保留上次封存包、审查记录和验收摘要，以提交、页面、角色、行列和 URL 对照两批引用，再比较原件摘要、权限和正文。
+
+| 场景 | 处置 |
+|---|---|
+| 下载中断或限流 | 每个来源最多两个并发请求，启动间隔至少 150 毫秒。长限流会暂停本轮该域请求。等候后，在同一次采集目录重跑 `fetch`，不要重跑 `prepare`。`.media-cache` 可复用已校验收据，续传需强 ETag、总长、分段摘要和正确的 `Content-Range`。重试后重新审核清单 |
+| 原 URL 换图或换 PDF | 周期重采使用新目录，旧缓存不能证明远端未变。核对 `content` 前后摘要，重新提取并核对正文、页数、复制权限和产品版次。按旧修订和新修订分别回读各自字节与证据 |
+| 同一原件被多次引用 | 保留各处原文。相同页面、角色和摘要可合并成一条发布记录，已有 URL 仍在时优先沿用。共享手册与协议核对每个来源页。相同 URL 结果冲突、同一摘要检查信息不一致时，重新采集并复核全部相关分包 |
+| 失效、改名或撤链 | `review_removed_link` 表示旧记录未进入本次候选，`review_removed_source` 表示来源页减少，`review_withdrawal` 表示已有原件将退回线索，`review_removed_text` 表示同一原件将失去正文。先查漏包、网络失败、角色变化和提取设置。确认撤稿后按[撤回流程](OPERATIONS.md#备份恢复与撤回)处置。预览阻塞不会自动下架旧件 |
+| 误公开、所有权冲突 | 需要立即停用时先由管理员按当前修订撤回并复核各别名和共享来源。`withdrawn` 保留已撤回标识与路径，`occupied_path` 和 `foreign_record` 需核实归属。不得改名重发、覆盖他人记录或直接改库。仍有阻塞时保留证据，单独审查迁移方案 |
+| 旧件丢失、暂存失败或批准过期 | 遇到 `repair_original` 或 `original_needs_repair` 先运行 `"$PY" -m kb.cli verify`，按[原件修复](OPERATIONS.md#原件缺失或损坏)恢复相同字节。输入、状态或目录代际改变后，核对实际发布状态，再从受影响步骤重新预览和批准 |
+| 回读差异或验收中途变版 | 记录失败阶段、代际、修订、摘要和页码。核查身份授权、目录分页、来源行和正文回执。在稳定代际重新执行同等范围的验收，保留前后结果。不要以降低覆盖范围或更新预期摘要替代修复 |
