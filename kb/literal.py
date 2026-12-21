@@ -8,7 +8,15 @@ from decimal import Decimal
 from . import lexical, technical
 from .parsers import PARSER_VERSION, _cells
 from .parsers import _unit as _value_unit
-from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS, fold, requested_keys
+from .parsers_facts import (
+    _BUTTON_COUNT,
+    _KEY_COUNT,
+    _MIC_COUNT,
+    LABELS,
+    QUESTIONS,
+    fold,
+    requested_keys,
+)
 
 _PREFIX = re.compile(
     r"^(?:(?:请问|麻烦|请|帮我|帮忙|查一下|查下|查询|告诉我|它|这个产品|这个型号|的)\s*)+"
@@ -53,15 +61,19 @@ def _name(text):
     return _SPACE.sub("", " ".join(fold(text).split()))
 
 
+def _asked_label(bare):
+    if (match := _EXPLICIT.search(bare)) and (_unit(match[1]) or incompatible_current(bare)):
+        # The requested unit will be checked against the selected value.
+        bare = bare[: match.start()] + "多少"
+    return _TAIL.sub("", bare).rstrip()
+
+
 def _variants(query):
     text = fold(query).strip(" ,。?!")
     bare = _PREFIX.sub("", text)
     yield _name(text)
     yield _name(bare)
-    if (match := _EXPLICIT.search(bare)) and _unit(match[1]):
-        # The requested unit will be checked against the selected value.
-        bare = bare[: match.start()] + "多少"
-    asked = _TAIL.sub("", bare).rstrip()
+    asked = _asked_label(bare)
     if asked != bare:
         yield _name(asked)
         yield _name(_FORMAT.sub("", asked))
@@ -228,6 +240,7 @@ _COUNTED = {
     "microphone_count": {"microphone", "audio_codec"},
     "command_count": {"command_count"},
 }
+_NEXT_QUESTION = r"\band\b(?=\s+(?:what|how)\b)"
 
 
 def _count_query(q, keys, key):
@@ -241,6 +254,10 @@ def _count_query(q, keys, key):
         else QUESTIONS.get("microphone" if k == "microphone_count" else k)
         for k in keys
     }
+    if re.search(_NEXT_QUESTION, q, re.ASCII | re.IGNORECASE):
+        # Start at each interrogative so an introductory "at 5 V" stays
+        # shared. A bare "and" may coordinate nouns under one condition.
+        q = re.sub(r"(?ai:\b(what|how)\b)", r",\1", q)
     parts = re.split("[、，,;；和与及]", q)
     return " ".join(
         part
@@ -325,6 +342,10 @@ def reading_filter(q, keys):
     metric = len(keys) <= 1 and _METRIC.search(q)
     suffix = len(keys) <= 1 and _EXPLICIT.search(fold(q))
     unit = suffix and _unit(suffix[1])
+    if suffix and keys and keys[0] in technical.CURRENT_STATES:
+        # A test voltage in a V / mA pair cannot supply the current's unit.
+        if incompatible_current(q) or (unit and unit not in {"a", "ma", "μa", "na"}):
+            return lambda item: False
     qualified = len(keys) == 1 and keys[0] in {"voltage", "current", "standby_current", "sleep_current"}
     limits = [rx for bound, rx in _LIMITS if qualified and bound in q]
     # Component aliases choose a topic, not a physical quantity. Apply the
@@ -476,6 +497,32 @@ def _resolve(table, wanted):
 
 _JOIN = re.compile(r"\s*(?:和|以及|及|与|、|&|\band\b)\s*", re.ASCII)
 _PLAIN_NAME = re.compile(r"[\u3400-\u9fff]{2,24}")
+_ENGLISH_NAME = re.compile(r"[a-z]+(?: [a-z]+){0,3}")
+_QUESTION_BREAK = re.compile(r"[,;。?]+\s*(?:and\b)?|" + _NEXT_QUESTION, re.ASCII)
+_QUESTION_START = re.compile(r"^(?:what(?:['’]s| is| are)|(?:what|how) about)\s+(?:the\s+)?")
+
+
+def _questions(text):
+    """Require an independent interrogative in each clause, not a shared qualifier."""
+    clauses = _QUESTION_BREAK.split(text)
+    if not 2 <= len(clauses) <= 4:
+        return []
+    parts = []
+    for clause in clauses:
+        bare = _PREFIX.sub("", clause.strip())
+        # Keep the unit-bearing question for the usual per-field reading filter.
+        query = _QUESTION_START.sub("", bare).removesuffix("呢").rstrip()
+        if parts and bare.endswith("呢"):
+            query = re.sub(r"^(?:那|还有)\s*", "", query)
+        label = _asked_label(query)
+        if not label or label == bare:
+            return []
+        if current := current_request(query, []):
+            # Only this strict grammar may remove an operating point from
+            # a label. The original question still has to match the reading.
+            label = current[1]["state"] + "电流"
+        parts.append((label, query))
+    return parts
 
 
 def _parts(text, table):
@@ -504,20 +551,32 @@ def coordinated(db, scope, rest, keys, unknown):
     if len(scope) != 1 or len(rest) > 200:
         return None
     text = _PREFIX.sub("", fold(rest).strip(" ,。?!"))
-    if not _JOIN.search(text) or technical.paired_currents(text):
+    pairs = _questions(text)
+    independent = bool(pairs)
+    if not independent and (not _JOIN.search(text) or technical.paired_currents(text)):
         return None
     text = re.sub(r"^what are (?:the )?", "", text)
     explicit = bool(re.search(r"分别(?:是什么|是多少|有哪些)$", text))
     table = _labels(db, scope)
     if not table:
         return None
-    parts = _parts(_TAIL.sub("", text).strip(), table)
-    if not 2 <= len(parts) <= 4 or any(not p or _EXPLICIT.search(p) for p in parts):
-        return None
+    if not independent:
+        parts = _parts(_TAIL.sub("", text).strip(), table)
+        if not 2 <= len(parts) <= 4 or any(not p or _EXPLICIT.search(p) for p in parts):
+            return None
+        pairs = [(part, part) for part in parts]
     found, missing = {}, []
-    for part in parts:
+    for part, query in pairs:
         terms = technical.properties(part, requested_keys(part, ""))
-        if name := _resolve(table, _candidates(part)):
+        candidates = list(_candidates(part))
+        alias = LABELS.get(terms[0]) if independent and len(terms) == 1 and not unknown else None
+        canonical = terms[0] if alias and alias.fullmatch(part) and terms[0] != "display" else None
+        if canonical:
+            # Retain a complete translated name such as "battery capacity"
+            # but never match "battery connector" through the word "battery".
+            # Display labels admit arbitrary prefixes, including model names.
+            candidates.extend(k for k, rows in table.items() if rows[0]["key"] == canonical)
+        if name := _resolve(table, candidates):
             # Always run the normal per-field qualification checks for
             # operating points, sensitivity, addresses and similar quantities.
             qualified = {
@@ -532,17 +591,33 @@ def coordinated(db, scope, rest, keys, unknown):
                 (name,) = qualified
             elif not electrical and set(terms) & _QUALIFIED:
                 return None
-            if name in found:
+            if name in found and not (independent and found[name] == query):
                 return None
-            found[name] = part
-        elif explicit and not unknown and not terms and _PLAIN_NAME.fullmatch(part):
+            found[name] = query
+        elif independent and any(len(table.get(c, ())) > 1 for c in candidates):
+            # Conflicting observations still belong to the normal resolver.
+            return None
+        elif not unknown and (
+            (explicit and not terms and _PLAIN_NAME.fullmatch(part))
+            or (independent and (_PLAIN_NAME.fullmatch(part) or _ENGLISH_NAME.fullmatch(part)))
+        ):
             # An explicit list can include a field with no usable observation.
             # Do not try to look it up again via a looser substring match.
-            missing.append(part)
+            missing.append(canonical or part)
         else:
             return None
-    if not found or (missing and not set(keys).issubset(found)):
+    if not found or (not independent and missing and not set(keys).issubset(found)):
         return None
-    if not missing and not unknown and set(found) == set(keys):
+    if not independent and not missing and not unknown and set(found) == set(keys):
+        return None
+    if (
+        independent
+        and missing
+        and set(found).union(missing) == set(keys)
+        and not any(rows[0]["key"] in missing for rows in table.values())
+        and not any(_EXPLICIT.search(q) for _, q in pairs)
+    ):
+        # Preserve recovery for absent typed fields. A printed reading that
+        # failed validation must not be retried through its broader keyword.
         return None
     return found, missing
