@@ -8,7 +8,10 @@ test identity in BASE_URL / KB_TOKEN_FILE (optional KB_CA_FILE). For each
 protocol an exact hit needs one cited row per available specification and a
 byte-faithful read of each normalized Markdown line, without extra results.
 A partial question also requires insufficient_evidence. Joint passes require
-identical payloads across HTTP and MCP. Scores measure retrieval only.
+identical payloads across HTTP and MCP. A secondary display metric permits
+the parser's whitespace and <br> presentation only in the passage snippet.
+Both require the exact original line on readback. The original strict
+score still determines the exit code. Scores measure retrieval only.
 Model-ranked excerpts remain subject to review. Exit 1 for any miss, 2 on
 invalid input or setup.
 """
@@ -181,6 +184,7 @@ def probe(http, case, revision, tool, retrieval, mcp):
         raise ValueError("Invalid result count")
     lines = case.source.split("\n")
     seen = set()
+    displayed = set()
     ref = None
     for row in rows:
         cite = row["citation"]
@@ -190,14 +194,20 @@ def probe(http, case, revision, tool, retrieval, mcp):
             or number in seen
             or row["product"] != case.page.product
             or row["sku"] != case.page.sku
-            or not _matches(row, case.evidence[number], lines[number - 1])
+        ):
+            continue
+        raw = lines[number - 1]
+        strict = _matches(row, case.evidence[number], raw)
+        if not strict and (
+            row["type"] != "passage"
+            or number in displayed
+            or not _matches(row, case.evidence[number], _plain(raw))
         ):
             continue
         pointer = _location(cite, case.page, revision)
         if ref and ref != pointer:
             raise ValueError("Mixed revisions")
         ref = pointer
-        raw = lines[number - 1]
         result = _read(http, mcp, ref, number, len(raw))
         trace.append(digest(canonical(result)))
         if (
@@ -208,7 +218,9 @@ def probe(http, case, revision, tool, retrieval, mcp):
             or result["offset"] != sum(len(t) + 1 for t in lines[: number - 1])
         ):
             raise ValueError("Mismatched readback")
-        seen.add(number)
+        displayed.add(number)
+        if strict:
+            seen.add(number)
 
     partial = case.kind == "partial"
     expected = "insufficient_evidence" if partial else "found"
@@ -228,6 +240,11 @@ def probe(http, case, revision, tool, retrieval, mcp):
     counts.update(
         passed=int(not counts),
         verified_lines=len(seen),
+        display_verified_lines=len(displayed),
+        display_passed=int(
+            not (flags["wrong_route"] or flags["degraded"] or flags["wrong_outcome"])
+            and len(displayed) == len(case.evidence) == body["total"]
+        ),
         with_judge=int(policy.get("judge") is True),
         with_embedding=int(policy.get("embedding") is True),
         partial_claimed_found=int(partial and body["outcome"] == "found"),
@@ -238,7 +255,7 @@ def probe(http, case, revision, tool, retrieval, mcp):
 
 def evaluate(http, cases, revision, tool, retrieval):
     stats = {k: Counter(passed=0, verified_lines=0) for k in ("http", "mcp")}
-    passed = parity = 0
+    passed = parity = display_passed = 0
     by_kind, by_language = Counter(), Counter()
     for case in cases:
         traces = []
@@ -251,9 +268,10 @@ def evaluate(http, cases, revision, tool, retrieval):
                 counts.update(invalid_response_or_source=1)
             else:
                 counts.update(result)
-                traces.append((trace, result["passed"]))
+                traces.append((trace, result["passed"], result["display_passed"]))
         if len(traces) == 2 and traces[0] == traces[1]:
             parity += 1
+            display_passed += traces[0][2]
             if traces[0][1]:
                 passed += 1
                 by_kind[case.kind] += 1
@@ -262,6 +280,7 @@ def evaluate(http, cases, revision, tool, retrieval):
         "tool": tool,
         "retrieval": retrieval,
         "passed": passed,
+        "display_passed": display_passed,
         "protocol_parity": parity,
         "protocols": stats,
         "passed_by_kind": by_kind,

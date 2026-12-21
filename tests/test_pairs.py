@@ -65,6 +65,9 @@ def test_frozen_checks_and_no_default_requests(monkeypatch, capsys):
         "parity",
         "degraded",
         "route",
+        "projected",
+        "wrong_projection",
+        "projection_read",
     ],
 )
 def test_exact_pair_and_partial(fault):
@@ -102,6 +105,11 @@ def test_exact_pair_and_partial(fault):
         rows[1]["citation"]["revision"] = 2
     elif fault == "line":
         rows[1]["citation"]["line_end"] += 1
+    elif fault in {"projected", "wrong_projection", "projection_read"}:
+        rows[1].update(
+            type="passage",
+            snippet="| 长度 | A:6mm / B:8mm |" if fault != "wrong_projection" else "| 长度 | A:6mm |",
+        )
     else:
         rows[1]["matched_condition"] = "A:6mm" if fault == "condition" else "B:8mm"
 
@@ -120,7 +128,9 @@ def test_exact_pair_and_partial(fault):
             line = SOURCE.splitlines()[n - 1]
             assert int(args["limit"]) == len(line)
             result = {
-                "text": line if fault != "read" else "other",
+                "text": line
+                if fault != "read" and not (fault == "projection_read" and n == 5)
+                else "other",
                 "offset": SOURCE.index(line),
                 "total": len(SOURCE),
                 "citation": dict(ref, line_start=n, line_end=n),
@@ -149,6 +159,10 @@ def test_exact_pair_and_partial(fault):
     with httpx.Client(base_url="https://test.invalid", transport=httpx.MockTransport(respond)) as http:
         summary = pairs.evaluate(http, [case], REV, "search", "auto")
     assert summary["passed"] == int(fault in {"ok", "missing"})
+    assert summary["display_passed"] == int(fault in {"ok", "missing", "projected"})
+    if fault == "projected":
+        for counts in summary["protocols"].values():
+            assert counts["verified_lines"] == 1 and counts["display_verified_lines"] == 2
     assert summary["protocols"]["mcp"]["partial_claimed_found"] == int(fault == "claim")
     assert case.q not in json.dumps(summary)
     if fault == "parity":
