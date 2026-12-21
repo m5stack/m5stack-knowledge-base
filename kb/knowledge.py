@@ -855,7 +855,7 @@ def query(
             "results": [],
         }
     exact = False
-    fields = {}
+    fields = None
     if scoped and not attribute and not procedure and not resolved.get("series"):
         if not api_question:
             keys = technical.properties(rest, keys)
@@ -885,7 +885,7 @@ def query(
         and (keys or not technical.tare(rest))
         and (mode == "facts" or attribute or (q and (keys or names) and not api_question))
     ):
-        if fields:
+        if fields is not None:
             # Apply unit, component and condition checks independently. A
             # quantity in one field must not qualify a neighboring column.
             for name, part in fields.items():

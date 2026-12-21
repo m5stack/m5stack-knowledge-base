@@ -342,10 +342,14 @@ def reading_filter(q, keys):
     metric = len(keys) <= 1 and _METRIC.search(q)
     suffix = len(keys) <= 1 and _EXPLICIT.search(fold(q))
     unit = suffix and _unit(suffix[1])
-    if suffix and keys and keys[0] in technical.CURRENT_STATES:
-        # A test voltage in a V / mA pair cannot supply the current's unit.
-        if incompatible_current(q) or (unit and unit not in {"a", "ma", "μa", "na"}):
-            return lambda item: False
+    # A test voltage in a V / mA pair cannot supply the current's unit.
+    if (
+        suffix
+        and keys
+        and keys[0] in technical.CURRENT_STATES
+        and (incompatible_current(q) or (unit and unit not in {"a", "ma", "μa", "na"}))
+    ):
+        return lambda item: False
     qualified = len(keys) == 1 and keys[0] in {"voltage", "current", "standby_current", "sleep_current"}
     limits = [rx for bound, rx in _LIMITS if qualified and bound in q]
     # Component aliases choose a topic, not a physical quantity. Apply the
@@ -606,7 +610,14 @@ def coordinated(db, scope, rest, keys, unknown):
             missing.append(canonical or part)
         else:
             return None
-    if not found or (not independent and missing and not set(keys).issubset(found)):
+    if not found:
+        # A printed label can fail its unit check (e.g. the frequency
+        # column only lists band names). Do not let the empty-key
+        # fallback treat that same row as an answer to both questions.
+        if independent and not keys and any(_name(part) in table for part in missing):
+            return {}, missing
+        return None
+    if not independent and missing and not set(keys).issubset(found):
         return None
     if not independent and not missing and not unknown and set(found) == set(keys):
         return None

@@ -161,3 +161,13 @@ def test_an_independent_current_question_does_not_constrain_a_count(page, mode):
         result = ask(q, mode)
         assert result["outcome"] == "insufficient_evidence", q
         assert "microphone_count" in result["coverage"]["missing_attributes"][NAME], q
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_failed_measurement_label_cannot_complete_two_untyped_questions(page, mode):
+    ask = page("| 通信频率范围 | 频道 A，频道 B |\n| 插座材质 | 塑料 |\n")
+    for q in ("通信频率范围是什么？外壳颜色是什么？", "外壳颜色是什么？通信频率范围是什么？"):
+        result = ask(q, mode)
+        assert result["outcome"] == "insufficient_evidence"
+        assert not result["results"]
+        assert set(result["coverage"]["missing_attributes"][NAME]) == {"外壳颜色", "通信频率范围"}
