@@ -392,3 +392,38 @@ def test_start_page_uses_the_matching_link_group(db):
     assert first["snippet"] == "M5Burner 说明。"
     assert first["citation"] == knowledge._citation(portal, 10, 10)
     assert not center_search.search(db, [portal], "M5Burner Arduino", 1)["results"]
+
+
+def test_matching_document_title_shows_its_intro_and_keeps_the_source_heading(db):
+    a = page(
+        db,
+        "zh_CN/guide/robot.md",
+        "Robot 快速上手",
+        "# Robot 快速上手\n\n## 1. 功能说明\n\n这是机器人控制工具。\n\n## 2. 激活\n\n按下确认按钮。",
+    )
+    query = "Robot 快速上手"
+    first = center_search.search(db, [a], query, 1)["results"][0]
+    assert first["snippet"] == "这是机器人控制工具。"
+    assert first["citation"] == knowledge._citation(a, 5, 5)
+    titles.score(db, query, [first], knowledge._tokens)
+    assert first["title"] == "Robot 快速上手 › 1. 功能说明"
+    assert first["scores"]["title"] == 1 and first["scores"]["content"] == 0
+
+
+def test_short_field_label_does_not_hide_more_useful_sibling_passage(db):
+    a = page(
+        db,
+        "zh_CN/guide/portal9.md",
+        "Portal9",
+        "# Portal9\n\n## 设备注册\n\n请求接口：\n\n- URL: https://example.org/register\n\n## 下一节\n\n其他内容。",
+    )
+    first = center_search.search(db, [a], "Portal9 设备注册接口", 1)["results"][0]
+    assert first["citation"] == knowledge._citation(a, 7, 7)
+    assert first["heading"] == "设备注册"
+
+
+def test_one_incidental_word_in_a_tutorial_is_weak_evidence(db):
+    a = page(db, "zh_CN/arduino/board9.md", "Board9 示例", "# Board9 示例\n\n所需硬件产品为 Board9。")
+    first = center_search.search(db, [a], "Board9 的产品重量是多少？", 1)["results"][0]
+    assert first["review_required"] is True
+    assert first["type"] == "passage"

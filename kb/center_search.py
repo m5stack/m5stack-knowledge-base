@@ -390,8 +390,11 @@ def _search_pages(db, assets, query):
             continue
         if scope[sid].get("family") == "start" and not query.required <= set(_tokens(row["heading"])):
             continue
+        # "Request URL:" is a label. Prefer the next passage in that section
+        # when it actually provides the URL. Never splice the two citations.
+        label = bool(re.fullmatch(r"[^:\n：]{1,40}[:：]", row["snippet"]))
         score = (
-            len(matches) + len(head),
+            len(matches) + len(head) - label,
             not bare,
             len(row["snippet"]) > 16,
             len(body),
@@ -436,11 +439,26 @@ def _annotate(row, asset):
     return row
 
 
+def _weak(row, asset, query):
+    # A board match plus one generic word does not support a detailed task.
+    keys = _keys(asset)[1]
+    if query.download or query.required.intersection(_TOOLS) - keys:
+        return True
+    if re.fullmatch(r"#{1,6}\s+[^\n]+", row["snippet"]):
+        return True
+    words = query.words - query.required
+    missing = words - keys
+    if len(missing) * 2 > len(words):
+        missing = missing.difference(_tokens(row["heading"]), _tokens(row["snippet"]))
+    return len(missing) * 2 > len(words)
+
+
 def search(db, assets: list[dict], q: str, limit: int) -> dict:
     """Return revision-bound excerpts on authorized, filtered, ready pages."""
     if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(q, str) or len(q) > 2048:
         raise ValueError("Invalid question or limit")
     best = {}
+    query = None
     if not q.strip():
         pages = rank_files(assets, q)
     else:
@@ -457,14 +475,15 @@ def search(db, assets: list[dict], q: str, limit: int) -> dict:
         pages, best = _search_pages(db, assets, query)
     results = []
     for a in pages:
-        row = best.get(a["asset_id"]) or _introduction(db, a, query.required if q.strip() else ())
+        row = best.get(a["asset_id"])
+        # The document title already appears on the result. Use the original
+        # introduction for the excerpt instead of repeating an H1 as evidence.
+        if not row or (
+            re.fullmatch(r"#\s+[^\n]+", row["snippet"]) and fold(row["heading"]) == fold(a.get("title"))
+        ):
+            row = _introduction(db, a, query.required if query else ()) or row
         if row:
-            # Dependency and chapter-only evidence may require another read.
-            if q.strip() and (
-                query.required.intersection(_TOOLS) - _keys(a)[1]
-                or re.fullmatch(r"#{1,6}\s+[^\n]+", row["snippet"])
-                or query.download
-            ):
+            if query and _weak(row, a, query):
                 row["review_required"] = True
             results.append(_annotate(row, a))
         if len(results) >= limit:
