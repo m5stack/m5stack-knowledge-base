@@ -1,0 +1,143 @@
+# 把 M5Stack 企业知识库接入 Agent
+
+知识库的 **MCP** 端点是网页根地址后的 `/mcp`。**Skill** 教 Agent 选择工具、回读引用、处理歧义和核验下载。两者可分开使用。网页顶栏的 **MCP / Skill**（窄屏显示“接入”）可从 `/#agents` 直达。复制当前地址，并通过“检查当前工具”查看网页登录身份能调用的工具。
+
+| 你使用的客户端 | 建议路径 |
+|---|---|
+| Codex 桌面或命令行，服务有自签名证书 | [安装 Skill 和本地桥接](#用-codex-和独立客户端) |
+| 其他支持 Streamable HTTP 并信任服务证书的客户端 | [直接接入 MCP](#直接接入-mcp) |
+| 只想在终端查资料或领取原件 | [独立客户端示例](#先查再读最后领取)或已安装的 [kb 命令行](QUERY.md) |
+
+## 先为 Agent 创建独立身份
+
+1. 在网页进入“管理”→“创建密钥”。若管理入口带锁，检查当前身份，使用“切换身份”登录有 `admin.write` 权限的密钥，或请管理员代为创建。管理身份与日常读者分开使用。
+2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
+3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 使用自己的密钥授权，权限不随网页切换。
+
+| 工具 | 对应授权 |
+|---|---|
+| `search`、`facts` | 对指定集合有 `search` |
+| `read` | 对来源集合有 `text.read` |
+| `find_files`、`list_files`、`get_original_file` | 对目标集合有 `files.read`，辅助证据另需相应检索或正文权限 |
+| `applicable_rules` | 对 `rules` 有 `search` |
+| `write_document`、`get_write_job` | 对至少一个上传集合、指定文档或目录前缀有有效写入授权 |
+
+管理操作保留在网页和管理 API。只有管理权限的密钥可能看到 **0 个 MCP 工具**。写入授权也不会自动授予读取权限。工具按身份列出，具体文档和修订仍逐次鉴权。详见[授权模型](ACCESS-AND-FILES.md)与[协作写入](OPERATIONS.md#agent-接入)。
+
+## 用 Codex 和独立客户端
+
+以下命令适用于 macOS 或 Linux 的 Bash、Zsh。需要 Python 3.11 或更高版本。客户端只依赖标准库，不需要在使用者机器部署服务。
+
+### 1. 安装 Skill
+
+从本仓库根目录复制[技能目录](../skills/m5stack-knowledge-base/SKILL.md)到 Codex 的[用户级 Skill 目录](https://developers.openai.com/codex/skills/)。已有同名目录时先确认版本，保留自己的修改，避免装两份。
+
+```sh
+skill_dir="$HOME/.agents/skills/m5stack-knowledge-base"
+client="$skill_dir/scripts/mcp_client.py"
+mkdir -p "$HOME/.agents/skills"
+if [ ! -e "$skill_dir" ] && [ ! -L "$skill_dir" ]; then
+  cp -R skills/m5stack-knowledge-base "$skill_dir"
+fi
+python3 -I "$client" --help
+```
+
+### 2. 指定服务地址、密钥文件和证书
+
+将示例地址替换为实际网页根地址，不含 `/mcp`。私有 CA 或自签名服务需通过可信渠道核对证书指纹，并把 PEM 文件保存到本机。下面的 `KB_CA_FILE` 只供本客户端使用。使用系统已信任的证书时跳过这行并清除旧的同名变量。不要关闭 TLS 校验。
+
+```sh
+export BASE_URL='https://kb.example.org'
+config_dir="$HOME/.config/m5stack-knowledge-base"
+profile="$config_dir/agent.json"
+export KB_TOKEN_FILE="$config_dir/agent.token"
+export KB_CA_FILE="$config_dir/service.crt"
+(umask 077 && mkdir -p "$config_dir")
+```
+
+这里使用知识库签发的个人访问密钥，模型供应商的 API 密钥不适用。已有仅本人可读的密钥文件时，直接将 `KB_TOKEN_FILE` 设为它的绝对路径。首次保存可在自己的交互式终端执行下面的命令，按提示粘贴个人密钥。输入不回显，文件已存在时拒绝覆盖。
+
+```sh
+python3 -I -c '
+import getpass, os, warnings
+warnings.simplefilter("error", getpass.GetPassWarning)
+value = getpass.getpass("粘贴 Agent 的知识库密钥并回车 ").strip()
+if not value.startswith("kb_") or not value.isascii() or not value.isprintable() or " " in value:
+    raise SystemExit("请检查密钥格式")
+with os.fdopen(os.open(os.environ["KB_TOKEN_FILE"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+    f.write(value + "\n")
+'
+```
+
+### 3. 握手后注册本地桥接
+
+`check` 会建立 TLS 连接，执行 MCP 初始化和 `tools/list`。核对返回的服务名、协议版本与工具列表。`--save-profile` 只在握手成功后新建连接文件，内容为服务根地址、密钥文件路径和可选证书路径。私有配置应保存在仓库外，文件路径必须为绝对路径。
+
+```sh
+python3 -I "$client" check --save-profile "$profile"
+python3 -I "$client" --profile "$profile" check
+```
+
+已有配置时只执行第二行。指定 `--profile` 会独立读取该文件，忽略终端中的三个连接变量，不混用不同身份。没有配置文件时，省略 `--profile` 及路径，脚本会直接读取环境变量。
+
+用 [Codex MCP 命令](https://developers.openai.com/codex/mcp/)注册 `m5kb`。若名称已占用，先核对原配置再决定替换或换名。以下命令只注册脚本及配置文件路径。
+
+```sh
+codex mcp add m5kb -- "$(command -v python3)" -I "$client" --profile "$profile" stdio
+codex mcp get m5kb
+```
+
+在使用相同配置的 Codex 中新建会话，确认工具已出现。若尚未加载，重启客户端。可以直接说 **“用 $m5stack-knowledge-base 查 CoreS3 的 Flash 容量，核对行号，再找主机原理图。先不要下载。”**
+
+`codex mcp get` 显示注册信息。实际检查仍以 `check` 和工具调用结果为准。撤销注册可用 `codex mcp remove m5kb`，要同时停用密钥，还需在网页管理中撤销。
+
+## 直接接入 MCP
+
+客户端需能访问知识库，并单独信任服务证书。选择 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，地址填写网页给出的完整 `https://kb.example.org/mcp`。使用客户端的私有凭据存储配置 Bearer 身份。服务通过 HTTP POST 接受 JSON-RPC，返回无状态 JSON，不需要在客户端新建一个知识库。不要向端点传浏览器 Cookie 或把密钥放入 URL。
+
+对于运行环境已安全提供 `M5KB_BEARER` 的 Codex，可改用以下直连方式。与本地桥接二选一。`--bearer-token-env-var` 接收变量名，变量内容是密钥本身，`KB_TOKEN_FILE` 存放的是文件路径。
+
+```sh
+codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
+```
+
+其他只能启动本地命令的客户端可按上文完成安装与配置，命令选 Python 3 的绝对路径，参数依次为 `-I`、脚本绝对路径、`--profile`、配置文件绝对路径、`stdio`。桥接只将 MCP 请求转给配置中的同一个知识库，按行处理消息。只适用于本服务的无状态 JSON 传输，不代理任意 URL 或 SSE 流。
+
+## 先查再读最后领取
+
+安装 Skill 后，支持 MCP 的 Agent 可以直接使用工具。也能在刚才的终端用 `call` 验证。工具参数以一个 JSON 对象从标准输入传入。返回内容和引用属于该身份可见的资料，请勿将其直接发到外部日志。
+
+```sh
+printf '%s\n' '{"q":"CoreS3 的 Flash 多大"}' |
+  python3 -I "$client" --profile "$profile" call facts
+printf '%s\n' '{"q":"找一下 K128 的原理图","collections":["schematics"]}' |
+  python3 -I "$client" --profile "$profile" call find_files
+```
+
+- `facts` 适合查表格字段。自然语言与工况用 `search`。2.0 的 `retrieval` 可选 `auto`、`local`、`semantic`。默认按需调用模型，`local` 只查本地，`semantic` 请求语义检索，仍受授权、索引和可用性限制。查看顶层 `retrieval` 了解本次实际走过的路径。
+- 每条的 `title` 是层级标题。`title_source` 可追溯文档标题、章节、字段及适用的原文行。`scores.title` 与 `scores.content` 分别表示标题与正文的查询词覆盖率，范围为 0 到 1。全文检索可另有 `bm25_title`、`bm25_content`。语义检索可另有标题向量余弦相似度 `title_cosine`、融合分 `rrf` 与判断分 `jev`。不同分数的量纲不同，不能相加解读成真实性概率。判断能否作答仍需检查 `outcome`、`coverage`、`degraded` 和 `review_required`。
+- 从所选证据的 `citation` 取 `doc_id`、`asset_id`、`revision` 与 `line_start`，调用 `read` 时将起始行传给 `line`。`review_required` 的摘录须核对原文和工况。缺证或来源冲突时保留状态。
+- `find_files` 出现 `ambiguous` 时先确认用途及版次。`reference_only` 只指向来源，`unavailable` 表示当前不可取。选定 `available` 那一项后，从同一行取得 `asset_id` 和完整的 `sha256`。以下命令要求输入的是**资产标识和摘要**。
+
+```sh
+read -r asset_id
+read -r sha256
+python3 -I "$client" --profile "$profile" get \
+  --asset-id "$asset_id" --sha256 "$sha256" --output ./chosen.pdf
+```
+
+`get` 通过 `get_original_file` 锁定修订，再从同源 HTTP 接口下载，逐次鉴权、检查长度及 SHA-256，通过后才创建目标文件，不覆盖已有路径。此命令只领一份文件。若需同时保存许可与署名，使用 [kb get](FETCH.md#结构扩展模板与封装)。
+
+## 常见问题
+
+| 现象 | 检查方法 |
+|---|---|
+| 能登录网页却没有管理权限 | 确认使用了哪一把密钥。查看管理信息需要 `admin.read`，创建密钥需要 `admin.write` |
+| `private_file_required` | 检查配置和密钥文件归当前用户所有，文件权限为 `600` 或更严格 |
+| `certificate_verification_failed` | 核对域名、证书有效期和信任文件。终端、网页、桌面程序的信任配置可能不同 |
+| `401`、`403` | 分别检查身份是否有效，以及目标操作和集合是否获准。轮换后更新密钥文件并重新启动桥接，再检查工具列表 |
+| `409`、`410` | 重新核对修订、正文索引或原件状态。写入冲突时先读回，再合并，避免盲目重试 |
+| `429`、超时 | 降低并发，检查同一身份的配额。桥接不会自动重试。写入超时后先核对原提交 |
+| MCP 调用返回 HTTP 200 却没有结果 | 检查 `isError` 和 `structuredContent.status`。工具调用成功时还要检查业务 `outcome` |
+
+开发者可运行 `uv run --frozen python -m pytest -q tests/test_agent_setup.py`。测试使用隔离身份、临时 HTTPS 服务和真实 MCP SDK，无需现有服务或密钥。

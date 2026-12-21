@@ -1,0 +1,4 @@
+interface:
+  display_name: "M5Stack 企业知识库"
+  short_description: "按型号核对规格与出处，定位图纸、设计文件和代码，校验并领取指定修订"
+  default_prompt: "用 $m5stack-knowledge-base 核对 CoreS3 的 Flash 容量，给出引用行号并查找主机原理图。"
