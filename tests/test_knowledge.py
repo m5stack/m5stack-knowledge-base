@@ -48,6 +48,22 @@ def ask(db, assets, q="", *, mode="search", **kwargs):
 SPEC = "## 规格参数\n| 规格 | 参数 |\n| --- | --- |\n"
 
 
+def test_soc_and_cpu_are_independent_fields_in_the_same_revision(db):
+    a = add(db, SPEC + "| SoC | Vendor AX8000 |\n| CPU | 八核 Cortex-A55 1.7 GHz |\n")
+    for q, labels in [
+        ("Scout7 的SoC是什么？", ["SoC"]),
+        ("Scout7 CPU", ["CPU"]),
+        ("Scout7 的 CPU 和 SoC", ["CPU", "SoC"]),
+    ]:
+        response = ask(db, [a], q)
+        assert response["outcome"] == "found"
+        assert sorted(r["attribute"] for r in response["results"]) == labels
+    assert ask(db, [a], "Scout7", attribute="CPU")["results"][0]["attribute"] == "CPU"
+    b = add(db, SPEC + "| SoC | Vendor AX7000 |\n", "b")
+    assert ask(db, [a, b], "Scout7 SoC")["outcome"] == "conflict"
+    assert ask(db, [b], "Scout7 CPU")["outcome"] != "found"
+
+
 def test_description_column_is_a_value_only_in_specifications(db):
     table = "| 参数 | 说明 |\n| --- | --- |\n"
     a = add(

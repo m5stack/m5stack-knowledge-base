@@ -94,7 +94,8 @@ _QUESTIONS = {
     "microphone": r"麦克风|咪头|话筒|麦克|\bmic\b|microphones?",
     "audio_codec": _LABELS["audio_codec"],
     "imu": r"imu\b|姿态传感器|运动传感器|惯性测量单元|陀螺仪",
-    "soc": r"主控|处理器|(?<![a-z])(?:cpu|soc)\b|processor|main controller",
+    "soc": r"主控|处理器|(?<![a-z])soc\b|processor|main controller",
+    "cpu": r"\bcpu\b",
     "mcu": r"(?<![a-z])mcu\b|微控制器",
     "flash": r"闪存|flash",
     "psram": r"psram",
@@ -125,9 +126,16 @@ def key_for(label: str) -> str:
     return label
 
 
+def field_key(stored_key: str, attribute: str) -> str:
+    """Distinguish processor cores from a chip in existing local-6 indexes."""
+    if stored_key == "soc" and fold(attribute) == "cpu":
+        return "cpu"
+    return stored_key
+
+
 def requested_keys(q: str, attribute: str) -> list[str]:
     if attribute:
-        return [key_for(attribute)]
+        return [field_key(key_for(attribute), attribute)]
     keys = packaging.requested(fold(q))
     if packaging.assembly(q):
         if "product_weight" not in keys and not packaging.paired_parts(q):
@@ -193,7 +201,7 @@ def _identity(item: dict):
             "小时": (60, "分钟"),
         }.get(match[2], (1, match[2]))
         return Decimal(match[1]) * factor, unit
-    if key in {"soc", "mcu", "imu", "camera", "pmic", "microphone", "rtc", "magnetometer"}:
+    if key in {"soc", "cpu", "mcu", "imu", "camera", "pmic", "microphone", "rtc", "magnetometer"}:
         model = _MODEL.search(value.split("@")[0]) or _MODEL.search(value)
         return fold(model[0]) if model else None
     if key == "microphone_count":
@@ -228,6 +236,9 @@ def choose_facts(
     """Keep competing sources. A comparison table cannot overwrite a product spec."""
     candidates = []
     for item in items:
+        stored = field_key(item["key"], item["attribute"])
+        if stored != item["key"]:
+            item = {**item, "key": stored}
         key = item.get("matched_key", item["key"])
         if assembly and (key == "product_weight" or key not in keys):
             if not packaging.mass_row(item, assembly):

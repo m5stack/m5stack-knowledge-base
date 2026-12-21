@@ -14,6 +14,7 @@ from .parsers_facts import (
     _MIC_COUNT,
     LABELS,
     QUESTIONS,
+    field_key,
     fold,
     requested_keys,
 )
@@ -461,6 +462,9 @@ def _labels(db, scope):
     table = {}
     for row in rows:
         label = _name(row["attribute"])
+        key = field_key(row["key"], label)
+        if key != row["key"]:
+            row = {**row, "key": key}
         table.setdefault(label, []).append(row)
     return table
 

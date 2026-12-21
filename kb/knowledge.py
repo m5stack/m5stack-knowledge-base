@@ -327,6 +327,8 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
             lookup.extend(technical.CAPACITY_LABELS)
         if "soc" in keys:
             lookup.append("mcu")
+        if "cpu" in keys:
+            lookup.append("soc")
         values.append(json.dumps(lookup))
     items = []
     # A unit shared across coordinated states applies to each reading.
