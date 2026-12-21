@@ -816,7 +816,11 @@ def query(
             "results": [],
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
-    assembly = packaging.assembly(rest) if not attribute or "product_weight" in keys else set()
+    assembly = (
+        packaging.assembly(rest, mass_attribute=bool(attribute))
+        if not attribute or "product_weight" in keys
+        else set()
+    )
     # If a catalog name also spells the requested measurement, removing
     # multiple names may have consumed the entire quantity phrase.
     if not keys and (

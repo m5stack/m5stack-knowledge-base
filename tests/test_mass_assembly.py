@@ -38,6 +38,8 @@ def test_a_plain_net_weight_and_packaging_are_not_assembly_measurements(sandbox,
         absent(answer)
         assert answer["coverage"]["missing_attributes"] == {"Probe7": ["product_weight"]}
     absent(query("Probe7 不带底座多少克", mode=mode, attribute="产品重量"))
+    for q in ("Probe7 不含底座", "Probe7 裸机"):
+        absent(query(q, mode=mode, attribute="产品重量"))
     for q in ("机身有多沉", "不含包装是多少克", "重量（去盒）"):
         (row,) = query("Probe7 " + q, mode=mode)["results"]
         assert row["value"] == "34g"
@@ -79,7 +81,11 @@ def test_do_not_join_conditions_across_rows_or_observations(sandbox):
     (item,) = query("Probe7 不含底座重量")["results"]
     assert item["value"] == value
     assert item["matched_condition"] == "不含底座：29g"
+    (filtered,) = query("Probe7 不含底座", attribute="产品重量")["results"]
+    assert filtered["matched_condition"] == "不含底座：29g"
     absent(query("Probe7 不含天线重量"))
+    absent(query("Probe7 不含底座和天线重量"))
+    absent(query("Probe7 含和不含底座分别多重"))
 
 
 def test_a_separate_condition_column_can_disambiguate_identical_fields(sandbox):
@@ -92,6 +98,20 @@ def test_a_separate_condition_column_can_disambiguate_identical_fields(sandbox):
     assert answer["outcome"] == "found"
     (item,) = answer["results"]
     assert item["value"] == "33g" and item["condition"] == "未包含支架"
+
+
+def test_apply_a_shared_qualifier_to_every_accessory(sandbox):
+    add, query = sandbox
+    add(
+        SPEC + "| 产品重量 | 45g（不含底座） |\n"
+        "| 产品重量 | 24g（不含底座、天线和电池） |\n| 电池容量 | 520mAh |"
+    )
+    for q in ("不含底座、天线和电池多重", "weight without base and antenna and battery"):
+        response = query("Probe7 " + q)
+        assert response["outcome"] == "found"
+        (item,) = response["results"]
+        assert "24g" in item["value"]
+    absent(query("Probe7 含底座、天线和电池的重量"))
 
 
 def test_a_second_catalog_label_must_not_consume_the_mass_request(sandbox):

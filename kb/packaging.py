@@ -202,10 +202,31 @@ _BARE = re.compile(
 _MAIN_ONLY = re.compile(r"(?:^|[（(])\s*(?:主机|main unit)\s*(?:重量|净重|weight|[)）]|$)", _FLAGS)
 _MASS = re.compile(r"(?<![a-z0-9.])\d+(?:\.\d+)?\s*(?:千克|公斤|克|(?:m|k)?g\b|grams?\b)", _FLAGS)
 _MASS_WORD = re.compile(rf"净重|自重|{_WEIGHT}", _FLAGS)
+_NEXT_PART = re.compile(
+    rf"\s*(?:、|和|与|及|以及|/|&|\band\b)\s*(?:the )?(?:{_PART})"
+    r"(?!容量|参数|规格|电压|续航|类型|尺寸|数量|\s+capacity\b)",
+    _FLAGS,
+)
+
+
+def _expand_parts(text):
+    """Keep a shared inclusion or exclusion on every named attachment."""
+    result = []
+    start = 0
+    for first in _ASSEMBLY.finditer(text):
+        if first.start() < start:
+            continue
+        result.append(text[start : first.end()])
+        start = first.end()
+        while more := _NEXT_PART.match(text, start):
+            result.append((" 含 " if first["plus"] else " 不含 ") + more[more.lastgroup])
+            start = more.end()
+    return "".join(result) + text[start:]
 
 
 def _configuration(text):
     result = set()
+    text = _expand_parts(text)
     for pattern in (_ASSEMBLY, _AFTER):
         for m in pattern.finditer(text):
             part = m["other"] or next(name for name in _PART_NAMES if m[name])
@@ -215,13 +236,13 @@ def _configuration(text):
     return result
 
 
-def assembly(text):
+def assembly(text, *, mass_attribute=False):
     """Return only qualifiers on a mass request, never on a size alone."""
-    if not _MASS_WORD.search(text):
+    if not mass_attribute and not _MASS_WORD.search(text):
         return set()
     parts = [
         part
-        for part in _JOIN.split(text)
+        for part in _JOIN.split(_expand_parts(text))
         if _MASS_WORD.search(part) or not re.search(_SIZE, part, _FLAGS)
     ]
     return _configuration(" ".join(parts))
@@ -234,7 +255,7 @@ def paired_parts(text):
 
 def without_parts(text):
     """A battery qualifying the mass does not ask for its capacity."""
-    return _ASSEMBLY.sub(" ", _AFTER.sub(" ", text))
+    return _ASSEMBLY.sub(" ", _AFTER.sub(" ", _expand_parts(text)))
 
 
 def _supports(required, source):
