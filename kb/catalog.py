@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cached_property
+from itertools import chain
 
 from . import identity
 
@@ -116,6 +117,11 @@ class CatalogView(tuple):
         return tuple.__new__(cls, _visible(rows))
 
     def __init__(self, rows):
+        self._init_indexes()
+        self._index_rows()
+
+    def _init_indexes(self, parts=()):
+        self._parts = parts
         self.collections = frozenset(r.get("collection") for r in self)
         self.products = tuple(r for r in self if r.get("collection") == "products-docs")
         self.owners = defaultdict(set)
@@ -127,6 +133,8 @@ class CatalogView(tuple):
         self.subject_rows = defaultdict(set)
         self.paths = {}
         self.files = {}
+
+    def _index_rows(self):
         for i, row in enumerate(self):
             for key, target in (
                 ("filename", self.files),
@@ -153,15 +161,75 @@ class CatalogView(tuple):
                 self.skus[_fold(code)] = code
                 self.codes[_fold(code)].add(i)
 
-    @cached_property
-    def labels(self):
-        return _labels(list(self))
+    @classmethod
+    def combine(cls, sections):
+        """Join just the authorized sections, preserving their original row order."""
+        parts = tuple(p for p in sections if p)
+        if not parts:
+            return cls([])
+        if len(parts) == 1:
+            return parts[0]
+        rows = chain.from_iterable(parts)
+        if any(len(p.collections) != 1 for p in parts) or len({p.collections for p in parts}) != len(
+            parts
+        ):
+            return cls(list(rows))
+        view = tuple.__new__(cls, rows)
+        view._init_indexes(parts)
+        offset = 0
+        for part in parts:
+            for name in ("owners", "codes", "subject_rows"):
+                output = getattr(view, name)
+                for key, positions in getattr(part, name).items():
+                    output[key].update(offset + i for i in positions)
+            for key, names in part.aliases.items():
+                view.aliases[key].update(names)
+            for src, dest in ((part.paths, view.paths), (part.files, view.files)):
+                for key, value in src.items():
+                    dest.setdefault(key, value)
+            view.subjects.extend(part.subjects)
+            view.skus.update(part.skus)
+            view.repos.update(part.repos)
+            offset += len(part)
+        return view
 
     @cached_property
+    def labels(self):
+        if not self._parts:
+            return _labels(list(self))
+        labels = defaultdict(set)
+        for part in self._parts:
+            for key, names in part.labels.items():
+                labels[key].update(names)
+        # An exact model in one section wins over aliases in any other.
+        for key, names in labels.items():
+            if len(names) > 1 and (exact := {n for n in names if _fold(n) == key}):
+                labels[key] = exact
+        return labels
+
+    @cached_property
+    def _families(self):
+        return {bool(_value(row, "family")) for row in self}
+
+    @property
     def default_releases(self):
+        # Do not keep an evicted metadata graph alive through a self-reference.
+        return self if self._releases is None else self._releases
+
+    @cached_property
+    def _releases(self):
+        # _versions groups by collection and emits ungrouped rows first.
+        # Keep its linear path for a mix of grouped and ungrouped rows
+        # within any single collection.
+        if self._parts and all(len(part._families) == 1 for part in self._parts):
+            parts = sorted(self._parts, key=lambda p: True in p._families)
+            current = [part.default_releases for part in parts]
+            if all(a is b for a, b in zip(current, self._parts, strict=True)):
+                return None
+            return CatalogView.combine(current)
         rows = _versions(self, False)
         if len(self) == len(rows) and all(a is b for a, b in zip(self, rows, strict=True)):
-            return self
+            return None
         return CatalogView(rows)
 
     def candidates(self, product, sku):

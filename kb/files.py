@@ -99,13 +99,14 @@ def _refresh_catalog(cache, db):
             cache.pop("pdf_proofs", None)
             for key in changed:
                 cache["collections"].pop(key, None)
+                cache["parts"].pop(key, None)
             cache["views"] = {
                 names: view for names, view in cache["views"].items() if changed.isdisjoint(names)
             }
             cache.update(version=version, counts=counts)
             return
     cache.clear()
-    cache.update(version=version, counts=counts, collections={}, views={})
+    cache.update(version=version, counts=counts, collections={}, views={}, parts={})
 
 
 def by_collection(store, db, allowed, *, indexed=False):
@@ -153,10 +154,13 @@ def by_collection(store, db, allowed, *, indexed=False):
                     asset["is_current"] = asset.get("commit") == heads[collection]
                 groups[collection].append(asset)
             sections.update(groups)
-        rows = [item for name in allowed for item in sections[name]]
         if not indexed:
-            return rows
-        view = CatalogView(rows)
+            return [item for name in allowed for item in sections[name]]
+        parts = store.catalog["parts"]
+        for name in allowed:
+            if name not in parts:
+                parts[name] = CatalogView(sections[name])
+        view = CatalogView.combine(parts[name] for name in allowed)
         if len(views) >= 16:
             del views[next(iter(views))]
         views[key] = view

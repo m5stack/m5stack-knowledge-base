@@ -189,3 +189,69 @@ def test_attachment_index_bounds_work_without_assuming_sku_uniqueness():
     assert view.candidates("unknown", "") == []
     assert len(view.named(["Meter 30"])) == 3
     assert list(catalog.filter_assets(view, {})) == rows
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_joined_views_preserve_alias_priority_collisions_and_release_order(mixed):
+    from itertools import permutations
+
+    groups = [
+        [
+            asset("Board", "Q1", path="one/X.pdf", aliases=["Maker"], family="release", version="1"),
+            asset("Board", "Q1", path="one/x.PDF", aliases=["Maker"], family="release", version="2"),
+        ],
+        [
+            asset("Maker", "A1/Q1", path="two/x.PDF", related_products=["Board"]),
+            asset("NoShow", "Q2", deleted=True),
+        ],
+        [
+            asset(
+                "C",
+                "C1",
+                path="three/Y.pdf",
+                subject="IC",
+                product_sources=[
+                    {"product": "Board", "sku": "Q1"},
+                    {"product": "Board Mini", "sku": "Q3"},
+                ],
+                family="manual" if mixed else None,
+            ),
+            asset("Board Mini", "Q3", path="three/Z.pdf", subject="IC", aliases=["Board"]),
+        ],
+    ]
+    for i, group in enumerate(groups):
+        for j, row in enumerate(group):
+            row["collection"] = ("products-docs", "schematics", "datasheets")[i]
+            row["asset_id"] = str(i) + str(j)
+    parts = [catalog.CatalogView(rows) for rows in groups]
+    for order in permutations(parts):
+        joined = catalog.CatalogView.combine(order)
+        linear = catalog.CatalogView([r for part in order for r in part])
+        for a, b in ((joined, linear), (joined.default_releases, linear.default_releases)):
+            assert a == b
+            for name in (
+                "labels",
+                "codes",
+                "owners",
+                "aliases",
+                "collections",
+                "products",
+                "skus",
+                "repos",
+                "subjects",
+                "subject_rows",
+                "paths",
+                "files",
+            ):
+                assert getattr(a, name) == getattr(b, name), name
+            for q in ("Maker", "Board", "Q1", "IC", "Board Mini", "x.PDF", "NoShow"):
+                assert catalog.select_files(a, {"q": q}) == catalog.select_files(list(b), {"q": q})
+    assert parts[0].labels["maker"] == {"Board"}
+
+
+def test_join_never_reuses_postings_outside_a_view():
+    base = catalog.CatalogView([asset("Hub X", "P1", aliases=["Shared"])])
+    extra = catalog.CatalogView([asset("Shared", "X1", collection="design-sources")])
+    assert catalog.CatalogView.combine([base, extra]).labels["shared"] == {"Shared"}
+    assert catalog.CatalogView.combine([base]).labels["shared"] == {"Hub X"}
+    assert not catalog.CatalogView.combine([]).owners
