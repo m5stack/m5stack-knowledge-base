@@ -18,6 +18,7 @@ from typing import Literal
 from pydantic import Field, TypeAdapter
 
 from .access import Collection, Identity, Model, Short, relative
+from .center import CENTER, DIRECTORIES
 from .db import Store, advance, audit, canonical, check, now, transaction, uid
 
 Kind = Literal["document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet"]
@@ -87,6 +88,10 @@ BINARY_TYPES = frozenset(
 PARSED = {"md", "txt", "rst", "pdf"}
 
 
+def indexable(collection, path):
+    return extension(path) in PARSED or (collection == CENTER and path in DIRECTORIES)
+
+
 class LicenseRef(Model):
     """One pinned record in the independently granted licenses collection."""
 
@@ -128,6 +133,7 @@ class Metadata(Model):
     path_in_repo: str | None = None
     source: Short = "upload"
     source_rev: Short | None = None
+    original_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     evidence_collection: Collection | None = None
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
@@ -182,6 +188,35 @@ def metadata(collection, key, values):
         )
     m = Metadata.model_validate(values)
     m.path = relative(m.path)
+    if m.original_sha256:
+        check(
+            collection == "docs-center" and m.source == "docs-center",
+            400,
+            "Only documentation copies can be redacted",
+        )
+    if collection == "docs-center":
+        directory = DIRECTORIES.get(m.path)
+        check(
+            m.kind == "document"
+            and m.source == "docs-center"
+            and m.source_rev
+            and (
+                ((m.locale, m.family) == directory[:2])
+                if directory
+                else (
+                    m.path.endswith(".md")
+                    and m.locale in {"zh_CN", "en", "ja"}
+                    and m.path.startswith(m.locale + "/")
+                )
+            )
+            and m.path_in_repo == "static/" + m.path
+            and m.role in {"service", "tutorial", "reference", "guide", "example"}
+            and m.title
+            and m.family
+            and not (m.product or m.subject or m.sku),
+            400,
+            "Expected a localized documentation center record",
+        )
     if m.path_in_repo:
         m.path_in_repo = relative(m.path_in_repo)
     if m.evidence_path:
@@ -561,7 +596,7 @@ def publish(
             (doc_id, collection, key, values["path"], revision),
         )
     asset_id = uid("a")
-    status = "pending" if blob and extension(values["path"]) in PARSED else "skipped"
+    status = "pending" if blob and indexable(collection, values["path"]) else "skipped"
     db.execute(
         "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?,NULL)",
         (

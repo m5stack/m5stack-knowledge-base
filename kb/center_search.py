@@ -321,9 +321,9 @@ def _body_pages(db, assets, words):
         return []
     expr = "{heading body} : (" + " AND ".join(f'"{t}"' for t in sorted(words)) + ")"
     rows = db.execute(
-        """SELECT DISTINCT c.asset_id FROM chunks_fts
-            JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e USING(asset_id)
-            WHERE chunks_fts MATCH ? AND e.parser=?
+        """SELECT DISTINCT c.asset_id FROM center_fts
+            JOIN chunks c ON c.id=center_fts.rowid JOIN extracted e USING(asset_id)
+            WHERE center_fts MATCH ? AND e.parser=?
             AND c.asset_id IN (SELECT value FROM json_each(?))""",
         (expr, knowledge.PARSER_VERSION, knowledge._ids(scope)),
     )

@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from . import knowledge
 from .db import Store, advance, now, transaction, uid
-from .originals import ASSET, PARSED, as_asset, lookup, queue, verified_bytes
+from .originals import ASSET, as_asset, indexable, lookup, queue, verified_bytes
 
 
 def ensure_index(store):
@@ -28,7 +28,7 @@ def reindex(db, actor, collection=None, doc_id=None):
     count = 0
     for row in rows:
         asset = as_asset(row)
-        if asset["ext"] not in PARSED:
+        if not indexable(asset["collection"], asset["path"]):
             continue
         # Replacing a job cancels an in-flight attempt as well as its publication ticket.
         db.execute(

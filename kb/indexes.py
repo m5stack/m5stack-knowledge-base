@@ -78,21 +78,30 @@ def validate(idx, rows, parser):
         409,
         "Invalid index citations",
     )
-    check(
-        idx.execute("SELECT count(*) FROM chunks_fts").fetchone()[0]
-        == idx.execute("SELECT count(*) FROM chunks").fetchone()[0]
-        and not idx.execute(
-            "SELECT id FROM chunks EXCEPT SELECT rowid FROM chunks_fts LIMIT 1"
-        ).fetchone(),
-        409,
-        "Incomplete full-text index",
-    )
+    check_center = idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_fts'").fetchone()
+    centers = [key for key, row in rows.items() if row.get("collection") == "docs-center"]
+    check(check_center or not centers, 409, "Missing documentation index")
+    for name, op in (("chunks_fts", "NOT IN"), ("center_fts", "IN")):
+        if name == "center_fts" and not check_center:
+            continue  # an index built before the documentation collection
+        expected = f"SELECT id FROM chunks WHERE asset_id {op} (SELECT value FROM json_each(?))"
+        check(
+            idx.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
+            == idx.execute(f"SELECT count(*) FROM ({expected})", (canonical(centers),)).fetchone()[0]
+            and not idx.execute(
+                f"{expected} EXCEPT SELECT rowid FROM {name} LIMIT 1", (canonical(centers),)
+            ).fetchone(),
+            409,
+            "Incomplete full-text index",
+        )
 
 
 def seal(target, rows, parser):
     with target.connect(index=True) as idx:
         validate(idx, rows, parser)
         idx.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+        if idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_fts'").fetchone():
+            idx.execute("INSERT INTO center_fts(center_fts) VALUES('integrity-check')")
         check(idx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0, 409, "Index is busy")
     report = {
         "schema": 1,

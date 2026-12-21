@@ -17,9 +17,9 @@ from .db import Store, advance, audit, canonical, check, now, setting, transacti
 from .importer import read_local
 from .originals import (
     ASSET,
-    PARSED,
     as_asset,
     blob_path,
+    indexable,
     sync_dir,
     unavailable,
     valid_blob,
@@ -259,7 +259,7 @@ def rebuild(store):
         rows = db.execute(ASSET + "ORDER BY asset_id").fetchall()
         for row in rows:
             item = as_asset(row)
-            if item["availability"] != "available" or item["ext"] not in PARSED:
+            if item["availability"] != "available" or not indexable(item["collection"], item["path"]):
                 continue
             historical = item["revision"] != item["current_revision"]
             if historical and item["parse_status"] != "ready":

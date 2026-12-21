@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS chunks(
 );
 CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id,line_start);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
+CREATE VIRTUAL TABLE IF NOT EXISTS center_fts USING fts5(title, heading, body);
 CREATE TABLE IF NOT EXISTS facts(
     asset_id TEXT NOT NULL, product TEXT NOT NULL, key TEXT NOT NULL,
     attribute TEXT NOT NULL, value TEXT NOT NULL, unit TEXT, condition TEXT,
@@ -82,6 +83,7 @@ def discard(db: sqlite3.Connection, sid: str) -> None:
     db.execute("DELETE FROM table_headers WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
+    db.execute("DELETE FROM center_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM chunks WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM facts WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM extracted WHERE asset_id=?", (sid,))
@@ -101,6 +103,7 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
     fields = {f.line: f.attribute for f in parsed.facts if f.origin == "spec"}
     heading_lines = {n for n, _, _ in parsed.headings}
     length = 0
+    fts = "center_fts" if asset.get("collection") == "docs-center" else "chunks_fts"
     for passage in parsed.passages:
         cursor = db.execute(
             "INSERT INTO chunks(asset_id,line_start,line_end,page,heading,snippet) VALUES(?,?,?,?,?,?)",
@@ -114,7 +117,7 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
         heading, body = _tokens(passage.heading) + _tokens(field_title), _tokens(value)
         length += len(title) + len(heading) + len(body)
         db.execute(
-            "INSERT INTO chunks_fts(rowid,title,heading,body) VALUES(?,?,?,?)",
+            f"INSERT INTO {fts}(rowid,title,heading,body) VALUES(?,?,?,?)",
             (cursor.lastrowid, " ".join(title), " ".join(heading), " ".join(body)),
         )
     db.executemany(
@@ -376,12 +379,20 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
                     r"(?<![a-z0-9_.+-])" + re.escape(fold(identifier)) + r"(?![a-z0-9_+-]|\.[a-z0-9_])"
                 )
             )
+        # On common words filtering *after* a global FTS match makes product
+        # lookups scan every instructional page. Keep the same authorized
+        # statistics and citations with independent posting lists.
+        fts = (
+            "center_fts"
+            if assets and all(a.get("collection") == "docs-center" for a in assets.values())
+            else "chunks_fts"
+        )
         rows = db.execute(
-            """
-            SELECT c.*, chunks_fts.title, chunks_fts.heading AS h_tokens, chunks_fts.body
-            FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e USING(asset_id)
+            f"""
+            SELECT c.*, {fts}.title, {fts}.heading AS h_tokens, {fts}.body
+            FROM {fts} JOIN chunks c ON c.id={fts}.rowid JOIN extracted e USING(asset_id)
             WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
-            AND chunks_fts MATCH ?
+            AND {fts} MATCH ?
         """,
             [*bindings, expr],
         )

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import html
 import io
+import json
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -381,6 +383,71 @@ def _pdf(asset: dict, data: bytes) -> Parsed:
     return parsed
 
 
+def _directory_entries(parsed: Parsed):
+    """Keep one JSON object per citation, including when labels or links repeat."""
+    text = parsed.text
+    objects = []
+
+    def remember(pairs):
+        obj = dict(pairs)
+        if len(pairs) != len(obj) or len(objects) >= MAX_CHUNKS:
+            raise ValueError("Duplicate key or excessive directory size")
+        objects.append(obj)
+        return obj
+
+    try:
+        data = json.loads(text, object_pairs_hook=remember)
+        entries = {}
+        if "resource" in data:
+            for category, section in data["resource"].items():
+                for item in section["list"]:
+                    entries[id(item)] = (category, item["Name"])
+        else:
+            if data.get("Introduction"):
+                intro = data["Introduction"]
+                entries[id(intro)] = ("", intro["title"])
+            for section in data["Contents"]:
+                for item in section["detail"]:
+                    entries[id(item)] = (section["category"], item["title"])
+        if not entries or any(
+            not isinstance(k, str) or not isinstance(v, str) or not v.strip()
+            for k, v in entries.values()
+        ):
+            raise ValueError("Missing directory entries")
+    except (TypeError, KeyError, AttributeError, RecursionError):
+        raise ValueError("Malformed directory") from None
+
+    # object_pairs_hook sees objects in closing-brace order. Skip JSON strings
+    # (including escaped quotes) and preserve exact original line numbers.
+    newlines = [match.start() for match in re.finditer("\n", text)]
+    stack = []
+    decoded = iter(objects)
+    for token in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}]', text):
+        if token[0] == "{":
+            stack.append(token.start())
+            continue
+        if token[0] != "}":
+            continue
+        pos, end = stack.pop(), token.end()
+        item = next(decoded)
+        if id(item) not in entries:
+            continue
+        category, name = entries[id(item)]
+        first = bisect_left(newlines, pos) + 1
+        heading = " › ".join(v for v in (category, name) if v)[:150]
+        raw = text[pos:end]
+        # Keep the line containing the name and the following URL together
+        # whenever possible. Longer descriptions can still be read by line.
+        lines = raw.split("\n")
+        chunk = Parsed(raw)
+        _segments(chunk, lines, {}, start=first)
+        parsed.passages.extend(
+            Passage(p.line_start, p.line_end, None, heading, p.snippet) for p in chunk.passages
+        )
+        if len(parsed.passages) > MAX_CHUNKS:
+            raise ValueError("Excessive directory size")
+
+
 def parse(asset: dict, data: bytes) -> Parsed:
     """Extract offline. The caller owns input limits, job isolation and publication."""
     ext = (asset.get("ext") or PurePosixPath(asset.get("path", "")).suffix).lower().lstrip(".")
@@ -396,5 +463,8 @@ def parse(asset: dict, data: bytes) -> Parsed:
     parsed = Parsed(text)
     if text.count("\n") >= MAX_LINES:
         raise ValueError("Document contains too many lines")
+    if ext == "json" and asset.get("collection") == "docs-center":
+        _directory_entries(parsed)
+        return parsed
     _segments(parsed, text.split("\n"), asset, markdown=ext in {"md", "mdx", "markdown"})
     return parsed

@@ -105,9 +105,15 @@ def _downloads(doc):
 
 def directory_aliases(path, data):
     """Validate every entry even if only the first 50 labels fit in the catalog."""
+
+    def unique(pairs):
+        obj = dict(pairs)
+        check(len(obj) == len(pairs), 400, "Duplicate directory key")
+        return obj
+
     try:
-        doc = json.loads(data)
+        doc = json.loads(data, object_pairs_hook=unique)
         labels = _downloads(doc) if DIRECTORIES[path].family == "download" else _start(doc)
         return list(dict.fromkeys(labels))[:50]
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         check(False, 400, "Malformed documentation directory")
