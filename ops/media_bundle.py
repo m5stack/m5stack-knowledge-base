@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from kb.originals import validate_file
 from ops import media_verify
 from ops.media_policy import REJECTED
 from ops.product_media import extract, inventory, sha
+from ops.product_media_io import DIRECT_PIXELS
 from ops.product_sync import Page
 
 MANIFEST_LIMIT = 48 * 1024**2
@@ -198,7 +200,50 @@ def _inspection(row):
     return canonical([row.get(k) for k in keys])
 
 
-def load(store, db, folder):
+def _parallel_image(raw, large):
+    # Scheduling only. Never use a manifest dimension to decide if untrusted
+    # bytes can bypass the serial path for time-limited PNG and GIF readers.
+    if large or len(raw) > 8 * 1024**2:
+        return False
+    if raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) >= 33:
+        return int.from_bytes(raw[16:20], "big") * int.from_bytes(raw[20:24], "big") <= DIRECT_PIXELS
+    return raw.startswith(b"\xff\xd8\xff") or (raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")
+
+
+def load(store, db, folder, *, image_workers=1):
+    check(type(image_workers) is int and image_workers in (1, 2), 400, "Invalid image worker count")
+    if image_workers == 1:
+        return _load(store, db, folder, media_verify.image)
+
+    # Only verified, immutable input buffers enter the bounded queue. All
+    # filesystem access, PDFium calls and publication stay on the caller.
+    from PIL import Image
+
+    Image.init()
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=image_workers) as pool:
+
+        def drain(keep=0):
+            while len(pending) > keep:
+                pending[0].result()
+                pending.popleft()
+
+        def inspect(raw, row, large):
+            if not _parallel_image(raw, large):
+                drain()
+                return media_verify.image(raw, row, large)
+            drain(image_workers - 1)
+            pending.append(pool.submit(media_verify.image, raw, row, large))
+            return pending[-1]
+
+        try:
+            return _load(store, db, folder, inspect)
+        finally:
+            # Surface an earlier decoder failure before any later input error.
+            drain()
+
+
+def _load(store, db, folder, inspect):
     products = folder / "products"
     original = inventory(products)
     packs = {"media": original}
@@ -294,19 +339,24 @@ def load(store, db, folder):
             if pdf:
                 media_verify.pdf(raw, row)
             else:
-                checks[h] = media_verify.image(raw, row, large)
+                checks[h] = inspect(raw, row, large)
             objects[h] = obj
         check(row["size_bytes"] == objects[h].size, 409, "Inconsistent object size")
         if pdf:
             info = _text(folder, receipts[part], row, objects)
             check(checks.setdefault(h, info) == info, 409, "Different extractions of the same PDF")
-        else:
+        selected.append({**row, "part": part})
+    for row in selected:
+        h = row["sha256"]
+        if isinstance(checks[h], Future):
+            checks[h] = checks[h].result()
+        if row["kind"] != "pdf":
             check(
                 (checks[h]["width"], checks[h]["height"]) == (row["width"], row["height"]),
                 409,
                 "Different image dimensions",
             )
-        selected.append({**row, "part": part, "extraction": checks[h]})
+        row["extraction"] = checks[h]
     excluded = failed + rejected
     stats = {
         "links": len(rows),

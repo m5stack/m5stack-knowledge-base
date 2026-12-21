@@ -175,12 +175,12 @@ def _stage(store, objects, writes):
     return staged
 
 
-def refresh(store, folder, *, expected=None):
+def refresh(store, folder, *, expected=None, image_workers=1):
     """The approval seals current pointers, source proofs and all new bytes."""
     with store.connect() as db:
         db.execute("BEGIN")
         current, withdrawn, stamp = _state(db)
-        target, rows, objects, stats, rejected = load(store, db, folder)
+        target, rows, objects, stats, rejected = load(store, db, folder, image_workers=image_workers)
         previous = {key: json.loads(a["metadata"]) for key, a in current.items()}
         records = plan(store, db, folder, target, rows, objects, rejected, previous=previous)
         writes, actions, changes, blocked = _changes(store, current, previous, withdrawn, records)
@@ -253,12 +253,19 @@ def refresh(store, folder, *, expected=None):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     mode = p.add_subparsers(dest="action", required=True)
-    mode.add_parser("preview").add_argument("bundle", type=Path)
+    preview = mode.add_parser("preview")
     apply = mode.add_parser("apply")
-    apply.add_argument("bundle", type=Path)
+    for command in (preview, apply):
+        command.add_argument("bundle", type=Path)
+        command.add_argument("--image-workers", type=int, choices=(1, 2), default=1)
     apply.add_argument("--expect", required=True)
     args = p.parse_args()
-    result = refresh(Store.from_env(), args.bundle, expected=getattr(args, "expect", None))
+    result = refresh(
+        Store.from_env(),
+        args.bundle,
+        expected=getattr(args, "expect", None),
+        image_workers=args.image_workers,
+    )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return int(bool(result["blocked"]))
 
