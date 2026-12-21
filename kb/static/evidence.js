@@ -14,6 +14,24 @@ function position(citation) {
     c.refdes && '位号 ' + c.refdes]);
 }
 
+// Highlight only plain cells which still agree with the cited row. For rich
+// Markdown, use the original excerpt instead of interpreting its contents.
+function protocolValues({ type, citation: c, table_header: header, table_cell: target, snippet }) {
+  if (c?.collection !== 'product-protocols' || type !== 'passage' || !target?.selector
+      || !(c.header_line > 0 && c.header_line < c.line_start && c.line_start === c.line_end)
+      || [header, snippet].some(v => typeof v !== 'string' || v.includes('\\|') || v.includes('\n'))) return;
+  const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(v => v.trim());
+  const fields = cells(header), values = cells(snippet), pick = target.selector;
+  const matches = (item, column) => Number.isSafeInteger(column) && column > 0
+    && item.header && item.header === fields[column - 1] && item.value && item.value === values[column - 1];
+  if (fields.length !== values.length || fields.length < 2
+      || !matches(target, c.column) || !matches(pick, pick.column)) return;
+  const list = el('dl', 'condition-values protocol-values');
+  if (pick.column !== c.column) list.append(el('dt', '', pick.header), el('dd', '', pick.value));
+  list.append(el('dt', '', target.header), el('dd', 'fact-value', target.value));
+  return list;
+}
+
 // This is a small, rectangular source excerpt, never general Markdown or HTML.
 // Preserve all columns, even when only one variant was requested.
 function comparisonTable(result) {
@@ -155,8 +173,9 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   } else if (result.value != null) body.append(el('p', 'fact-value', result.value));
   if (!review && result.condition) body.append(el('p', 'sub', '适用条件　' + result.condition));
   if (result.snippet && (review || result.type !== 'fact')) {
-    const table = comparisonTable(result);
-    const original = el('blockquote', '', result.snippet);
+    const protocol = c.collection === 'product-protocols' && typeof result.table_header === 'string';
+    const table = comparisonTable(result) || (!review && protocolValues(result));
+    const original = el('blockquote', '', protocol ? result.table_header + '\n' + result.snippet : result.snippet);
     if (table) body.append(table, el('details', 'edition-source', el('summary', '', '查看原文节选'), original));
     else body.append(original);
   }

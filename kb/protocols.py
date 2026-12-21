@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 
-from . import catalog, knowledge
+from . import catalog, identity, knowledge, parsers, titles
 from .parsers_facts import fold
 
 _FLAGS = re.IGNORECASE | re.ASCII
 _BUS = {
     "I2C": re.compile(r"\bi(?:2|i)c\b", _FLAGS),
     "UART": re.compile(r"\buart\b|串口", _FLAGS),
-    "AT": re.compile(r"\bat(?=\s*(?:指令|命令|协议|command|protocol|\+))", _FLAGS),
+    "AT": re.compile(r"\bat(?=\s*(?:指令|命令|(?:控制)?协议|command|protocol|\+))", _FLAGS),
     "ESP-NOW": re.compile(r"\besp[-_ ]?now\b", _FLAGS),
 }
 _PROTOCOL = re.compile(r"协议|寄存器|通信指令|\b(?:protocols?|registers?|command format)\b", _FLAGS)
@@ -105,10 +106,234 @@ def _named(text, name):
     return bool(name and re.search(r"(?<![a-z0-9_.-])" + re.escape(name) + r"(?![a-z0-9_.-])", text))
 
 
+_SERIES_PREFIX = re.compile(r"^(?:unit|module(?:\d+\.\d+)?|hat|base) +", _FLAGS)
+_SIGNAL = re.compile(
+    r"(?<![a-z0-9_.+-])(?:[a-z]{1,3}\d{1,2}|[a-z][a-z0-9]*_[a-z0-9_]+|0x[a-f0-9]{1,8})(?![a-z0-9_.+-])",
+    _FLAGS,
+)
+_DEFAULT = re.compile(r"默认(?:取值|值)|\bdefault(?: value)?\b", _FLAGS)
+_ACCESS = re.compile(r"(?:读写)?权限|\b(?:access|permissions?)\b", _FLAGS)
+_CHANNEL = re.compile(r"([a-z]+[0-9]+)\s*(?:寄存器地址|地址|address)", _FLAGS)
+_FIELDS = {
+    "default": {"默认值", "默认取值", "默认", "default", "default value"},
+    "access": {"权限", "读写权限", "access", "permissions"},
+    "address": {"地址", "寄存器地址", "地址/地址范围", "地址/偏移", "address", "register address"},
+}
+_KEYS = {"功能", "名称", "字段", "参数", "通道", "name", "function", "field", "parameter", "channel"}
+
+
+def _spelling(rows, q):
+    """A shorthand needs both the complete bound product and the same protocol title."""
+    phrases = identity._phrases(q)
+    labels = defaultdict(set)
+    for asset in rows:
+        title = _component(asset)
+        for product in [
+            asset.get("product"),
+            *(s["product"] for s in asset.get("protocol_sources", ())),
+        ]:
+            if not product or fold(product) != title:
+                continue
+            model = _SERIES_PREFIX.sub("", product)
+            # A revision by itself does not turn a generic series word into a model.
+            stem = re.split(r" +v\d", fold(model), maxsplit=1)[0]
+            if len(re.findall("[a-z]", stem)) < 3 or not re.search(r"[a-z]\d|\d[a-z]", stem):
+                continue
+            for name in dict.fromkeys((product, model)):
+                shape = identity._shape(name)
+                if not shape:
+                    continue
+                for word, label in phrases.get(shape[0], ()):
+                    # Accept spaces only at the word seams in the published spelling.
+                    if (
+                        label.replace(" ", "") == fold(name).replace(" ", "")
+                        and identity._seams(label, identity._CUT) <= shape[1]
+                    ):
+                        labels[word].add(product)
+    spans = catalog._word_spans(q, labels)
+    if len(spans) != 1:
+        return q, ()
+    start, end, label = spans[0]
+    if _COMMON.sub("", catalog._BRAND.sub("", q[:start])).strip(" ,:"):
+        return q, ()
+    choices = sorted(labels[label])
+    if len(choices) != 1:
+        return q, choices
+    return q[:start] + fold(choices[0]) + q[end:], ()
+
+
+def _simple_lookup(text):
+    # A shortened model must never turn a stray version or another qualifier
+    # into an FTS term, e.g. finding "2.0" in an unrelated row.
+    rest = _HEX.sub(" ", text)
+    for pattern in (_ADDRESS, _REGISTER, _BAUD):
+        rest = pattern.sub(" ", rest)
+    rest = re.sub(
+        r"默认|从机|范围|\b(?:default|device|slave|range)\b|(?:7|8) *(?:位|bits?)",
+        " ",
+        rest,
+        flags=_FLAGS,
+    )
+    return not rest.strip(".,?: 。")
+
+
+def possible_column(q):
+    """Require a register-shaped locator in addition to a requested property."""
+    return bool(
+        (_DEFAULT.search(q) or _ACCESS.search(q) or _ADDRESS.search(q))
+        and _SIGNAL.search(q)
+        and not _OTHER.search(q)
+        and not re.search(r"邮件|邮箱|账号|用户|网络|仓库|网址|\b(?:ip|mac|url|email)\b", q, _FLAGS)
+    )
+
+
+def implied(rows, q):
+    """Do not divert unrelated product questions or products without a protocol grant."""
+    q = fold(q)
+    names, _, rest = catalog.shared_target(rows, q)
+    if not names:
+        q, alternatives = _spelling(rows, q)
+        if alternatives:
+            return True
+        names, _, rest = catalog.shared_target(rows, q)
+    return bool(names and possible_column(rest))
+
+
+def _request(text):
+    if _BAUD.search(text) or re.search(r"位数|宽度|\bwidth\b", text, _FLAGS):
+        return None
+    # "Default I2C address" asks for the device address, not a table default.
+    if _ADDRESS.search(text) and not (_SIGNAL.search(text) or _REGISTER.search(text)):
+        return None
+    if _DEFAULT.search(text):
+        field, pattern = "default", _DEFAULT
+    elif _ACCESS.search(text):
+        field, pattern = "access", _ACCESS
+    elif _ADDRESS.search(text):
+        field, pattern = "address", _ADDRESS
+    else:
+        return None
+    key = _REGISTER.sub(" ", pattern.sub(" ", text))
+    return field, key.strip(" .:,?。")
+
+
+def _labels(name, channel):
+    yield name
+    if channel:
+        # An explicit wire is mandatory when supplied. If omitted, count
+        # *all* matching rows before inspecting whether a default is defined.
+        bare = re.sub(r"^[a-z][a-z0-9]*_[a-z0-9_]+ +", "", name)
+        yield bare
+        for label in (name, bare):
+            if len(label) >= 4 and label.endswith("配置"):
+                yield label[:-2]
+
+
+def _options(headers, cells, field, key):
+    channels = [(m[1], i) for i, h in enumerate(headers) if (m := _CHANNEL.fullmatch(h))]
+    key_names = [i for i, h in enumerate(headers) if h in _KEYS]
+    target = [i for i, h in enumerate(headers) if h in _FIELDS[field]]
+    addresses = [i for i, h in enumerate(headers) if h in _FIELDS["address"]]
+    if not target and not (channels and field == "address"):
+        return
+    ids = _HEX.findall(key)
+    spans = catalog._word_spans(key, {name for name, _ in channels})
+    if len(spans) > 1 or len(ids) > 1:
+        return
+    token = None
+    if spans:
+        start, end, token = spans[0]
+        key = key[:start] + " " + key[end:]
+    label = " ".join(_HEX.sub(" ", key).split())
+    if label:
+        key_names = [i for i in key_names if label in _labels(fold(cells[i]), bool(channels))]
+        if len(key_names) != 1:
+            return
+    elif not ids and not spans:
+        return
+    if channels:
+        addresses = [i for name, i in channels if token is None or name == token]
+    elif not addresses and (ids or not key_names):
+        return
+    for idx in addresses or key_names:
+        if ids and fold(cells[idx]) != ids[0]:
+            continue
+        if field == "address" and channels:
+            target = [idx]
+        for column in target:
+            yield column, idx if channels or ids else key_names[0]
+
+
+def _column(db, asset, result, field, key):
+    """Read complete, parser-bound header/row pairs from this revision only."""
+    rows = db.execute(
+        """
+       SELECT t.line,t.header_line,c.snippet,h.snippet
+       FROM table_headers t CROSS JOIN chunks c CROSS JOIN chunks h
+       WHERE t.asset_id=? AND c.asset_id=t.asset_id AND c.line_start=t.line AND c.line_end=t.line
+       AND h.asset_id=t.asset_id AND h.line_start=t.header_line AND h.line_end=t.header_line
+       AND NOT EXISTS (SELECT 1 FROM chunks x WHERE x.asset_id=t.asset_id
+                       AND x.line_start IN (t.line,t.header_line) AND x.id NOT IN (c.id,h.id))
+    """,
+        (asset["asset_id"],),
+    )
+    hit = None
+    for n, h, text, header in rows:
+        if len(header) > 140 or len(text) > parsers.MAX_SNIPPET:
+            continue
+        names = parsers._cells(header)
+        cells = parsers._cells(text)
+        if len(names) != len(cells):
+            continue
+        for target, selector in _options(list(map(fold, names)), cells, field, key):
+            if hit is not None:
+                return {
+                    **result,
+                    "outcome": "ambiguous",
+                    "clarification": "有多个匹配项，请指定完整的寄存器名称、引脚、通道或地址。",
+                }
+            hit = n, h, header, names, cells, target, selector
+    if not hit:
+        return result
+    n, h, header, names, cells, target, selector = hit
+    if (
+        not titles.public_text(header)
+        or not cells[selector].strip("-–— /\\")
+        or not cells[target].strip("-–— /\\")
+        or fold(cells[target]) in {"n/a", "无", "未定义", "运行时", "固件固有", "runtime", "varies"}
+    ):
+        return result
+    hits, _ = knowledge._passages(
+        db,
+        {asset["asset_id"]: asset},
+        key,
+        1,
+        support=lambda row, _: row["line_start"] == row["line_end"] == n,
+    )
+    if hits:
+        row = hits[0]
+        row["citation"].update(column=target + 1, header_line=h)
+        row["table_header"] = header
+        row["table_cell"] = {
+            "header": names[target],
+            "value": cells[target],
+            "selector": {"column": selector + 1, "header": names[selector], "value": cells[selector]},
+        }
+        result.update(outcome="found", results=hits, total=1)
+    return result
+
+
 def search(db, rows, body):
     filters = body.filters
     q = fold(body.q)
     names, _, rest = catalog.shared_target(rows, q)
+    abbreviated = False
+    alternatives = ()
+    if not names:
+        original = q
+        q, alternatives = _spelling(rows, q)
+        abbreviated = q != original
+        names, _, rest = catalog.shared_target(rows, q)
     if len(names) > 1 and not re.search(r"和|与|及|、|对比|[,&]|\b(?:and|vs)\b", q, _FLAGS):
         # A chip can also be a standalone SKU. Only collapse host + chip
         # when one title names it and that very document cites both pages.
@@ -134,6 +359,12 @@ def search(db, rows, body):
         "total": 0,
         "resolved_filters": {**selected, **filters},
     }
+    if alternatives:
+        return {
+            **result,
+            "outcome": "ambiguous",
+            "clarification": "多个型号匹配该简称，请提供产品全称或 SKU。",
+        }
     if len(names) > 1 or names and not selected:
         return result
     if names:
@@ -150,15 +381,27 @@ def search(db, rows, body):
         candidates = [
             a for a in candidates if buses <= _buses(fold(a.get("title", "") + " " + a["filename"]))
         ]
-    text = _COMMON.sub(" ", rest)
+    text = rest
     for name in buses:
         text = _BUS[name].sub(" ", text)
+    text = _COMMON.sub(" ", text)
     ids = _HEX.findall(text)
     narrowed = _HEX.sub(" ", text)
     narrowed = re.sub(r"\b\d+[ -]?bits?\b", " ", narrowed, flags=_FLAGS)
     if knowledge.UNRESOLVED_TARGET.search(rest):
         return result
-    for code in knowledge.unbound_codes(narrowed, named=True):
+    column = _request(text)
+    if column:
+        # A host may have several chips on one bus. Consume a proven chip
+        # label before interpreting register-like identifiers as table keys.
+        titled = [a for a in candidates if _named(rest, _component(a))]
+        if len(titled) == 1:
+            candidates = titled
+            column = _request(text.replace(_component(titled[0]), " "))
+    # The table branch consumes every remaining key, including the channel
+    # identifier. No such identifier is allowed to trigger ordinary FTS.
+    unbound = () if column else knowledge.unbound_codes(narrowed, named=True)
+    for code in unbound:
         token = re.compile(r"(?<![a-z0-9_.-])" + re.escape(code) + r"(?![a-z0-9_.-])")
         candidates = [a for a in candidates if token.search(fold(a.get("title", "")))]
     if not candidates:
@@ -176,7 +419,11 @@ def search(db, rows, body):
             "outcome": "ambiguous",
             "clarification": f"有多份控制协议，请指定总线、硬件型号或文件路径。候选包括{titles}。",
         }
+    if column:
+        return _column(db, candidates[0], result, *column)
     spec = _field(rest, buses)
+    if abbreviated and text.strip(".,?: 。") and (not (spec or ids) or not _simple_lookup(text)):
+        return result
     if spec:
         text, check = spec
     elif ids:
@@ -190,6 +437,12 @@ def search(db, rows, body):
             def check(text):
                 return not words.isdisjoint(knowledge._tokens(text))
 
+    preferred = re.compile(r"默认|(?i:\bdefault\b)") if spec else None
+    if not (spec or ids) and (label := text.strip(" .:,?。")):
+        # An explicitly requested section takes priority over rows sharing
+        # fragments of its heading, while keeping register IDs on their own path.
+        preferred = re.compile(r"^#{1,6}\s+(?:[0-9.]+\s+)?" + re.escape(label) + r"\s*$", _FLAGS)
+
     def supports(row, _):
         snippet = fold(row["snippet"])
         return check(snippet) and set(ids).issubset(_HEX.findall(snippet))
@@ -200,7 +453,7 @@ def search(db, rows, body):
         text,
         body.limit,
         support=supports,
-        preferred_literal=re.compile(r"默认|(?i:\bdefault\b)") if spec else None,
+        preferred_literal=preferred,
     )
     if hits:
         result.update(results=hits, outcome="found", total=total)

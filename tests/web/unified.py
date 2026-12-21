@@ -85,7 +85,12 @@ class Portal(Fixture):
         self.logged_in = True
         self.account["search_collections"] = [INTERNAL]
         if not limited:
-            self.account["search_collections"] += ["products-docs", "docs-center", FLOW]
+            self.account["search_collections"] += [
+                "products-docs",
+                "docs-center",
+                FLOW,
+                "product-protocols",
+            ]
             self.account["files_collections"] += [INTERNAL, FLOW]
             self.account["text_collections"].append(INTERNAL)
         self.sent = []
@@ -241,6 +246,37 @@ def journey(browser, width, shots, limited=False):
     page.keyboard.press("Escape")
     ask("无效范围", answer({**TOPIC, "topic_examples": {**TOPIC["topic_examples"], "scope": "bad"}}))
     expect(group).to_have_count(0)
+    protocol = {
+        "type": "passage",
+        "citation": {
+            "collection": "product-protocols",
+            "doc_id": "protocol",
+            "revision": 3,
+            "header_line": 5,
+            "line_start": 8,
+            "line_end": 8,
+            "column": 4,
+        },
+        "table_header": "| 功能 | P1 地址 | P2 地址 | 默认值 |",
+        "snippet": "| 方向 | 0x61 | 0x62 | 1（输入） |",
+        "table_cell": {
+            "header": "默认值",
+            "value": "1（输入）",
+            "selector": {"header": "P2 地址", "column": 3, "value": "0x62"},
+        },
+    }
+    ask("P2 方向默认值", answer(protocol))
+    values = results.locator(".protocol-values")
+    expect(values.locator("dt")).to_have_text(["P2 地址", "默认值"])
+    expect(values.locator("dd")).to_have_text(["0x62", "1（输入）"])
+    results.get_by_text("查看原文节选", exact=True).click()
+    expect(results.locator("blockquote")).to_have_text(
+        protocol["table_header"] + "\n" + protocol["snippet"]
+    )
+    capture("protocol")
+    ask("缺少依据", answer({**protocol, "snippet": "| 方向 | 0x61 | 0x62 | — |"}))
+    expect(values).to_have_count(0)
+    expect(results.locator("blockquote")).to_contain_text("P2 地址")
     button(form, "重置").click()
     flagged = {
         **PRODUCT,

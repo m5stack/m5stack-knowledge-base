@@ -263,14 +263,20 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 )
             )
         allowed = [collection] if notes else [k for k in allowed if k != collection]
-    protocol = (
+    protocol_eligible = (
         mode == "search"
         and not physical
         and not related
         and not body.attribute.strip()
         and media.PROTOCOLS in allowed
-        and protocols.explicit(body.q)
     )
+    protocol = protocol_eligible and protocols.explicit(body.q)
+    if protocol_eligible and not protocol and protocols.possible_column(body.q):
+        # An implicit table question must name a product in an authorized,
+        # ready protocol. Never infer that grant from another collection.
+        members = by_collection(store, db, [media.PROTOCOLS], indexed=True)
+        scoped = filter_assets(members, body.filters, body.include_history)
+        protocol = protocols.implied([a for a in scoped if ready(a)], body.q)
     if protocol:
         allowed = [media.PROTOCOLS]
     if center.GUIDES.intersection(allowed):
@@ -290,7 +296,8 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             # unrelated product claims and must not fall through to a model.
             return _guides(store, db, user, body, snapshot, guide, examined)
         allowed = [name for name in allowed if name not in center.GUIDES]
-    allowed = media.text_scope(allowed, body, mode)
+    if not protocol:
+        allowed = media.text_scope(allowed, body, mode)
     visible = by_collection(store, db, allowed, indexed=True)
     originals = {}
     if physical and media.PROTOCOLS in allowed and media.PDFS in allowed:

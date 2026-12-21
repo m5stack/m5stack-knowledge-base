@@ -14,6 +14,7 @@ import sys
 
 import httpx
 
+from .. import parsers
 from .fetch_original import (
     ID,
     SHA,
@@ -131,6 +132,38 @@ def routing(raw):
     return details
 
 
+def _protocol_cell(row, location):
+    """Reject an answer if its selected field is not in the cited row."""
+    raw = row["table_cell"]
+    if (
+        not isinstance(raw, dict)
+        or not isinstance(raw.get("selector"), dict)
+        or row["type"] != "passage"
+        or location["collection"] != "product-protocols"
+        or location["line_start"] != location["line_end"]
+        or "header_line" not in location
+        or not isinstance(row.get("table_header"), str)
+    ):
+        raise Failure("invalid_response")
+    headers = parsers._cells(row["table_header"])
+    cells = parsers._cells(row["snippet"])
+    if len(headers) != len(cells) or len(headers) < 2:
+        raise Failure("invalid_response")
+
+    def checked(item, column):
+        if type(column) is not int or not 1 <= column <= len(cells):
+            raise Failure("invalid_response")
+        pair = {"header": headers[column - 1], "value": cells[column - 1]}
+        if not all(pair.values()) or pair != strings(item, ("header", "value")):
+            raise Failure("invalid_response")
+        return pair
+
+    target = checked(raw, location.get("column"))
+    selector = raw["selector"]
+    k = selector.get("column")
+    return {**target, "selector": {**checked(selector, k), "column": k}}
+
+
 def evidence(row):
     """Only return a fact or excerpt with a revision-bound location."""
     item = strings(row, ("type", "product", "sku", "hardware_version", "version"))
@@ -177,6 +210,8 @@ def evidence(row):
         raise Failure("invalid_response")
     if "header_line" in location and location["header_line"] >= location["line_start"]:
         raise Failure("invalid_response")
+    if "table_cell" in row:
+        item["table_cell"] = _protocol_cell(row, location)
     if "match_scope" in row:
         scoped = strings(row, ("match_scope", "selected_sku", "requested_sku"))
         scope = scoped.get("match_scope")
