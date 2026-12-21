@@ -90,8 +90,33 @@ _GENERIC = re.compile(
 # Tokens in application names can also be hardware names, components and
 # model suffixes. Alone they identify neither an internal tool nor a user.
 _SHARED = frozenset(
-    "base core unit board module box lite mini plus max pro ultra kit power "
-    "button switch sensor hub bridge adapter flash ram rom lcd touch".split()
+    [
+        "base",
+        "core",
+        "unit",
+        "board",
+        "module",
+        "box",
+        "lite",
+        "mini",
+        "plus",
+        "max",
+        "pro",
+        "ultra",
+        "kit",
+        "power",
+        "button",
+        "switch",
+        "sensor",
+        "hub",
+        "bridge",
+        "adapter",
+        "flash",
+        "ram",
+        "rom",
+        "lcd",
+        "touch",
+    ]
 )
 _IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII)
 _CLIENTS = {"桌面", "网页", "手机", "命令行"}

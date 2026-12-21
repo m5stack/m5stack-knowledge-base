@@ -34,7 +34,19 @@ done
 - `display_passed` 是诊断指标。段落显示时允许合并 Markdown 空白、将表格中的换行标签显示为分隔符。依然要用原修订按行读回完整原文并逐字符比对。结构化值仍按原评分比较。它不改变 `passed` 和退出码。
 - `verified_lines` 和 `display_verified_lines` 按协议分别汇报两种口径的证据行数。`partial_claimed_found` 单列只提供一项证据却声称已找到的题数。
 
-## 文档中心复验
+## 内部文档复验
+
+按[内网文档发布流程](../docs/PORTAL-SYNC.md)准备 `BUNDLE`，在有权访问源站的环境里配置 `KB_PORTAL_ORIGIN`。用 `portal_verify` 比对已发布的 Git 版本和实际源站。再以知识库读者身份逐页核对已发布的脱敏版本、快照、正文和文件，配置 `BASE_URL` 和所需的 `KB_CA_FILE`，清除 `KB_TOKEN_FILE`。
+
+```sh
+uv run python -m ops.portal_verify --docs "$DOCS" --target "$TARGET"
+uv run python -m benchmarks.check_center_inventory --snapshot "$BUNDLE" \
+  --lan-readonly --internal --qps 25 --originals
+```
+
+两次检查所对照的内容不同。知识库中经筛查的副本按候选包中的摘要校验，正文及其下载均不得回退到筛查前的文件。
+
+## 公开产品教程复验
 
 准备和发布流程见[文档中心](../docs/CENTER-SYNC.md)。在源码根目录运行，`SOURCE` 为含 `center.json` 与 `pages/` 的私有候选目录。全量检查和题组分开记录。测试数据不包含在客户端包中。
 

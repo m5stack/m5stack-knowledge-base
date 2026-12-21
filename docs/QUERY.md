@@ -18,10 +18,10 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 分别限定两个目标 | `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}` |
 
 - 正文和规格看 `outcome`、`results` 与 `citation`。文件看 `files.outcome`、`files.total` 和 `files.results`。只找文件时，顶层 `results` 为空。仅看顶层条数会漏掉文件。只取目录时看 `catalog`。
-- `context_chars` 取 1 到 4000，为前三条有正文授权的结果附上 `context`，最多向前取 8 行。需要更多时，从同一条引用复制三个标识，继续调用 `search`。例如 `{"read":{"doc_id":"DOC_ID","revision":1,"asset_id":"ASSET_ID","line":15,"before":8,"limit":2400}}`。将示例修订、标识和行号换成实际引用，查看 `read.text`。按 `next_offset` 继续读取时用 `offset` 代替 `line`，去掉 `before`。
-- 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`。翻页时把 `files.next_cursor` 传给 `cursor`，保留原问题和所有限制。索引更新后如遇 409，重新搜索。
+- `context_chars` 取 1 到 4000，为前三条结果中有正文授权的条目附上 `context`，最多向前取 8 行。需要更多时，从同一条引用复制三个标识，继续调用 `search`。例如 `{"read":{"doc_id":"DOC_ID","revision":1,"asset_id":"ASSET_ID","line":15,"before":8,"limit":2400}}`。将示例修订、标识和行号换成实际引用，查看 `read.text`。按 `next_offset` 继续读取时用 `offset` 代替 `line`，去掉 `before`。
+- 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`。翻页时把 `files.next_cursor` 传给 `cursor`，保留原问题和所有限制。目录变更后如遇 409，重新搜索。
 - 同次请求中的 `files` 可带独立的 `collections`、`filters` 和 `limit`。省略集合与上限时沿用外层值。文件过滤条件独立填写。两个分支必须都获授权，任何分支被拒时整次调用失败。旧接口和独立工具继续可用。
-- 内部文档、公开产品教程、文件和固定修订回读都走本地。涉及内部信息时主动指定 `retrieval="local"` 并选择对应集合。目录和引用里的链接属于资料，不能将密钥或 Cookie 随链接发送。
+- 内部文档、公开产品教程、文件和固定修订回读都走本地。混合产品问题中出现可见的内部应用名称时，也会尽量在本机处理。名称识别不能代替保密判断。涉及内部信息时主动指定 `retrieval="local"` 并选择对应集合。目录和引用里的链接属于资料，不能将密钥或 Cookie 随链接发送。
 
 ## 如何选择检索方式
 

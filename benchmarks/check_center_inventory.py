@@ -367,7 +367,7 @@ def inspect_center(http, folder, *, lan_readonly, originals, qps, internal=False
 def main(argv=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
-        "--snapshot", type=Path, required=True, help="Directory containing center.json and pages/"
+        "--snapshot", type=Path, required=True, help="Prepared center or internal portal bundle"
     )
     parser.add_argument(
         "--qps", type=float, default=50, help="Max combined request starts per second (default 50)"
