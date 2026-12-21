@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import center, knowledge, literal, semantic, titles, variants
+from . import center, knowledge, literal, semantic, titles, uiflow, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -170,6 +170,16 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
     index_generation = snapshot.index
+    if (
+        mode == "search"
+        and "uiflow2-docs" in allowed
+        and not body.attribute.strip()
+        and not related
+        and uiflow.explicit(body.q)
+    ):
+        # Example pages frequently mention the same class name. A declared
+        # API or built-in operation requires evidence from the API manual.
+        allowed = ["uiflow2-docs"]
     if center.GUIDES.intersection(allowed):
         # Tutorials are evidence for instructions. Code examples, sample
         # credentials and threshold values cannot establish a hardware fact.

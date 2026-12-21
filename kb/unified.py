@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import center, center_search, knowledge, portal, semantic, technical
+from . import center, center_search, knowledge, portal, semantic, technical, uiflow
 from .catalog import file_location_target, names_in_query, resolve_query, shared_target
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, named_file
@@ -61,12 +61,7 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 
 def _file_request(q):
-    if knowledge.PAGE_REQUEST.search(q) or re.fullmatch(
-        r"\s*UIFlow\s*2(?:\.0)?\s+[a-z_]\w*(?:\.[a-z_]\w*)*\.(?:step|h|json)(?:\(\))?\s*[?？]?\s*",
-        q,
-        re.ASCII | re.IGNORECASE,
-    ):
-        # Explicit UIFlow2 calls can end in real suffixes such as .h, .json and .step.
+    if knowledge.PAGE_REQUEST.search(q) or uiflow.explicit(q):
         return False
     if _REFERENCE.match(q) and re.search(r"[，,；;。]\s*\S", q):
         # A reference followed by a question still asks for the evidence.
