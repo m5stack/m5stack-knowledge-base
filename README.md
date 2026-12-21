@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v3.1.1 · 内部试点**　[产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v3.2.0 · 内部试点**　[产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
@@ -13,6 +13,13 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 ```
 
 查看 `results` 中的原文证据和 `files.results` 中的文件候选。内网服务和教程也可以直接提问，指定 `"collections":["internal-docs"]` 可限定来源。[统一查询示例](docs/QUERY.md#一个检索接口)
+
+| 同一接口的常用问题 | 可以继续核对的依据 |
+|---|---|
+| 列出 CoreS3 的所有资料 | `files.results` 的文件修订与来源。多页时沿用 `files.next_cursor` 续查 |
+| UIFlow2 IMU.getAccel | API 声明原文。启用[同主题示例](docs/UIFLOW-SYNC.md#可选的同主题示例导航)后，还能核对源文档所列的 Python 和积木工程 |
+| GO PLUS 2 的 B2 方向默认值是什么？ | [协议表的行、表头和列](docs/QUERY.md#回读附件和示例)。将地址、默认值和权限分开读取 |
+| FT6336U 寄存器 0x02 | 授权对照表中的不同工作模式。先确认模式，再回读原表，不据此判定板卡兼容性 |
 
 ## 打开服务之后
 
