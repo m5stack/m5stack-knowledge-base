@@ -11,7 +11,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from functools import lru_cache
 
-from . import center_pages, knowledge
+from . import center_pages, knowledge, titles
 from .parsers import MAX_SNIPPET
 from .parsers_facts import fold
 
@@ -62,6 +62,28 @@ _PROMPT = re.compile(
 _TABLE = re.compile(r"^\s*\|.*\|\s*$")
 _DIVIDER = re.compile(r"\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*")
 _FENCE = re.compile(r"\s*(?:\x60{3,}|~{3,})[\w.+-]*\s*", re.ASCII)
+_SHELL_REQUEST = re.compile(
+    r"怎么|怎样|如何|依赖|何を|どう|入力|依存|"
+    r"\b(?:how|run|dependenc(?:y|ies))\b",
+    re.ASCII,
+)
+_SHELL_FENCE = re.compile(r"\s*(\x60{3,}|~{3,})(?:bash|sh|shell|zsh)\s*", re.ASCII | re.IGNORECASE)
+# A shell fence can contain logs, configuration, or command output. Require
+# a setup tool or an explicit executable spelling on each additional line.
+_SHELL_LINE = re.compile(
+    r"(?:\$\s+)?(?:sudo\s+)?(?:"
+    r"cd|mkdir|source|chmod|mkswap|swapon|make|cmake|systemctl|"
+    r"apt(?:-get)?|pip\d?|python\d?|git|adb|"
+    r"[a-z][a-z0-9]*[-_.][\w.-]+|\.{1,2}/[\w./-]+)"
+    r"(?:[ \t]+[^|;&<>\x60\\]+)?",
+    re.ASCII,
+)
+_SHELL_OPTION = re.compile(
+    r"(?<!\w)(?:(?:api|network)[_-]?key|password|passwd|(?:access[_-]?)?token|"
+    r"secret|authorization|bearer|cookie)\b|\$\(",
+    re.ASCII | re.IGNORECASE,
+)
+_OS = re.compile(r"\b(?:windows|linux|macos)\b", re.ASCII)
 _ADDRESS = re.compile(r"\b0x[0-9a-f]+\b", re.ASCII)
 _SUPPORTED = re.compile(
     r"(?:supported (?:platforms?|devices?|boards?)|支持的?平台|适用设备|対応機種|対応プラットフォーム)"
@@ -339,6 +361,17 @@ def _excerpt(row, content, start, end, heading):
     }
 
 
+def _shell_block(item, source, gap):
+    """Append only a directly adjacent, complete shell example."""
+    if not gap or any(line.strip() for line in gap[:-1]):
+        return False
+    fence = _SHELL_FENCE.fullmatch(gap[-1])
+    first, last = item["line_start"], item["line_end"]
+    if not fence or last >= len(source) or source[last].strip() != fence[1]:
+        return False
+    return "\n".join(s.strip() for s in source[first - 1 : last]) == item["snippet"]
+
+
 def complete(db, row, q):
     """Include a command after its prompt or data rows after their label.
 
@@ -353,14 +386,29 @@ def complete(db, row, q):
         return _solution(db, row, len(bare[1]))
     table = bool(_TABLE.fullmatch(content))
     parameters = _DETAIL.search(text)
-    command = _COMMAND.search(text) and _PROMPT.search(fold(content))
+    requested = _COMMAND.search(text)
+    command = requested and _PROMPT.search(fold(content))
     sequence = _SEQUENCE.search(text) and _STEP.match(content)
     attribute = _REQUEST.search(text) and _ATTRIBUTE.match(fold(content))
     fields = {attribute[1]} if attribute else set()
-    if not (
+    # A numbered instruction can introduce a command without saying
+    # "execute", and a how-to question need not say "command".
+    shell_only = not (
         sequence or fields or command or parameters and (table or content.endswith((":", "：")) or bare)
-    ):
-        return row
+    )
+    if shell_only:
+        if bare or table or not (requested or _SHELL_REQUEST.search(text) or _INSTALL.search(text)):
+            return row
+        if not (
+            _STEP.match(content)
+            or _PROMPT.search(fold(content))
+            or requested
+            and content.endswith((":", "："))
+        ):
+            return row
+        platforms = set(_OS.findall(text))
+        if platforms and not platforms.issuperset(_OS.findall(fold(row["heading"] + " " + content))):
+            return row
     if table and _ADDRESS.search(text) and _ADDRESS.search(fold(content)):
         # A register row does not share its meaning with the next address.
         return row
@@ -382,6 +430,15 @@ def complete(db, row, q):
         line = item["line_start"]
         if line <= last or line - last > 3 or len(content) + line - last + len(following) > MAX_SNIPPET:
             break
+        # Most numbered instructions are followed by prose. Reject it
+        # before loading the source document to verify a possible fence.
+        if shell_only and (
+            line == last + 1
+            or not all(_SHELL_LINE.fullmatch(s) for s in following.split("\n"))
+            or _SHELL_OPTION.search(following)
+            or not titles.public_text(following)
+        ):
+            break
         gap = []
         if line > last + 1:
             if source is None:
@@ -395,7 +452,10 @@ def complete(db, row, q):
             gap = source[last : line - 1]
             if len(gap) != line - last - 1:
                 break
-        if sequence and (step := _STEP.match(following)):
+        if shell_only:
+            if not _shell_block(item, source, gap):
+                break
+        elif sequence and (step := _STEP.match(following)):
             if any(g.strip() for g in gap) or int(step[1]) != int(sequence[1]) + 1:
                 break
             sequence = step
