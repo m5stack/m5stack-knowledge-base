@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
+from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers_facts import fold
 
 # These are names from the programming guide, never answers. Use them only
@@ -44,6 +46,39 @@ _TOPICS = {
     "i2c": (r"\bi2c\b", (("扫描|搜索地址", "I2C.scan"),)),
 }
 _WORDS = set(_TOPICS) | {"acceleration", "accelerometer", "getaccel", "api"}
+_PREFIX = re.compile(r"^uiflow\s*2(?:\.0)?(?![a-z0-9_.])\s*", re.ASCII | re.IGNORECASE)
+_CALL = re.compile(
+    r"(?:(?:中|的)?\s*(?:api|方法|如何调用|如何使用|怎么调用|调用|使用|查询)\s*)?"
+    r"([a-z_]\w*(?:\.[a-z_]\w*)+)(?:\s*\([^()\n]*\))?"
+    r"(?:\s*的?\s*(?:用法|参数|返回值|怎么用|如何使用|方法|说明))?",
+    re.ASCII | re.IGNORECASE,
+)
+_FILE_LIKE_APIS = frozenset(
+    {"atomicstepmotorbase.step", "detectionresult.h", "qrcode.h", "response.json"}
+)
+
+
+def explicit(q: str) -> bool:
+    """Recognize an explicit UIFlow2 API or built-in operation before tutorial routing.
+
+    This is only an intent signal. Callers must independently restrict the
+    caller's collections, filters and visible revisions.
+    """
+    text = unicodedata.normalize("NFKC", q).strip().rstrip("?。!").strip()
+    prefix = _PREFIX.match(text)
+    if not prefix:
+        return False
+    query = text[prefix.end() :]
+    if call := _CALL.fullmatch(query):
+        name = call[1].casefold()
+        suffix = name.rsplit(".", 1)[-1]
+        return name in _FILE_LIKE_APIS or suffix not in TEXT_TYPES | BINARY_TYPES | {
+            "com",
+            "org",
+            "net",
+            "cn",
+        }
+    return _operation(query) is not None
 
 
 @dataclass(frozen=True)
@@ -61,11 +96,10 @@ class Focus:
         return not (header or term in snippet), not zh, not header, title_only
 
 
-def focus(assets, text, required):
-    """Never convert an explicit peripheral, distinct model or file request to built-in hardware."""
-    if not re.search(r"[\u3400-\u9fff]", text) or set(required) - {"i2c"}:
+def _operation(text):
+    if not re.search(r"[\u3400-\u9fff]", text):
         return None
-    if re.search(r"外接|扩展|模块|单元|示例|例程|积木|文件|下载|教程", text):
+    if re.search(r"外接|扩展|模块|单元|示例|例程|积木|文件|下载|教程|文档中心|固件|安装|服务", text):
         return None
     if set(re.findall(r"[a-z][\w.]*", text.casefold(), re.ASCII)) - _WORDS:
         return None
@@ -78,8 +112,19 @@ def focus(assets, text, required):
         return None
     subject, actions = matches[0]
     method = next((identifier for cue, identifier in actions if re.search(cue, text)), None)
-    if not method or any(a["collection"] != "uiflow2-docs" for a in assets.values()):
+    return (subject, method) if method else None
+
+
+def focus(assets, text, required):
+    """Never convert an explicit peripheral, distinct model or file request to built-in hardware."""
+    target = _operation(text)
+    if (
+        not target
+        or set(required) - {"i2c"}
+        or any(a["collection"] != "uiflow2-docs" for a in assets.values())
+    ):
         return None
+    subject, method = target
     pages = {
         sid: a
         for sid, a in assets.items()

@@ -4,7 +4,55 @@ import sqlite3
 
 import pytest
 
-from kb import knowledge
+from kb import knowledge, uiflow
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "UIFlow2 ACMeasureUnit.get_active_power_byte",
+        "UIFlow2 如何调用 IMU.getAccel()？",
+        "UIFlow 2.0 M5.Display.drawString",
+        "UIFlow2 I2C.is_ready(0x38)",
+        "UIFlow2 AtomicStepmotorBase.step",
+        "UIFlow2 DetectionResult.h",
+        "UIFlow2 qrcode.h",
+        "UIFlow2 Response.json",
+        "UIFlow2 IMU 初始化",
+        "UIFlow2按钮单击",
+        "UIFlow2 如何设置扬声器音量",
+        "UIFlow2 I2C 扫描地址",
+    ],
+)
+def test_explicit_uiflow_operation_can_precede_tutorial_routing(q):
+    assert uiflow.explicit(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "UIFlow2",
+        "UIFlow1.0 IMU.getAccel",
+        "IMU.getAccel",
+        "Button.wasClicked()",
+        "UIFlow2 config.json",
+        "UIFlow2 sketch.py",
+        "UIFlow2 sample.m5f2",
+        "UIFlow2 driver.h",
+        "UIFlow2 drawing.step",
+        "UIFlow2 上手教程",
+        "UIFlow2 烧录固件",
+        "UIFlow2 IMU 初始化教程",
+        "UIFlow2 外接 Unit IMU 读取加速度",
+        "UIFlow2 使用说明书.pdf",
+        "UIFlow2 文档中心访问地址",
+        "UIFlow2 example.org",
+        "UIFlow2.5 M5.begin()",
+        "UIFlow2 IMU.getAccel 和服务说明",
+    ],
+)
+def test_generic_files_products_other_releases_and_tutorials_stay_distinct(q):
+    assert not uiflow.explicit(q)
 
 
 @pytest.fixture
