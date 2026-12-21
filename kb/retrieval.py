@@ -247,6 +247,17 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         )
     )
     if physical:
+        # Product identification is optional, and observes exactly the same
+        # search grants, request filters, current snapshot and parser checks.
+        products = {}
+        if (
+            media.DRAWINGS in allowed
+            and media.PRODUCTS in allowed
+            and media.page_number(body.q) is None
+        ):
+            products = {
+                a["asset_id"]: a for a in rows if a["collection"] == media.PRODUCTS and ready(a)
+            }
         rows = [r for r in rows if r.get("path", "").lower().endswith(".pdf")]
     elif partial is not None:
         rows = [a for a in rows if knowledge._owner(a) in partial[0]]
@@ -284,7 +295,15 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         with store.connect(index=True) as idx:
             context = {}
             if physical:
-                result = media.page_hits(idx, list(candidates.values()), body.model_dump(), body.limit)
+                result = media.page_hits(
+                    idx,
+                    list(candidates.values()),
+                    body.model_dump(),
+                    body.limit,
+                    parents=products.values(),
+                )
+                if result.get("identification"):
+                    candidates.update(products)
                 result["retrieval"] = semantic.local(body.retrieval, "pdf_pages")
             elif protocol:
                 result = protocols.search(idx, list(candidates.values()), body)

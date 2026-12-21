@@ -636,9 +636,10 @@ def pdf_candidates(assets, q):
     return unique, text, selected
 
 
-def page_hits(db, assets, request, limit):
-    from . import knowledge
+def page_hits(db, assets, request, limit, *, parents=()):
+    from . import knowledge, pdf_components
 
+    identification = []
     q, phrases = pdf_query.quoted(request["q"])
     rows, text, selected = pdf_candidates(assets, q)
     n = page_number(q)
@@ -706,7 +707,16 @@ def page_hits(db, assets, request, limit):
         hits, count = knowledge._page_evidence(
             db, {a["asset_id"]: a for a in rows}, text, limit, bound=True, phrases=phrases
         )
+        if (
+            not hits
+            and not phrases
+            and selected.get("kind") == "schematic_pdf"
+            and selected.get("product")
+            and all(r.get("product") == selected["product"] for r in rows)
+        ):
+            hits, count, identification = pdf_components.locate(db, rows, parents, text, limit)
     return {
+        **({"identification": identification} if identification else {}),
         "outcome": "found" if hits else "insufficient_evidence",
         "results": hits,
         "total": count,
