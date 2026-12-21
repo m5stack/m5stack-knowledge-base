@@ -103,3 +103,50 @@ def test_missing_ambiguous_or_stale_page_is_not_authoritative(check_source):
     assert check_source(q, "| 输入电源 | DC 5V |\n| 供电接口 | DC 插座 |") is None
     assert check_source(q, sku="Q121/Q122") is None
     assert check_source(q, stale=True) is None
+
+
+@pytest.mark.parametrize(
+    ("medium", "value"),
+    [
+        ("a battery", "DC 3.7V 电池输入、USB Type-C DC 5V"),
+        ("Grove", "USB Type-C、Grove"),
+        ("USB", "USB Type‑C（DC 5V）、DC 3.3V 焊盘供电"),
+        ("PoE", "PoE / DC 12V / DC 5V"),
+    ],
+)
+def test_declared_option_returns_only_the_intact_printed_row(check_source, medium, value):
+    result = check_source(f"Can I power Cedar Box from {medium}?", f"| 输入电源 | {value} |")
+    assert result["outcome"] == "found"
+    [row] = result["results"]
+    assert row["review_required"] and row["type"] == "passage"
+    assert row["snippet"] == f"| 输入电源 | {value} |"
+    assert row["citation"]["line_start"] == row["citation"]["line_end"] == 7
+    assert not {"unit", "value", "matched_condition", "matched_keys"}.intersection(row)
+
+
+def test_other_battery_field_never_supplies_an_input_rating(check_source):
+    q = "能否用电池给 Cedar Box 供电？"
+    assert check_source(q, "| 输入电源 | USB 5V |\n| 电池容量 | 1200mAh |") is None
+    result = check_source(q, "| 输入电源 | 电池 / USB |\n| 电池容量 | 1200mAh |")
+    [row] = result["results"]
+    assert row["snippet"] == "| 输入电源 | 电池 / USB |"
+    assert row["review_required"]
+
+
+@pytest.mark.parametrize(
+    ("q", "value"),
+    [
+        ("Can I power Cedar Box from PoE?", "由 Aux PoE-Controller 扩展接口供电"),
+        ("Can I power Cedar Box from USB?", "Type-C"),
+        ("Can I power Cedar Box from USB-C?", "USB 5V"),
+        ("Can I power Cedar Box from USB?", "不支持 USB"),
+        ("Can I power Cedar Box from USB?", "USB / DC 5V，需另购特定底座"),
+        ("Can I power Cedar Box from USB?", "USB / 仅作数据接口"),
+        ("Can I power Cedar Box from a battery?", "3.7V RTC 备用电池"),
+        ("能否用电池组给 Cedar Box 供电？", "3.7V 电池供电"),
+        ("How can I power Cedar Box via Grove?", "Grove 5V"),
+        ("如何给 Cedar Box 使用电池供电？", "3.7V 电池供电"),
+    ],
+)
+def test_no_connection_or_compatibility_inference(check_source, q, value):
+    assert check_source(q, f"| 输入电源 | {value} |") is None

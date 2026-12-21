@@ -378,10 +378,41 @@ def _component(db, page, target, filters):
         return {"results": [first], "total": 1, "outcome": "found", "resolved_filters": filters}
 
 
-def _unconfirmed_source(db, page, medium, filters):
-    """Quote a sole, current input specification only as context for a missing qualifier."""
+_RATING = r"(?:dc\s*)?\d+(?:\.\d+)?\s*v(?:\s*@\s*\d+(?:\.\d+)?\s*m?a)?"
+_INPUT_OPTION = re.compile(
+    rf"(?:{_RATING}\s*)?(usb(?:[ -]type[ -]?c)?|grove|poe|电池)"
+    rf"(?:\s*(?:供电(?:接口)?|输入))?(?:\s*{_RATING})?",
+    _FLAGS,
+)
+
+
+def _listed_input(question, medium, value):
+    """Identify a named input. Never select a rating, wiring step or operating condition."""
+    if not re.match(r"^(?:can i power |(?:请问\s*)?(?:能否|可以))", question, _FLAGS):
+        return False
+    if re.search(
+        r"不|未|禁|勿|仅|需|另购|设置|模式|切换|输出|取决于|备用|选配|条件|充电|"
+        r"\b(?:not|output|only|without|optional|rtc|requires?|needs?|when|if|unless|mode)\b",
+        value,
+        _FLAGS,
+    ):
+        return False
+    wanted = medium.casefold()
+    if wanted == "battery":
+        wanted = "电池"
+    if wanted not in {"usb", "grove", "poe", "电池"}:
+        return False
+    for option in re.split(r"[,、;/]", identity.normalized(value).casefold()):
+        item = _INPUT_OPTION.fullmatch(re.sub(r"[():]", " ", option).strip())
+        if item and (item[1] == wanted or (wanted == "usb" and item[1].startswith("usb"))):
+            return True
+    return False
+
+
+def _source_evidence(db, page, medium, question, filters):
+    """Use a sole, current input specification. A mention elsewhere cannot prove support."""
     entries = db.execute(
-        """SELECT c.*,e.text,f.condition FROM facts f JOIN extracted e USING(asset_id)
+        """SELECT c.*,e.text,f.condition,f.value FROM facts f JOIN extracted e USING(asset_id)
         JOIN chunks c ON c.asset_id=f.asset_id AND c.line_start=f.line AND c.line_end=f.line
         WHERE f.asset_id=? AND e.parser=? AND f.origin='spec' AND length(e.text)<=131072
         AND f.attribute IN ('供电方式','供电接口','电源供电方式','输入电源','电源输入') LIMIT 2""",
@@ -390,11 +421,13 @@ def _unconfirmed_source(db, page, medium, filters):
     if len(entries) != 1 or entries[0]["condition"]:
         return
     row = entries[0]
+    context = knowledge._passage(page, row, 0, {})
+    context["review_required"] = True
+    if _listed_input(question, medium, row["value"]):
+        return {"results": [context], "total": 1, "outcome": "found", "resolved_filters": filters}
     hint = next((pattern for name, pattern in _SOURCE_TERMS if name.fullmatch(medium)), None)
     if not hint or hint.search(identity.normalized(row["text"])):
         return
-    context = knowledge._passage(page, row, 0, {})
-    context["review_required"] = True
     return {
         "results": [],
         "total": 0,
@@ -415,7 +448,7 @@ def lookup(db, pages, target, body):
         hits = named(list(pages.values()), owner)
         if len(hits) != 1 or _shared_page(db, hits[0]) or named(list(pages.values()), medium):
             return
-        return _unconfirmed_source(db, hits[0], medium, body.filters)
+        return _source_evidence(db, hits[0], medium, target.subject, body.filters)
     marked = {}
     # A complete title can itself contain a device number and a feature
     # such as RAM. Prefer its declared name over interpreting the words as
