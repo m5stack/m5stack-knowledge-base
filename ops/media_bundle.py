@@ -74,6 +74,17 @@ def match(record, ref):
     check(
         record["status"] in {"ok", "unavailable", "blocked", "invalid"}, 400, "Unexpected media state"
     )
+    if record["status"] == "ok":
+        check(not record.get("reason"), 400, "Successful media cannot have a rejection reason")
+    else:
+        reason = record.get("reason")
+        check(
+            isinstance(reason, str)
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,40}", reason)
+            and record == ref | {"status": record["status"], "reason": reason},
+            400,
+            "Invalid unavailable media record",
+        )
 
 
 def bound_rows(part, original, manifest):
@@ -156,9 +167,14 @@ def _text(folder, receipts, row, objects):
     data = Object(
         folder / "text", f"objects/{h[:2]}/{h}.json.gz", info["text_sha256"], receipt["size_bytes"]
     )
-    if info["text_sha256"] not in objects:
+    prior = objects.get(info["text_sha256"])
+    if prior is None:
         pdf_text.decode(data.read(), h, info)
         objects[info["text_sha256"]] = data
+    else:
+        # A decoded text object contains the original PDF digest. A cache hit
+        # for a different original cannot certify this receipt.
+        check(prior == data, 409, "Conflicting PDF extraction binding")
     return info
 
 
@@ -245,18 +261,17 @@ def load(store, db, folder):
             check(len(entries) == len(receipts[part]), 409, "Duplicate PDF extraction receipts")
     signatures = {}
     copies = set()
-    selected, checks, sources, counts, rejected = [], {}, {}, Counter(), []
+    selected, checks, sources, failed, rejected = [], {}, {}, [], []
     for part, row in rows.values():
+        if row["url"]:
+            identity = row["source_rev"], row["url"]
+            outcome = row["status"], row.get("reason"), row.get("sha256"), row.get("resolved_rev")
+            check(sources.setdefault(identity, outcome) == outcome, 409, "Conflicting link identity")
         if row["status"] != "ok":
-            counts[row.get("reason", "unavailable")] += 1
+            failed.append(row)
             continue
         h = row["sha256"]
         check(re.fullmatch("[0-9a-f]{64}", h) and row["mime"] in EXT, 400, "Invalid media identity")
-        check(
-            sources.setdefault((row["source_rev"], row["url"]), h) == h,
-            409,
-            "Conflicting link identity",
-        )
         pdf = row["kind"] == "pdf"
         check((row["mime"] == "application/pdf") == pdf, 400, "Unexpected media type")
         large = part == "large"
@@ -267,7 +282,6 @@ def load(store, db, folder):
             # Review is bound to bytes, not a filename. Do not stage even the
             # extracted text of a mislabeled file or of any of its aliases.
             obj.read()
-            counts[reason] += 1
             rejected.append({**row, "part": part, "reason": reason})
             continue
         if (part, h) not in copies:
@@ -293,10 +307,14 @@ def load(store, db, folder):
                 "Different image dimensions",
             )
         selected.append({**row, "part": part, "extraction": checks[h]})
+    excluded = failed + rejected
     stats = {
         "links": len(rows),
         "accepted": len(selected),
-        "excluded": dict(counts),
+        "excluded": dict(Counter(r["reason"] for r in excluded)),
+        "excluded_references": [
+            {k: r[k] for k in ("source_rev", "path", "line", "column", "reason")} for r in excluded
+        ],
         "distinct_originals": len(checks),
         "original_bytes": sum(objects[h].size for h in checks),
         "methods": dict(Counter(i["method"] for i in checks.values())),

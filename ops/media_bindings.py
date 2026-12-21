@@ -330,17 +330,34 @@ def _reviewed(db, rows, rejected):
         yield item, group
 
 
-def _groups(db, rows, rejected):
+def _shared_key(row):
+    return "shared-" + digest(canonical([row["url"], _component(row).casefold()]))
+
+
+def _known_link(row, prior):
+    collection = _type(row)[0]
+    return (collection, _key(row)) in prior or (
+        collection == "datasheets" and (collection, _shared_key(row)) in prior
+    )
+
+
+def _groups(db, rows, rejected, prior):
     used = set()
     for old, group in _reviewed(db, rows, rejected):
         used.update((x["path"], x["role"], x["sha256"]) for x in group)
         yield old["doc_key"], group, old
-    manuals = defaultdict(list)
+    # Equal bytes can be linked under several names. The first release keeps
+    # the first occurrence. Later editions prefer the already published URL
+    # while it is still present, independent of Markdown ordering.
+    chosen = {}
     for row in rows:
         tag = (row["path"], row["role"], row["sha256"])
         if tag in used:
             continue
-        used.add(tag)
+        if tag not in chosen or (_known_link(row, prior) and not _known_link(chosen[tag], prior)):
+            chosen[tag] = row
+    manuals = defaultdict(list)
+    for row in chosen.values():
         if _type(row)[0] == "datasheets" and "/" not in row["sku"] and row["part"] != "legacy-media":
             manuals[(row["url"], _component(row).casefold())].append(row)
         else:
@@ -349,11 +366,7 @@ def _groups(db, rows, rejected):
         codes = {_spelling(r["sku"]) for r in links}
         products = {_spelling(r["product"]) for r in links}
         if len(codes) == len(products) == len(links) > 1 and codes.isdisjoint(products):
-            yield (
-                "shared-" + digest(canonical([links[0]["url"], _component(links[0]).casefold()])),
-                links,
-                None,
-            )
+            yield _shared_key(links[0]), links, None
         else:
             for row in links:
                 yield _key(row), [row], None
@@ -363,16 +376,29 @@ def _key(row):
     return "link-" + digest(canonical([row["path"], row["role"], row["url"]]))
 
 
-def plan(store, db, folder, rev, rows, objects, rejected=()):
+def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None):
     pages = _provenance(store, db, folder, rev)
     result = {}
     paths = set()
+    prior = {
+        (c, key): info["path"]
+        for (c, key), info in (previous or {}).items()
+        if c in MEDIA and info["source"] == SOURCE
+    }
+    reserved = {(c, path): key for (c, key), path in prior.items()}
 
     def add(collection, key, meta, h):
         name = meta["path"]
-        if (collection, name) in paths:
-            prefix, _, file = name.rpartition("/")
-            meta["path"] = f"{prefix}/{digest(key)[:12]}/{file}"
+        # Preserve the prior primary and disambiguated names when the same
+        # links trade places, but still derive the suffix from the verified type.
+        prefix, _, filename = name.rpartition("/")
+        alternate = f"{prefix}/{digest(key)[:12]}/{filename}"
+        if (
+            (collection, name) in paths
+            or reserved.get((collection, name), key) != key
+            or prior.get((collection, key)) == alternate
+        ):
+            meta["path"] = alternate
         check(
             (collection, key) not in result and (collection, meta["path"]) not in paths,
             409,
@@ -402,7 +428,7 @@ def plan(store, db, folder, rev, rows, objects, rejected=()):
                     },
                     h,
                 )
-    for key, group, old in _groups(db, rows, rejected):
+    for key, group, old in _groups(db, rows, rejected, prior):
         row = group[0]
         if row.get("reason"):
             check(
