@@ -670,9 +670,12 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             allowed = [name for name in allowed if name not in center.GUIDES]
         allowed, raw = media.files(allowed, raw, literal)
         assets = by_collection(store, db, allowed, indexed=True)
+        subject = None
         if attachment:
             assets = media.matching_attachments(assets, attachment[0], query.q)
-            if attachment[1].get("role") == "dimension" and dimensions.file_part(query.q):
+            if attachment[1].get("role") == "dimension":
+                subject = media.dimension_subject(query.q)
+            if subject:
                 assets = [a for a in assets if dimensions.current_file(store, db, user, a)]
         result = select_files(assets, raw)
         if attachment:
@@ -683,6 +686,13 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
                 media.review_handbook(result)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result, assets, query.q)
+        if (
+            subject
+            and subject.lastgroup == "base"
+            and query.selection != "list"
+            and any(dimensions.multiple_bases(a) for a in result["results"])
+        ):
+            result.update(outcome="ambiguous", clarification="请说明要查挂墙底座，还是积木适配件。")
         if inventory and result["outcome"] == "not_found":
             _inventory_page(store, user, query, inventory, assets, result)
     if (

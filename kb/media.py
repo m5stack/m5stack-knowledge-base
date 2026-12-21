@@ -234,6 +234,18 @@ def _delivery(q):
     )
 
 
+def _image_subject(q, role):
+    raw = _delivery(q)
+    text = _FORMAT.sub(" ", raw)
+    target = dimensions.file_part(text) if role == "dimension" else None
+    return text, target, _FORMAT.search(raw)
+
+
+def dimension_subject(q):
+    # Use the same words for parsing, filtering and access checks.
+    return _image_subject(q, "dimension")[1]
+
+
 def _image_request(q, role=None, pattern=None):
     pdf = bool(_PDF.search(q))
     where = {PDFS} if pdf else {IMAGES}
@@ -250,11 +262,9 @@ def _image_request(q, role=None, pattern=None):
         and not _FORMAT.search(q)
     ):
         where.add(PDFS)
-    text = _delivery(q)
-    if m := _FORMAT.search(text):
+    text, target, m = _image_subject(q, role)
+    if m:
         terms["ext"] = m[0].casefold().replace("jpeg", "jpg")
-        text = _FORMAT.sub(" ", text)
-    target = dimensions.file_part(text) if role == "dimension" else None
     if target:
         text = text[: target.start()] + " " + text[target.end() :]
     if pattern:
@@ -414,7 +424,7 @@ def files(allowed, raw, literal):
 
 
 def matching_attachments(assets, where, q):
-    if (part := dimensions.file_part(_delivery(q))) and any(
+    if (part := dimension_subject(q)) and any(
         role == "dimension" and pattern.search(q) for role, pattern in _ROLES
     ):
         return [

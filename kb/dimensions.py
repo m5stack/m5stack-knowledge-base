@@ -27,7 +27,8 @@ _PARTS = {
 _PART = re.compile(
     "(?:"
     + "|".join(f"(?P<{key}>{pat})" for key, (_, pat) in _PARTS.items())
-    + r")\s*的?\s*(?=(?:(?:PDF|PNG|JPE?G)\s*)?(?:外形|产品|机械|结构|模型|安装)?(?:尺寸|长宽高|长度|厚度))",
+    + r")\s*的?\s*(?=(?:(?:PDF|PNG|JPE?G)\s*)?(?:外形|产品|机械|结构|模型|安装)?"
+    r"(?:尺寸|长宽高|长度|宽度|高度|厚度|直径|有?多[大长宽高厚]))",
     re.IGNORECASE | re.ASCII,
 )
 _HEADER = [
@@ -145,6 +146,15 @@ def part_match(tag, label):
     return label in {"wall", "brick"} if tag == "base" else tag == label
 
 
+def multiple_bases(row):
+    """An unavailable drawing does not resolve a part ambiguity on its page."""
+    review = binding(row)
+    if not review:
+        return False
+    pages = _PAGES.get((review.sku, review.page, review.page_sha256), ())
+    return {"wall", "brick"} <= {r.part for r in pages}
+
+
 def current_file(store, db, user, asset):
     """Verify both sides before using a reviewed subject to select a file."""
     from .files import _citation, _evidence_page
@@ -223,20 +233,39 @@ def _page(asset):
     return _PAGES.get((asset.get("sku"), asset.get("path"), asset.get("sha256")))
 
 
+def part_fact(asset, body):
+    """A product's specification cannot fill gaps in a part-specific query."""
+    if asset["collection"] != "products-docs" or not _PART.search(body.q + " " + body.attribute):
+        return False
+    # A revision change invalidates annotations, not the distinction between
+    # an accessory and the assembled product.
+    return any(r.sku == asset.get("sku") and r.part != "-" for r in _BINDINGS.values())
+
+
 def lookup(store, db, user, idx, candidates, body):
     """A named part needs its own citation, not a package or product size as a fact."""
     from . import knowledge
 
-    if body.attribute or body.include_history or not re.search("尺寸|长宽高|长度|厚度", body.q):
+    if (
+        body.attribute
+        or body.include_history
+        or not re.search("尺寸|长宽高|长度|宽度|高度|厚度|直径|多[大长宽高厚]", body.q)
+    ):
         return None
-    query = re.sub(r"^(?:请问|请查|查一下|看看)\s*", "", body.q.strip()).rstrip("?？。 ")
+    query = re.sub(
+        r"^(?:(?:请问|请给我|请查|查一下|看看|能否告诉我|能告诉我|告诉我|我想知道|帮我查)\s*)+",
+        "",
+        body.q.strip(),
+    ).rstrip("?？。 ")
     choices = []
     for asset in candidates.values():
         if asset["collection"] != "products-docs" or not (pages := _page(asset)):
             continue
         names = (asset["sku"], asset["product"], asset["product"].removeprefix("Unit "))
         name = next((n for n in names if n and query.casefold().startswith(n.casefold())), None)
-        if not name:
+        if not name and body.filters.get("sku") == asset["sku"] and _PART.match(query):
+            name = ""
+        if name is None:
             continue
         rest = query[len(name) :].strip().removeprefix("的").strip()
         if (
@@ -253,8 +282,9 @@ def lookup(store, db, user, idx, candidates, body):
             }
         target = _PART.match(rest)
         if target and re.fullmatch(
-            r"(?:外形|产品|机械|结构|模型|安装)?(?:尺寸|长宽高|长度|厚度)(?:是?多少(?:毫米)?|多大)?",
-            rest[target.end() :],
+            r"(?:外形|产品|机械|结构|模型|安装)?(?:(?:尺寸|长宽高|长度|宽度|高度|厚度|直径)"
+            r"(?:(?:大概|约)?(?:是?多少(?:毫米|mm)?|有?多[大长宽高厚]))?|有?多[大长宽高厚])吗?",
+            re.sub(r"\s+", "", rest[target.end() :]).lower(),
         ):
             matches = [r for r in pages if part_match(target.lastgroup, r.part)]
             if matches or any(r.part not in {"-", "body"} for r in pages):

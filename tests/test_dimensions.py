@@ -1,6 +1,8 @@
 """The part, cited line, role and both byte identities must agree before using a drawing."""
 
+import re
 from collections import Counter
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -194,6 +196,62 @@ def test_dimension_drawings_follow_permissions_and_current_bytes(paired, client,
     assert "dimension_drawing" not in stale and "56" not in stale.get("dimension_note", "")
     item = client.get(sync.URL + "/files/" + pin["asset_id"], headers=reader).raise_for_status().json()
     assert item.get("dimension_scope") == "unconfirmed" and "56" not in item["dimension_note"]
+
+
+def test_part_queries_cannot_take_the_whole_product_value(paired, client, key, monkeypatch):
+    wall, host = paired
+    reader = key(
+        scopes=["search", "text.read", "files.read"],
+        files_collections=["product-images"],
+        text_collections=["products-docs"],
+        search_collections=["products-docs"],
+    )
+    for request in (
+        {"q": "请给我 T1 主机尺寸是多少 mm？"},
+        {"q": "能告诉我 T1 主机的尺寸有多大吗？"},
+        {"q": "T1 主机有多厚？"},
+        {"q": "主机尺寸", "filters": {"sku": "T1"}},
+    ):
+        result = _search(client, reader, **request)
+        assert result["outcome"] == "found"
+        (row,) = result["results"]
+        assert row["type"] == "passage"
+        assert row["citation"]["dimension_drawing"]["asset_id"] == host["asset_id"]
+    for options in ({"mode": "facts"}, {"include_history": True}, {"attribute": "产品尺寸"}):
+        result = _search(client, reader, q="T1 主机尺寸", **options)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert not _search(client, reader, q="T1 继电器本体尺寸是多少mm")["results"]
+    # Product text can change even when all the named drawing files stay the same.
+    monkeypatch.delitem(dim._PAGES, ("T1", wall["evidence_path"], wall["evidence_sha256"]))
+    assert not _search(client, reader, q="T1 主机尺寸")["results"]
+    assert _search(client, reader, q="T1 产品尺寸")["results"][0]["key"] == "dimensions"
+
+
+def test_delivery_words_cannot_bypass_part_proofs(paired, client, key, store, monkeypatch):
+    wall, brick = paired
+    monkeypatch.setattr(dim, "_OWNERS", re.compile(r"\bT1\b"))
+    ref = next(k for k, row in dim._BINDINGS.items() if row == dim.binding(brick))
+    tag = replace(dim._BINDINGS[ref], part="brick")
+    monkeypatch.setitem(dim._BINDINGS, ref, tag)
+    monkeypatch.setitem(dim._PAGES, ref[:3], [dim.binding(wall), tag])
+    limited = key(scopes=["files.read"], files_collections=["product-images"])
+    reader = key(
+        scopes=["files.read", "text.read"],
+        files_collections=["product-images"],
+        text_collections=["products-docs"],
+    )
+    for query in ("T1 积木底座原始尺寸图", "T1 乐高底座 PNG 原始尺寸图"):
+        assert _search(client, limited, q=query)["files"]["outcome"] == "not_found"
+        result = _search(client, reader, q=query)["files"]
+        assert result["outcome"] == "found" and result["results"][0]["asset_id"] == brick["asset_id"]
+    assert _search(client, reader, q="T1 底座尺寸图")["files"]["outcome"] == "ambiguous"
+    path = sync.blob_path(store, brick["sha256"])
+    path.unlink()
+    path.write_bytes(b"x" * brick["size_bytes"])
+    assert not _search(client, reader, q="T1 积木底座原始尺寸图")["files"]["results"]
+    result = _search(client, reader, q="T1 底座尺寸图")["files"]
+    assert result["outcome"] == "ambiguous" and "积木" in result["clarification"]
+    assert all("links" not in row for row in result["results"])
 
 
 def test_file_details_require_the_current_revision_and_intact_product(paired, client, key, store):

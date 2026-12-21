@@ -439,6 +439,16 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             "resolved_filters": body.filters,
             "index_generation": int(index_generation),
         }
+    if any(
+        row.get("key") == "dimensions"
+        and dimensions.part_fact(
+            originals.get(row["citation"]["asset_id"]) or candidates[row["citation"]["asset_id"]], body
+        )
+        for row in result["results"]
+    ):
+        # A structured product dimension is not the answer for a named part,
+        # even when a facts-only or historical request skips drawing lookup.
+        result.update(outcome="insufficient_evidence", total=0, results=[])
     checked = set()
     for row in [*result["results"], *result.get("identification", [])]:
         cite = row["citation"]
