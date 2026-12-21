@@ -44,6 +44,7 @@ from urllib.parse import unquote
 
 import httpx
 
+from kb import media_corrections
 from kb.client.fetch_original import Failure, checked, client, metadata, verify_reader
 
 PRODUCTS = "products-docs"
@@ -596,7 +597,7 @@ class Reader:
         require(ID.fullmatch(asset_id), "bad_citation_asset")
         return self.pair("get_original_file", {"asset_id": asset_id})
 
-    def denied(self, row):
+    def denied(self, row, *, counter="source_only_denied"):
         """Check direct access using a known ID. Missing download buttons are insufficient."""
         require(canonical(self.detail(row["asset_id"])) == canonical(row), "source_only_detail")
         request = {k: row[k] for k in ("doc_id", "asset_id", "revision")}
@@ -609,7 +610,7 @@ class Reader:
             require(exc.report == {"error": "tool_error", "status": 409}, "unexpected_read_error")
         else:
             require(False, "pdf_mcp_read")
-        self.counts["source_only_denied"] += 1
+        self.counts[counter] += 1
 
     def original(self, row, *, history=False):
         if not history:
@@ -702,10 +703,18 @@ def attachment(row, ref, bundle):
     media = row["media"]
     image = ref["kind"] == "image"
     section = ref.get("section", "")
+    expected_role = ref["role"]
+    fix = media_corrections.correction(row["collection"], expected_role, ref["sha256"])
+    if fix:
+        require(media.get("source_role") == ref["role"], "lost_original_role")
+        expected_role, caption, _ = fix
+        require(row.get("title") == f"{ref['product']} · {caption}", "wrong_corrected_title")
+    else:
+        require("source_role" not in media, "unknown_role_correction")
     context = None
     if (
         image
-        and ref["role"] == "illustration"
+        and expected_role == "illustration"
         and re.match(r"^(?:产品对比|产品比较|新旧版本对比)(?: / |$)", section)
     ):
         context = "comparison"
@@ -756,7 +765,7 @@ def attachment(row, ref, bundle):
         media,
         props
         | {
-            "role": ref["role"],
+            "role": expected_role,
             "filename": ref["filename"],
             "legacy": ref["part"] == "legacy-media",
             "grouped": "/" in row.get("sku", ""),
@@ -769,7 +778,7 @@ def attachment(row, ref, bundle):
         "media_disclosure",
     )
     if location in {PDFS, IMAGES}:
-        role = "protocol" if location == PDFS and ref["part"] == "protocol-media" else ref["role"]
+        role = "protocol" if location == PDFS and ref["part"] == "protocol-media" else expected_role
         require(row["role"] == role, "wrong_attachment_role")
 
 
@@ -877,6 +886,50 @@ def specific_sku(sku, ref):
     return not prefixes or sku == max(prefixes, key=len)
 
 
+def reviewed_model_link(reader, bundle, row, items):
+    """Confirm a specific mislabeled link without rejecting that manual on other pages."""
+    match(
+        row,
+        {
+            "collection": "datasheets",
+            "kind": "datasheet",
+            "source": "product-media",
+            "source_rev": bundle.target,
+            "product": "ToughC5",
+            "sku": "K162",
+            "filename": "esp32_datasheet_cn.pdf",
+            "source_review": "model_conflict",
+            "availability": "reference_only",
+            "parse_status": "skipped",
+            "review_required": True,
+        },
+        "wrong_model_review",
+    )
+    cite = row["source_citation"]
+    key = (cite["sha256"], "datasheet", media_corrections.ESP32)
+    refs = [
+        r
+        for r in bundle.bindings.get(key, [])
+        if r["path"] == "static/zh_CN/core/ToughC5.md"
+        and r["filename"] == row["filename"]
+        and r["line"] == cite["line_start"]
+        and r["label"] == "ESP32-C5"
+        and r["product"] == row["product"]
+        and r["sku"] == row["sku"]
+    ]
+    require(len(refs) == 1, "unverified_model_link")
+    ref = refs[0]
+    page = items[PRODUCTS, ref["path"]]
+    match(
+        cite,
+        citation(page) | {"line_start": ref["line"], "line_end": ref["line"]},
+        "model_link_citation",
+    )
+    verify_line(bundle.texts[key[0]], ref)
+    reader.denied(row, counter="model_conflict_denied")
+    return key
+
+
 def reconcile(reader, bundle, rows):
     """Join on source page bytes, source role and attachment bytes. Preserve duplicate link positions."""
     reader.pace.phase = "source_bindings"
@@ -924,6 +977,11 @@ def reconcile(reader, bundle, rows):
             "binding_sha256": digest(canonical([row["collection"], row["path"], row.get("sha256")]))
         }
         if row["availability"] == "reference_only" and row.get("distribution_notice") != "source_only":
+            if row.get("source_review") == "model_conflict":
+                key = reviewed_model_link(reader, bundle, row, items)
+                require(key not in direct, "duplicate_model_link")
+                direct.add(key)
+                continue
             rejected = reviewed_reference(reader, bundle, row, items)
             require(rejected not in retained, "duplicate_reference")
             retained.add(rejected)
@@ -941,7 +999,7 @@ def reconcile(reader, bundle, rows):
                 candidates = bundle.embeds.get(key, [])
                 seen = protocol
             else:
-                key = parent, media["role"], sha
+                key = parent, media.get("source_role", media["role"]), sha
                 candidates = bundle.bindings.get(key, [])
                 seen = direct
             found = [
@@ -974,7 +1032,15 @@ def reconcile(reader, bundle, rows):
                 )
                 reader.counts["specific_skus"] += 1
             if not embed:
+                if (
+                    ref["sha256"] == media_corrections.ESP32
+                    and ref["product"] == "ToughC5"
+                    and ref["label"] == "ESP32-C5"
+                ):
+                    require(False, "mislabeled_model_pdf_visible")
                 attachment(row, ref, bundle)
+                if "source_role" in media:
+                    reader.counts["corrected_roles"] += 1
                 if len(proofs) == 1 or cite == row.get("source_citation"):
                     require(
                         row.get("series") == ref["series"]

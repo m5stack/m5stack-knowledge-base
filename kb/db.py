@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from fastapi import HTTPException
 
+from . import media_corrections
 from .guide_review import GuideReview
 from .pdf_review import Review
 
@@ -132,7 +133,7 @@ class Store:
 
     def serving_asset(self, asset):
         """Use one policy view for discovery, indexing eligibility and direct access."""
-        return self.guide_review.project(self.pdf_review.project(asset))
+        return media_corrections.project(self.guide_review.project(self.pdf_review.project(asset)))
 
     @classmethod
     def from_env(cls):

@@ -293,6 +293,25 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
         ).fetchone()[0]
         item.update(center.public_details(asset, show_path=show))
         item.pop("original_sha256", None)
+    if (
+        item["collection"] in {"product-pdfs", "product-images"}
+        and item.get("role") == "dimension"
+        and item.get("source") == "product-media"
+        and item.get("sha256")
+        and item.get("product")
+        and item["collection"] in user.allowed("files.read")
+        and db.execute(
+            """SELECT 1 FROM assets a JOIN documents d USING(doc_id)
+               WHERE a.sha256=? AND d.collection=? AND d.deleted_at IS NULL
+                 AND a.revision=d.current_revision AND a.availability='available'
+                 AND json_extract(a.metadata,'$.source')='product-media'
+                 AND json_extract(a.metadata,'$.product')<>? LIMIT 1""",
+            (item["sha256"], item["collection"], item["product"]),
+        ).fetchone()
+    ):
+        # An identical drawing may show the bare board in one product and
+        # just one component of another kit. Do not infer common dimensions.
+        item["shared_dimension_bytes"] = True
     # The initial pilot referenced product pages. Other connectors explicitly
     # identify a synchronized source at the same revision as the target.
     if media := item.get("media"):

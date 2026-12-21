@@ -20,6 +20,9 @@ export const productPdf = file => pdfCollections.includes(file.collection) && fi
 export const pageCitation = c => pdfCollections.includes(c.collection) && positive(c.pages)
   && positive(c.page) && c.page <= c.pages && ['ocr', 'text'].includes(c.extraction);
 export function designNotice(item) {
+  if (item?.shared_dimension_bytes === true) {
+    return '其他产品也引用了这张尺寸图。请核对图中部件和规格表，不能据此推断整机或套件的尺寸。';
+  }
   return item?.collection === 'design-sources' && item.shared_design_bytes === true
     ? '这份结构文件与另一条设计记录的内容相同。请按本条的产品页、型号和版本核实，不能据此认定零件通用。' : '';
 }
@@ -32,6 +35,7 @@ export function sourceReview(item) {
     return issue + '，当前只保留目录记录。请核对其他语言的原文和产品型号。';
   }
   if (item.distribution_notice === 'source_only') return '原件的使用范围待确认，目前仅展示来源。';
+  if (item.source_review === 'model_conflict') return '手册中的型号与产品页标注不符。请核对原页和实际型号，勿将这条链接用作规格依据。';
   return ['mislabeled_report', 'model_conflict', 'marked_nonpublic'].includes(item.source_review)
     ? '原件待复核，仅供追溯文档出处，请勿用作规格依据。' : '';
 }

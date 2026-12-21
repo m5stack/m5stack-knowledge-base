@@ -156,6 +156,16 @@ def distribution(row):
 
 
 def design_fields(row):
+    if "shared_dimension_bytes" in row:
+        if (
+            row.get("collection") not in {"product-images", "product-pdfs"}
+            or row.get("source") != "product-media"
+            or row.get("role") != "dimension"
+            or row["shared_dimension_bytes"] is not True
+            or "shared_design_bytes" in row
+        ):
+            raise Failure("invalid_response")
+        return {"shared_dimension_bytes": True}
     if "shared_design_bytes" not in row:
         return {}
     if (
