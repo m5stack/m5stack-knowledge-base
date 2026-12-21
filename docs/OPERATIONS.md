@@ -40,7 +40,7 @@ KB_HOST=127.0.0.1
 KB_PORT=8443
 ```
 
-API 另读可选的 `config/lan.env` 与 `config/models.env`。[解析进程](../ops/m5kb-worker.service)独立处理本地队列。[标题向量进程](../ops/m5kb-titles.service)只读 `config/models.env`，仅在启用标题嵌入后启动。三个单元共享 `state`，各自设置 `KB_HOME`。不要在某一个环境文件中单独覆盖它。环境文件中使用实际绝对路径，`$HOME` 等 shell 变量不会展开。
+API 另读可选的 `config/lan.env` 与 `config/models.env`。[解析进程](../ops/m5kb-worker.service)独立处理本地队列。[标题向量进程](../ops/m5kb-titles.service)读取 `config/models.env`，仅在启用标题嵌入后启动。API 与标题进程还共用可选的 `config/review.env`，用于提供审核文件路径。三个单元共享 `state`，各自设置 `KB_HOME`。不要在某一个环境文件中单独覆盖它。环境文件中使用实际绝对路径，`$HOME` 等 shell 变量不会展开。
 
 ```sh
 install -m 600 ops/m5kb*.service "$HOME/.config/systemd/user/"
@@ -406,7 +406,9 @@ uv run kb verify
 
 ### 可选的复核决定绑定
 
-使用 `KB_PDF_REVIEW_FILE` 或 `KB_GUIDE_REVIEW_FILE` 的库，可由掌握本机清单的运维人员显式绑定决定。未绑定的库维持原行为。绑定后，漏配、增减复核类型或决定不符会阻止 API 启动和正式恢复。读取已关闭备份的 `kb verify-backup` 无需这两份配置。
+使用 `KB_PDF_REVIEW_FILE` 或 `KB_GUIDE_REVIEW_FILE` 的库，可由掌握本机清单的运维人员显式绑定决定。未绑定的库维持原行为。绑定后，漏配、增减复核类型或决定不符会阻止 API 启动、标题上传和正式恢复。读取已关闭备份的 `kb verify-backup` 无需这两份配置。
+
+先确认部署的 API 和标题进程单元均加载 `config/review.env`，替换单元后运行 `systemctl --user daemon-reload`。将审核变量集中写入该文件，每行一个 `变量名=绝对路径`，仅限服务用户读取。不要在其他环境文件中重复配置。运维终端也须导出相同值，包括执行 `kb titles --status` 时。
 
 1. 停止所有服务和写入者，确认 `KB_HOME` 及正在使用的程序版本。将复核文件及旧版本另行受控保存。将运维终端和服务单元中的变量指向同一批已审核的私有文件，使用绝对路径。
 2. 运行 `kb review-policy`，核对 `bound`、`loaded` 和外部留存的 `head`。首次绑定时 `head` 应为 `unbound`。各类摘要根据解析后按键排序的紧凑 JSON 计算，移动文件或调整空格不改变摘要。`candidate` 为空时，先补齐决定。

@@ -114,6 +114,20 @@ def test_change_requires_both_digests_and_explicit_reversion_has_new_head(librar
         configure(second, plan["head"], configure(second)["candidate"])
 
 
+@pytest.mark.parametrize("flags", [[], ["--watch"], ["--status"]])
+def test_missing_review_stops_title_cli_before_runtime(library, monkeypatch, flags):
+    from kb import models, vectors
+
+    bind(library())
+    library(None, None)
+    monkeypatch.setattr(sys, "argv", ["kb", "titles", *flags])
+    monkeypatch.setattr(models, "Runtime", lambda *a: pytest.fail("created model runtime"))
+    monkeypatch.setattr(vectors, "maintain", lambda *a: pytest.fail("started title watcher"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+
+
 @pytest.mark.parametrize("initial", [(None, "wrong_product"), ("source_only", None)])
 def test_add_second_kind_and_roll_back_an_interrupted_switch(library, monkeypatch, initial):
     store = library(*initial)

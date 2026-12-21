@@ -6,6 +6,7 @@ After=network-online.target
 WorkingDirectory=%h/.local/share/m5kb/current
 Environment=KB_HOME=%h/.local/share/m5kb/state
 EnvironmentFile=-%h/.local/share/m5kb/config/models.env
+EnvironmentFile=-%h/.local/share/m5kb/config/review.env
 ExecStart=%h/.local/share/m5kb/env/bin/python -m kb.cli titles --watch
 Restart=on-failure
 RestartSec=20

@@ -6,14 +6,18 @@ import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from kb import models, titles, vectors
 from kb.db import Store, generation
 from kb.originals import blob_path
+from kb.pdf_review import Review
+from kb.review_policy import configure
 from tests.test_models import deadline, seed, settings, simulate
 from tests.test_semantic import Probe
 
@@ -27,6 +31,18 @@ def model(store, admin, tmp_path):
         yield rt, probe.requests
     finally:
         rt.close()
+
+
+def test_title_watcher_cannot_send_from_a_superseded_policy(store, model):
+    rt, requests = model
+    changed = replace(store, pdf_review=Review({"a" * 64: "source_only"}))
+    plan = configure(changed)
+    configure(changed, plan["head"], plan["candidate"])
+    with pytest.raises(HTTPException, match="Review policy mismatch"):
+        vectors.refresh(store, rt)
+    assert not requests
+    assert vectors.refresh(changed, rt)["embedded"] > 0
+    assert requests
 
 
 def test_status_validates_seals_and_invalidates_aggregates_on_wal_change(store, model, monkeypatch):

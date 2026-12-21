@@ -18,7 +18,7 @@ from operator import mul
 
 from fastapi import HTTPException
 
-from . import knowledge, titles
+from . import knowledge, review_policy, titles
 from .db import generation
 from .models import (
     BATCH,
@@ -284,6 +284,9 @@ def refresh(store, runtime, *, max_batches=None):
         raise Unavailable("disabled")
     with model_slot(store.root, "title-refresh"), store.connect() as db:
         start, pending, counts = scan(store, db, settings, verify=True)
+        # A worker may outlive its launch configuration. Verify after taking
+        # the catalog generation, then guard every outgoing batch with it.
+        review_policy.require(store)
 
         def check_source():
             if start != generation(db):

@@ -99,8 +99,10 @@ def main():
 
             from .db import canonical
             from .models import Runtime, Settings, Unavailable
+            from .review_policy import require
             from .vectors import maintain, refresh, status
 
+            require(store)
             if args.watch:
                 return maintain(store)
             rt = Runtime(store.root, Settings.from_env())
