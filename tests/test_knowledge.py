@@ -398,6 +398,18 @@ def test_conflict_across_tools_and_early_limit(db):
         assert ask(db, [sketch], q, mode=mode)["outcome"] == "found"
 
 
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_companion_measurement_still_participates_when_binding_product_labels(db, mode):
+    page = add(db, SPEC + "| 产品重量 | 12g |\n| 电池接口 | JST-X |\n| 电池容量 | 300mAh |")
+    api = add(db, SPEC + "| 产品重量 | 16g |", "b", collection="uiflow2-docs")
+    question = "Scout7 产品重量是什么？电池接口是什么？"
+    result = ask(db, [page, api], question, mode=mode)
+    assert result["outcome"] == "conflict"
+    assert {r["value"] for r in result["results"]} == {"JST-X", "12g", "16g"}
+    assert ask(db, [page, api], question, mode=mode, limit=1)["outcome"] == "conflict"
+    assert ask(db, [page], question, mode=mode)["outcome"] == "found"
+
+
 def test_same_value_different_units_and_conditions(db):
     a = add(db, SPEC + "| 产品重量 | 25g |")
     b = add(db, SPEC + "| 产品重量 | 0.025kg |", "b")

@@ -45,6 +45,42 @@ ROWS = (
 
 
 @pytest.mark.parametrize("mode", ["search", "facts"])
+def test_companion_does_not_erase_second_question(store, client, key, mode):
+    other = "uiflow2-docs"
+    seed(store, SPEC + ROWS, product=NAME)
+    seed(store, "# API\n\nExample code.", key="api", collection=other, product=NAME)
+    headers = key(scopes=["search"], search_collections=[PRODUCTS, other])
+
+    def ask(query, **options):
+        args = {"q": NAME + " 的" + query, "retrieval": "local", **options}
+        http = client.post("/api/v1/" + mode, json=args, headers=headers)
+        assert http.status_code == 200
+        rpc = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": mode, "arguments": args},
+        }
+        mcp = client.post("/mcp", json=rpc, headers=headers)
+        assert mcp.json()["result"]["structuredContent"] == http.json()
+        return http.json()
+
+    for query in ("电池接口是什么？备用接口是什么？", "备用接口和电池接口分别是什么？"):
+        answer = ask(query)
+        assert answer["outcome"] == "insufficient_evidence"
+        assert answer["coverage"]["missing_attributes"] == {NAME: ["备用接口"]}
+        assert [item["value"] for item in answer["results"]] == ["JST-X"]
+        scoped = ask(query, collections=[PRODUCTS])
+        for name in ("outcome", "coverage", "results"):
+            assert answer[name] == scoped[name]
+        assert not ask(query, collections=[other])["results"]
+    pair = ask("外壳材质是什么？电池接口是什么？")
+    assert [item["value"] for item in pair["results"]] == ["聚碳酸酯", "JST-X"]
+    assert pair["outcome"] == "found"
+    assert [item["value"] for item in ask("电池接口是什么？")["results"]] == ["JST-X"]
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
 def test_each_question_binds_a_whole_label(page, mode):
     ask = page(ROWS)
     for q, lines in (

@@ -584,6 +584,7 @@ def coordinated(db, scope, rest, keys, unknown):
             return None
         pairs = [(part, part) for part in parts]
     found, missing = {}, []
+    printed_terms = set()
     for part, query in pairs:
         terms = technical.properties(part, requested_keys(part, ""))
         candidates = list(_candidates(part))
@@ -612,6 +613,7 @@ def coordinated(db, scope, rest, keys, unknown):
             if name in found and not (independent and found[name] == query):
                 return None
             found[name] = query
+            printed_terms.update(terms)
         elif independent and any(len(table.get(c, ())) > 1 for c in candidates):
             # Conflicting observations still belong to the normal resolver.
             return None
@@ -631,7 +633,10 @@ def coordinated(db, scope, rest, keys, unknown):
         if independent and not keys and any(_name(part) in table for part in missing):
             return {}, missing
         return None
-    if not independent and missing and not set(keys).issubset(found):
+    # A nested keyword in a fully matched label does not request a third
+    # value (e.g. the battery capacity inside "battery connector"). Preserve
+    # the fallback for terms that only exist across a clause boundary.
+    if not independent and missing and not set(keys).issubset(printed_terms.union(found)):
         return None
     if not independent and not missing and not unknown and set(found) == set(keys):
         return None

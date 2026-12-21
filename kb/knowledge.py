@@ -861,14 +861,23 @@ def query(
             keys = technical.properties(rest, keys)
             unknown = technical.scoped_identifiers(unknown, keys)
         if not assembly and not family and not resolved.get("products"):
-            if literal_key := literal.key(db, scope, rest, keys):
+            # A schematic or API guide with the same owner is not a second
+            # specification page. Use the single visible product page for
+            # interpreting labels only. Resolve evidence and conflicts across
+            # the full authorized scope below.
+            labels = scope
+            if len(scope) > 1 and not request.get("include_history"):
+                page = _single_product_page(scope, assets if members is None else members, resolved)
+                if page:
+                    labels = {page["asset_id"]: page}
+            if literal_key := literal.key(db, labels, rest, keys):
                 # The entire request, including any acronyms, was a single
                 # printed label on this exact product. Keep the normal checks
                 # for alternative observations of the same attribute.
                 keys = [literal_key]
                 exact = True
             elif not request.get("include_history") and (
-                printed := literal.coordinated(db, scope, rest, keys, unknown)
+                printed := literal.coordinated(db, labels, rest, keys, unknown)
             ):
                 fields, unavailable = printed
                 keys = [*fields, *unavailable]
