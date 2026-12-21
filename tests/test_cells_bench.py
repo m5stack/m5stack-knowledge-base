@@ -1,6 +1,7 @@
 """Exercise the independent frozen-cell probe with a real HTTP and MCP service."""
 
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,23 @@ from kb.originals import publish, stage
 from ops.product_sync import Page
 
 SPEC = "## 规格参数\n| 参数 | 说明 |\n| --- | --- |\n"
+
+
+def test_separate_keeps_the_page_and_the_same_pairs_in_one_request(monkeypatch):
+    cases = [
+        (page, SimpleNamespace(product="Sample A"), n, name, "v")
+        for page, n, name in ((1, 4, "A"), (1, 6, "B"), (1, 8, "C"), (2, 7, "D"))
+    ]
+    requests = []
+    monkeypatch.setattr(check_labels, "_facts", lambda _, body: requests.append(body))
+    result = check_labels.adjacent(None, cases, rate=40, template=check_labels.SEPARATE)
+    assert requests == [
+        {"q": f"Sample A 的{a}是什么？{b}是什么？", "collections": [COLLECTION], "retrieval": "local"}
+        for a, b in [("A", "B"), ("B", "C")]
+    ]
+    assert result["template"] == check_labels.SEPARATE
+    assert result["counts"] == {"parity": 2}
+    assert [r["lines"] for r in result["other"]] == [[4, 6], [6, 8]]
 
 
 def test_reject_duplicate_or_empty_labels():

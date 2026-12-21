@@ -13,6 +13,7 @@ import json
 import re
 import time
 from collections import Counter
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from .check_identity import COLLECTION, REVISION, request
 HEADERS = {("规格", "参数"), ("主控资源", "参数"), ("项目", "参数"), ("参数", "说明")}
 TEMPLATE = "{product} 的{label}是什么？"
 ADJACENT = "{product} 的{left}和{right}分别是什么？"
+SEPARATE = "{product} 的{left}是什么？{right}是什么？"
 
 
 def fields(source):
@@ -177,7 +179,7 @@ def _assess_pair(body, page, left, right):
     return "both_cells"
 
 
-def adjacent(client, cases, rate=30):
+def adjacent(client, cases, rate=30, *, template=ADJACENT):
     """Every successive pair of distinct eligible labels, within a page only."""
     counts = Counter()
     pages = set()
@@ -187,7 +189,7 @@ def adjacent(client, cases, rate=30):
             continue
         start = time.monotonic()
         pages.add(entry)
-        q = ADJACENT.format(product=page.product, left=left[1], right=right[1])
+        q = template.format(product=page.product, left=left[1], right=right[1])
         try:
             body = _facts(client, {"q": q, "collections": [COLLECTION], "retrieval": "local"})
             reason = _assess_pair(body, page, left, right)
@@ -201,7 +203,7 @@ def adjacent(client, cases, rate=30):
     return {
         "source_rev": REVISION,
         "snapshot_sha256": SNAPSHOT,
-        "template": ADJACENT,
+        "template": template,
         "tool": "facts",
         "retrieval": "local",
         "protocols": ["http", "mcp"],
@@ -216,7 +218,9 @@ def adjacent(client, cases, rate=30):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
-    parser.add_argument("--adjacent", action="store_true", help="Ask for two printed fields at a time")
+    pair = parser.add_mutually_exclusive_group()
+    pair.add_argument("--adjacent", action="store_true", help="Ask for two printed fields at a time")
+    pair.add_argument("--separate", action="store_true", help="Ask the same pairs in two sentences")
     parser.add_argument(
         "--pairs-per-second", type=int, choices=range(1, 41), default=30, metavar="1-40"
     )
@@ -226,7 +230,9 @@ def main():
     except (HTTPException, ValueError, OSError, TypeError):
         print(json.dumps({"error": "invalid_source_bundle"}))
         return 2
-    evaluator = adjacent if args.adjacent else evaluate
+    evaluator = evaluate
+    if args.adjacent or args.separate:
+        evaluator = partial(adjacent, template=SEPARATE if args.separate else ADJACENT)
     return run(lambda client, _: evaluator(client, cases, args.pairs_per_second))
 
 
