@@ -8,9 +8,46 @@ from .parsers_facts import fold
 
 _FLAGS = re.IGNORECASE | re.ASCII
 LOCATION = re.compile(
-    r"第几页|哪(?:一|几|个)?页|页码|\b(?:(?:what|which)\s+(?:physical\s+)?pages?|page number)\b",
+    r"第几页|哪(?:一|几|个)?页|页码|\b(?:(?:what|which)\s+(?:physical\s+)?pages?|"
+    r"page number|point me to the page)\b",
     _FLAGS,
 )
+_ORDINAL = r"(?:[0-9０-９]{1,8}|[零〇一二两兩三四五六七八九十百千]{1,12})"
+_NUMBER = rf"[+-]?{_ORDINAL}(?:\s*[-至到~、/,，]\s*{_ORDINAL})?"
+PAGE = re.compile(
+    rf"第\s*({_NUMBER})\s*[页頁]|"
+    rf"(?:物理[页頁](?:[码碼])?|[页頁][码碼])\s*[#：:]?\s*({_NUMBER})|"
+    r"(?<![a-z0-9_.+-])(?:page(?:\s+(?:no\.?|number))?(?:\s+|\s*[#:=]\s*)|pg?\.\s*)"
+    r"([+-]?[0-9０-９]{1,8})(?![0-9０-９]|\.pdf\b)([a-z_]+|[./-][a-z0-9]+)?",
+    _FLAGS,
+)
+_DIGITS = str.maketrans("零〇一二两兩三四五六七八九", "0012223456789")
+
+
+def ordinal(match):
+    """Invalid or ambiguous ordinals stay in the page route but can never match."""
+    if match[4]:
+        return 0
+    raw = match[1] or match[2] or match[3]
+    if raw.isdecimal():
+        return int(raw)
+    text = raw.translate(_DIGITS)
+    if text.startswith("十"):
+        text = "1" + text
+    digits = re.fullmatch(r"(?:([1-9])千)?(?:([1-9])百)?(?:([1-9])十)?([1-9])?", text.replace("0", ""))
+    if not digits:
+        return 0
+    places = digits.groups("0")
+    # Require an explicit zero for a skipped place. In speech 一百二
+    # might mean 102 or 120, neither of which should be silently selected.
+    canonical = "".join(
+        d + u if d != "0" else "0" for d, u in zip(places, ("千", "百", "十", ""), strict=True)
+    )
+    if re.sub("0+", "0", canonical.strip("0")) != text:
+        return 0
+    return int("".join(places))
+
+
 _QUOTED = re.compile(
     r'“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"]+)"|\x60([^\x60]+)\x60|‘([^’]+)’',
 )
@@ -30,13 +67,13 @@ _JOIN = re.compile(r"(?<!校验)(?<!饱)和|与|以及|、|\band\b", _FLAGS)
 # on *either* side of a page number still require an exact binding.
 _INSTRUCTIONS = re.compile(
     r"帮忙找找|帮忙找|给到|能给|想看|能查到|查到|"
-    r"请提供|提供|帮我看|查询|能不能|找找|"
-    r"\b(?:i(?:'m| am)? looking for|i need to|can (?:i|you)|please show me|look up|pull up|from the)\b|"
+    r"请提供|提供|帮我看|查询|能不能|找找|翻一下|(?:能|可以)?告诉我|"
+    r"\b(?:i(?:'m| am)? looking for|i need to|can (?:i|you)|please show me|tell me|look up|pull up|from the)\b|"
     r"请问|麻烦(?:你)?|请|(?:能不能|能否|可以|可否|能)?帮(?:忙|我)|给我|想要?|"
-    r"查阅|看看|阅读|打开|核对|定位|查找|查看|翻到|跳到|显示|查一下|看一下|"
+    r"查阅|看看|阅读|打开|核对|定位|查找|查看|(?:应该|该)?翻到|跳到|显示|查一下|看一下|"
     r"原文|正文|内容|文件|原件|原图|物理页|资料|文档|出处|一下|看(?!门狗)|读(?!取|数|写)|"
     r"能否|可以|吗|中的|里面|里的|的|里|中|从(?!机)|在|上(?!电|拉|升)|把|我|"
-    r"\b(?:could|would|you|please|open|read|from|in|the|show|on|of|me|for|give|"
+    r"\b(?:could|would|you|please|open|read|from|in|the|show|on|of|me|for|give|with|"
     r"get|display|check|find|physical|original|text(?! mode)|contents?|file|document|turn to)\b",
     _FLAGS,
 )
@@ -85,8 +122,13 @@ def quoted(q):
         if (
             value
             and len(value) <= 128
-            and (not marker[0].strip().endswith("有") or re.search(r"第\s*\d+\s*页$", before))
-            and re.search(r"\.pdf\b|第几页|哪一?页|\b(?:which|what) page\b", before, _FLAGS)
+            and (
+                not marker[0].strip().endswith("有")
+                or any(m.end() == len(before.rstrip()) for m in PAGE.finditer(before))
+            )
+            and (
+                re.search(r"\.pdf\b", before, _FLAGS) or LOCATION.search(before) or PAGE.search(before)
+            )
             and not re.search(r"\.pdf\b|页|[,，;；]|\bpage\b", value, _FLAGS)
         ):
             text = before

@@ -551,3 +551,106 @@ def test_protocol_operands_are_not_independent_optional_keywords(pages):
         ask("GS r n handbook.pdf 第 1 页", title)["results"][0]["snippet"]
         == "cover in the named original"
     )
+
+
+@pytest.mark.parametrize(
+    "label,n",
+    [
+        ("第十页", 10),
+        ("第二十六页", 26),
+        ("第一百零三页", 103),
+        ("第二百二十页", 220),
+        ("第二千一百页", 2100),
+        ("第一千零三十页", 1030),
+        ("第一千零二页", 1002),
+        ("第８１９２页", 8192),
+        ("物理页码 23", 23),
+        ("页码：17", 17),
+        ("page No. 51", 51),
+        ("p. ４", 4),
+        ("pg.7", 7),
+        ("Page number 9", 9),
+    ],
+)
+def test_explicit_physical_page_spelling(label, n):
+    assert media.page_number(f"Part-1.pdf {label}") == n
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "第一百二页",
+        "第三十十页",
+        "第零页",
+        "第三零页",
+        "第十百页",
+        "第千二页",
+        "第三页和第四页",
+        "页码 3 或 5",
+        "p. 3.2",
+        "page 3-B",
+        "p. 3 and p. 4",
+    ],
+)
+def test_invalid_or_multiple_page_labels_are_never_guessed(pages, label):
+    add, ask = pages
+    target = add("Point.pdf", ["text"] * 450)
+    assert not ask(f"Point.pdf {label}", target)["results"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "麻烦帮我翻一下 Point.pdf，能告诉我“XW_SIGNAL”出现在哪一页吗？",
+        "我想核对 Point.pdf 里的“XW_SIGNAL”，该翻到哪页？",
+        "麻烦帮我把 Point.pdf 翻到第三页。",
+        "Point.pdf 的物理页码 3，请打开原文。",
+        'Could you tell me which page of Point.pdf contains "XW_SIGNAL"?',
+        'Please point me to the page in Point.pdf with "XW_SIGNAL".',
+        "Open page no. 3 of Point.pdf.",
+        "Please show me Point.pdf, p. 3.",
+        'Does Point.pdf, p. 3, contain "XW_SIGNAL"?',
+    ],
+)
+def test_spoken_requests_still_need_the_correct_physical_page(pages, q):
+    add, ask = pages
+    target = add("Point.pdf", ["XW_SIGNAL_B", "text", "XW_SIGNAL"])
+    (row,) = ask(q, target)["results"]
+    assert row["citation"]["page"] == 3
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "麻烦告诉我 Point.pdf 的第三页是否有 XW_UNKNOWN？",
+        "Point.pdf 第三页有 XW_UNKNOWN 吗？",
+        'Could you tell me which page of Point.pdf for Board73 contains "XW_SIGNAL"?',
+        'Please point me to the page in Point.pdf with "XW_SIGNAL" and "XW_UNKNOWN".',
+        'Does Point.pdf, p. 3, contain "XW_UNKNOWN"?',
+        'Does Point.pdf, p. 2, contain "XW_SIGNAL"?',
+    ],
+)
+def test_spoken_requests_preserve_unknown_identifiers_and_all_quoted_terms(pages, q):
+    add, ask = pages
+    target = add("Point.pdf", ["XW_UNKNOWN", "text", "XW_SIGNAL"])
+    assert not ask(q, target)["results"]
+
+
+@pytest.mark.parametrize("name", ["Page 2 release.pdf", "第十四页 版次说明.pdf", "p. 1 draft.pdf"])
+def test_numbers_in_a_document_name_never_replace_the_requested_physical_page(pages, name):
+    add, ask = pages
+    source = add(name, ["wrong sheet", "wrong page", "approved original"])
+    (hit,) = ask(f"{name} 第三页", source)["results"]
+    assert hit["citation"]["page"] == 3 and hit["snippet"] == "approved original"
+    assert not ask(f"{name} 第三页和第一页", source)["results"]
+    (hit,) = ask(f'Which page of {name} mentions "approved original"?', source)["results"]
+    assert hit["citation"]["page"] == 3
+
+
+@pytest.mark.parametrize(
+    "label", ["第３至５页", "第2-4页", "第十、十一页", "第-1页", "page -3", "p. -3"]
+)
+def test_page_ranges_and_signed_offsets_do_not_degrade_to_file_lookup(pages, label):
+    add, ask = pages
+    source = add("Panel.pdf", ["text"] * 12)
+    assert not ask(f"Panel.pdf {label}", source)["results"]

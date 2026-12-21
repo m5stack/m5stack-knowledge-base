@@ -113,7 +113,7 @@ _EXAMPLE = re.compile(
 )
 _BLOCK = re.compile(r"积木|图形化|(?:\b|\.)(?:m5f2|blockly|blocks?)\b", _FLAGS)
 _CODE = re.compile(r"(?:Micro)?Python|\.py\b|代码|源码", _FLAGS)
-_PAGE = re.compile(r"第\s*([0-9]{1,4})\s*页|\bpage\s+([0-9]{1,4})\b", _FLAGS)
+_PAGE = pdf_query.PAGE
 _LOCATION = pdf_query.LOCATION
 _ASK = re.compile(r"下载|给我|取回|发我|文件|工程|查找|列出|\b(?:download|files?|projects?)\b", _FLAGS)
 
@@ -126,7 +126,7 @@ def page_number(q):
         or _MANUAL.search(q)
         or re.search(r"协议|\bprotocols?\b", q, _FLAGS)
     ):
-        return int(match[1] or match[2])
+        return pdf_query.ordinal(match)
     return None
 
 
@@ -533,7 +533,7 @@ def pdf_candidates(assets, q):
     # PDF whose page number happens to exist. Never partially match a path.
     if re.search(r"\.pdf\b", text, _FLAGS):
         return [], q, selected
-    locate = _LOCATION.search(text) and page_number(q) is None
+    locate = _LOCATION.search(text) and not _PAGE.search(text)
     bus = re.search(r"协议|\bprotocols?\b", text, _FLAGS)
     figure = next(
         ((role, rx) for role, rx in _ROLES if role in ("pinout", "dimension") and rx.search(text)), None
@@ -642,15 +642,19 @@ def page_hits(db, assets, request, limit, *, parents=()):
     identification = []
     q, phrases = pdf_query.quoted(request["q"])
     rows, text, selected = pdf_candidates(assets, q)
+    # Document names can themselves contain words like "Page 2". Resolve
+    # numbers only in the request remaining after binding that original.
+    numbered = list(_PAGE.finditer(text)) if page_number(q) is not None else []
+    n = pdf_query.ordinal(numbered[0]) if numbered else None
+    if numbered:
+        text = _PAGE.sub(" ", text)
     text, phrases = pdf_query.packets(text, phrases)
-    n = page_number(q)
     hits = []
     count = 0
     if n is not None:
         # Require a declared document identity. Page numbers are local to a
         # revision; an unknown SKU is never an alias for a visible sibling.
-        numbered = list(_PAGE.finditer(text))
-        qualifier = pdf_query.page_qualifier(_PAGE.sub(" ", text), phrases)
+        qualifier = pdf_query.page_qualifier(text, phrases)
         bound = request.get("filters", {}).keys() & {
             "product",
             "sku",
