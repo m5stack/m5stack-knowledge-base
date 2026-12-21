@@ -50,6 +50,22 @@ def test_ambiguity_before_pagination_and_selection_by_identifier():
     assert not filter_assets(assets, {"asset_id": "A05"})
 
 
+def test_one_drawing_does_not_cover_two_independent_targets():
+    rows = [
+        record("p", product="PanelX", sku="T011", role="mainboard"),
+        record("s", product="PanelY", sku="T012", kind="firmware"),
+        record("t", product="DockZ", sku="T013", role="base", related_products=["PanelX"]),
+    ]
+    for q in ["PanelX 和 PanelY 的原理图", "PanelX 的原理图和底座原理图", "PanelX 主机和底座的原理图"]:
+        match = select_files(rows, {"q": q})
+        assert match["outcome"] == "ambiguous" and match["clarification"]
+    assert select_files(rows, {"q": "PanelX 的底座原理图"})["outcome"] == "found"
+    assert (
+        select_files(rows, {"q": "PanelX 和 PanelY 的原理图", "selection": "list"})["outcome"]
+        == "found"
+    )
+
+
 def test_dotted_model_compact_spelling_and_shared_sku():
     rows = [
         record("p", product="Unit Example.IO", sku="SKU:XA01/XA02"),

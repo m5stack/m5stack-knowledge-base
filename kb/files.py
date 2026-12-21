@@ -13,16 +13,19 @@ from pydantic import Field
 
 from . import center
 from .access import Collection, Identity, Model, Short, relative
-from .catalog import _spelling, filter_assets, select_files
+from .catalog import _spelling, filter_assets, resolve_query, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
 from .originals import (
     ASSET,
+    BINARY_TYPES,
+    TEXT_TYPES,
     Blob,
     as_asset,
     blob_path,
     check_revision,
     current,
     document_key,
+    extension,
     lookup,
     metadata,
     notices,
@@ -276,6 +279,16 @@ def page(db, user, query, generation, rows):
     return rows[offset:end], sign(end) if end < len(rows) else None
 
 
+def named_file(q, hints=None):
+    """A recognized suffix distinguishes file references from dotted API names."""
+    raw = q.strip()
+    if "." in raw and extension(raw) in TEXT_TYPES | BINARY_TYPES:
+        return True
+    if hints is None:
+        hints = resolve_query([], q)
+    return any(extension(hints.get(k, "")) in TEXT_TYPES | BINARY_TYPES for k in ("filename", "path"))
+
+
 @consistent_read
 def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     allowed = user.restrict("files.read", query.collections, query.filters)
@@ -284,7 +297,10 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     raw = query.model_dump(exclude_none=True)
     if query.evidence_collections:
         user.restrict("search", query.evidence_collections)
-    guide = center.manual(store, db, allowed, query)
+    # A known filename, even a versioned or multilingual one, must pass
+    # catalog checks. A guide merely mentioning its stems is not that file.
+    literal = named_file(query.q)
+    guide = None if literal else center.manual(store, db, allowed, query)
     if guide:
         if guide == center.INTERNAL:
             from .portal import rank_files
@@ -303,7 +319,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             result["clarification"] = "Choose a specific language, guide, or path."
     else:
         # Do not feed thousands of incidental tutorial aliases into hardware disambiguation.
-        if query.q.strip() and not query.filters.get("path"):
+        if query.q.strip() and not literal and not query.filters.get("path"):
             allowed = [name for name in allowed if name not in center.GUIDES]
         assets = by_collection(store, db, allowed)
         result = select_files(assets, raw)

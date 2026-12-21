@@ -465,6 +465,24 @@ def _labels(db, scope):
     return table
 
 
+def names_printed_field(db, page, text):
+    """Check routing only. Fact extraction and conflict checks stay with the normal resolver."""
+    if not text.strip() or len(text) > 200:
+        return False
+    table = _labels(db, {page["asset_id"]: page})
+    if not table:
+        return False
+    if any(label in table for label in _variants(text)):
+        return True
+    # Accept only complete clauses that all name columns on this same page.
+    parts = _QUESTION_BREAK.split(fold(text).strip(" ,。?!"))
+    if len(parts) == 1:
+        parts = _JOIN.split(parts[0])
+    return 2 <= len(parts) <= 4 and all(
+        any(label in table for label in _variants(part)) for part in parts
+    )
+
+
 def _resolve(table, wanted):
     for label in wanted:
         if label not in table:

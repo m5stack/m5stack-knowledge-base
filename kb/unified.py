@@ -4,26 +4,40 @@ from __future__ import annotations
 
 import re
 
-from . import center, center_search, portal, semantic
+from . import center, center_search, knowledge, portal, semantic
 from .catalog import names_in_query, resolve_query
 from .db import check, consistent_read
-from .files import FileQuery, by_collection, find_files
-from .originals import BINARY_TYPES, TEXT_TYPES, extension
-from .parsers_facts import fold
-from .retrieval import ContentQuery, SearchQuery, TextRequest, UnifiedQuery, read, search
+from .files import FileQuery, by_collection, find_files, named_file
+from .originals import BINARY_TYPES, TEXT_TYPES
+from .parsers_facts import fold, requested_keys
+from .retrieval import COMPONENTS, ContentQuery, SearchQuery, TextRequest, UnifiedQuery, read, search
 
-_MORE = re.compile(
-    r"(?:顺便|同时|另外|一并|再|并)(?:帮我)?(?:给我|发我|找一下|找出|找|查找|提供|给|下载)"
-    r"|[,;?\s](?:and|also|then)\s+(?:find|get|give me|send|show me|download|provide)\s+",
+_JOIN = re.compile(
+    r"[，,；;。?？]|以及|和|与|还有|另外|顺便|同时|一并|(?:再|并|另)(?=帮我|给|发|找|查|提供|下载)"
+    r"|\b(?:and|also|then)\b",
     re.IGNORECASE | re.ASCII,
 )
+_INTRO = re.compile(
+    r"^(?:请)?(?:顺便|同时|另外|一并|再|另|并|也)?(?:请|帮我|能不能|能)?"
+    r"(?:还要|要|给我|发我|把|发一下|找一下|找出|找|查一下|问下|查找|查下|提供|下载|"
+    r"(?:(?:and|also)\s+)?(?:find|get|give me|send|show me|download|provide)\s+)",
+    re.IGNORECASE | re.ASCII,
+)
+_DELIVER = re.compile(r"(?:也|一并)?(?:发一下|给我|发给我|发我|给我一份)[么吗]?$")
+_REFERENCE = re.compile(
+    r"^(?:根据|依据|按照|参考|通过|查看|阅读|从|according to\b|based on\b)", re.IGNORECASE
+)
+_MANUAL = re.compile(
+    r"(?:手册或数据手册|数据手册|手册|规格书|(?:the |its )?(?:datasheet|manual))", re.IGNORECASE
+)
+_PROCEDURE = re.compile(r"如何|怎么|是否|支持|\b(?:how to|supports?)\b", re.IGNORECASE | re.ASCII)
 _FILE = re.compile(
     r"下载|原件|源文件|文件名|文件在哪|原理图|数据手册|图纸|资料包|文件列表|源码|源代码|ダウンロード|回路図|"
     r"\b(?:download|files?|schematics?|datasheets?|cad|manual|pdf|step|stl)\b",
     re.IGNORECASE | re.ASCII,
 )
 _QUESTION = re.compile(
-    r"为什么|如何|怎么|多少|什么|是否|需要|哪个|支持|多大|规格|尺寸|引脚|电流|电压|教程|示例|"
+    r"为什么|如何|怎么|多少|什么|是否|需要|哪个|支持|多大|规格(?!书)|尺寸|引脚|电流|电压|教程|示例|第几页|哪一?页|"
     r"\b(?:why|how|what|does|requires?|specifications?|pinout|examples?|compatible|support\w*)\b",
     re.IGNORECASE | re.ASCII,
 )
@@ -36,9 +50,11 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 
 def _file_request(q):
+    if knowledge.PAGE_REQUEST.search(q):
+        return False
     hints = resolve_query([], q)
     # Dotted API names and version numbers also look like filenames.
-    if any(extension(hints.get(k, "")) in TEXT_TYPES | BINARY_TYPES for k in ("filename", "path")):
+    if named_file(q, hints):
         return True
     if center_search.intent(q) or portal.local_request(q):
         return False
@@ -73,22 +89,76 @@ def _implicit_file(store, db, user, scope, q):
     return True
 
 
-def _separate(store, db, user, body):
-    """Split only an explicit second file request, carrying an unambiguous product."""
-    parts = _MORE.split(body.q, maxsplit=1)
-    if len(parts) != 2:
+def _pair(q):
+    """One question plus one independent deliverable, in either order."""
+    q = q.strip("，,；;。?？ \t\r\n")
+    if not (_FILE.search(q) or _FILE_TARGET.search(q) or "结构文件" in q or "手册" in q or "." in q):
         return None
-    left, right = (p.strip() for p in parts)
-    left = left.rstrip(",，。;；、?？ \t\r\n")
-    if not left or not right or not _file_request(right):
+    boundaries = list(_JOIN.finditer(q))
+    if len(boundaries) > 8:
         return None
-    authorized = user.restrict("files.read", body.collections, body.filters)
+    for match in boundaries:
+        left, right = q[: match.start()].strip(" \t，,"), q[match.end() :].strip(" \t，,")
+        for question, target in ((left, right), (right, left)):
+            if knowledge.PAGE_REQUEST.search(question) and re.search(
+                r"原理图|手册|schematic", target, re.IGNORECASE
+            ):
+                continue
+            if match[0].lower() in {"和", "与", "以及", "and"} and _PROCEDURE.search(question):
+                continue
+            text = _INTRO.sub("", question).strip()
+            file = _DELIVER.sub("", _INTRO.sub("", target)).strip().removesuffix(".")
+            file = re.sub(r"^它的", "", file)
+            if not text or not file or _REFERENCE.match(target) or not _file_request(file):
+                continue
+            if _file_request(text):
+                continue
+            if (
+                _INTRO.match(target)
+                or _DELIVER.search(target)
+                or _QUESTION.search(text)
+                or requested_keys(text, "")
+            ):
+                return text, file
+    return None
+
+
+def _inherit(store, db, user, body, grant, text, other):
+    """Only use product identities visible to the branch receiving the name."""
+    if named_file(text) or named_file(other):
+        return text
+    authorized = user.restrict(grant, body.collections, body.filters)
     assets = by_collection(store, db, [n for n in authorized if n not in center.GUIDES])
-    if not names_in_query(assets, right):
-        names = names_in_query(assets, left)
-        if len(names) == 1:
-            right = names[0] + " " + right
-    return left, right
+    if not names_in_query(assets, text):
+        names = names_in_query(assets, other)
+        if not names and grant == "files.read" and not body.filters:
+            # "Download files" in a procedure does not identify a deliverable.
+            # A generic second clause must not enumerate the whole catalog.
+            return None
+        if len(names) == 1 or (grant == "files.read" and len(names) > 1):
+            product = " 和 ".join(names)
+            if len(product) + 1 + len(text) <= 2048:
+                return product + " " + text
+    return text
+
+
+def _separate(store, db, user, body):
+    if body.collections and set(body.collections) <= center.GUIDES:
+        return None
+    if not (parts := _pair(body.q)):
+        return None
+    question, file = parts
+    target = _inherit(store, db, user, body, "files.read", file, question)
+    if not target:
+        return None
+    keys = requested_keys(question, "")
+    if keys and not knowledge.UNRESOLVED_TARGET.search(question):
+        question = _inherit(store, db, user, body, "search", question, file)
+    if _MANUAL.fullmatch(file) and len(keys) == 1 and keys[0] in COMPONENTS:
+        # Keep the component question intact. follow_component verifies both
+        # the part identifier and its applicability to the requested product.
+        return question, question + " " + file
+    return question, target
 
 
 def _plan(store, db, user, body):

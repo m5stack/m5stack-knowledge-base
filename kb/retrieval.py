@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import center, knowledge, semantic, titles, variants
+from . import center, knowledge, literal, semantic, titles, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -122,6 +122,26 @@ def _guides(store, db, user, body, snapshot, collection):
     return result
 
 
+def _product_field(store, db, allowed, body):
+    """An application name or tutorial term can be part of a product or field name."""
+    if "products-docs" not in allowed or body.include_history or not body.q.strip():
+        return False
+    pages = filter_assets(by_collection(store, db, ["products-docs"]), body.filters, False)
+    names = names_in_query(pages, body.q)
+    if len(names) != 1:
+        return False
+    owners = [p for p in pages if p.get("product") == names[0]]
+    if len(owners) != 1 or not ready(owners[0]):
+        return False
+    rest = knowledge._without_models(body.q, owners)
+    try:
+        with store.connect(index=True) as idx:
+            return literal.names_printed_field(idx, owners[0], rest)
+    except sqlite3.DatabaseError:
+        # Preserve the local guide path in the event of an index outage.
+        return False
+
+
 @consistent_read
 def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     allowed = user.restrict("search", body.collections, body.filters)
@@ -146,7 +166,17 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             mode == "search"
             and not related
             and not body.attribute.strip()
+            and not (
+                knowledge.PAGE_REQUEST.search(body.q)
+                and re.search(
+                    r"\.pdf\b|原理图|数据手册|\b(?:schematic|datasheet)\b",
+                    body.q,
+                    re.IGNORECASE | re.ASCII,
+                )
+                and set(allowed) - center.GUIDES
+            )
             and (guide := center.manual(store, db, allowed, body, search_text=True))
+            and not _product_field(store, db, allowed, body)
         ):
             # A missing API, register or software build is not answered by
             # unrelated product claims and must not fall through to a model.
@@ -254,6 +284,9 @@ def read(store, db, user, body: TextRequest):
     return result
 
 
+COMPONENTS = frozenset({"pmic", "imu", "camera", "microphone", "soc", "rtc", "magnetometer", "speaker"})
+
+
 def follow_component(store, db, user, body, assets, direct):
     """A visible fact may identify a manual. A known component must still match all file constraints."""
     filters = direct["resolved_filters"]
@@ -276,16 +309,7 @@ def follow_component(store, db, user, body, assets, direct):
         [{"collection": "products-docs", "product": filters["product"], "sku": filters.get("sku")}],
     )
     keys = requested_keys(role, "")
-    if len(keys) != 1 or keys[0] not in {
-        "pmic",
-        "imu",
-        "camera",
-        "microphone",
-        "soc",
-        "rtc",
-        "magnetometer",
-        "speaker",
-    }:
+    if len(keys) != 1 or keys[0] not in COMPONENTS:
         return direct
     if re.search(r"(?i)(?:\bv|版次?\s*)\d+|[a-z0-9_-]+\.(?:pdf|zip)", role):
         return direct

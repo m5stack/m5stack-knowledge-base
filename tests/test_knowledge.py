@@ -532,6 +532,37 @@ def _pdf(pages):
     return buffer.getvalue()
 
 
+def test_page_requires_a_page_number_and_the_correct_document_kind(db):
+    product = add(db, SPEC)
+    manual = add(db, _pdf(["Flash"]), "man", path="data.pdf", kind="datasheet", collection="datasheets")
+    drawing = add(
+        db,
+        _pdf(["SPI RAM", "", "SPI FLASH"]),
+        "sch",
+        path="map.pdf",
+        kind="schematic_pdf",
+        collection="drawings",
+    )
+    assets = [product, manual, drawing]
+    for question in [
+        "Scout7 的 Flash 在原理图第几页",
+        "Which page of the schematic shows Scout7 Flash?",
+        "Scout7 的 Flash 在 map.pdf 哪一页",
+    ]:
+        answer = ask(db, assets, question)
+        assert answer["outcome"] == "found"
+        assert [(r["citation"]["asset_id"], r["citation"]["page"]) for r in answer["results"]] == [
+            ("sch", 3)
+        ]
+    for q in (
+        "Scout7 的 Flash 在 fake.pdf 哪一页",
+        "Scout7 原理图上 Flash GPIO0 在哪一页",
+        "Scout7 手册里 RAM 在哪一页",
+    ):
+        assert ask(db, assets, q)["outcome"] == "insufficient_evidence"
+    assert not ask(db, [product, manual], "Scout7 的 Flash 在原理图第几页")["results"]
+
+
 def test_pdf_pages_do_not_shift_on_blank_pages(db):
     a = add(
         db, _pdf(["First", "", "calibration procedure"]), path="manual.pdf", collection="datasheets"

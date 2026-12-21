@@ -16,7 +16,15 @@ from bisect import bisect_right
 from collections import Counter
 
 from . import lexical, literal, packaging, prose, technical, titles, variants
-from .catalog import _BRAND, _skus, filter_assets, has_spoken_label, names_in_query, spoken_labels
+from .catalog import (
+    _BRAND,
+    _skus,
+    filter_assets,
+    has_spoken_label,
+    names_in_query,
+    resolve_query,
+    spoken_labels,
+)
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
@@ -802,6 +810,47 @@ def _related(db, scope, members, resolved, rest, unknown, limit):
     return response
 
 
+PAGE_REQUEST = re.compile(r"第几页|哪一?页|页码|\b(?:what|which) page\b", re.IGNORECASE | re.ASCII)
+UNRESOLVED_TARGET = re.compile(
+    r"(?:不存在|未知|另[一外]?|其他|其它|不同)(?:个|一[个款台块])?的?(?:新)?(?:型号|板子|开发板|产品|设备|模块)"
+)
+
+
+def _page_evidence(db, scope, rest, limit):
+    """Return only passages with a physical PDF page and the actual search terms."""
+    request = resolve_query([], rest)
+    selected = {
+        k: v
+        for k, v in request.items()
+        if k in {"kind", "path", "filename", "version", "hardware_version"}
+    }
+    documents = filter_assets(list(scope.values()), selected, True)
+    pdfs = {a["asset_id"]: a for a in documents if a.get("path", "").lower().endswith(".pdf")}
+    if not pdfs:
+        return [], 0
+    text = fold(PAGE_REQUEST.sub(" ", rest))
+    for key in ("path", "filename"):
+        if key in selected:
+            text = text.replace(fold(selected[key]), " ")
+    focus = re.sub(
+        r"帮我|请问|查一下|原理图|数据手册|手册|规格书|所在|位于|出现在|"
+        r"的|在|上|里|中|第|是|见|"
+        r"(?a:\b(?:the|a|of|in|on|show[s]?|list[s]?|mention[s]?|is|are|does|appear|"
+        r"schematics?|datasheet|manual|pdf|contain[s]?)\b)",
+        " ",
+        text,
+    )
+    terms = list(dict.fromkeys(_WORD.findall(focus)))
+    if not terms or len(terms) > 16:
+        return [], 0
+    probes = [re.compile(r"(?<![a-z0-9_])" + re.escape(t) + r"(?![a-z0-9_])") for t in terms]
+
+    def supports(row, _):
+        return bool(row["page"]) and all(p.search(fold(row["snippet"])) for p in probes)
+
+    return _passages(db, pdfs, " ".join(terms), limit, support=supports)
+
+
 def query(
     db: sqlite3.Connection,
     assets: list[dict],
@@ -834,6 +883,20 @@ def query(
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
     scope, names, q, unknown, api_scope, rest, family = _scope(assets, q.strip(), resolved, members)
+    if (
+        not attribute
+        and not request.get("related")
+        and (PAGE_REQUEST.search(rest) or UNRESOLVED_TARGET.search(rest))
+    ):
+        items, total = [], 0
+        if mode == "search" and scope and not UNRESOLVED_TARGET.search(rest):
+            items, total = _page_evidence(db, scope, rest, limit)
+        return {
+            "outcome": "found" if items else "insufficient_evidence",
+            "results": items,
+            "total": total,
+            "resolved_filters": resolved,
+        }
     if request.get("related"):
         if (
             mode != "search"

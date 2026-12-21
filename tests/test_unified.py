@@ -15,9 +15,10 @@ from kb.app import create_app
 from kb.center import CENTER, INTERNAL, portal_url
 from kb.client import center as directory_client
 from kb.client import fetch_original
-from kb.db import transaction
+from kb.db import advance, transaction
 from kb.originals import publish, stage
 from tests.test_center_api import BODY, GUIDE, item, tool
+from tests.test_knowledge import _pdf
 from tests.test_lan import HOST, session
 from tests.test_models import seed, settings
 from tests.test_semantic import Probe
@@ -151,6 +152,154 @@ def test_product_question_with_a_staff_tool_name_stays_local(site, store, tmp_pa
         assert (mixed["outcome"], mixed["results"]) == (local["outcome"], local["results"])
         ask(h, q="Magnolia 含包装的重量是多少", **scope)
         assert probe.requests
+
+
+@pytest.mark.parametrize(
+    "name,label,value",
+    [
+        ("Arduino Bloom N7", "产品重量", "32g"),
+        ("Guide Rail", "产品重量", "32g"),
+        ("Magnolia", "内部温度传感器精度", "±1 ℃"),
+        ("Magnolia", "通讯协议", "485"),
+        ("Magnolia", "USB 驱动芯片", "PX123"),
+    ],
+)
+def test_product_labels_win_over_incidental_guide_vocabulary(
+    store, admin, monkeypatch, key, name, label, value
+):
+    seed(store, SPEC.replace("产品重量", label).replace("32g", value), product=name)
+    publish_docs(store)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"products-docs,{CENTER},{INTERNAL}")
+    q = f"{name} 的{label}是什么？"
+    with session(create_app(store)) as h:
+        expected = ask(h, q=q, collections=["products-docs"], retrieval="local")
+        result = ask(h, q=q, retrieval="local")
+        assert result["results"] == expected["results"]
+        assert result["results"][0]["value"] == value
+        for source in (CENTER, INTERNAL):
+            answer = ask(h, q=q, collections=[source])
+            assert all(row["citation"]["collection"] == source for row in answer["results"])
+        auth = key(scopes=["search"], search_collections=[CENTER, INTERNAL])
+        limited = h.post(URL, json={"q": q}, headers=auth).raise_for_status().json()
+        assert all(row["citation"]["collection"] in {CENTER, INTERNAL} for row in limited["results"])
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Magnolia 有多沉？把结构文件也给我",
+        "Magnolia 的重量，顺便发一下结构文件。",
+        "Magnolia 的产品重量和结构文件",
+        "Magnolia 的结构文件和产品重量",
+        "Magnolia 的产品重量是多少，给我结构文件",
+        "Magnolia 的产品重量是多少？还要结构文件",
+        "Magnolia 结构文件，顺便查一下产品重量",
+        "Magnolia 的产品重量是多少，结构文件也发一下",
+        "查 Magnolia 的产品重量，另外下载结构文件",
+        "Magnolia 的产品重量是多少，把结构文件发给我",
+        "Magnolia 的产品重量，再给我它的结构文件",
+    ],
+)
+def test_a_measured_value_and_a_file_in_either_order(site, q):
+    data = ask(site, q=q, retrieval="local")
+    assert [r.get("value") for r in data["results"]] == ["32g"]
+    assert data["files"]["outcome"] == "found"
+    assert [r["path"] for r in data["files"]["results"]] == ["Magnolia.step"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Magnolia 的重量，另找结构文件",
+        "Magnolia 重量是多少，顺便要结构文件",
+        "Magnolia 的产品重量是多少？并提供结构文件",
+        "Magnolia 的产品重量是多少？请同时给我结构文件。",
+        "查 Magnolia 的重量，能把它的结构文件也给我么？",
+        "How much does Magnolia weigh and send the mechanical file",
+    ],
+)
+def test_composite_request_with_connective(site, q):
+    data = ask(site, q=q)
+    assert data["results"][0]["value"] == "32g"
+    assert [r["path"] for r in data["files"]["results"]] == ["Magnolia.step"]
+
+
+def test_exact_file_names_and_non_ascii_paths_take_precedence_over_guide_terms(site, store):
+    name = "SCH_Magnolia_v1.0.pdf"
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "shapes",
+            "map",
+            {"path": name, "kind": "schematic_pdf", "product": "Jasmine"},
+            stage(store, name, _pdf(["SPI RAM", "", "SPI FLASH"])),
+        )
+        advance(db, "catalog_generation")
+    assert worker.run(store, once=True)["ready"] == 1
+    page = ask(site, q=f"Which page of {name} lists Flash?", context_chars=80)
+    assert page["results"][0]["citation"]["page"] == 3
+    assert "FLASH" in page["results"][0]["context"]["text"]
+    for q, expected in [(name, name), (PORTAL, PORTAL), (GUIDE, GUIDE), ("doc/" + PORTAL, PORTAL)]:
+        entry = ask(site, q=q)["files"]
+        assert [r["path"] for r in entry["results"]] == [expected]
+        assert entry == tool(site, "find_files", q=q)
+    for q in ["SCH_Unknown_v1.0.pdf", "config-missing.md", "Orbit/未发布.md"]:
+        assert not ask(site, q=q)["files"]["results"]
+    explicit = ask(site, q="Magnolia 的重量是多少，再给我 " + name)
+    assert explicit["results"][0]["value"] == "32g"
+    assert [f["path"] for f in explicit["files"]["results"]] == [name]
+    assert not ask(site, q=name, collections=[INTERNAL], mode="files")["files"]["results"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Magnolia 的重量在原理图哪一页？",
+        "帮我查一下原理图里，Magnolia 的重量在第几页",
+        "What page of the schematic lists the weight of Magnolia?",
+        "Magnolia 结构文件，顺便查一下不存在的板子的重量",
+        "另外一个型号的重量，给我 Magnolia 结构文件",
+    ],
+)
+def test_no_fact_substitution_for_an_unknown_target_or_document_location(site, q):
+    response = ask(site, q=q)
+    assert response["outcome"] == "insufficient_evidence"
+    assert not response["results"]
+    if "结构文件" in q:
+        assert response["files"]["results"][0]["path"] == "Magnolia.step"
+    else:
+        assert "files" not in response
+
+
+def test_file_verbs_in_a_procedure_do_not_request_a_second_result(site):
+    for q in (
+        "如何设置 Orbit 和下载文件？",
+        "Magnolia 支持蓝牙和固件下载吗？",
+        "如何在公司登录 Orbit 和下载资料包？",
+        "怎么配置 Orbit，下载文件？",
+    ):
+        assert "files" not in ask(site, q=q)
+        assert "files" not in ask(site, q=q, collections=[INTERNAL])
+
+
+def test_composite_requests_preserve_targets_and_respect_a_content_only_request(site):
+    data = ask(site, q="Magnolia 的重量是多少，把 Jasmine 的结构文件发给我")
+    assert data["results"][0]["value"] == "32g"
+    assert [r["path"] for r in data["files"]["results"]] == ["Jasmine.step"]
+    q = "Magnolia 的重量，给我结构文件"
+    assert "files" not in ask(site, q=q, mode="search")
+    assert not ask(site, q="Magnolia 的重量，给我 UnknownCube17 的结构文件")["files"]["results"]
+    assert "files" not in ask(site, q="根据 Magnolia 结构文件，能得到重量吗？")
+    assert "files" not in ask(site, q="Magnolia 的重量和尺寸是多少")
+    assert "files" not in ask(site, q="Magnolia 的 Flash 在原理图第几页")
+    staff = ask(site, q="在公司怎么安装 Orbit，给我 Jasmine 的结构文件")
+    assert staff["results"][0]["citation"]["collection"] == INTERNAL
+    assert staff["files"]["results"][0]["path"] == "Jasmine.step"
+    multiple = ask(site, q="Magnolia 和 Jasmine 的产品重量，并给我结构文件")
+    assert multiple["files"]["outcome"] == "ambiguous"
+    assert not any("links" in r for r in multiple["files"]["results"])
 
 
 @pytest.mark.parametrize(

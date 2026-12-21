@@ -120,6 +120,16 @@ def test_hop_is_scoped_and_requires_verifiable_relationship(store, client, key, 
     assert search(both, filters={"product": "Scout8"}).json()["outcome"] == "not_found"
     assert search(both, q="找 Scout7 管供电的芯片手册 v8.0").json()["outcome"] == "not_found"
 
+    for suffix in ("？手册也给我", "，再给我它的数据手册", "，顺便把手册发给我"):
+        payload = {"q": "Scout7 的电源管理芯片是什么" + suffix}
+        packet = client.post("/api/v1/search", headers=both, json=payload).raise_for_status().json()
+        assert packet["results"][0]["value"] == "PX2238"
+        assert packet["files"]["outcome"] == "found"
+        assert [r["subject"] for r in packet["files"]["results"]] == ["PX2238"]
+        assert packet["files"]["evidence"][0]["citation"]["line_start"] == 6
+        assert "links" not in json.dumps(packet)
+        assert client.post("/api/v1/search", headers=only, json=payload).status_code == 403
+
 
 def test_bad_pdf_and_lost_index_leave_catalog_usable(store, client, key):
     user = key(

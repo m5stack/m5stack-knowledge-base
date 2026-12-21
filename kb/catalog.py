@@ -488,6 +488,8 @@ class _Intent:
     filters: dict = field(default_factory=dict)
     products: set[str] = field(default_factory=set)
     product_groups: list[set[str]] = field(default_factory=list)
+    joint_targets: list[set[str]] = field(default_factory=list)
+    joint_roles: bool = False
     bindings: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
     sku_conflict: bool = False
     versions: list[str] = field(default_factory=list)
@@ -612,12 +614,13 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
         if label in labels:
             # A single alias can name several products. Coordinated targets
             # ("Board A and Board B") also form one set of alternatives.
-            joiner = text[previous:start].strip() if previous is not None else ""
-            if joiner in _JOINERS:
+            if previous and (joiner := text[previous[0] : start].strip()) in _JOINERS:
+                if joiner in {"和", "与", "及", "and", "&", "、"}:
+                    intent.joint_targets.extend((labels[previous[1]], labels[label]))
                 intent.product_groups[-1].update(labels[label])
             else:
                 intent.product_groups.append(set(labels[label]))
-            previous = end
+            previous = (end, label)
             if label in skus:
                 sku_products.update(labels[label])
             else:
@@ -708,6 +711,13 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         if re.search(pattern, text):
             intent.purpose = purpose
             break
+    if intent.purpose == "base" and intent.filters.get("kind") == "schematic_pdf":
+        intent.joint_roles = bool(
+            re.search(
+                rf"(?:{_BOARD}|原理图)\s*(?:和|与|及|、|and)\s*底座|底座\s*(?:和|与|及|、|and)\s*{_BOARD}",
+                text,
+            )
+        )
     if intent.purpose in {"footprint", "template", "adapter"} and re.search(_BOARD, text):
         # A template for an expansion board is not the host's own PCB.
         intent.inconsistent = True
@@ -999,6 +1009,22 @@ def select_files(assets: list[dict], request: dict) -> dict:
         "not_found" if not rows else "found" if selection == "list" or len(rows) == 1 else "ambiguous"
     )
     response = {"outcome": outcome, "resolved_filters": filters, "results": rows}
+    if (
+        selection == "one"
+        and len(rows) == 1
+        and "asset_id" not in filters
+        and (intent.joint_targets or intent.joint_roles)
+    ):
+        # One common manual may cover all named products. A drawing for
+        # just one of the requested products or roles cannot stand for both.
+        row = rows[0]
+        covered = {row.get("product"), *(r["product"] for r in row.get("product_sources") or [])}
+        if related or row.get("kind") == "datasheet":
+            covered.update(row.get("related_products") or [])
+        if intent.joint_roles or any(not covered.intersection(t) for t in intent.joint_targets):
+            response.update(
+                outcome="ambiguous", clarification="只能确认部分目标，请分别指定所需的型号和文件用途。"
+            )
     if outcome == "ambiguous":
         response["clarification"] = _clarify(rows)
     return response
