@@ -20,6 +20,9 @@ _GROUPS = (
     "帐号 账号 账户 account",
     "密钥 令牌 秘钥 key token",
     "更新 维护 update",
+    "维护者 维护人员 管理员 administrator maintainer",
+    "启动失败 无法启动 不能启动 启动不了 起不来 打不开",
+    "超时 timeout",
     "演示 展示 示例 案例 demo example",
     "文档 文档库 docs documentation documents",
     "记忆 memory",
@@ -77,6 +80,7 @@ _HARDWARE = re.compile(
     re.ASCII,
 )
 _NOISE = re.compile(
+    r"(?:哪些|什么)信息|"
     r"请问|如何|怎么|什么|有哪些|哪里|在哪|一下|查找|帮我|使用|我们|需不需要|需要|"
     r"为什么|有没有|没有|能不能|可不可以|可以|我想|给我|一个|支持|直接|应该|"
     r"\b(?:how|to|do|does|i|can|the|a|an|for|on|in|is|with|of|and|use|using|where|please|set up|get|"
@@ -116,6 +120,14 @@ _SHARED = frozenset(
         "rom",
         "lcd",
         "touch",
+        "lan",
+        "pdf",
+        "bin",
+        "elf",
+        "cad",
+        "png",
+        "svg",
+        "zip",
     ]
 )
 _IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII)
@@ -123,6 +135,137 @@ _CLIENTS = {"桌面", "网页", "手机", "命令行"}
 _SYSTEMS = {"macos", "windows", "linux", "android", "ios"}
 _INTERFACES = {"api", "mcp", "sdk", "http", "https"}
 _HEADING = re.compile(r"#{1,6}\s+[^\n]+")
+_LINK = re.compile(r"网页(?:的)?(?:链接|网址|地址|url)")
+_FAULT = {"超时", "启动失败", "报错", "失败", "异常", "冲突", "无效", "失效"}
+# Use a four-character CJK phrase or a complete identifier next to a bigram.
+# Match within a single visible label, never across multiple aliases.
+_TOPIC = re.compile(
+    r"(?=([\u3400-\u9fff]{4}|(?<![a-z0-9])[a-z0-9]{2,}[\u3400-\u9fff]{2}|"
+    r"[\u3400-\u9fff]{2}[a-z0-9]{2,}(?![a-z0-9])))"
+)
+_COMMON = frozenset(
+    [
+        "产品",
+        "文档",
+        "服务",
+        "工具",
+        "软件",
+        "版本",
+        "教程",
+        "指南",
+        "使用",
+        "共享",
+        "操作",
+        "接口",
+        "管理",
+        "平台",
+        "开发",
+        "示例",
+        "官方",
+        "设备",
+        "资料",
+        "支持",
+        "固件",
+        "配置",
+        "安装",
+        "接入",
+        "更新",
+        "查询",
+        "下载",
+        "说明",
+        "中心",
+        "应用",
+        "文件",
+        "访问",
+        "系统",
+        "硬件",
+        "设计",
+        "技术",
+        "参数",
+        "规格",
+        "步骤",
+        "流程",
+        "设置",
+        "方法",
+        "快速",
+        "入门",
+        "常见",
+        "问题",
+        "历史",
+        "搜索",
+        "检索",
+    ]
+)
+
+# Requests for a quantity need a number in the source. List markers, URLs
+# and version identifiers are particularly common in these instructions.
+_UNITS = {"mm": "毫米", "cm": "厘米", "px": "像素", "s": "秒", "ms": "毫秒"}
+_CLASSIFIERS = "个份条台张项"
+_UNIT = (
+    rf"毫秒|秒|分钟|小时|天|周|个月|年|次|[{_CLASSIFIERS}]|人|毫米|厘米|像素|%|"
+    r"(?:dpi|[kmgt]b|px|mm|cm|ms|s)\b"
+)
+_ASK_VALUE = re.compile(
+    rf"(?:多少|(?<!哪)几(?=\s*(?:{_UNIT})))\s*({_UNIT})?"
+    r"|(?:具体|准确|实际|固定|对应的)百分比|\bhow (?:many|much|long)\b",
+    re.ASCII,
+)
+_VALUE = re.compile(
+    rf"(?<![a-z0-9_.])(?:[0-9]+(?:\.[0-9]+)?|[一二两三四五六七八九十百千万]{{1,16}}(?={_UNIT}))"
+    rf"[ \t]*({_UNIT})?(?![a-z0-9_]|\.\d)",
+    re.ASCII,
+)
+_QUANTIFIERS = {
+    "最多",
+    "最长",
+    "最大",
+    "最少",
+    "至少",
+    "分钟",
+    "小时",
+    "数量",
+    "上限",
+    "多少",
+    "处理",
+}
+
+
+def _measurement(text):
+    question = _ASK_VALUE.search(text)
+    if not question:
+        return None
+    # “找到几个候选” merely refers to several items, not a request to count them.
+    if (
+        question[0].startswith("几")
+        and question[1] in _CLASSIFIERS
+        and not re.search(rf"总共|合计|最[多少]|至少|上限|[需有要能限]几|几[{_CLASSIFIERS}][?？]", text)
+    ):
+        return None
+    unit = question[1] or ("%" if question[0].endswith("百分比") else "")
+    noun = re.match(r"\s*([a-z][a-z0-9_-]+|[\u3400-\u9fff]{2})", text[question.end() :])
+    # Without a unit, an explicitly requested field is the only way to
+    # distinguish an adjacent number (e.g. build time vs. build quota).
+    field = None if unit else re.search(r"([\u3400-\u9fff]{2})[是为]\s*$", text[: question.start()])
+    required = field[1] if field and field[1] not in _QUANTIFIERS else ""
+    return _UNITS.get(unit, unit), noun[1] if unit and unit in _CLASSIFIERS and noun else "", required
+
+
+def _value_supported(question, snippet, heading):
+    if not question:
+        return True
+    if _HEADING.fullmatch(snippet):
+        return False
+    text = re.sub(r"(?m)^\s*(?:#+\s*|\d+[.)、]\s+)|https?://\S+", "", fold(snippet))
+    unit, noun, field = question
+    if field and field not in text and field not in heading:
+        return False
+    # In a table the unit may live in the column label, e.g. "份数 | 3–5".
+    labelled = unit and unit in _CLASSIFIERS and unit + "数" in text
+    return any(
+        (not unit or _UNITS.get(m[1], m[1]) == unit or labelled and not m[1])
+        and (not noun or text[m.end() :].lstrip().startswith(noun))
+        for m in _VALUE.finditer(text)
+    )
 
 
 def local_request(q: str) -> bool:
@@ -175,6 +318,7 @@ class _Query:
     def __init__(self, assets, q):
         self.pages = [_page(a) for a in _visible(assets)]
         self.raw = fold(q)
+        self.measurement = _measurement(self.raw)
         self.phrase = _phrase(q)
         text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
         self.directory = self.raw == "文档中心" or bool(
@@ -196,12 +340,19 @@ class _Query:
         text = _IDENTIFIER_PAIR.sub(join, text)
         self.words = _terms(text)
         self.names = _names(self.words)
+        self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
+        if self.measurement:
+            unit = self.measurement[0]
+            # A value written as "16MB" and a question asking "多少 MB" do
+            # not share an independent identifier in the full-text index.
+            self.names = {w for w in self.names if _UNITS.get(w, w) != unit}
         self.required = self.names | (self.words & _INTERFACES)
         self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
+        variants = self.words
+        if _LINK.search(text) and "网页" not in _terms(_LINK.sub(" ", text)):
+            variants = self.words - {"网页"}
         self.variants = [
-            (self.words & group, group - self.words)
-            for group in (_CLIENTS, _SYSTEMS)
-            if self.words & group
+            (variants & group, group - variants) for group in (_CLIENTS, _SYSTEMS) if variants & group
         ]
         self.local = bool(_LOCAL.search(self.raw))
         self.index = " ".join(
@@ -228,12 +379,31 @@ class _Query:
             reverse=True,
         )
 
-    def score(self, page, heading=frozenset(), body=frozenset(), section="", *, passage=False):
+    def score(
+        self,
+        page,
+        heading=frozenset(),
+        body=frozenset(),
+        section="",
+        *,
+        passage=False,
+        introduced=frozenset(),
+    ):
         # Every explicitly named application must occur in the same file or
         # cited section. A shared action like "install" cannot replace a name.
-        evidence = page.labels | heading | body
+        evidence = page.labels | heading | body | introduced
         matched = self.words & evidence
         if not matched or self.required - evidence:
+            return None
+        if (
+            passage
+            and not self.names
+            and len(self.words - page.labels) >= 5
+            and not matched - page.labels
+            and len(matched & body) < 2
+        ):
+            # A long CJK service name can contribute many matching bigrams
+            # without any support for the actual question.
             return None
         # A desktop and a CLI guide may share an app and all action words.
         # Permit both when comparing clients, not an unrelated interface.
@@ -243,6 +413,10 @@ class _Query:
             if passage and other & page.labels and requested.isdisjoint(heading | body):
                 return None
         if matched <= self.names and len(self.words - self.names) >= 2 and len(self.names) == 1:
+            return None
+        # When the title identifies a service, rejecting its weak answer must
+        # not promote a neighbouring guide merely because both say "中心".
+        if not self.names and self.title_coverage >= 4 and len(matched) * 2 <= self.title_coverage:
             return None
         if len(matched) == 1 and (
             len(self.words) >= 6 or len(self.words) >= 4 and not matched & page.labels
@@ -263,9 +437,13 @@ class _Query:
         primary = self.names & page.names
         specific = section_match and (not self.names or primary or section == self.phrase)
         manual = "教程" in self.words and page.asset.get("role") == "guide"
+        # A matching diagnostic and a literal identifier in the cited text
+        # are stronger evidence than an incidental overlap with navigation.
+        direct = matched & body
+        specificity = 2 * bool(_FAULT & direct) + bool(named & direct) + 0.4 * len(direct)
         return (
             self.exact(page),
-            len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic),
+            len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic) + specificity,
             bool(section and section == self.phrase),
             len(primary) if topic else 0,
             bool(primary and self.words - self.names == {"教程"} and manual),
@@ -289,6 +467,35 @@ def mentions_service(assets, q):
     return any(not knowledge._BRAND.fullmatch(w) for w in names)
 
 
+def _topic_match(query):
+    """An authorized multi-word label can identify a service even in a hardware question."""
+    topics = set()
+    for m in _TOPIC.finditer(query.phrase):
+        phrase = m[1]
+        name = re.search(r"[a-z0-9]+", phrase)
+        if name and (
+            name[0].isdigit()
+            or name[0] not in query.words
+            or knowledge._BRAND.fullmatch(name[0])
+            or center_search._PLATFORM.fullmatch(name[0])
+            or name[0] in _SHARED
+        ):
+            continue
+        if phrase[:2] not in _COMMON or phrase[2:] not in _COMMON:
+            topics.add(phrase)
+    if not topics:
+        return False
+    named = query.names & query.labels - _SHARED
+    for page in query.pages:
+        if named - page.labels or len(page.labels & query.words) < 2:
+            continue
+        a = page.asset
+        labels = [a.get("title") or "", a["path"].rsplit(".", 1)[0], *(a.get("aliases") or [])]
+        if any(m[1] in topics for label in labels for m in _TOPIC.finditer(_phrase(label))):
+            return True
+    return False
+
+
 def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
     """Use visible labels, plus a joint evidence check for ambiguous text searches."""
     if not q.strip():
@@ -301,23 +508,44 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
     labels = query.labels
     unknown = query.names - labels
     hardware = _HARDWARE.search(query.raw)
+    public = {w for w in query.names if center_search._PLATFORM.fullmatch(w) or center_search.intent(w)}
+    boards = {w for w in query.names - public if center_search._BOARD.fullmatch(w)}
+    named_limit = query.measurement and any(
+        query.names & page.names and len(query.words & page.labels) >= 3 for page in query.pages
+    )
+    staff_topic = not boards and (named_limit or _topic_match(query))
+    # A missing quantity in a named service's guide should yield no evidence,
+    # rather than redirect to an unrelated product containing that number.
+    if staff_topic and (not unknown or query.measurement):
+        return True
     # An integration guide can name a second tool only in its instructions.
     # For ambiguous tutorial requests, require co-located evidence for both
     # names. The file-only path must never consult passage text.
-    if (
-        passages
-        and query.names
+    # A board used as an example or a file extension alone isn't a staff
+    # application. A named tool may still document that board explicitly.
+    applications = query.names - _SHARED - boards
+    mixed = (
+        applications
+        and (not boards or (applications - public) & labels)
         and (unknown or hardware or len(query.names) > 1)
-        and center_search.intent(q)
+        and (query.words & labels) - _SHARED - _COMMON
+        and (center_search.intent(q) or "知识库" in query.words)
         and any(query.words & p.title and len(query.words & p.labels) >= 2 for p in query.pages)
-        and passages(query)
-    ):
+    )
+    if passages and (staff_topic or mixed) and passages(query):
         return True
-    if hardware:
+    if hardware or boards and not query.local:
         return False
     if any(re.search("[0-9]", w) for w in unknown):
         return False
-    if query.local and not (knowledge._BRAND.search(query.raw) and "文档中心" in query.raw):
+    incidental = (unknown or public) and not _LOCAL.search(
+        re.sub(r"同事|\binternal\b", " ", query.raw, flags=re.ASCII)
+    )
+    if (
+        query.local
+        and not incidental
+        and not (knowledge._BRAND.search(query.raw) and "文档中心" in query.raw)
+    ):
         return True
     if unknown:
         return False
@@ -325,7 +553,7 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
         # Public company names and service protocols also occur in staff
         # manuals. They need a second, staff-specific cue to claim the query.
         names = {w for w in query.names - _SHARED if not knowledge._BRAND.fullmatch(w)}
-        if any(not center_search.intent(name) for name in names):
+        if names - public:
             return True
         cues = {
             "智能体",
@@ -339,7 +567,7 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
             "抓取",
             "图像",
         } | _CLIENTS
-        return bool(names and query.words & labels & cues)
+        return any(names & p.labels and query.words & p.labels & cues for p in query.pages)
     # A generic API, guide or installation query alone is ambiguous.
     hits = query.words & labels
     if "翻译" in hits and "文档" in query.words and any("翻译" in p.title for p in query.pages):
@@ -388,7 +616,15 @@ def _strongest(hits):
 def joint_evidence(db, query, ready):
     """Confirm the requested tools in a single accessible, indexed passage."""
     usable = [p.asset for p in query.pages if ready(p.asset)]
-    return bool(usable and _rank(db, _Query(usable, query.raw)))
+    if not usable:
+        return False
+    ranked = _rank(db, _Query(usable, query.raw))
+    if query.names and all(center_search.intent(w) for w in query.names):
+        # A public service plus "flash firmware" describes many guides.
+        # Require actual task words, not the service or a hardware example.
+        terms = {w for w in query.words - query.names if not _HARDWARE.fullmatch(w)}
+        return any(row and len(terms & _terms(row["snippet"])) >= 2 for _, row in ranked)
+    return bool(ranked)
 
 
 def rank_files(assets: list[dict], q: str) -> list[dict]:
@@ -409,13 +645,16 @@ def _rank(db, query):
         return exact
     scope = {p.asset["asset_id"]: p for p in query.pages}
     best = {}
+    introductions = {}
     for sid, page in scope.items():
-        if score := query.score(page, passage=True):
+        if not query.measurement and (score := query.score(page, passage=True)):
             best[sid] = (score, None)
     # Retrieve only authorized passages. Suppress repeated Markdown headings
     # when a real paragraph in their section gives the same evidence.
     rows, _ = knowledge._passages(db, {k: p.asset for k, p in scope.items()}, query.index, 512)
     for row in rows:
+        if not _value_supported(query.measurement, row["snippet"], row["heading"]):
+            continue
         sid = row["citation"]["asset_id"]
         page = scope[sid]
         section = "" if row["heading"] == page.asset.get("title") else row["heading"]
@@ -424,7 +663,23 @@ def _rank(db, query):
         body = set() if bare else _terms(row["snippet"])
         if not query.words.intersection(heading | body):
             continue
-        score = query.score(page, heading, body, _phrase(section), passage=True)
+        # A guide may introduce its subject once and discuss it in a later
+        # chapter. Allow a single identifier from that same revision's lead,
+        # never combine two named tools across unrelated paragraphs.
+        introduced = frozenset()
+        if (
+            len(query.names) == 1
+            and query.names.isdisjoint(page.labels | heading | body)
+            and len(query.words & page.title) >= 2
+            and len(query.words & body) >= 2
+        ):
+            if sid not in introductions:
+                lead = center_search._introduction(db, page.asset)
+                introductions[sid] = query.names & _terms(lead["snippet"]) if lead else set()
+            introduced = introductions[sid]
+        if query.measurement and not query.words.intersection(body | heading) - _QUANTIFIERS:
+            continue
+        score = query.score(page, heading, body, _phrase(section), passage=True, introduced=introduced)
         if not score or (bare and row["snippet"].startswith("# ") and sid in best):
             continue
         rank = (*score, not bare, row["score"], -row["citation"]["line_start"])

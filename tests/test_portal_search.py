@@ -324,3 +324,158 @@ def test_client_and_product_sharing_an_ordinary_component_name(db):
     assert portal.mentions_service([tool], "Magnolia 和 Nimbus Hub 配置")
     assert portal.preferred([tool], "Nimbus Hub 配置")
     assert not portal.mentions_service([], "Nimbus Hub 配置")
+
+
+def test_service_label_and_specific_failure_outweigh_incidental_hardware_terms(db):
+    publishing = add(
+        db,
+        "publish.md",
+        "培训发布审核服务",
+        "按下发布按钮即可申请审核。\n\n## 分享\n\n先创建桌面端的网页链接。"
+        "\n\n## 排障\n\n桌面端提交固件后超时，请检查审核记录。",
+        aliases=["资料发布台"],
+    )
+    other = add(db, "steps.md", "固件提交步骤", "在桌面端提交固件。")
+    docs = [other, publishing]
+    for q, line in [
+        ("培训发布审核服务提交固件后 timeout 如何处理？", 11),
+        ("资料发布台怎样创建网页链接？", 7),
+    ]:
+        assert portal.preferred(docs, q)
+        assert not portal.preferred([other], q)
+        assert portal.search(db, docs, q, 1)["results"][0]["citation"] == knowledge._citation(
+            publishing, line, line
+        )
+
+
+def test_generic_labels_and_public_platforms_need_one_shared_topic(db):
+    product = add(
+        db,
+        "docs.md",
+        "安装说明",
+        "下载产品指南。\n\n## 安装教程\n\n以 CoreS3 为例，参考固件安装教程与 PDF。",
+        aliases=["产品文档", "硬件设计", "管理工具", "设备服务", "M5Burner", "UIFlow2", "PDF"],
+    )
+    desktop = add(db, "tool.md", "调试服务", "安装内测版。", aliases=["桌面客户端"])
+    for q in (
+        "UIFlow2 桌面客户端",
+        "M5Burner 固件烧录教程",
+        "同事需要 M5Burner 下载",
+        "管理工具怎么安装",
+        "硬件设计文档下载",
+        "设备服务使用说明",
+        "查看产品文档 PDF",
+        "M5Stack CoreS3 产品文档",
+        "CoreS3 安装教程",
+        "CoreS3 固件安装教程与 PDF",
+        "Base LAN 固件安装教程与 PDF",
+        "语音套件固件安装教程与 PDF",
+    ):
+        assert not portal.preferred(
+            [desktop, product],
+            q,
+            passages=lambda query: portal.joint_evidence(db, query, lambda _: True),
+        )
+
+
+def test_named_application_can_document_a_board_without_claiming_its_public_manual(db):
+    depot = add(
+        db,
+        "mixed.md",
+        "FirmwareDepot 安装教程",
+        "选择 CoreS3 后按流程安装固件。",
+        aliases=["CoreS3"],
+    )
+
+    def check(query):
+        return portal.joint_evidence(db, query, lambda _: True)
+
+    assert not portal.preferred([depot], "CoreS3 安装教程", passages=check)
+    assert portal.preferred([depot], "在 FirmwareDepot 里如何给 CoreS3 安装固件？", passages=check)
+
+
+def test_one_subject_can_be_introduced_in_the_lead_but_not_in_another_file(db):
+    content = "\n\n## 如何返工\n\n预审退回后修改颜色并重新提交。"
+    topic = "拍摄规范与图像评审"
+    first = add(db, "photo.md", topic, "本指南解释 BeamLab 的素材要求。" + content)
+    second = add(db, "spec.md", topic, "预审适用于所有拍摄。" + content)
+    q = "BeamLab 图像评审，预审退回后怎么修改颜色？"
+    docs = [first, second]
+    assert portal.rank_files(docs, q) == []
+    assert not portal.preferred(docs, q)
+
+    def with_ready(visible):
+        def confirm(query):
+            return portal.joint_evidence(db, query, lambda p: p == visible)
+
+        return portal.preferred(docs, q, passages=confirm)
+
+    assert with_ready(first) and not with_ready(second)
+    rows = portal.search(db, docs, q, 5)["results"]
+    assert [r["citation"] for r in rows] == [knowledge._citation(first, 7, 7)]
+    assert not portal.search(db, docs, "GlobeApp 和 " + q, 5)["results"]
+
+
+@pytest.fixture
+def service_limits(db):
+    return [
+        add(
+            db,
+            "submit.md",
+            "飞行项目填报中心",
+            "支持上传单据和申请设备。"
+            "\n\n## 上传配额\n\n每天最多上传 6 个附件，单份大小不得超过 25MB。"
+            "\n\n导出结果保留 14 天，到期自动清理。"
+            "\n\n## 预警\n\n计算完成后展示进度百分比，使用进度条查看。",
+        ),
+        add(
+            db,
+            "draft.md",
+            "打样评估中心",
+            "1. 进入项目后创建副本。\n2. 打开分析页面。\n3. 导出结果。"
+            "\n\n## 编译\n\n处理时间最长 5 分钟。"
+            "\n\n测试机型号为 YX340，固件 7.3.1。"
+            "\n\n## 领取样品\n\n领取份数，建议 3–5。",
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "q,doc,line",
+    [
+        ("飞行项目填报中心导出结果保留多少天？", 0, 9),
+        ("飞行项目填报中心每天最多上传几个附件？", 0, 7),
+        ("飞行项目填报中心单份附件上限是多少 MB？", 0, 7),
+        ("飞行项目填报中心怎样看进度百分比？", 0, 13),
+        ("打样评估中心固件编译最长要多少分钟？", 1, 9),
+        ("打样评估中心建议领取多少份？", 1, 15),
+    ],
+)
+def test_numeric_evidence_requires_the_requested_quantity(db, service_limits, q, doc, line):
+    assert portal.preferred(service_limits, q)
+    first = portal.search(db, service_limits, q, 1)["results"][0]
+    assert first["citation"] == knowledge._citation(service_limits[doc], line, line)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "飞行项目填报中心可以保留多少 GB 的备份？",
+        "飞行项目填报中心最多能上传多少个视频？",
+        "飞行项目填报中心进度条的准确百分比是多少？",
+        "飞行项目填报中心怎么升级会员才能设置企业主题背景？",
+        "打样评估中心可以生成多少份副本？",
+        "打样评估中心的测试机支持多少个并发任务？",
+        "打样评估中心的预览链接多少天过期？",
+        "打样评估中心导出服务承诺多少分钟处理完毕？",
+        "打样评估中心的编译配额是多少？",
+        "打样评估中心的打印精度是多少 DPI？",
+    ],
+)
+def test_list_markers_versions_and_unrelated_limits_are_not_evidence(db, service_limits, q):
+    assert portal.preferred(service_limits, q)
+    assert portal.search(db, service_limits, q, 5) == {
+        "outcome": "not_found",
+        "total": 0,
+        "results": [],
+    }
