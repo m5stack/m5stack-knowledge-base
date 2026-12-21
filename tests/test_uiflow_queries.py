@@ -77,6 +77,8 @@ def test_explicit_uiflow_operation_can_precede_tutorial_routing(q):
         "UIFlow2 board GPIO sample.py",
         "UIFlow2 下载开发板固件包",
         "UIFlow2 Wi-Fi 6 支持",
+        "UIFlow2 开发板支持 Wi-Fi 6 吗",
+        "UIFlow2 开发板支持蓝牙吗",
     ],
 )
 def test_generic_files_products_other_releases_and_tutorials_stay_distinct(q):
@@ -168,6 +170,72 @@ def test_preserve_declared_case_language_and_explicit_permissions(library):
     found = find("UIFlow2 DemoBus.config_OTAA", allowed=[localized])["results"][0]
     assert found["citation"]["asset_id"] == localized["asset_id"]
     assert not find("UIFlow2 DemoBus.config_OTAA", allowed=[])["results"]
+
+
+def test_explicit_call_wrappers_still_prefer_the_declaration(library):
+    add, find = library
+    doc = add("### IMU.getAccel()\n\nPrimary declaration")
+    add("### 读取加速度\n\n如何调用 IMU.getAccel() IMU.getAccel() IMU.getAccel()")
+    for q in ("如何调用 IMU.getAccel()？", "IMU.getAccel 怎么用", "IMU.getAccel 的返回值"):
+        hit = find("UIFlow2 " + q)["results"][0]
+        assert hit["citation"]["asset_id"] == doc["asset_id"]
+        assert hit["citation"]["line_start"] == 1
+    assert not find("UIFlow2 IMU.getAccel(OtherBoard999)")["results"]
+
+
+def test_board_references_promote_the_exact_controller_cell_only(library):
+    add, find = library
+    fallback = add("# Intro\n\nAtomS3 GPIO 映射 AtomS3 GPIO 映射")
+    pins = add(
+        "# Board Port Pins\n\n- Board: AtomS3, AtomS3U | SCL: 1 | SDA: 2",
+        family="quick-reference",
+        role="reference",
+    )
+    packages = add(
+        "## Firmware Packages\n\n- Board: Cardputer | m5ui/LVGL: No"
+        "\n\n- Board: CardputerADV | m5ui/LVGL: No",
+        family="quick-reference",
+        role="reference",
+    )
+    ask = "UIFlow2 AtomS3 GPIO 映射"
+    hit = find(ask)["results"][0]
+    assert hit["citation"]["asset_id"] == pins["asset_id"] and hit["citation"]["line_start"] == 3
+    assert find(ask, allowed=[fallback])["results"][0]["citation"]["asset_id"] == fallback["asset_id"]
+    for model, line in [("Cardputer", 3), ("Cardputer ADV", 5)]:
+        hit = find(f"UIFlow2 {model} 支持 M5UI 吗？")["results"][0]
+        assert (
+            hit["citation"]["asset_id"] == packages["asset_id"]
+            and hit["citation"]["line_start"] == line
+        )
+    assert not find("UIFlow2 AtomS7 GPIO 映射")["results"]
+    pages = {pins["asset_id"]: pins}
+    cell = {
+        "asset_id": pins["asset_id"],
+        "heading": "Board Port Pins",
+        "snippet": "- Board: AtomS3 | SCL: 1",
+    }
+    for text in ("AtomS3 串口引脚", "AtomS3 SPI pins", "AtomS3 Port B"):
+        guide = uiflow.focus(pages, text, [])
+        assert not guide or guide.priority(cell)[0]
+
+
+def test_full_controller_lists_take_precedence_over_partial_package_table(library):
+    add, find = library
+    add("## Firmware Packages\n\n- Board: Sample | m5ui/LVGL: No")
+    index = add(
+        "# Get Started\n\nCurrently UIFlow2 supports the following boards:\n\nModel list",
+        family="get-started",
+        role="tutorial",
+        subject="Get Started",
+    )
+    ui = add(
+        "## Supported Controllers\n\nThe controller list for LVGL and M5UI.",
+        family="m5ui",
+        subject="M5UI",
+    )
+    for q, doc in (("UIFlow2 支持哪些开发板", index), ("What UIFlow2 boards support LVGL?", ui)):
+        hit = find(q)["results"][0]
+        assert hit["citation"]["asset_id"] == doc["asset_id"] and hit["citation"]["line_start"] == 3
 
 
 @pytest.mark.parametrize(

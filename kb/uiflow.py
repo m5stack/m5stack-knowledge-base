@@ -56,34 +56,47 @@ _CALL = re.compile(
 _FILE_LIKE_APIS = frozenset(
     {"atomicstepmotorbase.step", "detectionresult.h", "qrcode.h", "response.json"}
 )
+_BOARD_QUERY_WORD = re.compile(
+    r"pins?|pinout|gpio|sda|scl|ports?|porta|boards?|controllers?|supports?|supported|"
+    r"m5ui|lvgl|usb|device|firmware|packages?|capabilities|a|which|what|are|on|does|by|in|"
+    r"compatible|with|default"
+)
+_BOARD_QUERY_ZH = re.compile(
+    r"开发板|板卡|主机|控制器|板型|支持|兼容|内置|预装|哪些|哪个|几个|什么|是否|默认|"
+    r"端口|接口|引脚|引腳|管脚|脚位|映射|编号|分配|板卡能力|固件包|可以|怎么|多少|"
+    r"请问|查询|设置|分别|[的下有是和与在中吗呢用]"
+)
 
 
-def _board_reference(text: str) -> bool:
+def _board_reference(text: str) -> str | None:
     """Match the board port pin and firmware package tables, leaving other domains alone."""
     text = text.casefold()
     if re.search(
-        r"文档中心|服务|网络|端口(?:号|\s*\d+)|教程|示例|例程|接线|文件|下载|安装|烧录|升级|原理图|规格|供电|电压|电流|功率"
+        r"文档中心|服务|网络|蓝牙|端口(?:号|\s*\d+)|教程|示例|例程|接线|文件|下载|安装|烧录|升级|原理图|规格|供电|电压|电流|功率"
         r"|\b(?:services?|network|tcp|udp|https?|tutorials?|examples?|wiring|download|install|"
-        r"flash|schematics?|power|voltage|current|port\s*(?:\d+|number))\b",
+        r"flash|schematics?|power|voltage|current|bluetooth|wi-?fi|port\s*(?:\d+|number))\b",
         text,
         re.ASCII,
     ) or set(re.findall(r"\.(\w+)\b", text, re.ASCII)) & (BINARY_TYPES | TEXT_TYPES):
-        return False
+        return None
     if re.search(
-        r"引脚|引腳|管脚|脚位|端口|接口\s*[abc]\b|板卡能力|固件包"
-        r"|\b(?:pins?|pinouts?|gpio\d*|sda|scl|ports?(?:[\s_-]*[abc])?|board capabilities|firmware packages?)\b",
+        r"引脚|引腳|管脚|脚位|端口|接口\s*[abc]\b"
+        r"|\b(?:pins?|pinouts?|gpio\d*|sda|scl|ports?(?:[\s_-]*[abc])?)\b",
         text,
         re.ASCII,
     ):
-        return True
-    return bool(
-        re.search(r"支持|兼容|内置|预装|\b(?:supports?|supported|compatible)\b", text, re.ASCII)
-        and re.search(
-            r"开发板|板卡|主机|控制器|板型|\b(?:boards?|controllers?|m5ui|lvgl|usb\.device)\b",
-            text,
-            re.ASCII,
-        )
-    )
+        return "pins"
+    if re.search(r"板卡能力|固件包|\b(?:board capabilities|firmware packages?)\b", text, re.ASCII):
+        return "packages"
+    if re.search(
+        r"支持|兼容|内置|预装|\b(?:supports?|supported|compatible)\b", text, re.ASCII
+    ) and re.search(
+        r"开发板|板卡|主机|控制器|板型|\b(?:boards?|controllers?|m5ui|lvgl|usb\.device)\b",
+        text,
+        re.ASCII,
+    ):
+        return "support"
+    return None
 
 
 def explicit(q: str) -> bool:
@@ -106,7 +119,14 @@ def explicit(q: str) -> bool:
             "net",
             "cn",
         }
-    return _operation(query) is not None or _board_reference(query)
+    return _operation(query) is not None or _board_reference(query) is not None
+
+
+def declaration(text, required):
+    """Retain spelling through polite wrappers, without dropping model constraints."""
+    if (call := _CALL.fullmatch(text)) and required == [fold(call[1])]:
+        return call[1]
+    return None
 
 
 @dataclass(frozen=True)
@@ -122,6 +142,60 @@ class Focus:
         zh = self.pages[row["asset_id"]].get("locale") == "zh_CN"
         title_only = snippet.startswith("#") and "\n" not in snippet
         return not (header or term in snippet), not zh, not header, title_only
+
+
+@dataclass(frozen=True)
+class BoardRow:
+    pages: dict
+    model: str
+    section: str
+    chinese: bool
+    method: str = ""
+
+    def priority(self, row):
+        """Boost only a matching first cell. Never infer package support or pin values."""
+        page = self.pages[row["asset_id"]]
+        if (
+            page.get("family") == "quick-reference"
+            and page.get("role") == "reference"
+            and row["heading"].startswith(self.section)
+            and (cell := re.match(r"- (?:Board|开发板): ([^|]+)\|", row["snippet"]))
+            and self.model in {fold(v).replace(" ", "") for v in cell[1].split(",")}
+        ):
+            return (False, self.chinese != (page.get("locale") == "zh_CN"))
+        return (True,)
+
+
+def _board_focus(assets, text, target):
+    if re.search(r"[\u3400-\u9fff]", _BOARD_QUERY_ZH.sub("", text)):
+        return None
+    # Removing the question words leaves the complete board label, including
+    # suffixes such as ADV. Unknown text prevents a row from being promoted.
+    words = re.findall(r"[a-z0-9]+", _VERSION.sub(" ", text.casefold()))
+    model = "".join(w for w in words if not _BOARD_QUERY_WORD.fullmatch(w))
+    if model:
+        section = "Board Port Pins" if target == "pins" else "Firmware Packages"
+        return BoardRow(assets, model, section, bool(re.search(r"[\u3400-\u9fff]", text)))
+    if target != "support":
+        return None
+    # The English overviews include the full controller lists. The excerpts
+    # may contain just the translated introductions. The package table only
+    # compares selected controllers and must not stand for all supported ones.
+    if {"m5ui", "lvgl"}.intersection(words):
+        family, subject, phrase = "m5ui", "M5UI", "Supported Controllers"
+    elif set(words).isdisjoint({"usb", "device"}):
+        family, subject, phrase = "get-started", "Get Started", "supports the following boards"
+    else:
+        return None
+    pages = {
+        sid: a
+        for sid, a in assets.items()
+        if a.get("family") == family
+        and a.get("subject") == subject
+        and a.get("locale") == "en"
+        and a.get("role") in {"api_reference", "tutorial"}
+    }
+    return Focus(pages, phrase) if pages else None
 
 
 def _operation(text):
@@ -146,11 +220,12 @@ def _operation(text):
 def focus(assets, text, required):
     """Never convert an explicit peripheral, distinct model or file request to built-in hardware."""
     target = _operation(text)
-    if (
-        not target
-        or set(required) - {"i2c"}
-        or any(a["collection"] != "uiflow2-docs" for a in assets.values())
-    ):
+    board = None if target else _board_reference(text)
+    if not (target or board) or any(a["collection"] != "uiflow2-docs" for a in assets.values()):
+        return None
+    if not target:
+        return _board_focus(assets, text, board)
+    if set(required) - {"i2c"}:
         return None
     subject, method = target
     pages = {

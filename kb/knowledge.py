@@ -1157,12 +1157,7 @@ def query(
             # Keep the user's capitalization and abbreviations such as CAN.
             # Stop-word stripping applies to prose, never a complete method.
             spelling = unicodedata.normalize("NFKC", rest).strip().rstrip("?。").strip()
-            spelling = spelling.removesuffix("()").strip()
-            method = (
-                spelling
-                if api_scope and unknown == [fold(spelling)] and _API_IDENTIFIER.fullmatch(spelling)
-                else None
-            )
+            method = uiflow.declaration(spelling, unknown) if api_scope else None
             terms = method or _terms(rest)
             # A product-free Chinese question often names an application or
             # service in Latin letters. An incidental match on "配置" alone
