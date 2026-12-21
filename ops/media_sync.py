@@ -138,8 +138,9 @@ def _changes(store, current, previous, withdrawn, records):
             if not h and old["sha256"]:
                 blocked.append({"path": path, "reason": "review_withdrawal"})
                 continue
+            prior_sources = _source_pages(before)
             if before["source"] == SOURCE:
-                removed = _source_pages(before) - _source_pages(values)
+                removed = prior_sources - _source_pages(values)
                 if removed:
                     blocked.extend(
                         {
@@ -169,6 +170,11 @@ def _changes(store, current, previous, withdrawn, records):
             # list of changed file contents, citations and metadata.
             fields = sorted(k for k in before.keys() | values.keys() if before.get(k) != values.get(k))
             if action != "metadata" or fields != ["source_rev"]:
+                added_sources = [
+                    item
+                    for item in values.get("product_sources", [])
+                    if (PRODUCTS, item["evidence_path"]) not in prior_sources
+                ]
                 changes.append(
                     {
                         "collection": collection,
@@ -178,6 +184,11 @@ def _changes(store, current, previous, withdrawn, records):
                         "previous_sha256": old["sha256"],
                         "sha256": h,
                         "fields": fields,
+                        **(
+                            {"previous_path": before["path"], "new_product_sources": added_sources}
+                            if added_sources
+                            else {}
+                        ),
                         **{k: values[k] for k in ("evidence_path", "evidence_line") if k in values},
                     }
                 )

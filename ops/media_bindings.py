@@ -11,7 +11,7 @@ from kb import pdf_text
 from kb.catalog import _skus, _spelling
 from kb.db import canonical, check, digest
 from kb.importer import read_local
-from kb.originals import ASSET, as_asset, blob_path, metadata, valid_blob
+from kb.originals import ASSET, as_asset, blob_path, current, metadata, valid_blob
 from ops.media_bundle import (
     EXT,
     IMAGES,
@@ -389,6 +389,38 @@ def _known_link(row, prior):
     )
 
 
+def _manual_identity(db, links, prior):
+    """A new co-citation does not remove a uniquely identified direct manual."""
+    shared = _shared_key(links[0])
+    if ("datasheets", shared) in prior:
+        return shared
+    known = [row for row in links if ("datasheets", _key(row)) in prior]
+    if len(known) != 1:
+        return shared
+    row = known[0]
+    key = _key(row)
+    old = as_asset(current(db, "datasheets", key))
+    if (
+        not old
+        or old.get("media", {}).get("legacy")
+        or old.get("media", {}).get("link_sha256") != digest(row["url"])
+        or (old.get("subject") or "").casefold() != _component(row).casefold()
+    ):
+        return shared
+    if old.get("product_sources"):
+        # A prior promotion kept this key. Normal replacement and source
+        # removal checks still apply in media_sync.
+        return key
+    if (
+        old["sha256"] == row["sha256"]
+        and old.get("evidence_path") == row["path"]
+        and old.get("product") == row["product"]
+        and old.get("sku") == row["sku"]
+    ):
+        return key
+    return shared
+
+
 def _groups(db, rows, rejected, prior):
     used = set()
     for old, group in _reviewed(db, rows, rejected):
@@ -414,7 +446,7 @@ def _groups(db, rows, rejected, prior):
         codes = {_spelling(r["sku"]) for r in links}
         products = {_spelling(r["product"]) for r in links}
         if len(codes) == len(products) == len(links) > 1 and codes.isdisjoint(products):
-            yield _shared_key(links[0]), links, None
+            yield _manual_identity(db, links, prior), links, None
         else:
             for row in links:
                 yield _key(row), [row], None
