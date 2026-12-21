@@ -1,6 +1,7 @@
 """Open-loop pilot benchmark. No file downloads, parsing work or model calls.
 
-Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. Run
+Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. For a credential-free
+HTTPS test use --lan-readonly instead of KB_TOKEN_FILE. Run
 `python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8`.
 Progress is JSON Lines on stderr. The final redacted JSON goes to stdout.
 
@@ -454,17 +455,30 @@ async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5):
     return report
 
 
+async def anonymous(request):
+    for header in ("Authorization", "Proxy-Authorization", "Cookie"):
+        request.headers.pop(header, None)
+
+
 async def main(args):
     url = httpx.URL(os.environ["BASE_URL"])
-    if url.username or url.password or url.query or url.fragment or not url.host:
+    if url.userinfo or url.query or url.fragment or not url.host:
         raise ValueError
+    options = vars(args).copy()
+    guest = options.pop("lan_readonly", False)
     if url.scheme != "https" and not (
-        url.scheme == "http" and url.host in {"localhost", "127.0.0.1", "::1"}
+        not guest and url.scheme == "http" and url.host in {"localhost", "127.0.0.1", "::1"}
     ):
         raise ValueError
-    token = Path(os.environ["KB_TOKEN_FILE"]).read_text().strip()
-    if not token or not token.isascii() or not token.isprintable():
-        raise ValueError
+    headers = {}
+    if guest:
+        if url.path != "/":
+            raise ValueError
+    else:
+        token = Path(os.environ["KB_TOKEN_FILE"]).read_text().strip()
+        if not token or not token.isascii() or not token.isprintable():
+            raise ValueError
+        headers["Authorization"] = "Bearer " + token
     tls = ssl.create_default_context(cafile=os.getenv("KB_CA_FILE") or None)
     limits = httpx.Limits(max_connections=args.concurrency, max_keepalive_connections=args.concurrency)
     async with httpx.AsyncClient(
@@ -472,15 +486,26 @@ async def main(args):
         trust_env=False,
         follow_redirects=False,
         verify=tls,
-        headers={"Authorization": "Bearer " + token},
+        headers=headers,
+        event_hooks={"request": [anonymous]} if guest else None,
         limits=limits,
         timeout=10,
     ) as client:
-        return await evaluate(client, **vars(args))
+        if guest:
+            from kb.client.fetch_original import Failure, checked, verify_profile
+
+            try:
+                verify_profile(checked(await client.get("/api/v1/me")).json())
+            except Failure:
+                raise ValueError("Expected a LAN reader") from None
+        report = await evaluate(client, **options)
+        report["identity"] = "lan-reader" if guest else "token"
+        return report
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lan-readonly", action="store_true")
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--qps", type=float, default=50)
     parser.add_argument("--concurrency", type=int, default=8)
@@ -492,7 +517,7 @@ if __name__ == "__main__":
         parser.error("Use positive duration, rate and concurrency, and nonnegative warmup")
     try:
         result = asyncio.run(main(options))
-    except (KeyError, ValueError, httpx.InvalidURL, OSError, ExceptionGroup):
+    except (KeyError, ValueError, httpx.InvalidURL, httpx.HTTPError, OSError, ExceptionGroup):
         print(
             json.dumps(
                 {"passed": False, "error": "Check configuration, fixture and service availability"}

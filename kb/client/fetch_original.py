@@ -115,7 +115,10 @@ def checked(response):
 
 def verify_reader(http):
     """Check the guest contract before sending a question or requesting a file."""
-    actor = checked(http.get("/api/v1/me")).json()
+    verify_profile(checked(http.get("/api/v1/me")).json())
+
+
+def verify_profile(actor):
     if not (
         isinstance(actor, dict)
         and actor.get("guest") is True
