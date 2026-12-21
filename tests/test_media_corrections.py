@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from kb import media, worker
 from kb import media_corrections as fixes
-from kb import worker
 from kb.client.fetch_original import file_results
 from kb.pdf_review import Review
 from tests import test_media_sync as sync
@@ -39,6 +39,7 @@ def test_role_overrides_are_narrow_and_keep_source_metadata():
             == ("illustration" if category == "comparison" else category)
         )
         assert result["media"]["label"] == row["media"]["label"]
+        assert result["media"]["reviewed_caption"] == caption
         assert result["title"] == "Example · " + caption
         assert (result["media"].get("context") == "comparison") == (category == "comparison")
         assert fixes.project(result) == result
@@ -50,6 +51,71 @@ def test_role_overrides_are_narrow_and_keep_source_metadata():
         ):
             other = row | change
             assert fixes.project(other) == other
+
+
+@pytest.mark.parametrize(
+    ("q", "label"),
+    [
+        ("Scout7 的 IMU 三轴方向图", "IMU 三轴方向"),
+        ("Scout7 进入下载模式动图", "进入下载模式"),
+        ("Scout7 download mode GIF", "进入下载模式"),
+        ("Scout7 机械装配示意图", "机械装配步骤"),
+        ("Scout7 装配图", "机械装配步骤"),
+        ("Scout7 高电平接线示意图", "高电平信号输入传感器接线方式"),
+        ("Scout7 低电平传感器接线图", "低电平信号输入传感器接线方式"),
+        ("Scout7 编码电机接线图", "编码电机接线示例"),
+        ("Scout7 模组尺寸图", "模组尺寸"),
+    ],
+)
+def test_specific_image_requires_matching_review(q, label):
+    rows = [
+        fixes.project(
+            {
+                "source": "product-media",
+                "collection": media.IMAGES,
+                "product": "Scout7",
+                "role": role,
+                "sha256": sha,
+                "media": {"role": role},
+            }
+        )
+        for sha, (role, _, _) in fixes._IMAGES.items()
+    ]
+    where, terms, rest, _ = media.media_terms(q)
+    unverified = {
+        "source": "product-media",
+        "collection": media.IMAGES,
+        "title": label,
+        "role": terms["role"],
+        "media": {"label": label},
+    }
+    results = media.matching_attachments([*rows, unverified], where, q)
+    assert "Scout7" in rest and results
+    expected = {label}
+    if label == "IMU 三轴方向":
+        expected.add("BMM150 和 MPU6886 三轴方向")
+    assert all(row["role"] == terms["role"] for row in results)
+    assert {row["media"]["reviewed_caption"] for row in results} == expected
+    assert not media.matching_attachments([unverified], where, q)
+
+
+def test_sequenced_photos_keep_page_order_across_tens():
+    rows = [
+        {"collection": media.IMAGES, "product": "Clip", "role": "illustration", "evidence_line": n}
+        for n in range(63, 49, -1)
+    ]
+    for number, line in (
+        ("十", 59),
+        ("十一", 60),
+        ("14", 63),
+        ("十四", 63),
+        ("十五", None),
+        ("零", None),
+    ):
+        result = {"results": rows[:], "outcome": "found"}
+        media.order_attachments(result, f"Clip 第{number}张装配图")
+        assert [r["evidence_line"] for r in result["results"]] == ([line] if line else [])
+        assert result["outcome"] == ("found" if line else "not_found")
 
 
 @pytest.mark.parametrize("sha", [fixes.ESP32, fixes.IP5306])

@@ -99,7 +99,7 @@ def project(row):
             return dict(row, title=row["title"].replace(" · 接线图 · ", " · 示意图 · ", 1))
         return row
     category, caption, context = fix
-    props = dict(media, source_role=role, role=category)
+    props = dict(media, source_role=role, role=category, reviewed_caption=caption)
     if context:
         props["context"] = context
     return dict(row, role=category, title=f"{row['product']} · {caption}", media=props)

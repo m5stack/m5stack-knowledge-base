@@ -69,7 +69,53 @@ _COMPARISON = re.compile(
     r"(?:产品|新旧版本)?(?:对比|比较)(?:图片|配图|图)|\bcomparison images?\b", _FLAGS
 )
 _FORMAT = re.compile(r"(?<![\w.])(?:png|webp|jpe?g|gif|bmp)(?!\w)", _FLAGS)
-_ORDINAL = re.compile(r"第\s*([零一二三四五六七八九十]|[0-9]{1,3})\s*张")
+_ORDINAL = re.compile(
+    r"第\s*([一二三四五六七八九]?十[一二三四五六七八九]?|[零一二三四五六七八九]|[0-9]{1,3})\s*张"
+)
+_NUMBERS = "零一二三四五六七八九十"
+
+
+def _number(text):
+    if text.isdigit():
+        return int(text)
+    if "十" not in text:
+        return _NUMBERS.index(text)
+    left, right = text.split("十")
+    return _NUMBERS.index(left or "一") * 10 + _NUMBERS.index(right or "零")
+
+
+# These narrower intents require a reviewed caption, including when another
+# diagram in the same document has the exact same source role.
+_CAPTIONS = (
+    (
+        "illustration",
+        r"(?:IMU\s*(?:三轴|坐标轴)?|三轴)(?:的)?(?:方向|朝向|坐标系)(?:示意)?图片?|\bimu (?:axis |axes )?orientation (?:diagram|image)\b",
+        "IMU 三轴方向",
+    ),
+    (
+        "illustration",
+        r"(?:进入)?下载模式(?:的)?(?:示意)?(?:动图|动画|图片?|(?=\s*gif\b))|\bdownload mode (?:animation|(?=gif\b))",
+        "进入下载模式",
+    ),
+    (
+        "illustration",
+        r"(?:机械)?(?:装配|组装)(?:步骤|过程|示意)?(?:附图|图片?)|\bassembly (?:steps?|diagrams?|images?)\b",
+        "机械装配步骤",
+    ),
+    (
+        "diagram",
+        r"高电平(?:信号)?(?:输入)?(?:传感器)?接线(?:示意)?图片?",
+        "高电平信号输入传感器接线方式",
+    ),
+    (
+        "diagram",
+        r"低电平(?:信号)?(?:输入)?(?:传感器)?接线(?:示意)?图片?",
+        "低电平信号输入传感器接线方式",
+    ),
+    ("diagram", r"编码电机接线(?:示意)?图片?", "编码电机接线示例"),
+    ("dimension", r"模组尺寸(?:示意)?图片?", "模组尺寸"),
+)
+_REVIEWED = [(role, re.compile(pattern, _FLAGS), label) for role, pattern, label in _CAPTIONS]
 _DRAWING = re.compile(r"(?<!尺寸)图纸(?:在哪(?:里|儿)?|怎么下(?:载)?|地址|链接)?")
 _ROLES = (
     ("block_diagram", _BLOCK_DIAGRAM),
@@ -89,7 +135,7 @@ _ROLES = (
             _FLAGS,
         ),
     ),
-    ("diagram", re.compile(r"接线图|连接图|\bwiring diagram\b", _FLAGS)),
+    ("diagram", re.compile(r"(?:接线|连接)(?:示意)?图片?|\bwiring diagram\b", _FLAGS)),
     (
         "schematic",
         re.compile(
@@ -141,7 +187,12 @@ def page_request(q):
 
 
 def has_image(q):
-    return _PICTURE.search(q) or _PICTURES.search(q) or any(p.search(q) for _, p in _ROLES)
+    return (
+        _PICTURE.search(q)
+        or _PICTURES.search(q)
+        or any(p.search(q) for _, p in _ROLES)
+        or any(p.search(q) for _, p, _ in _REVIEWED)
+    )
 
 
 def _board_part(q):
@@ -247,6 +298,9 @@ def media_terms(q):
         return where, {"role": "manual"}, text, False
     if _COMPARISON.search(q) and not _PDF.search(q):
         return _image_request(q, "illustration", _COMPARISON)
+    for role, pattern, _ in _REVIEWED:
+        if pattern.search(q):
+            return _image_request(q, role, pattern)
     for role, pattern in _ROLES:
         if pattern.search(q):
             return _image_request(q, role, pattern)
@@ -357,6 +411,18 @@ def files(allowed, raw, literal):
 
 
 def matching_attachments(assets, where, q):
+    if labels := {label for _, pattern, label in _REVIEWED if pattern.search(q)}:
+        if len(labels) != 1:
+            return []
+        if "IMU 三轴方向" in labels:
+            labels.add("BMM150 和 MPU6886 三轴方向")
+        return [
+            a
+            for a in assets
+            if a["collection"] == IMAGES
+            and a.get("source") == "product-media"
+            and a.get("media", {}).get("reviewed_caption") in labels
+        ]
     if IMAGES in where:
         comparing = bool(_COMPARISON.search(q))
         handbook = bool(_HANDBOOK.search(q))
@@ -406,7 +472,7 @@ def order_attachments(result, q):
         m = _ORDINAL.search(q)
         if (m or "首图" in q) and len({r.get("product") for r in rows}) == 1:
             number = m[1] if m else "1"
-            n = int(number) if number.isdigit() else "零一二三四五六七八九十".index(number)
+            n = _number(number)
             rows[:] = rows[n - 1 : n] if n > 0 else []
             result.update(outcome="found" if rows else "not_found")
             result.pop("clarification", None)
