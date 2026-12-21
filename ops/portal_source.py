@@ -19,6 +19,7 @@ from kb.importer import read_local
 from kb.originals import validate_file
 from kb.parsers import MAX_TEXT, parse
 from kb.titles import document
+from ops import portal_catalog
 from ops.center_safety import MARKER, screen_internal
 from ops.prepare_pilot import LIMIT
 from ops.product_sync import Checksum, Revision
@@ -66,10 +67,18 @@ class Page(Model):
     role: Literal["service", "tutorial", "reference", "guide", "example"]
     locale: Literal["zh_CN"] = "zh_CN"
     aliases: list[Short] = Field(max_length=50)
+    # Keep older snapshots and approval digests unchanged without navigation.
+    catalog_count: int = Field(
+        default=0, strict=True, ge=0, le=portal_catalog.MAX_ADDED, exclude_if=lambda n: n == 0
+    )
 
     @model_validator(mode="after")
     def validate_page(self):
-        if self.original_sha256 == self.sha256 or self.family != _family(_route(self.path)):
+        if (
+            self.original_sha256 == self.sha256
+            or self.family != _family(_route(self.path))
+            or self.catalog_count > len(self.aliases)
+        ):
             raise ValueError("Invalid portal entry")
         return self
 
@@ -79,7 +88,19 @@ class Bundle(Model):
     target: Revision
     parents: list[Revision] = Field(max_length=1)
     pages: list[Page] = Field(min_length=1)
-    skipped: dict[Literal["non_markdown"], int]
+    skipped: dict[
+        Literal[
+            "non_markdown",
+            "catalog_invalid",
+            "catalog_unmatched",
+            "catalog_unparsed",
+            "catalog_no_topics",
+            "catalog_filtered",
+            "catalog_unlisted",
+            "catalog_limited",
+        ],
+        int,
+    ]
 
     @model_validator(mode="after")
     def validate_bundle(self):
@@ -148,6 +169,46 @@ def _page(path, data, original=None):
         sha256=hashlib.sha256(data).hexdigest(),
         original_sha256=original,
     )
+
+
+def _extend(page, terms):
+    seen = {name.casefold() for name in [page.title, *page.aliases]}
+    for term in terms:
+        if term.casefold() in seen or _GENERIC.fullmatch(term) or not portal_catalog.permitted(term):
+            continue
+        if len(page.aliases) == 50 or page.catalog_count == portal_catalog.MAX_ADDED:
+            return False
+        seen.add(term.casefold())
+        page.aliases.append(term)
+        page.catalog_count += 1
+    return True
+
+
+def _names(text):
+    return {n.casefold() for n in _TOOL.findall(text) if not _GENERIC.fullmatch(n)}
+
+
+def _navigation(docs, target, pages, skipped):
+    # A tag can refer to a different client. Keep a named tool's own identity
+    # separate from a sibling guide that only mentions it in the navigation.
+    owners = {p.path: _names(" ".join([p.title, p.path, *p.aliases])) for p in pages}
+    known = set().union(*owners.values())
+    labels, report, issues = portal_catalog.navigation(_git, docs, target, owners.keys())
+    for page in pages:
+        terms = []
+        for term in labels.get(page.path, ()):
+            if (_names(term) & known) - owners[page.path]:
+                issues["catalog_filtered"] += 1
+            else:
+                terms.append(term)
+        if not _extend(page, terms):
+            issues["catalog_limited"] += 1
+    skipped.update(issues)
+    return {
+        **report,
+        "enriched_pages": sum(bool(p.catalog_count) for p in pages),
+        "added_aliases": sum(p.catalog_count for p in pages),
+    }
 
 
 def _qualified(page, *, full):
@@ -236,6 +297,7 @@ def prepare(output: Path, docs: Path, target: str, previous: str | None = None):
         page = _page(path, data, original)
         _write(output / "pages" / path, data)
         pages.append(page)
+    catalog = _navigation(docs, target, pages, skipped)
     _disambiguate(pages)
     bundle = Bundle(
         format="portal-v1",
@@ -253,6 +315,7 @@ def prepare(output: Path, docs: Path, target: str, previous: str | None = None):
         "screened": sum(bool(p.original_sha256) for p in pages),
         "roles": dict(Counter(p.role for p in pages)),
         "skipped": bundle.skipped,
+        "catalog": catalog,
         "bundle_sha256": digest(manifest),
     }
 
@@ -270,6 +333,8 @@ def read_page(folder: Path, page: Page) -> bytes:
     check(screen_internal(text) == text, 400, "Unscreened document")
     check(not page.original_sha256 or MARKER in text, 400, "Missing screening marker")
     expected = _page(page.path, data, page.original_sha256)
+    if page.catalog_count:
+        _extend(expected, page.aliases[-page.catalog_count :])
     check(
         page.title
         in {expected.title, _qualified(expected, full=True), _qualified(expected, full=False)}
