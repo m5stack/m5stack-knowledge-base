@@ -302,7 +302,12 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
                 or (
                     item.get("sku")
                     and item["sku"] != ref["sku"]
-                    and not (item.get("media") and item["sku"] in _skus(dict(ref)))
+                    # A pinned source page may now cover additional boards.
+                    # Joining the citation must not enlarge the file's own SKU.
+                    and not (
+                        (item.get("media") or (item["collection"] == "design-sources" and sha))
+                        and item["sku"] in _skus(dict(ref))
+                    )
                 )
             )
         ):
