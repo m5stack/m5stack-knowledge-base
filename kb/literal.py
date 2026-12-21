@@ -453,6 +453,37 @@ def _compound_key(db, scope, rest, keys):
     return _resolve(table, [name])
 
 
+def _description(table, text, keys):
+    """A request for the entire printed entry, without a quantity, unit or state."""
+    bare = _PREFIX.sub("", fold(text).strip(" ,。?!"))
+    match = re.fullmatch(r"(.+?)(?:是什么|是啥|有哪些)", bare)
+    if not match:
+        return None
+    label = _name(match[1])
+    entries = table.get(label, ())
+    if len(entries) != 1 or _name(entries[0]["key"]) != label or entries[0]["condition"]:
+        return None
+    row = entries[0]
+    value = fold(row["value"])
+    if keys == ["connector"]:
+        # A cable's gender and length may identify an option in the left
+        # column. Only quote a printed per-piece mass; don't infer connector
+        # specifications, or treat the length in the heading as a reading.
+        if re.fullmatch(
+            r"[\u3400-\u9fff]{2,16}线(?:材)?\d+(?:\.\d+)?\s*(?:[cm]?m|[厘毫]?米)", label
+        ) and re.fullmatch(r"\d+(?:\.\d+)?\s*(?:[km]?g|[千毫]?克)\s*/\s*(?:pcs?|件|条|根|个)", value):
+            return row["key"]
+    elif (
+        not keys
+        and not row["unit"]
+        and (lexical.resolution_grade(label, value) or lexical.count_options(label, row["value"]))
+    ):
+        # Preserve the original cell. A grade does not establish an exact
+        # magnitude, and a list of capacities does not select a single state.
+        return row["key"]
+    return None
+
+
 def key(db, scope, rest, keys, *, question=""):
     """Resolve a single literal field on one authorized page, with no extra conditions.
 
@@ -469,12 +500,16 @@ def key(db, scope, rest, keys, *, question=""):
         label = _TAIL.sub("", _PREFIX.sub("", fold(rest).strip(" ,。?!")))
         table = _labels(db, scope)
         return _resolve(table, [_name(label)]) if _electrical_load(table, label) else None
+    if keys == ["connector"]:
+        return _description(_labels(db, scope), rest, keys)
     if set(keys) & _QUALIFIED:
         return _compound_key(db, scope, rest, keys)
     wanted = dict.fromkeys(_candidates(rest))
     if not wanted:
         return None
     table = _labels(db, scope)
+    if not keys and (described := _description(table, rest, keys)):
+        return described
     if not keys and question and len(question) <= 200 and not wanted.keys() & table.keys():
         # Product names are removed during scoping. Some printed labels
         # repeat the name. Only restore it if the entire label is present.
@@ -492,7 +527,7 @@ def _labels(db, scope):
     if asset["collection"] != "products-docs" or not asset.get("product"):
         return {}
     rows = db.execute(
-        """SELECT f.attribute,f.key,f.value,f.unit FROM facts f JOIN extracted e USING(asset_id)
+        """SELECT f.attribute,f.key,f.value,f.unit,f.condition FROM facts f JOIN extracted e USING(asset_id)
            WHERE f.asset_id=? AND e.parser=? AND f.origin='spec' LIMIT ?""",
         (sid, PARSER_VERSION, lexical._MAX_FACTS + 1),
     ).fetchall()

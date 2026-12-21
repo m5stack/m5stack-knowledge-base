@@ -485,12 +485,65 @@ _SWITCH = re.compile(
 _STATE = re.compile(r"(不带|不含|禁用|关闭|无|带|含|开启|启用|有)([\u3400-\u9fff]{1,6})")
 
 
+_ON = {"带", "含", "有", "开启", "启用", "打开", "开了", "开着"}
+
+
+def resolution_grade(label, value):
+    """A verbatim order of magnitude, never an inferred number of metres."""
+    return bool(
+        re.fullmatch(r"(?:距离|测距|位移|长度|线性|空间|位置)?分辨率", label)
+        and re.fullmatch(r"(?:[厘毫微纳]米|[cmμn]m)\s*级(?:别)?", fold(value))
+    )
+
+
+def count_options(label, value):
+    """Require the same counted noun twice, plus two states of the same feature."""
+    field = re.fullmatch(r"([\u3400-\u9fff]{2,12}?)(?:数量|个数|数)", label)
+    if not field or not re.search(r"[（(]", value):
+        return None
+    pieces = list(_measurements(value))
+    if len(pieces) != 2:
+        return None
+    pair = {}
+    feature = None
+    for part in pieces:
+        match = re.fullmatch(
+            r"\d+\s*(?:个|路|组)?\s*" + re.escape(field[1]) + r"\s*\(([^()]+)\)", fold(part)
+        )
+        state = match and _STATE.fullmatch(match[1])
+        if not state or len(state[2]) < 2 or (feature and feature != state[2]):
+            return None
+        feature = state[2]
+        enabled = state[1] in _ON
+        pair[enabled] = part.strip()
+    return (field[1], feature, pair) if len(pair) == 2 else None
+
+
+def _count_choice(question, label, options):
+    """Select only a fully named state, with no extra operating constraints."""
+    stem, feature, pair = options
+    switch = r"(?:在)?(未开启|未启用|没有|没开|关闭|关掉|关了|禁用|不带|不含|无|开启|启用|打开|开了|开着|带|有|含)"
+    state = switch + re.escape(feature) + r"(?:的情况下|的时候|之后|以后|后|时|下)?的?"
+    tail = r"(?:是|为|有)?(?:多少(?:个)?|什么)?"
+    prompt = rf"(?:{re.escape(label)}{tail}|(?:最大)?(?:有|支持)?多少(?:个)?{re.escape(stem)})"
+    match = re.fullmatch(state + prompt, question) or re.fullmatch(
+        re.escape(label) + state + tail, question
+    )
+    if not match:
+        return None
+    selected = pair[match[1] in _ON]
+    if "多少个" in question and not re.match(r"\d+\s*个?\s*" + re.escape(stem), fold(selected)):
+        # A group of items is not one item.
+        return None
+    return selected
+
+
 def _switch_states(parts, text):
     """A state can select a value only when the table itself gives both alternatives."""
     states = {}
     for pos, part in enumerate(parts):
         for state, name in _STATE.findall(part):
-            enabled = state in {"带", "含", "有", "开启", "启用"}
+            enabled = state in _ON
             states.setdefault(name, {}).setdefault(enabled, set()).add(pos)
     for name, choices in states.items():
         if len(choices) != 2:
@@ -500,7 +553,7 @@ def _switch_states(parts, text):
             # but an arbitrary common character isn't sufficient.
             short = re.split("以后|之后|时|后|下", target)[0]
             if target.startswith(name) or (len(short) >= 2 and short.endswith(name[0])):
-                return choices[state in {"开启", "启用", "打开", "开了", "开着", "带"}]
+                return choices[state in _ON]
         return set()
     return None
 
@@ -525,7 +578,23 @@ def _fact_support(row, text, units, quantitative, *, exact_label=False):
     if len(parts) > 1:
         # A combined heading cannot assign the second direction to both values.
         context = re.sub("上下行|内外部|输入输出", "", context)
-    choices = _switch_states(parts, text) if len(parts) > 1 else None
+    options = count_options(label, row["value"]) if len(parts) > 1 else None
+    if options:
+        if not units and not row.get("condition") and not row.get("unit"):
+            question = re.sub(r"\s+", "", text).strip("。,?!").removeprefix("的")
+            if re.fullmatch(re.escape(label) + r"(?:是什么|是啥|有哪些|是多少|有多少|多少)", question):
+                # A count heading can use 数, 数量 or 个数. The noun already
+                # occurs alongside both numbers, so keep both states visible.
+                row["_ask_condition"] = True
+                return True
+            if selected := _count_choice(question, label, options):
+                row["matched_condition"] = selected
+                return True
+        # A shortened state name can refer to a different option. Preserve
+        # ambiguity rather than matching an unsupported qualifier by prefix.
+        choices = set()
+    else:
+        choices = _switch_states(parts, text) if len(parts) > 1 else None
     matched = []
     for pos, segment in enumerate(parts):
         if choices and pos not in choices:
@@ -549,6 +618,10 @@ def _fact_support(row, text, units, quantitative, *, exact_label=False):
     if "上下行" in text and not all(direction in "".join(matched) for direction in ("上行", "下行")):
         return False
     if len(parts) > 1 and len(matched) == 1:
+        if options:
+            # The explicit state check above failed. A classifier or a
+            # qualifier appearing in just one half cannot select it by itself.
+            return False
         row["matched_condition"] = matched[0]
     if choices == set() and len(matched) > 1:
         row["_ask_condition"] = True
@@ -559,6 +632,21 @@ def _conflicting(facts):
     """Compare simple scalars only within an identical raw label, unit and condition."""
     values = {}
     for row in facts:
+        if (
+            (selected := row.get("matched_condition"))
+            and (options := count_options(_compact(row["attribute"]), row["value"]))
+            and (amount := re.match(r"(\d+)\s*([^()]+)\(", fold(selected)))
+        ):
+            # Compare the requested state only. A different value in the
+            # other state does not make this one conflicting.
+            stem, feature, pair = options
+            state = feature, selected == pair[True]
+            # Omitted and explicit 个 both count individual items.
+            classifier = amount[2].strip().removesuffix(stem).strip().removeprefix("个")
+            group = (row["attribute"], row.get("condition"), state, classifier)
+            count = Decimal(amount[1])
+            if values.setdefault(group, count) != count:
+                return True
         m = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*([a-zA-ZμµΩ°%]+)?", row["value"])
         if m and (unit := m[2] or row.get("unit")):
             group = (row["attribute"], row.get("condition"), unit)
@@ -737,6 +825,19 @@ def _labels(db, scope, text, keys):
                     continue
                 row = dict(source)
                 if _fact_support(row, clause, units, quantitative, exact_label=compact == label):
+                    if (
+                        len(groups) > 1
+                        and row.get("matched_condition")
+                        and count_options(label, row["value"])
+                        and (
+                            any(not names for _, names in groups)
+                            or sum(label in names for _, names in groups) > 1
+                        )
+                    ):
+                        # The first clause can name the opposing state without
+                        # repeating the counted noun. Keep the full cell visible.
+                        row.pop("matched_condition")
+                        row["_ask_condition"] = True
                     valid.append(row)
             if len({row["condition"] for row in valid}) > 1:
                 ambiguous = True
@@ -1045,7 +1146,19 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     rows = response["results"]
     if keys and not quantitative:
         return response
-    if re.search(r"[a-z_]+\.[a-z_]+", text) or _VALUE.search(_PAIR.sub(" ", text)):
+    numeric = _VALUE.search(_PAIR.sub(" ", text))
+    if numeric and any(
+        r.get("type") == "fact"
+        and (
+            resolution_grade(_compact(r["attribute"]), r["value"])
+            or count_options(_compact(r["attribute"]), r["value"])
+        )
+        for r in rows
+    ):
+        # A number in a question is not an observation. The ordinary numeric
+        # fast path below must not turn a grade or a choice into a measurement.
+        return {**response, "outcome": "insufficient_evidence", "total": 0, "results": []}
+    if re.search(r"[a-z_]+\.[a-z_]+", text) or numeric:
         # Do not broaden literal identifiers, quantities or testing conditions.
         return response
     if (
