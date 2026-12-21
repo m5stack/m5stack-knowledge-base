@@ -18,13 +18,18 @@ _MORE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _FILE = re.compile(
-    r"下载|原件|源文件|文件名|文件在哪|原理图|数据手册|图纸|资料包|文件列表|ダウンロード|回路図|"
+    r"下载|原件|源文件|文件名|文件在哪|原理图|数据手册|图纸|资料包|文件列表|源码|源代码|ダウンロード|回路図|"
     r"\b(?:download|files?|schematics?|datasheets?|cad|manual|pdf|step|stl)\b",
     re.IGNORECASE | re.ASCII,
 )
 _QUESTION = re.compile(
-    r"为什么|如何|怎么|多少|什么|支持|多大|规格|尺寸|引脚|电流|电压|教程|示例|"
-    r"\b(?:why|how|what|specifications?|pinout|examples?|compatible|support\w*)\b",
+    r"为什么|如何|怎么|多少|什么|是否|需要|哪个|支持|多大|规格|尺寸|引脚|电流|电压|教程|示例|"
+    r"\b(?:why|how|what|does|requires?|specifications?|pinout|examples?|compatible|support\w*)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_FILE_TARGET = re.compile(
+    r"(?:固件|手册|文件|模型|工程|图纸|结构件|封装|源码|硬件设计|"
+    r"\b(?:firmware|pcb|hardware design|source code|manuals?))\s*[?？]?$",
     re.IGNORECASE | re.ASCII,
 )
 _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
@@ -37,16 +42,22 @@ def _file_request(q):
         return True
     if center_search.intent(q) or portal.local_request(q):
         return False
-    if "ext" in hints:
+    if hints.get("kind") == "document" and not re.search(r"下载|文件|原件", q):
+        return False
+    if _QUESTION.search(q):
+        return False
+    if _FILE.search(q) or _FILE_TARGET.search(q.strip()):
         return True
-    if hints.get("kind") in {
+    # "PCB", "mechanical" and "firmware" describe subject matter as
+    # well as files. A question about that subject still needs evidence.
+    if "?" in q or "？" in q:
+        return False
+    return hints.get("ext") in TEXT_TYPES | BINARY_TYPES or hints.get("kind") in {
         "firmware",
         "design_source",
         "schematic_pdf",
         "datasheet",
-    } and not _QUESTION.search(q):
-        return True
-    return bool(_FILE.search(q) and not _QUESTION.search(q))
+    }
 
 
 def _implicit_file(store, db, user, scope, q):

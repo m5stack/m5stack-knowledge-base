@@ -122,13 +122,28 @@ def test_question_only_and_scoped_context(site, store, monkeypatch):
         "UIFlow2 RTC.datetime",
         "Board Seven v1.1",
         "公司 PPT 下载",
+        "Magnolia 的 PCB 上有哪些接口？",
+        "Does Magnolia need updated firmware?",
+        "Magnolia 的固件版本？",
+        "请查 Magnolia 的原理图说明",
+        "What is the first step?",
     ],
 )
 def test_text_prompts_are_not_filenames(site, q):
     assert "files" not in ask(site, q=q)
 
 
-@pytest.mark.parametrize("q", ["K128 原理图", "Magnolia.step", "CoreS3 固件"])
+@pytest.mark.parametrize(
+    "q",
+    [
+        "K128 原理图",
+        "Magnolia.step",
+        "CoreS3 固件",
+        "CoreS3 固件？",
+        "Magnolia 结构文件",
+        "找一下 Magnolia 源码",
+    ],
+)
 def test_explicit_files_use_the_catalog(site, q):
     assert ask(site, q=q)["files"] == tool(site, "find_files", q=q)
 

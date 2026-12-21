@@ -39,6 +39,9 @@ ROUTES = ("local", "hybrid", "fallback")
 REASONS = frozenset(
     [
         "requested",
+        "files",
+        "internal_docs",
+        "docs_center",
         "disabled",
         "scope",
         "clarification",
