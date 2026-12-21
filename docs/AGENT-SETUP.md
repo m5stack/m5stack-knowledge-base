@@ -1,6 +1,6 @@
 # 把 M5Stack 企业知识库接入 Agent
 
-知识库的 **MCP** 端点是网页根地址后的 `/mcp`。**Skill** 教 Agent 选择工具、回读引用、处理歧义和核验下载。两者可分开使用。网页顶栏的 **MCP / Skill**（窄屏显示“接入”）可从 `/#agents` 直达。复制当前地址，并通过“检查当前工具”查看网页登录身份能调用的工具。
+知识库的 **MCP** 端点是网页根地址后的 `/mcp`。**Skill** 教 Agent 选择工具、回读引用、处理歧义和核验下载。两者可分开使用。网页顶栏的 **MCP / Skill**（窄屏显示“接入”）可从 `/#agents` 直达。复制当前地址，并通过“检查当前工具”查看当前网页身份能调用的工具。
 
 | 你使用的客户端 | 建议路径 |
 |---|---|
@@ -8,11 +8,17 @@
 | 其他支持 Streamable HTTP 并信任服务证书的客户端 | [直接接入 MCP](#直接接入-mcp) |
 | 只想在终端查资料或领取原件 | [独立客户端示例](#先查再读最后领取)或已安装的 [kb 命令行](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/QUERY.md) |
 
-## 先为 Agent 创建独立身份
+## 先选择连接身份
+
+**公司内网免登录**适用于查阅管理员已开放的同步资料。网页身份显示“公司内网”时，可以直接下载 Skill。客户端运行的机器也要从指定内网直连服务，使用管理员开放的 HTTPS 地址和端口。服务逐次核对直连网段、主机名和资料范围。转发代理不能代替内网身份。远程运行的 Agent 与本机浏览器可能处在不同网络。
+
+内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
+
+### 使用个人密钥
 
 1. 在网页进入“管理”→“创建密钥”。若管理入口带锁，检查当前身份，使用“切换身份”登录有 `admin.write` 权限的密钥，或请管理员代为创建。管理身份与日常读者分开使用。
 2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
-3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 使用自己的密钥授权，权限不随网页切换。
+3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 另选身份，权限不随网页切换。
 
 | 工具 | 对应授权 |
 |---|---|
@@ -49,17 +55,38 @@ fi
 python3 -I "$client" --help
 ```
 
-### 2. 指定服务地址、密钥文件和证书
+### 2. 指定服务地址与证书
 
 将示例地址替换为实际网页根地址，不含 `/mcp`。私有 CA 或自签名服务需通过可信渠道核对证书指纹，并把 PEM 文件保存到本机。下面的 `KB_CA_FILE` 只供本客户端使用。使用系统已信任的证书时跳过这行并清除旧的同名变量。不要关闭 TLS 校验。
 
 ```sh
 export BASE_URL='https://kb.example.org'
 config_dir="$HOME/.config/m5stack-knowledge-base"
-profile="$config_dir/agent.json"
-export KB_TOKEN_FILE="$config_dir/agent.token"
 export KB_CA_FILE="$config_dir/service.crt"
 (umask 077 && mkdir -p "$config_dir")
+```
+
+### 3. 选择一种配置方式
+
+#### 公司内网只读
+
+在允许直连的内网运行下列命令。全局选项 `--lan-readonly` 放在 `check`、`stdio`、`call` 或 `get` 前面。独立客户端忽略继承的 `KB_TOKEN_FILE`，不发送 Bearer 或 Cookie。先通过 `/api/v1/me` 确认身份，再通过 `/mcp` 核对服务和工具。
+
+```sh
+profile="$config_dir/lan-readonly.json"
+python3 -I "$client" --lan-readonly check --save-profile "$profile"
+python3 -I "$client" --profile "$profile" check
+```
+
+两次都应显示 `"guest":true`、`"name":"公司内网"` 和上述六个工具。握手成功后只读配置保存根地址、可选证书路径和 `"LAN_READONLY":true`。后续使用这个 `--profile` 就会沿用内网只读模式。已有文件时只执行检查命令。不要将 `--lan-readonly` 与个人配置混用。
+
+不持久化时可直接运行 `python3 -I "$client" --lan-readonly check`。本地桥接使用 `python3 -I "$client" --lan-readonly stdio`，启动进程需继承地址和证书配置。使用已保存的配置可直接进入[注册本地桥接](#4-注册本地桥接)。
+
+#### 个人密钥
+
+```sh
+profile="$config_dir/agent.json"
+export KB_TOKEN_FILE="$config_dir/agent.token"
 ```
 
 这里使用知识库签发的个人访问密钥，模型供应商的 API 密钥不适用。已有仅本人可读的密钥文件时，直接将 `KB_TOKEN_FILE` 设为它的绝对路径。首次保存可在自己的交互式终端执行下面的命令，按提示粘贴个人密钥。输入不回显，文件已存在时拒绝覆盖。
@@ -76,16 +103,18 @@ with os.fdopen(os.open(os.environ["KB_TOKEN_FILE"], os.O_WRONLY | os.O_CREAT | o
 '
 ```
 
-### 3. 握手后注册本地桥接
-
-`check` 会建立 TLS 连接，执行 MCP 初始化和 `tools/list`。核对返回的服务名、协议版本与工具列表。`--save-profile` 只在握手成功后新建连接文件，内容为服务根地址、密钥文件路径和可选证书路径。私有配置应保存在仓库外，文件路径必须为绝对路径。
+`check` 会建立 TLS 连接，执行 MCP 初始化和 `tools/list`。核对返回的服务名、协议版本与工具列表。个人配置保存服务根地址、密钥文件路径和可选证书路径。密钥缺失、无效或已撤销时，客户端不会自动切换到内网读者。
 
 ```sh
 python3 -I "$client" check --save-profile "$profile"
 python3 -I "$client" --profile "$profile" check
 ```
 
-已有配置时只执行第二行。指定 `--profile` 会独立读取该文件，忽略终端中的三个连接变量，不混用不同身份。没有配置文件时，省略 `--profile` 及路径，脚本会直接读取环境变量。
+已有配置时只执行第二行。没有配置文件时，省略 `--profile` 及路径，脚本会直接读取环境变量。
+
+### 4. 注册本地桥接
+
+两种模式的 `--save-profile` 都只在握手成功后新建文件，拒绝覆盖。私有配置应保存在仓库外，文件路径必须为绝对路径。指定 `--profile` 后脚本只读取该文件，忽略终端中的连接变量。要同时保留两种身份，使用不同的配置文件和 MCP 注册名。
 
 用 [Codex MCP 命令](https://developers.openai.com/codex/mcp/)注册 `m5kb`。若名称已占用，先核对原配置再决定替换或换名。以下命令只注册脚本及配置文件路径。
 
@@ -100,9 +129,9 @@ codex mcp get m5kb
 
 ## 直接接入 MCP
 
-客户端需能访问知识库，并单独信任服务证书。选择 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，地址填写网页给出的完整 `https://kb.example.org/mcp`。使用客户端的私有凭据存储配置 Bearer 身份。服务通过 HTTP POST 接受 JSON-RPC，返回无状态 JSON，不需要在客户端新建一个知识库。不要向端点传浏览器 Cookie 或把密钥放入 URL。
+客户端需能访问知识库，并单独信任服务证书。选择 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)，地址填写网页给出的完整 `https://kb.example.org/mcp`。公司内网免登录连接的认证方式选“无”，清除该连接的授权头和 Cookie，检查工具列表是否与上述六项一致。个人连接使用客户端的私有凭据存储配置 Bearer 身份。服务通过 HTTP POST 接受 JSON-RPC，返回无状态 JSON，不需要在客户端新建一个知识库。不要向端点传浏览器 Cookie 或把密钥放入 URL。
 
-对于运行环境已安全提供 `M5KB_BEARER` 的 Codex，可改用以下直连方式。与本地桥接二选一。`--bearer-token-env-var` 接收变量名，变量内容是密钥本身，`KB_TOKEN_FILE` 存放的是文件路径。
+使用个人密钥且运行环境已安全提供 `M5KB_BEARER` 的 Codex，可改用以下直连方式。与本地桥接二选一。`--bearer-token-env-var` 接收变量名，变量内容是密钥本身，`KB_TOKEN_FILE` 存放的是文件路径。
 
 ```sh
 codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
@@ -112,7 +141,7 @@ codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
 
 ## 先查再读最后领取
 
-安装 Skill 后，支持 MCP 的 Agent 可以直接使用工具。也能在刚才的终端用 `call` 验证。工具参数以一个 JSON 对象从标准输入传入。返回内容和引用属于该身份可见的资料，请勿将其直接发到外部日志。
+安装 Skill 后，支持 MCP 的 Agent 可以直接使用工具。也能在刚才的终端用 `call` 验证。以下示例适用于两种配置。临时使用内网免登录时，将 `--profile "$profile"` 整段替换成 `--lan-readonly`。工具参数以一个 JSON 对象从标准输入传入。返回内容和引用属于该身份可见的资料，请勿将其直接发到外部日志。
 
 ```sh
 printf '%s\n' '{"q":"CoreS3 的 Flash 多大"}' |
@@ -140,9 +169,12 @@ python3 -I "$client" --profile "$profile" get \
 | 现象 | 检查方法 |
 |---|---|
 | 能登录网页却没有管理权限 | 确认使用了哪一把密钥。查看管理信息需要 `admin.read`，创建密钥需要 `admin.write` |
+| 内网连接收到 `401` 或 `403` | 检查 Agent 所在网段、直连地址与端口、资料是否在开放范围，以及是否经过代理 |
+| `unexpected_lan_identity`、`unexpected_lan_tools` | 先停止接入，核对服务地址、身份与版本，确认只开放了六个读取工具 |
+| `incompatible_profile`、`lan_readonly` | 检查是否混用个人与内网配置，或尝试用内网配置调用写入、规则工具 |
 | `private_file_required` | 检查配置和密钥文件归当前用户所有，文件权限为 `600` 或更严格 |
 | `certificate_verification_failed` | 核对域名、证书有效期和信任文件。终端、网页、桌面程序的信任配置可能不同 |
-| `401`、`403` | 分别检查身份是否有效，以及目标操作和集合是否获准。轮换后更新密钥文件并重新启动桥接，再检查工具列表 |
+| 个人密钥收到 `401`、`403` | 分别检查身份是否有效，以及目标操作和集合是否获准。轮换后更新密钥文件并重新启动桥接，再检查工具列表 |
 | `409`、`410` | 重新核对修订、正文索引或原件状态。写入冲突时先读回，再合并，避免盲目重试 |
 | `429`、超时 | 降低并发，检查同一身份的配额。桥接不会自动重试。写入超时后先核对原提交 |
 | MCP 调用返回 HTTP 200 却没有结果 | 检查 `isError` 和 `structuredContent.status`。工具调用成功时还要检查业务 `outcome` |
@@ -151,4 +183,4 @@ python3 -I "$client" --profile "$profile" get \
 
 下载接口为 `GET /api/v1/integrations/skill.zip`，响应头 `X-Content-SHA256` 是整个 ZIP 的十六进制摘要。服务按固定清单打包 Skill 的三份文件与本指南。更新时审核变动，核对每份文件的 SHA-256 后同步更新 `kb/integration.py` 的清单并重新构建 wheel。缺件、内容变化或路径包含符号链接时服务拒绝打包。
 
-开发者可运行 `uv run --frozen python -m pytest -q tests/test_agent_setup.py tests/test_integration_archive.py`。测试使用隔离身份、临时服务和真实 MCP SDK，无需现有服务或密钥。
+开发者可运行 `uv run --frozen python -m pytest -q tests/test_agent_setup.py tests/test_lan_skill.py tests/test_integration_archive.py`。测试使用隔离身份、临时服务和真实 MCP SDK，无需现有服务或密钥。

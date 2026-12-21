@@ -71,7 +71,7 @@ def certificate(root):
 
 
 @contextmanager
-def https_service(app, root):
+def https_service(app, root, *, listener=None):
     crt, key = certificate(root)
     config = uvicorn.Config(
         app,
@@ -82,8 +82,10 @@ def https_service(app, root):
         ssl_certfile=str(crt),
         ssl_keyfile=str(key),
     )
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+    # LAN guest policy needs the exact authority before create_app runs.
+    with listener or socket.socket() as sock:
+        if listener is None:
+            sock.bind(("127.0.0.1", 0))
         sock.listen(128)
         server = uvicorn.Server(config)
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)

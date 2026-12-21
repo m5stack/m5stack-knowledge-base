@@ -21,6 +21,54 @@ SERVICE = "m5stack-knowledge-base"
 PROTOCOL = "2025-11-25"
 MAX_REQUEST = 1 << 20
 MAX_REPLY = 16 << 20
+READ_TOOLS = {"facts", "search", "read", "find_files", "list_files", "get_original_file"}
+READ_SCOPES = {"search", "text.read", "files.read"}
+LAN_METHODS = {"initialize", "notifications/initialized", "ping", "tools/list", "tools/call"}
+# Union of read-tool input fields, exact file filters and date range endpoints.
+# Do not forward arbitrary transport fields in tool arguments or nested filters.
+READ_FIELDS = frozenset(
+    [
+        "asset_id",
+        "attribute",
+        "author",
+        "before",
+        "collection",
+        "collections",
+        "commit",
+        "cursor",
+        "doc_date",
+        "doc_id",
+        "evidence_collections",
+        "ext",
+        "family",
+        "filename",
+        "filters",
+        "from",
+        "hardware_version",
+        "include_history",
+        "kind",
+        "limit",
+        "line",
+        "locale",
+        "offset",
+        "path",
+        "path_in_repo",
+        "product",
+        "q",
+        "related",
+        "repo",
+        "retrieval",
+        "revision",
+        "role",
+        "selection",
+        "series",
+        "sku",
+        "source",
+        "subject",
+        "to",
+        "version",
+    ]
+)
 
 
 class Failure(Exception):
@@ -54,14 +102,28 @@ def private_file(path):
         return data
 
 
-def settings(profile):
-    names = {"BASE_URL", "KB_TOKEN_FILE", "KB_CA_FILE"}
+def settings(profile, lan_readonly=False):
+    # A saved mode is a deliberate choice. Never infer it from a missing,
+    # malformed or revoked token, or an inherited environment mode variable.
+    names = {"BASE_URL", "KB_CA_FILE"}
     if profile is None:
+        if not lan_readonly:
+            names.add("KB_TOKEN_FILE")
         config = {key: os.environ[key] for key in names if os.getenv(key)}
+        if lan_readonly:
+            config["LAN_READONLY"] = True
     else:
         config = json.loads(private_file(profile))
-    require(isinstance(config, dict) and not config.keys() - names, "invalid_configuration")
-    require(all(isinstance(v, str) and v for v in config.values()), "invalid_configuration")
+    require(isinstance(config, dict), "invalid_configuration")
+    guest = config.get("LAN_READONLY") is True
+    require(not lan_readonly or guest, "incompatible_profile")
+    names.add("LAN_READONLY" if guest else "KB_TOKEN_FILE")
+    require(not config.keys() - names and "BASE_URL" in config, "invalid_configuration")
+    require(guest or "KB_TOKEN_FILE" in config, "invalid_configuration")
+    require(
+        all(isinstance(v, str) and v for k, v in config.items() if k != "LAN_READONLY"),
+        "invalid_configuration",
+    )
     return config
 
 
@@ -71,8 +133,52 @@ def save_profile(path, config):
         stream.write(encode(config) + b"\n")
 
 
+def hello_params(version):
+    return {
+        "protocolVersion": version,
+        "capabilities": {},
+        "clientInfo": {"name": "m5kb-skill", "version": "1.0"},
+    }
+
+
+def read_arguments(value):
+    if isinstance(value, dict):
+        require(value.keys() <= READ_FIELDS, "invalid_arguments")
+        for item in value.values():
+            read_arguments(item)
+    elif isinstance(value, list):
+        for item in value:
+            read_arguments(item)
+
+
+def readonly_packet(packet):
+    # Rebuild the envelope. In particular, never relay caller headers,
+    # client metadata, capabilities or _meta to the LAN service.
+    method = packet["method"]
+    require(method in LAN_METHODS, "lan_readonly")
+    params = packet.get("params", {})
+    require(isinstance(params, dict), "invalid_arguments")
+    clean = {"jsonrpc": "2.0", "method": method}
+    if "id" in packet:
+        clean["id"] = packet["id"]
+    if method == "initialize":
+        version = params.get("protocolVersion", PROTOCOL)
+        require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", version), "invalid_arguments")
+        clean["params"] = hello_params(version)
+    elif method == "tools/call":
+        tool = params.get("name")
+        require(isinstance(tool, str) and tool in READ_TOOLS, "lan_readonly")
+        args = params.get("arguments", {})
+        require(isinstance(args, dict), "expected_json_object")
+        read_arguments(args)
+        clean["params"] = {"name": tool, "arguments": args}
+    return clean
+
+
 class Client:
     def __init__(self, config):
+        self.guest = config.get("LAN_READONLY") is True
+        self.verified = False
         url = config["BASE_URL"]
         require(url.isascii() and url.isprintable() and " " not in url, "invalid_address")
         target = urlsplit(url)
@@ -92,12 +198,16 @@ class Client:
             self.context = ssl.create_default_context(cafile=ca)
         else:
             require(
-                target.scheme == "http" and self.host in {"127.0.0.1", "::1", "localhost"},
+                not self.guest
+                and target.scheme == "http"
+                and self.host in {"127.0.0.1", "::1", "localhost"},
                 "https_required",
             )
-        token = private_file(Path(config["KB_TOKEN_FILE"])).decode("ascii").strip()
-        require(re.fullmatch(r"kb_[a-zA-Z0-9_-]+", token), "invalid_credential")
-        self.auth = "Bearer " + token
+        self.auth = None
+        if not self.guest:
+            token = private_file(Path(config["KB_TOKEN_FILE"])).decode("ascii").strip()
+            require(re.fullmatch(r"kb_[a-zA-Z0-9_-]+", token), "invalid_credential")
+            self.auth = "Bearer " + token
         self.version = None
 
     @contextmanager
@@ -107,7 +217,9 @@ class Client:
             conn = http.client.HTTPSConnection(self.host, self.port, timeout=45, context=self.context)
         else:
             conn = http.client.HTTPConnection(self.host, self.port, timeout=45)
-        headers = {"Authorization": self.auth, "Accept-Encoding": "identity"}
+        headers = {"Accept-Encoding": "identity"}
+        if self.auth:
+            headers["Authorization"] = self.auth
         if body is not None:
             headers.update(
                 {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -127,8 +239,32 @@ class Client:
         finally:
             conn.close()
 
+    def verify_guest(self):
+        with self.request("/api/v1/me") as response:
+            require(
+                response.status == 200 and response.headers.get_content_type() == "application/json"
+            )
+            data = response.read(MAX_REPLY + 1)
+            require(len(data) <= MAX_REPLY, "response_too_large")
+        identity = json.loads(data)
+        require(
+            isinstance(identity, dict)
+            and identity.get("guest") is True
+            and identity.get("id") == "lan-reader"
+            and identity.get("name") == "公司内网"
+            and isinstance(identity.get("scopes"), list)
+            and all(isinstance(s, str) for s in identity["scopes"])
+            and set(identity["scopes"]) == READ_SCOPES,
+            "unexpected_lan_identity",
+        )
+        self.verified = True
+
     def exchange(self, packet):
         method = packet["method"]
+        if self.guest:
+            packet = readonly_packet(packet)
+            if not self.verified:
+                self.verify_guest()
         body = encode(packet)
         require(len(body) <= MAX_REQUEST, "request_too_large")
         with self.request("/mcp", body) as response:
@@ -154,6 +290,16 @@ class Client:
             require(result["serverInfo"]["name"] == SERVICE, "unexpected_service")
             require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", result["protocolVersion"]))
             self.version = result["protocolVersion"]
+        if self.guest and method == "tools/list" and "result" in reply:
+            tools = reply["result"]["tools"]
+            require(
+                isinstance(tools, list)
+                and len(tools) == len(READ_TOOLS)
+                and {t["name"] for t in tools} == READ_TOOLS
+                and all(t["annotations"]["readOnlyHint"] is True for t in tools)
+                and not reply["result"].get("nextCursor"),
+                "unexpected_lan_tools",
+            )
         return reply
 
     def rpc(self, method, params, number):
@@ -163,15 +309,7 @@ class Client:
         return reply["result"]
 
     def initialize(self):
-        hello = self.rpc(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL,
-                "capabilities": {},
-                "clientInfo": {"name": "m5kb-skill", "version": "1.0"},
-            },
-            1,
-        )
+        hello = self.rpc("initialize", hello_params(PROTOCOL), 1)
         self.exchange({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return hello["serverInfo"]
 
@@ -267,7 +405,12 @@ class Parser(argparse.ArgumentParser):
 
 
 def main():
-    parser = Parser(description=__doc__)
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--lan-readonly",
+        action="store_true",
+        help="Use the HTTPS LAN reader without sending a key or cookies",
+    )
     parser.add_argument(
         "--profile", type=Path, help="Private JSON profile instead of environment settings"
     )
@@ -284,12 +427,14 @@ def main():
     args = parser.parse_args()
     code = 2
     try:
-        config = settings(args.profile)
+        config = settings(args.profile, args.lan_readonly)
         client = Client(config)
         code = 1
         if args.command == "stdio":
             stdio(client)
             return 0
+        if client.guest and args.command == "call":
+            require(args.name in READ_TOOLS, "lan_readonly")
         server = client.initialize()
         if args.command == "check":
             tools = client.rpc("tools/list", {}, 2)["tools"]
@@ -298,6 +443,8 @@ def main():
                 "protocol": client.version,
                 "tools": sorted(t["name"] for t in tools),
             }
+            if client.guest:
+                result.update(guest=True, name="公司内网")
             if args.save_profile:
                 save_profile(args.save_profile, config)
         elif args.command == "call":
