@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import center, knowledge, literal, media, protocols, semantic, titles, uiflow, variants
+from . import center, knowledge, literal, media, portal, protocols, semantic, titles, uiflow, variants
 from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -182,7 +182,11 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     )
     index_generation = snapshot.index
     physical = (
-        mode == "search" and not related and not body.attribute.strip() and media.page_request(body.q)
+        mode == "search"
+        and not related
+        and not body.attribute.strip()
+        and media.page_request(body.q)
+        and not (center.INTERNAL in allowed and portal.library_help(body.q))
     )
     if (
         mode == "search"

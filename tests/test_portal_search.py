@@ -39,6 +39,58 @@ def test_guide_title_can_declare_a_tool_without_markdown_code(db):
     assert portal.tool_name("orbit-cli 配置失败") is None
 
 
+def test_compare_tools_in_one_verified_excerpt_not_across_instructions(db):
+    words = "`lookup_ink` 和 `lookup_note`"
+    comparing = add(
+        db,
+        "paper.md",
+        "Paper Desk",
+        f"| 命令 | 说明 |\n|---|---|\n| {words} | 见说明 |\n\n"
+        "1. 先用 `lookup_note` 选择段落。\n2. 接着用 `lookup_ink` 选色。",
+    )
+    apart = add(db, "other.md", "Tools", "执行 `lookup_note`。\n\n## 章节\n\n执行 `lookup_ink`。")
+    q = f"{words} 有什么区别？"
+    assert portal.local_request(q)
+    assert not portal.search(db, [apart], q, 5)["results"]
+    result = portal.search(db, [apart, comparing], q, 5)["results"]
+    assert len(result) == 1 and "选色" in result[0]["snippet"]
+    assert result[0]["citation"] == knowledge._citation(comparing, 7, 8)
+    assert not portal.search(db, [comparing], q.replace("ink", "inks"), 1)["results"]
+
+
+def test_service_access_tasks_are_specific_to_the_requested_authority(db):
+    general = add(
+        db,
+        "general.md",
+        "企业知识库入门",
+        "在内网打开知识库。访客无需登录，不能创建密钥。\n\n## 相册和 PDF\n\n从相册下载原图。",
+        role="service",
+    )
+    access = add(
+        db,
+        "access.md",
+        "知识库权限",
+        "## 管理员创建密钥\n\n点创建密钥，填写有效期。\n\n## 变更\n\n选轮换来更换密钥。",
+    )
+    external = add(db, "other.md", "公司 API 平台", "## 创建密钥\n\n为 API 创建密钥。", role="service")
+    manuals = [general, access, external]
+    for q, expected, line in [
+        ("怎么打开企业知识库", general, 3),
+        ("知识库如何下载相册的原图", general, 7),
+        ("知识库的 API Key 怎么创建", access, 5),
+        ("知识库密钥如何轮换", access, 9),
+        ("访客能创建知识库密钥吗", general, 3),
+        ("怎么创建公司 API Key", external, 5),
+    ]:
+        result = portal.search(db, manuals, q, 1)["results"]
+        assert result[0]["citation"] == knowledge._citation(expected, line, line), q
+    assert portal.procedure("如何在知识库读取 PDF 第 3 页")
+    assert not portal.procedure("请给我知识库里的 PDF 原件")
+    assert not portal.procedure("我需要原理图文件")
+    assert portal.procedure("更新后怎样核对文档与原件版本")
+    assert portal.local_request("想借用一台测试设备")
+
+
 def test_mixed_script_alias_boundaries_and_longest_match():
     # Keep the simple longest-first implementation as the reference for
     # each alias and its boundaries. The lookup uses separate automata.

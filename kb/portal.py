@@ -51,7 +51,11 @@ _GROUPS = (
     "图像 图片 配图 image images",
     "视频 video",
     "音频 audio",
-    "知识库 knowledgebase",
+    "知识库 knowledgebase m5kb",
+    "预约 预订 借用 约一台",
+    "向量 嵌入 embedding embeddings",
+    "分数 评分 得分 打分",
+    "原理图",
     "代理 proxy",
     "代码 code",
     "插件 extension extensions plugin plugins",
@@ -330,14 +334,45 @@ def _workspace_privacy(text):
     return _PRIVACY.search(text) and _CODE_WORKSPACE.search(text)
 
 
+_IDENTIFIER = r"[a-z][a-z0-9]{1,30}(?:[-_][a-z0-9]{1,31}){1,6}"
 _TOOL = re.compile(
-    r"(?:请|帮我)?\s*(?:介绍一下|如何使用|怎么使用|怎么用|查找|查一下|"
-    r"how (?:do i |to )use\s+|what is\s+)?\s*(?:(?:mcp|skill)\s+|工具\s*)?"
-    r"(`?)([a-z][a-z0-9]{1,30}(?:[-_][a-z0-9]{1,31}){1,6})\1"
+    r"(?:请|帮我)?\s*(?:介绍一下|(?:怎么|如何)(?:使用|用|接入|配置|安装)|查找|查一下|"
+    r"how (?:do i |to )(?:use|install|configure)\s+|what is\s+)?\s*(?:(?:mcp|skill)\s+|工具\s*)?"
+    rf"(`?)({_IDENTIFIER})\1"
     r"\s*(?:的\s*)?(?:(?:mcp|skill|工具)\s*)?"
-    r"(?:怎么用|怎么接入|是什么|在哪(?:里)?|说明|教程|接入指南|文档|用法|"
+    r"(?:(?:怎么|如何)(?:使用|用|接入|配置|安装)|是什么|在哪(?:里)?|说明|教程|接入指南|文档|用法|"
     r"guide|documentation|tutorial)?[?。!]?"
 )
+_TOOL_PAIR = re.compile(
+    rf"(?:比较|对比|compare\s+)?\s*(`?)({_IDENTIFIER})\1\s*"
+    rf"(?:和|与|、|还是|vs\.?|and|or)\s*(`?)({_IDENTIFIER})\3"
+    r"\s*(?:的|有(?:什么|哪些))?(?:区别|差别|用法|怎么选|怎么用)?[?。!]?"
+)
+_LIBRARY = re.compile(r"知识库|\b(?:m5kb|knowledge\s*base)\b", re.ASCII)
+_RESERVATION = re.compile(r"(?:预约|预订|借用|约一台)")
+_DEVICE = re.compile(r"测试(?:设备|机)|真机|设备测试|临时设备")
+_ACCESS_ACTIONS = frozenset({"创建", "轮换", "撤销", "申请", "保存", "注册"})
+_VISITOR = re.compile(r"访客|游客|内网只读|(?:无需|不|没|未|免)登录|\bguest\b", re.ASCII)
+_PROVIDER = re.compile(r"(?:公司|内部|企业)\s*(?:的\s*)?api\b", re.ASCII)
+_SCORING = re.compile(r"(?:标题|正文|检索|向量).{0,4}(?:评分|分数|得分|打分)")
+_INTRO = re.compile(
+    r"(?:公司|内网|局域网|企业|内部|在|里|的|请问|\s)*"
+    r"(?:怎么|如何|怎样)?(?:打开|访问|进入|使用|用|找|找到)?\s*(?:企业)?"
+    r"(?:知识库|m5kb|knowledge\s*base)\s*"
+    r"(?:怎么用|怎么访问|如何访问|怎么打开|在哪里|在哪|入口|地址|网址|主页)?[?。!]?"
+)
+
+
+def library_help(text):
+    return (
+        _LIBRARY.search(text)
+        and not _DELIVERY.search(text)
+        and re.search(
+            r"怎样|怎么|如何|步骤|操作|教程|打不开|搜不到|\b(?:how|steps?|tutorial)\b",
+            text,
+            re.ASCII,
+        )
+    )
 
 
 def tool_name(q):
@@ -348,7 +383,14 @@ def tool_name(q):
 
 def local_request(q: str) -> bool:
     text = fold(q)
-    return bool(_LOCAL.search(text) or _workspace_privacy(text))
+    return bool(
+        _LOCAL.search(text)
+        or _workspace_privacy(text)
+        or _TOOL_PAIR.fullmatch(text)
+        or library_help(text)
+        or _SCORING.search(text)
+        or (_RESERVATION.search(text) and _DEVICE.search(text))
+    )
 
 
 def procedure(q: str) -> bool:
@@ -359,6 +401,8 @@ def procedure(q: str) -> bool:
         and not _DELIVERY.search(text)
         and (
             _TROUBLE.search(text)
+            or library_help(text)
+            or re.search(r"(?:更新|换版)后.{0,10}(?:核对|确认|检查).{0,15}(?:文档|原件)", text)
             or _CONFIG_LOCATION.search(text)
             or _CHANGED.search(text)
             or _EDIT.search(text)
@@ -459,6 +503,9 @@ class _Query:
         self.pages = [_page(a, index) for a in _visible(assets)]
         self.raw = fold(q)
         self.tool = tool_name(self.raw)
+        self.compare = None
+        if pair := _TOOL_PAIR.fullmatch(self.raw):
+            self.tool, self.compare = pair[2], pair[4]
         self.measurement = _measurement(self.raw)
         self.phrase = _phrase(q)
         text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
@@ -486,6 +533,28 @@ class _Query:
         self.checks = set(_CHECKS.findall(clauses[-1]))
         self.list_item = m[1].strip() if (m := _LIST_ITEM.search(self.raw)) else ""
         self.names = _names(self.words)
+        # When a library is itself the subject, a provider's API key is a
+        # different credential. Disregard "API" only in that qualified case.
+        self.library = (
+            "知识库" in self.words
+            and _LIBRARY.search(self.raw) is not None
+            and not re.search(r"公司\s*api|用.{0,5}知识库查|在.{0,5}知识库搜", self.raw)
+            and any("知识库" in p.title for p in self.pages)
+        )
+        self.landing = self.library and bool(_INTRO.fullmatch(self.raw))
+        self.visitor = self.library and bool(_VISITOR.search(self.raw))
+        self.provider = (
+            not self.library
+            and not self.names
+            and "密钥" in self.words
+            and _PROVIDER.search(self.raw) is not None
+            and any(_PROVIDER.search(fold(p.asset.get("title"))) for p in self.pages)
+        )
+        if self.library and "密钥" in self.words:
+            self.words.discard("api")
+        if self.library:
+            self.words.discard("企业")
+        self.details = self.words - _COMMON - {"知识库", "企业", "密钥"}
         self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
         if self.measurement:
             unit = self.measurement[0]
@@ -493,6 +562,8 @@ class _Query:
             # not share an independent identifier in the full-text index.
             self.names = {w for w in self.names if _UNITS.get(w, w) != unit}
         self.required = self.names | (self.words & _INTERFACES)
+        if self.library:
+            self.required.add("知识库")
         self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
         variants = self.words
         if _WEB_OBJECT.search(text) and "网页" not in _terms(_WEB_OBJECT.sub(" ", text)):
@@ -538,12 +609,17 @@ class _Query:
         # Every explicitly named application must occur in the same file or
         # cited section. A shared action like "install" cannot replace a name.
         evidence = page.labels | heading | body | introduced
+        if self.library and "知识库" not in page.labels:
+            return None
+        if self.provider and not _PROVIDER.search(fold(page.asset.get("title"))):
+            return None
         matched = self.words & evidence
         if not matched or self.required - evidence:
             return None
         if (
             passage
             and not self.names
+            and not self.provider
             and len(self.words - page.labels) >= 5
             and not matched - page.labels
             and len(matched & body) < 2
@@ -597,6 +673,14 @@ class _Query:
         )
         access = service and "密钥" in matched and "api" in matched & page.title
         specificity += 0.5 * bool(dedicated or access)
+        # For a qualified request to create or rotate a key, prefer the
+        # instructions over a passing mention of visitor restrictions.
+        if self.library:
+            specificity += 1.5 * len(self.details & heading)
+            specificity += len(self.details & body)
+            if "密钥" in direct:
+                specificity += 3 * bool(not self.visitor and direct & _ACCESS_ACTIONS)
+                specificity += bool(direct & heading & _ACCESS_ACTIONS)
         return (
             self.exact(page),
             len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic) + specificity,
@@ -662,6 +746,18 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     if query.tool and passages:
         return passages(query)
     if any(query.exact(p) for p in query.pages):
+        return True
+    if query.library and not query.names:
+        return True
+    if _SCORING.search(query.raw) and any("知识库" in p.title for p in query.pages):
+        return True
+    if query.library and passages and library_help(query.raw) and passages(query):
+        return True
+    if (
+        "预约" in query.words
+        and _DEVICE.search(query.raw)
+        and any("预约" in p.title and query.names <= p.labels for p in query.pages)
+    ):
         return True
     labels = query.labels
     unknown = query.names - labels
@@ -836,22 +932,24 @@ def _tool_passages(db, query):
         (knowledge._ids(assets), knowledge.PARSER_VERSION, name),
     )
     hits = {}
+    required = {name, query.compare} - {None}
     for row in rows:
         sid = row["asset_id"]
-        if sid in hits:
+        if not query.compare and sid in hits:
             continue
-        # Snippets omit Markdown delimiters. A longer command, a code path or a
-        # similarly named tool must not stand in for a declaration in this span.
+        # Verify each code span on the cited lines. A longer command, a
+        # code path or a second passage cannot supply a missing identifier.
         lines = row["text"].splitlines()[row["line_start"] - 1 : row["line_end"]]
-        if not any(f"`{name}`" in line.casefold() for line in lines):
+        span = "\n".join(lines).casefold()
+        if not all(f"`{word}`" in span and word in row["snippet"].casefold() for word in required):
             continue
         asset = assets[sid]
-        declared = any(fold(alias) == name for alias in asset.get("aliases") or [])
-        hits[sid] = (
-            (not declared, row["line_start"], asset["path"], sid),
-            (asset, knowledge._passage(asset, row, 1.0, {})),
-        )
-    if not hits:
+        declared = required <= {fold(alias) for alias in asset.get("aliases") or []}
+        directory = len(required) > 1 and row["snippet"].lstrip().startswith("|")
+        rank = directory, not declared, row["line_start"], asset["path"], sid
+        if sid not in hits or rank < hits[sid][0]:
+            hits[sid] = rank, (asset, knowledge._passage(asset, row, 1.0, {}))
+    if not hits and not query.compare:
         # Some older guides name the client only in the title or the catalog.
         # Do not conflate dashes and underscores, prefixes, or numeric releases.
         spelling = re.compile(rf"(?<![a-z0-9_-]){re.escape(name)}(?![a-z0-9_-])")
@@ -866,6 +964,10 @@ def _tool_passages(db, query):
 def _rank(db, query):
     if query.tool:
         return _tool_passages(db, query)
+    if query.landing:
+        pages = [p for p in query.pages if "知识库" in p.title and p.asset.get("role") == "service"]
+        if pages:
+            return [(p.asset, None) for p in pages]
     if exact := [(p.asset, None) for p in query.pages if query.exact(p)]:
         return exact
     scope = {p.asset["asset_id"]: p for p in query.pages}
@@ -888,7 +990,15 @@ def _rank(db, query):
         bare = bool(_HEADING.fullmatch(row["snippet"]))
         body = frozenset() if bare else query.source_terms(sid, row["snippet"])
         fields = frozenset(_FIELD.findall(fold(row["snippet"])))
-        return heading, phrase, bare, body, row["snippet"].startswith("# "), fields
+        return (
+            heading,
+            phrase,
+            bare,
+            body,
+            row["snippet"].startswith("# "),
+            fields,
+            bool(_VISITOR.search(fold(row["snippet"]))),
+        )
 
     assets = {sid: p.asset for sid, p in scope.items()}
     postings = getattr(query.source_terms, "postings", None)
@@ -901,14 +1011,14 @@ def _rank(db, query):
         if isinstance(row, Hit):
             sid = row.point.sid
             start = row.point.line
-            heading, phrase, bare, body, root, fields = row.point.terms
+            heading, phrase, bare, body, root, fields, visitor = row.point.terms
             weight = round(row.score, 6)
         else:
             if not _value_supported(query.measurement, row["snippet"], row["heading"]):
                 continue
             sid = row["citation"]["asset_id"]
             start = row["citation"]["line_start"]
-            heading, phrase, bare, body, root, fields = features(sid, row)
+            heading, phrase, bare, body, root, fields, visitor = features(sid, row)
             weight = row["score"]
         page = scope[sid]
         if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
@@ -932,6 +1042,8 @@ def _rank(db, query):
         score = query.score(page, heading, body, phrase, passage=True, introduced=introduced)
         if not score or (bare and root and sid in best):
             continue
+        if query.visitor and visitor and "密钥" in body and "密钥" in query.words:
+            score = (*score[:1], score[1] + 4, *score[2:])
         # Select an excerpt independently from the document score. Prefer
         # the named field, the circumstance under which a fault occurred, or
         # the requested verification step over an introductory overview.
@@ -953,7 +1065,8 @@ def _rank(db, query):
         # Reinforce a title echoed in the instructions, excluding app names
         # and never overriding a qualified field or a configuration step.
         instruction = (
-            not query.fields
+            not query.library
+            and not query.fields
             and not query.context
             and not query.words & _FAULT
             and len((query.words & page.title & body) - query.names) >= 2

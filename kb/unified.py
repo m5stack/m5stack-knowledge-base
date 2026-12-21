@@ -59,6 +59,10 @@ _DELIVERABLE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
+_LOOKUP_PREFIX = re.compile(
+    r"^\s*(?:请)?(?:帮我)?(?:用|在|通过)(?:公司|企业|内部|内网)?知识库(?:里|中)?"
+    r"(?:搜索|查询|查看|查找|搜|查|找)(?:一下|一查|一找|一搜)?\s*"
+)
 
 
 def _file_request(q):
@@ -332,6 +336,16 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
     if body.context_chars:
         user.require("text.read")
     check(body.mode != "facts" or not body.related, 400, "Related text requires a search")
+    # A human or an agent can explicitly name the search service before the
+    # actual target. Keep the original local privacy boundary.
+    if (
+        body.mode == "auto"
+        and not (body.attribute or body.related or body.files)
+        and (prefix := _LOOKUP_PREFIX.match(body.q))
+    ):
+        target = body.q[prefix.end() :].strip()
+        if target and not target.startswith(("不到", "不了", "不出", "失败", "出错")):
+            body = body.model_copy(update={"q": target, "retrieval": "local"})
     q, plan = _plan(store, db, user, body)
     # Validate *both* branches before running a potentially metered search.
     files = find_files(store, db, user, plan) if plan is not None else None

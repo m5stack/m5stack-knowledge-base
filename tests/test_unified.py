@@ -120,6 +120,29 @@ def test_full_tool_names_route_using_only_readable_current_guides(site, store):
     assert not ask(site, q=name, mode="files", collections=[INTERNAL])["files"]["results"]
 
 
+def test_search_preamble_keeps_scope_and_delivery_intent(site, monkeypatch):
+    q = "Magnolia 的产品重量是多少？"
+    for intro in ("请在知识库里搜索一下", "用企业知识库查", "帮我通过内部知识库查询"):
+        result = ask(site, q=intro + q)
+        assert result["results"] == ask(site, q=q, retrieval="local")["results"]
+        assert result["retrieval"]["route"] == "local"
+        restricted = ask(site, q=intro + q, collections=[INTERNAL])
+        assert not restricted["results"]
+    download = ask(site, q="用企业知识库查看 Magnolia 的结构文件")
+    assert download["files"]["results"][0]["path"] == "Magnolia.step"
+    from kb import unified
+
+    plan = unified._plan
+    question = "在知识库搜索不到正文怎么办"
+
+    def check(store, db, user, body):
+        assert body.q == question
+        return plan(store, db, user, body)
+
+    monkeypatch.setattr(unified, "_plan", check)
+    ask(site, q=question)
+
+
 def test_editor_steps_and_privacy_never_turn_into_a_download_or_a_hardware_api(site, monkeypatch):
     def external(*args, **kwargs):
         pytest.fail("An editing workflow reached the fallback model route")
