@@ -15,7 +15,7 @@ from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
 from .files import FileQuery, Query, by_collection, link
-from .originals import ASSET, as_asset, verified_bytes
+from .originals import ASSET, as_asset, verified_bytes, verify_index_source
 from .parsers_facts import LABELS, requested_keys
 from .worker import reindex
 
@@ -288,7 +288,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         cite = row["citation"]
         asset = candidates[cite["asset_id"]]
         if asset["asset_id"] not in checked:
-            verified_bytes(store, db, asset)
+            verify_index_source(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
     result.update(index_generation=int(index_generation), index_status=state)
@@ -303,7 +303,7 @@ def read(store, db, user, body: TextRequest):
     check(item and item["collection"] in user.allowed("text.read"), 404, "Unknown revision")
     check(body.asset_id is None or body.asset_id == item["asset_id"], 409, "Citation mismatch")
     check(ready(item), 409, "Text unavailable for this revision")
-    verified_bytes(store, db, item)
+    verify_index_source(store, db, item)
     try:
         with store.connect(index=True) as idx:
             result = knowledge.read_text(

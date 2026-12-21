@@ -3,11 +3,12 @@
 import gzip
 import hashlib
 import json
+import os
 
 import pytest
 from fastapi import HTTPException
 
-from kb import pdf_text
+from kb import originals, pdf_text
 from kb.access import Policy, issue
 from kb.db import transaction
 from kb.indexes import build_index
@@ -198,6 +199,98 @@ def test_extraction_cannot_cross_original_or_page_boundary():
     for numbers in ([0], [2], [5], [1, 1], [True], [3, 1]):
         with pytest.raises(ValueError):
             pdf_text.encode(DIGEST, PAGES, numbers)
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="POSIX descriptor semantics")
+def test_short_lived_proof_only_for_immutable_index_sources(library, store, monkeypatch):
+    _, pdf, *_ = library
+    path = blob_path(store, DIGEST)
+    clock = [1.0]
+    real, calls = hashlib.file_digest, []
+
+    def trace(stream, algorithm):
+        calls.append(algorithm)
+        return real(stream, algorithm)
+
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return clock[0]
+
+    monkeypatch.setattr(originals, "time", Clock)
+    monkeypatch.setattr(originals.hashlib, "file_digest", trace)
+    monkeypatch.setattr(originals, "_PROOF_LIMIT", 2)
+    with store.connect() as db:
+        item = originals.lookup(db, pdf["asset_id"])
+        for now in (1, 2, 15, 16, 17):
+            clock[0] = now
+            originals.verify_index_source(store, db, item)
+        assert len(calls) == 2  # hits do not refresh the lifetime
+        path.chmod(0o600)
+        for _ in range(2):
+            originals.verify_index_source(store, db, item)
+        assert len(calls) == 4
+        for _ in range(4):
+            fresh = path.with_suffix(".new")
+            fresh.write_bytes(ORIGINAL)
+            fresh.chmod(0o400)
+            fresh.replace(path)
+            originals.verify_index_source(store, db, item)
+        assert len(calls) == 8 and len(store.catalog["pdf_proofs"]) == 2
+        with pytest.raises(HTTPException) as blocked:
+            originals.verify_index_source(store, db, {**item, "availability": "unavailable"})
+        assert blocked.value.status_code == 410
+
+
+@pytest.mark.parametrize("damage", ["same_size", "replaced", "symlink", "missing", "directory"])
+def test_changed_pdf_fails_after_successful_read(library, store, client, damage):
+    user, pdf, *_ = library
+    read = {"read": {**{k: pdf[k] for k in ("asset_id", "doc_id", "revision")}, "page": 3}}
+    assert client.post(URL + "/search", headers=user, json=read).status_code == 200
+    path = blob_path(store, DIGEST)
+    info = path.stat()
+    if damage == "same_size":
+        path.chmod(0o600)
+        path.write_bytes(b"?" * info.st_size)
+        path.chmod(0o400)
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    else:
+        saved = path.with_suffix(".saved")
+        path.rename(saved)
+        if damage == "replaced":
+            path.write_bytes(b"?" * info.st_size)
+            path.chmod(0o400)
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        elif damage == "symlink":
+            path.symlink_to(saved)
+        elif damage == "directory":
+            path.mkdir()
+    result = client.post(URL + "/search", headers=user, json=read)
+    assert result.status_code == 503 and "BMP280" not in result.text
+    with store.connect() as db:
+        assert originals.lookup(db, pdf["asset_id"])["availability"] == "unavailable"
+        assert db.execute("SELECT count(*) FROM incidents WHERE resolved_at IS NULL").fetchone()[0] == 1
+
+
+def test_original_bytes_cannot_be_served_from_a_proof(library, client, store, monkeypatch):
+    user, pdf, *_ = library
+    with store.connect() as db:
+        originals.verify_index_source(store, db, originals.lookup(db, pdf["asset_id"]))
+    calls = []
+    digest = hashlib.sha256
+
+    def trace(data=b"", **kw):
+        if data == ORIGINAL:
+            calls.append(len(data))
+        return digest(data, **kw)
+
+    monkeypatch.setattr(originals.hashlib, "sha256", trace)
+    for _ in range(2):
+        assert (
+            client.get(URL + "/files/" + pdf["asset_id"] + "/original", headers=user).content
+            == ORIGINAL
+        )
+    assert len(calls) >= 2
 
 
 def test_restored_extraction_preserves_offsets(library, store, tmp_path):

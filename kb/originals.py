@@ -7,7 +7,9 @@ import json
 import mimetypes
 import os
 import re
+import stat
 import tempfile
+import time
 import unicodedata
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -564,7 +566,8 @@ def stage(store: Store, path: str, data: bytes, *, product_pdf=False, large_gif=
 
 def valid_blob(path, sha, size):
     try:
-        if path.is_symlink() or path.stat().st_size != size:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
             return False
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest() == sha
@@ -599,7 +602,8 @@ def verified_bytes(store, db, asset):
     path = blob_path(store, sha)
     data = None
     try:
-        if not path.is_symlink() and path.stat().st_size == asset["size_bytes"]:
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_size == asset["size_bytes"]:
             data = path.read_bytes()
     except OSError:
         pass
@@ -607,6 +611,69 @@ def verified_bytes(store, db, asset):
         unavailable(store, db, sha, asset["size_bytes"])
         check(False, 503, "Original verification failed")
     return data
+
+
+_PROOF_TTL = 15.0
+_PROOF_LIMIT = 256
+
+
+def _signature(info):
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _verify_pdf(store, path, sha, size):
+    """Check a fresh descriptor on every request, even on a recent digest match."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            return False
+        signature = _signature(info)
+        cacheable = stat.S_IMODE(info.st_mode) == 0o400
+        started = time.monotonic()
+        key = (sha, signature)
+        hit = False
+        if cacheable:
+            with store.catalog_lock:
+                hit = store.catalog.get("pdf_proofs", {}).get(key, 0) > started
+        if not hit and hashlib.file_digest(stream, "sha256").hexdigest() != sha:
+            return False
+        if signature != _signature(os.fstat(stream.fileno())) or signature != _signature(path.lstat()):
+            return False
+    if cacheable and not hit:
+        with store.catalog_lock:
+            proofs = store.catalog.setdefault("pdf_proofs", {})
+            proofs[key] = started + _PROOF_TTL
+            if len(proofs) > _PROOF_LIMIT:
+                del proofs[next(iter(proofs))]
+    return True
+
+
+def verify_index_source(store, db, asset):
+    """Check availability before returning derived text. Never used to deliver original bytes."""
+    if not (
+        os.name == "posix"
+        and hasattr(os, "O_NOFOLLOW")
+        and asset.get("media", {}).get("text_sha256")
+        and asset["path"].lower().endswith(".pdf")
+    ):
+        verified_bytes(store, db, asset)
+        return
+    check(asset["availability"] == "available", 410, "Original not available")
+    sha, size = asset["sha256"], asset["size_bytes"]
+    try:
+        if _verify_pdf(store, blob_path(store, sha), sha, size):
+            return
+    except OSError:
+        pass
+    unavailable(store, db, sha, size)
+    check(False, 503, "Original verification failed")
 
 
 ASSET = """SELECT a.*,d.doc_key,d.collection,d.current_revision
