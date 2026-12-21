@@ -251,6 +251,21 @@ def lifecycle(browser, page, base, capture):
     btn(self_row, "查看").click()
     expect(btn(page, "撤销密钥")).to_have_count(0)
     expect(btn(page, "轮换密钥")).to_have_count(0)
+    # Trigger a fast follow-up click while the previous dialog's history
+    # entry is being removed. Wait for popstate before checking the field.
+    page.get_by_role("dialog", name="授权详情").evaluate(
+        """(panel, create) => {
+            panel.addEventListener('close', () => {
+                window.addEventListener('popstate', () => { create.dataset.settled = 'true'; }, {once: true});
+                create.focus();
+                create.click();
+            }, {once: true});
+        }""",
+        page.locator(".management .heading .primary").element_handle(),
+    )
+    page.keyboard.press("Escape")
+    expect(page.locator(".management .heading .primary")).to_have_attribute("data-settled", "true")
+    expect(page.get_by_role("dialog", name="创建访问密钥").locator('[name="name"]')).to_be_focused()
     page.keyboard.press("Escape")
     name = "资料协作助手"
     first = create(page, name, capture)

@@ -1,4 +1,4 @@
-import { api, button, bytes, collectionName, dateTime, dialog, el, field, has, heading, idPart,
+import { afterDialogClose, api, button, bytes, collectionName, dateTime, dialog, el, field, has, heading, idPart,
   info, input, notify, person, run, scopes, select, setBusy, status } from './core.js';
 import { issue, showToken } from './key-form.js';
 import { parseStates } from './original.js';
@@ -211,7 +211,7 @@ export function management() {
     section.value = section.value === 'keys' ? 'status' : 'keys';
     changeSection();
   });
-  const create = button('创建密钥', () => issue(done), 'primary', 'plus');
+  const create = button('创建密钥', () => afterDialogClose(() => issue(done)), 'primary', 'plus');
   const explanation = !readable ? '当前身份可创建密钥和集合，没有查看已有密钥或审计记录的权限。'
     : !writable ? '当前身份仅可查看管理信息。创建、轮换或撤销密钥需要系统管理权限。'
     : '可为同事和 Agent 创建独立密钥。管理权限与资料访问权限分别配置。';
