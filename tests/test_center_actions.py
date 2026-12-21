@@ -118,3 +118,38 @@ def test_unrelated_menu_selection_does_not_override_the_requested_option(db):
     assert row["citation"] == knowledge._citation(source, 9, 9)
     assert row["heading"] == "Failed uploads"
     assert row["snippet"] == "Archive keeps failed uploads for later retries."
+
+
+@pytest.mark.parametrize(
+    "suffix, spelling",
+    [
+        ("Plus SE", "+ SE"),
+        ("Plus SE", "-Plus SE"),
+        ("Plus SE", " Plus-SE"),
+        ("Pro Lite", " Pro Lite"),
+        ("Mini Adv", "_Mini‑Adv"),
+    ],
+)
+def test_composite_model_suffix_survives_catalog_and_query_normalization(db, suffix, spelling):
+    def edition(tag, name):
+        return page(
+            db,
+            f"en/arduino/{tag}/monitor.md",
+            name,
+            "# Monitor\n\nConfigure the temperature monitor.",
+            related_products=[name],
+        )
+
+    expected = edition("orchid_" + suffix.replace(" ", "_"), "Orchid-" + suffix)
+    base = edition("orchid", "Orchid")
+    first = suffix.split()[0]
+    one = edition("orchid_" + first, "Orchid " + first)
+    q = "Orchid" + spelling + " Arduino temperature monitor"
+    others = [base, one]
+    assert not center_search.search(db, others, q, 3)["results"]
+    assert not center_search.rank_files(others, q)
+    rows = center_search.search(db, [*others, expected], q, 3)["results"]
+    assert [r["citation"] for r in rows] == [knowledge._citation(expected, 3, 3)]
+    assert center_search.rank_files([expected, *others], q) == [expected]
+    assert not lookup(db, expected, q + " orchid_mini")
+    assert not lookup(db, expected, q + " read_status")

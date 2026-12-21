@@ -256,7 +256,9 @@ _ALIAS = re.compile(
     r"\b(?:home[ _-]assistant|esp[ _-]idf|ai[ _-]flow|stack[ _-]flow|m5[ _-]burner)\b", re.ASCII
 )
 _FLOW = re.compile(r"\b(ui[ _-]?flow|ez[ _-]?data)[ _-]?v?(\d+)(?:\.0)?\b", re.ASCII)
-_SUFFIX = re.compile(r"\b([a-z0-9]+)[ _-](se|adv|pro|mini|lite|plus[0-9]*)\b", re.ASCII)
+_EDITION = r"(?:se|adv|pro|mini|lite|plus[0-9]*)"
+_SUFFIX = re.compile(r"\b[a-z0-9]+(?:[ _-]" + _EDITION + r")+\b", re.ASCII)
+_COMPOSITE = re.compile(r"[a-z0-9]" + _EDITION + _EDITION + r"\Z", re.ASCII)
 _VARIANT = re.compile(r"\b([a-z]+\d+)-([a-z]{1,2})\b", re.ASCII)
 _PLUS = re.compile(r"\b([a-z][a-z0-9]{2,})\+([0-9]*)(?![\w+])", re.ASCII)
 _SKU = re.compile(r"\b([a-z]{1,2}\d{3})-([a-z0-9]+)\b", re.ASCII)
@@ -300,7 +302,9 @@ def _normalize(text):
     text = _SKU.sub(r"\1\2", text)
     text = _PLUS.sub(r"\1plus\2", text)
     text = _VARIANT.sub(r"\1\2", text)
-    text = _SUFFIX.sub(r"\1\2", text)
+    # Consume consecutive edition words together. The catalog and the
+    # question can otherwise disagree after a second normalization pass.
+    text = _SUFFIX.sub(lambda m: _SPACES.sub("", m[0]), text)
     return _BRAND.sub("", text)
 
 
@@ -577,6 +581,7 @@ def _query(q, assets):
         for w in tokens
         if w in _ANCHORS
         or w.endswith("plus")
+        or _COMPOSITE.search(w)
         or (
             w.isascii()
             and not w.isdigit()
@@ -835,13 +840,24 @@ def _references(db, assets, query, words):
     return _body_pages(db, candidates, boards)
 
 
-def _code_symbols(text: str) -> set[str]:
+def _code_symbols(text: str, products) -> set[str]:
     """Literal fields and routes are distinct from overlapping prose tokens."""
     normalized = _normalize(text)
     original = fold(text)
     symbols = set(_LITERALS.findall(original))
     if _NATIVE.search(normalized) and not _PYTHON.search(normalized):
         symbols.update(_CALL.findall(original))
+    if products and "_" in original:
+        # A partial snake_case prefix of a complete catalog name such as
+        # "Orchid_Mini-Adv" is not a separately requested field. Keep
+        # standalone identifiers, even when repeated outside the name.
+        def owner(match):
+            name = match[0]
+            if (" " in name or "-" in name) and tuple(_tokens(name)) in products:
+                return " "
+            return name
+
+        original = _SUFFIX.sub(owner, original.translate(_DASHES))
     symbols.update(
         name
         for name in _FIELD.findall(original)
@@ -1128,11 +1144,12 @@ def search(db, assets: list[dict], q: str, limit: int) -> dict:
 def _search(db, assets, q, limit):
     best = {}
     query = None
-    symbols = _code_symbols(q)
+    symbols = set()
     if not q.strip():
         pages = rank_files(assets, q)
     else:
         query = _query(q, assets)
+        symbols = _code_symbols(q, query.products)
         assets, directories = _split(assets)
         if query.download and directories:
             rows = [
