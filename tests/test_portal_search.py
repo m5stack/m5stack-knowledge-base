@@ -581,6 +581,17 @@ def test_incidental_generic_term_cannot_displace_a_section_instruction(db):
     assert out["results"][0]["snippet"] == "单击链接下载课件。"
 
 
+def test_title_echo_must_not_displace_a_fault_procedure(db):
+    guide = add(
+        db,
+        "drawing.md",
+        "网页绘图教程",
+        "在网页绘图环境中运行演示。\n\n## 故障排查\n\n演示无法启动，请检查网页缓存。",
+    )
+    q = "网页绘图演示起不来，要查运行环境吗？"
+    assert "检查网页缓存" in portal.search(db, [guide], q, 1)["results"][0]["snippet"]
+
+
 def test_platform_and_diagnostic_aliases_require_same_passage(db):
     one = add(db, "one.md", "安装包", "打开苹果菜单，查看处理器系列。")
     two = add(db, "two.md", "安装包", "在其他设备上查看处理器系列。")

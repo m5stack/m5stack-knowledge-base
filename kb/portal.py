@@ -809,6 +809,7 @@ def _rank(db, query):
         instruction = (
             not query.fields
             and not query.context
+            and not query.words & _FAULT
             and len((query.words & page.title & body) - query.names) >= 2
         )
         rank = (
