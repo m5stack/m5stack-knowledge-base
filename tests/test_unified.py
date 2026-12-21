@@ -90,6 +90,20 @@ def ask(http, **args):
     return data
 
 
+def test_editor_steps_and_privacy_never_turn_into_a_download_or_a_hardware_api(site, monkeypatch):
+    def external(*args, **kwargs):
+        pytest.fail("An editing workflow reached the fallback model route")
+
+    monkeypatch.setattr(semantic, "apply", external)
+    for q in (
+        "用 Orbit 给产品图画几个标注才能提交？",
+        "PencilPad 代码库的隐私模式怎么开启？",
+    ):
+        hit = ask(site, q=q)
+        assert "files" not in hit and hit["retrieval"]["reason"] == "internal_docs"
+        assert not hit["results"]
+
+
 def test_question_only_and_scoped_context(site, store, monkeypatch):
     def external(*args, **kwargs):
         pytest.fail("Guide or file unexpectedly reached product models")

@@ -176,7 +176,16 @@ def test_explicit_call_wrappers_still_prefer_the_declaration(library):
     add, find = library
     doc = add("### IMU.getAccel()\n\nPrimary declaration")
     add("### 读取加速度\n\n如何调用 IMU.getAccel() IMU.getAccel() IMU.getAccel()")
-    for q in ("如何调用 IMU.getAccel()？", "IMU.getAccel 怎么用", "IMU.getAccel 的返回值"):
+    for q in (
+        "如何调用 IMU.getAccel()？",
+        "IMU.getAccel 怎么用",
+        "IMU.getAccel 的返回值",
+        "IMU.getAccel 怎么使用？",
+        "IMU.getAccel 如何调用",
+        "IMU.getAccel 的参数有哪些？",
+        "How do I use IMU.getAccel?",
+    ):
+        assert uiflow.explicit("UIFlow2 " + q)
         hit = find("UIFlow2 " + q)["results"][0]
         assert hit["citation"]["asset_id"] == doc["asset_id"]
         assert hit["citation"]["line_start"] == 1

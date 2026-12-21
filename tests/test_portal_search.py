@@ -523,6 +523,10 @@ def test_list_markers_versions_and_unrelated_limits_are_not_evidence(db, service
         "Where should I put the plugin config file?",
         "The asset download failed. How do I restart it?",
         "替换项目中的资源文件以后，还能使用之前的预览吗？",
+        "准备编辑产品图时要画几个标注？",
+        "如何给照片添加标注？",
+        "How do I annotate a product image?",
+        "图片里的蒙版在哪儿编辑？",
     ],
 )
 def test_file_in_a_procedure_is_not_a_request_for_an_original(q):
@@ -540,10 +544,27 @@ def test_file_in_a_procedure_is_not_a_request_for_an_original(q):
         "修改版图纸的原始附件",
         "取一份控制器的数据手册，核对第 6 页",
         "MaplePad 屏幕分辨率和尺寸图 PNG",
+        "下载 MaplePad 带标注的产品图",
+        "请给我照片原件，我想给它添加标注",
+        "Can you send me an annotated product image?",
     ],
 )
 def test_delivery_is_preserved_even_alongside_a_question(q):
     assert not portal.procedure(q)
+
+
+def test_editor_privacy_settings_do_not_fall_through_to_incidental_api_words(db, manuals):
+    for q in (
+        "WindPen 怎么设置仓库索引的隐私模式？",
+        "How do I configure codebase privacy in my editor?",
+        "编辑器里如何开启代码库隐私保护？",
+    ):
+        assert portal.local_request(q)
+        assert portal.preferred(manuals, q)
+        assert not portal.search(db, manuals, q, 4)["results"]
+    for q in ("UIFlow2 Display.setCursor(x, y)", "摄像头的隐私遮挡如何控制？", "索引库的位置"):
+        assert not portal.local_request(q)
+        assert not portal.preferred(manuals, q)
 
 
 def test_reusable_workflow_ends_with_its_verification_section(db):

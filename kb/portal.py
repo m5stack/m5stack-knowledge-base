@@ -79,6 +79,10 @@ _LOCAL = re.compile(
     r"内网|内部|公司|局域网|同事|员工|文档中心|企业内|团队私有|\b(?:intranet|internal|staff)\b",
     re.ASCII,
 )
+_CODE_WORKSPACE = re.compile(
+    r"代码库|代码仓|仓库索引|编辑器|\b(?:codebase|repository|editor|ide)\b", re.ASCII
+)
+_PRIVACY = re.compile(r"隐私|保密模式|\bprivacy\b", re.ASCII)
 # These checks only disambiguate text from an original-file request. They
 # neither select staff material nor require a catalog or a passage lookup.
 _DELIVERY = re.compile(
@@ -104,6 +108,14 @@ _CONFIG_LOCATION = re.compile(
 _CHANGED = re.compile(
     r"(?:改过|修改|更新|替换|编辑|删除|重新上传).{0,18}(?:文件|资源|代码|配置|版本|图片)"
     r".{0,48}(?:是否|还能|还算|有效|能否|怎么办|需要|重新|会不会)"
+)
+_ART = re.compile(r"产品图|图片|图像|照片|配图|\b(?:photos?|images?|pictures?)\b", re.ASCII)
+_EDIT = re.compile(
+    r"标注|蒙版|抠图|局部重绘|框选|\b(?:annotat(?:e|ing|ions?)|mask(?:ing)?)\b", re.ASCII
+)
+_EDIT_QUESTION = re.compile(
+    r"如何|怎么|怎样|几[个次处张]|多少|哪[个里儿些]|能否|需要|步骤|\b(?:how|what|where|which)\b",
+    re.ASCII,
 )
 _DIRECTORY = re.compile(
     r"(?:文档|服务|教程|列表|清单|目录|全部|所有|总览|浏览|列出|查看|显示|一览|和|与|的|[\s、，,?？。])+"
@@ -309,8 +321,13 @@ def _value_supported(question, snippet, heading):
     )
 
 
+def _workspace_privacy(text):
+    return _PRIVACY.search(text) and _CODE_WORKSPACE.search(text)
+
+
 def local_request(q: str) -> bool:
-    return bool(_LOCAL.search(fold(q)))
+    text = fold(q)
+    return bool(_LOCAL.search(text) or _workspace_privacy(text))
 
 
 def procedure(q: str) -> bool:
@@ -319,7 +336,14 @@ def procedure(q: str) -> bool:
     return bool(
         text
         and not _DELIVERY.search(text)
-        and (_TROUBLE.search(text) or _CONFIG_LOCATION.search(text) or _CHANGED.search(text))
+        and (
+            _TROUBLE.search(text)
+            or _CONFIG_LOCATION.search(text)
+            or _CHANGED.search(text)
+            or _EDIT.search(text)
+            and _ART.search(text)
+            and _EDIT_QUESTION.search(text)
+        )
     )
 
 
@@ -601,6 +625,10 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
         return True
     if hardware or boards and not query.local:
         return False
+    # An editor setting may share a word with a display API. If the caller
+    # has staff guides, require evidence there even for an unfamiliar app.
+    if _workspace_privacy(query.raw):
+        return True
     if any(re.search("[0-9]", w) for w in unknown):
         return False
     incidental = (unknown or public) and not _LOCAL.search(

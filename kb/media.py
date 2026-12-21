@@ -21,8 +21,10 @@ _GALLERY = re.compile(
     r"主图|首图|展示图|相册[中里]?|\b(?:product (?:images?|photos?)|gallery)\b",
     _FLAGS,
 )
-_PHOTO = re.compile(_GALLERY.pattern + r"|\bphotos?\b", _FLAGS)
-_PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b", _FLAGS)
+# Dotted symbols such as Image.save are API names, not requests for a photo.
+# A literal Image.png is resolved by the ordinary exact filename path.
+_PHOTO = re.compile(_GALLERY.pattern + r"|\bphotos?\b(?!\.\w)", _FLAGS)
+_PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b(?!\.\w)", _FLAGS)
 _IMAGE_SPEC = re.compile(
     r"(?:图片|图像)(?:处理|传感器|控制|大小|尺寸|像素|格式|质量|传输|输出)|"
     r"(?:输出|获取|采集)(?:图片|图像)|\bimage (?:sensor|quality|format|resolution)\b",

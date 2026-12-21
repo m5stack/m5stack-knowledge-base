@@ -148,6 +148,33 @@ def test_image_processing_is_instructional(q):
     assert not unified._file_request(q)
 
 
+@pytest.mark.parametrize(
+    "q",
+    [
+        "UIFlow2 Image.draw_line",
+        "UIFlow2 Image.setVisible",
+        "UIFlow2 Image.save()",
+        "UIFlow2 Image.find_qrcodes 怎么用？",
+        "UIFlow2 Image.draw_rectangle() 需要哪些参数？",
+        "Image.format()",
+    ],
+)
+def test_class_name_is_not_an_attachment(q):
+    assert not unified._file_request(q)
+    assert not media.media_terms(q)
+    assert not unified._pair(q)
+
+
+def test_dotted_image_names_keep_real_files_and_combined_requests():
+    assert unified._file_request("Image.png")
+    assert unified._file_request("UIFlow2 Image.py")
+    assert unified._file_request("UIFlow2 Image.m5f2")
+    assert unified._pair("UIFlow2 Image.save()，再给我 Q711 原理图") == (
+        "UIFlow2 Image.save()",
+        "Q711 原理图",
+    )
+
+
 def test_photo_assets_api_and_separate_requests(mixed):
     q = "Can you send me a product photo of Orchid Driver?"
     where, terms, rest, _ = media.media_terms(q)
