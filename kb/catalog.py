@@ -905,7 +905,7 @@ def resolve_query(assets: list[dict], q: str) -> dict:
     return {} if intent.inconsistent or intent.sku_conflict else intent.filters
 
 
-_AUXILIARY = {"accessory", "base", "adapter", "template", "footprint", "expansion"}
+_AUXILIARY = {"accessory", "base", "adapter", "template", "footprint", "expansion", "block_diagram"}
 _CAD_EXT = {"dxf", "dwg"} | _SHAPE_EXT
 _PCB_EXT = {"pcb", "brd", "kicad_pcb", "kicad_pro", "pcbdoc", "prjpcb"}
 _SCH_EXT = {"kicad_sch", "sch", "schdoc"}

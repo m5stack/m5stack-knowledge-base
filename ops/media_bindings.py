@@ -71,13 +71,22 @@ def _sku(row):
 
 def _drawing(row):
     label = row["label"].lower()
+    if re.search(r"框图|\bblock[ _-]+diagram\b", label):
+        return "block_diagram"
     if re.search(r"底座|(?a:\bbase\b)", label) or re.search(
-        r"(?i)dinbase|echo[_ ]?base", row["filename"]
+        r"(?i)dinbase|echo[_ ]?base|m5go[_ -]?bottom", row["filename"]
     ):
         return "base"
     if re.search("转接|适配", label):
         return "adapter"
     if row["series"] in {"Core", "Stick", "Atom", "Cardputer", "E-Paper"}:
+        # A product page can link both its own board and a separate embedded
+        # controller or extension. Only the printed label establishes the part.
+        if re.search(r"扩展板|核心模组|\bext(?:ension)?[ _-]+board\b", label) or (
+            re.match(r"(?:m5)?(?:stamp|cap|module)[ -]", label)
+            and not label.startswith(row["product"].lower())
+        ):
+            return "expansion"
         return "mainboard"
     return "module"
 
@@ -104,7 +113,13 @@ def _type(row):
     if row["part"] == "protocol-media":
         return PDFS, "document", "protocol", None
     if role == "schematic":
-        return "schematics", "schematic_pdf", _drawing(row), row["product"]
+        drawing = _drawing(row)
+        subject = row["product"]
+        if drawing in {"block_diagram", "expansion"}:
+            subject = (
+                re.sub(r"(?i)\s*(?:原理图|schematic).*", "", row["label"]).strip() or row["product"]
+            )
+        return "schematics", "schematic_pdf", drawing, subject
     if role == "datasheet":
         return "datasheets", "datasheet", "component", _component(row)
     return PDFS, "document", role, None
