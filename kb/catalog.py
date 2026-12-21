@@ -44,10 +44,10 @@ def _visible(assets: list[dict]) -> list[dict]:
     return [
         a
         for a in assets
-        if a.get("lifecycle") != "deleted"
-        and not a.get("deleted")
-        and not a.get("deleted_at")
-        and a.get("current_revision", a.get("revision")) == a.get("revision")
+        if ("lifecycle" not in a or a["lifecycle"] != "deleted")
+        and ("deleted" not in a or not a["deleted"])
+        and ("deleted_at" not in a or not a["deleted_at"])
+        and ("current_revision" not in a or a["current_revision"] == a.get("revision"))
     ]
 
 
@@ -74,17 +74,15 @@ def _skus(asset: dict) -> list[str]:
         # Only for recognizing whole labels. Filtering uses each original pair.
         return [source["sku"] for source in sources]
     # A catalog entry may list multiple accepted SKUs, e.g. C145/K145.
-    sku = _value(asset, "sku")
+    sku = asset.get("sku")
     if not sku:
         return []
+    if ":" not in sku and "/" not in sku:
+        return [sku]
     bare = re.sub(r"^sku\s*:\s*", "", sku, flags=re.IGNORECASE)
     if bare == sku and "/" not in sku:
         return [sku]
     return list(dict.fromkeys([sku, bare, *(s.strip() for s in bare.split("/") if s.strip())]))
-
-
-def _product_labels(asset: dict) -> list[str]:
-    return [asset.get("product"), *(asset.get("aliases") or []), *_skus(asset)]
 
 
 def _spelling(name: str) -> str:
@@ -149,29 +147,42 @@ def spoken_labels(product: str) -> list[str]:
     return list(dict.fromkeys(variants))
 
 
-def _labels(assets: list[dict], text: str = "") -> dict[str, set[str]]:
+def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[str, set[str]]:
     """Build a query-local dictionary. Never borrow identity hints across scopes."""
+    # Only literal substrings can appear in _word_spans. Other consumers
+    # also inspect unmentioned labels to disambiguate SKU or file aliases.
+    spoken = has_spoken_label(text)
+    all_labels = not mentions_only or spoken
     names: dict[str, set[str]] = defaultdict(set)
     canonical: dict[str, set[str]] = defaultdict(set)
+
+    def bind(index, key, model):
+        if all_labels or key in text:
+            index[key].add(model)
+
     for asset in assets:
         product = asset.get("product")
         if product:
-            canonical[_fold(product)].add(product)
+            folded = _fold(product)
+            bind(canonical, folded, product)
             if not product.isascii():
-                names[_spelling(product)].add(product)
-                names[" ".join(_fold(product).split())].add(product)
-            for label in _product_labels(asset):
-                if label:
-                    names[_fold(label)].add(product)
-        for related in asset.get("related_products") or []:
-            canonical[_fold(related)].add(related)
+                bind(names, _spelling(product), product)
+                bind(names, " ".join(folded.split()), product)
+            for alias in asset.get("aliases") or ():
+                if alias:
+                    bind(names, _fold(alias), product)
+            for sku in _skus(asset):
+                if sku:
+                    bind(names, _fold(sku), product)
+        for related in asset.get("related_products") or ():
+            bind(canonical, _fold(related), related)
             if not related.isascii():
-                names[_spelling(related)].add(related)
-        for source in asset.get("product_sources") or []:
+                bind(names, _spelling(related), related)
+        for source in asset.get("product_sources") or ():
             model = source["product"]
-            canonical[_fold(model)].add(model)
-            names[_fold(source["sku"])].add(model)
-    if has_spoken_label(text):
+            bind(canonical, _fold(model), model)
+            bind(names, _fold(source["sku"]), model)
+    if spoken:
         for products in canonical.values():
             for product in products:
                 for label in spoken_labels(product):
@@ -258,7 +269,7 @@ def _model_spans(text: str, labels) -> list[tuple[int, int, str]]:
 def names_in_query(assets: list[dict], q: str) -> list[str]:
     """Return canonical products in mention order; conflicting aliases stay plural."""
     text = _query_text(q)
-    labels = _labels(_visible(assets), text)
+    labels = _labels(_visible(assets), text, mentions_only=True)
     spans = _model_spans(text, labels)
     return list(dict.fromkeys(name for _, _, hit in spans for name in sorted(labels[hit])))
 
@@ -462,7 +473,9 @@ def filter_assets(assets: list[dict], filters: dict, include_history: bool = Fal
     if include_history is not True and include_history is not False:
         raise ValueError("include_history must be boolean")
     checked = _validate(filters)
-    records = _filter(_visible(assets), checked)
+    records = _visible(assets)
+    if checked:
+        records = _filter(records, checked)
     return _versions(records, include_history or _pinned(checked))
 
 
