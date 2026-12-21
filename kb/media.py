@@ -37,14 +37,15 @@ _IMAGE_OBJECT = re.compile(
 _IMAGE_ACTION = re.compile(
     r"拍照|拍摄|抓拍|采集|预览|绘制|显示(?!屏|器|模组|模块)|读取|写入|保存|上传|加载|传输|处理|替换|"
     r"定时|延时|锁屏|(?:推送|发送|传|送)(?:到|至)|(?:屏幕|显示器).{0,6}画|"
+    r"拍[完下一]|(?:释放|清理).{0,6}(?:内存|缓冲)|(?:图像|图片)控件|"
     r"撮影|表示|プレビュー|取り込|取得|変更|読み込|"
     r"\b(?:captur(?:e[ds]?|ing)|tak(?:e[sn]?|ing)|sav(?:e[ds]?|ing)|"
-    r"writ(?:es?|ten|ing)|reads?|draw|display|render|upload|load|stream|transfer|"
+    r"writ(?:es?|ten|ing)|reads?|draw(?:ing)?|display|render|upload|load|stream|transfer|"
     r"preview|image quality|lock screen|flash(?:ing)?|burn(?:ing)?)\b",
     _FLAGS,
 )
 _HOW = re.compile(
-    r"如何|怎么|怎样|哪[个些种里张块]|为什么|为何|何时|什么|该用|操作|教程|方法|步骤|"
+    r"如何|怎么|怎样|哪[个些种里张块]|为什么|为何|何时|什么|多久|该用|操作|教程|方法|步骤|"
     r"ど[これのう]|には|したい|何[をがで]|手順|関数|"
     r"\b(?:how|which|what|when|where|why|tutorial|steps?|arduino|esphome)\b",
     _FLAGS,

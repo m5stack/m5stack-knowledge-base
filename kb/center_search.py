@@ -214,6 +214,56 @@ _ACTION = re.compile(
     r"project\w*|fonts?|shar\w*|access code|bsp)\b",
     re.ASCII,
 )
+_QUESTION = re.compile(
+    r"怎么|如何|哪|什么|怎样|多久|[吗呢]|要不要|"
+    r"ど[のうこ]|何[をが]|すれば|すか|たいです|でしょう|"
+    r"\b(?:how|which|what|why|when|where|should i|do i|can i)\b|[?？]",
+    re.ASCII,
+)
+_FOLLOW_UP = re.compile(
+    r"下一步|接下来|然后|还得|再按|为什么还|なら|すれば|ときに|"
+    r"\b(?:what next|afterwards|next step|while|but now|before i|after i)\b",
+    re.ASCII,
+)
+_DIRECT_TASK = re.compile(
+    r"怎么|怎样|如何|どう|"
+    r"\b(?:how (?:can|do|should|would) (?:i|we)|what should (?:i|we)|how to)\b",
+    re.ASCII,
+)
+_CLAUSES = re.compile(r"[\n,;，、；。！]|\.(?!\w)", re.ASCII)
+# An operation, a second step after a completed one, or a fault report.
+# A feature noun (display, button, camera...) alone is not an instruction.
+_NEXT_STEP = re.compile(
+    r"按[住下]|松[手开]|[接插][入上线]|校准|配对|连上|[开关]机|重启|已经|之后|下一步|还得|接下来|起来了|"
+    r"押[すせし]|選[ぶべ]|入れ|有効に|したい|いたい|すれば|したら|"
+    r"\b(?:pressed|pressing|hold|holding|plugged|running|restart|reboot|turn|"
+    r"i(?:['’]m| am) \w+ing|(?:do|can|should) i (?:add|set|turn|connect|pair))\b",
+    re.ASCII,
+)
+_SYMPTOM = re.compile(
+    r"异常|出错|失败|报错|卡[死住]|没法|无法|没有?(?:反应|响应|动静)|"
+    r"不到|不了|不通|不工作|没连上|"
+    r"エラー|失敗|できな|ません(?!か)|見つから|つながら|表示されない|"
+    r"\b(?:won['’]t|can['’]t|cannot|doesn['’]t|unable|stuck|keeps? \w+ing|"
+    r"errors?|fail(?:s|ure|ing|ed)?|stopped|unresponsive|missing)\b",
+    re.ASCII,
+)
+_ADVICE = re.compile(
+    r"注意|请检查|否则|不能|若|場合|必要です|ご確認|"
+    r"\b(?:note|warning|otherwise|troubleshoot\w*|workaround)\b",
+    re.ASCII,
+)
+_CODE_REQUEST = re.compile(
+    r"源?代码|例程|调用|函数|代码块|コーディング|関数|サンプルコード|"
+    r"\b(?:source code|sample code|example code|program listing|functions?|methods?|calls?)\b",
+    re.ASCII,
+)
+_PROGRAM = re.compile(
+    r"^[ \t]*(?://|#include|(?:void|def|import)\s+\w+|from\s+\w+\s+import\b|"
+    r"(?:if|for|while)\s*\(|while\s+\w+:)",
+    re.MULTILINE | re.ASCII,
+)
+_NUMBERED = re.compile(r"^\s*[-*]?\s*[0-9]{1,2}\\?[.、)．]\s+")
 _LANGUAGES = {
     "en": re.compile(
         r"(?:\b(?:english|en)\b|英语|英文|英語)(?!\s*(?:model|voice|模型|语音|モデル|音声))", re.ASCII
@@ -475,6 +525,95 @@ def _tokens(text):
     return knowledge._tokens(_SPACES.sub(" ", normalized))
 
 
+def task_request(q):
+    """A user's action or symptom needs a visible tutorial subject before routing."""
+    text = _normalize(q)
+    if (
+        _SPECIFICATION.search(text)
+        or _MEMBER.search(text)
+        or _FIELD.search(text)
+        or _PYTHON.search(text)
+        or _ARTIFACT.search(text)
+        or re.search(
+            r"选型|推荐|哪些产品|哪款|适用|功能有|参数|接口是什么|源文件|附件|产品图|实物图|"
+            r"管脚|脚位|推奨|電圧|電流|サイズ|製品画像|(?:どの|何番の?)ピン|ピン(?:番号|割り当て)|"
+            r"\b(?:recommend\w*|which (?:product|device|model|board|version)s?|"
+            r"features?|capabilit\w*|designed for|chip|size|rated|gpio\d*|pdf|pcb|drawings?)\b",
+            text,
+            re.ASCII,
+        )
+    ):
+        return False
+    step = _NEXT_STEP.search(text)
+    action = step or _INTERACT.search(text)
+    issue = _SYMPTOM.search(text)
+    if _DIRECT_TASK.search(text):
+        return bool(action or issue)
+    # A user may report a failed action without a question mark.
+    if issue and action:
+        return True
+    # A second, operational clause distinguishes "I powered it up. Which
+    # switch do I press?" from "Which switch does it have?".
+    if not _QUESTION.search(text):
+        return False
+    if not _FOLLOW_UP.search(text) and not any(
+        _QUESTION.search(part) and part.strip("?？ ") for part in _CLAUSES.split(text)[1:]
+    ):
+        return False
+    return bool(
+        issue
+        or step
+        or action
+        and (_WORKFLOW.search(text) or re.search(r"\bdo i\b", text, re.ASCII))
+        or _NATIVE.search(text)
+    )
+
+
+def _named_in_title(asset, identity):
+    """Confirm the whole owner phrase, preserving edition and word order."""
+    title = " ".join(_tokens(asset.get("title") or ""))
+    return bool(identity) and f" {' '.join(identity)} " in f" {title} "
+
+
+def task_subject(q, assets):
+    """Use only visible and ready pages, without reading any unrelated bodies."""
+    if not assets or center_downloads.requested(fold(q)):
+        return False
+
+    def guide(a):
+        return a.get("collection") == _COLLECTION and a.get("family") not in {
+            "start",
+            "download",
+            "protocol",
+        }
+
+    names = set(catalog.names_in_query(assets, q))
+    if names:
+        # A peripheral in a parts list, a protocol name or a directory
+        # link alone is not a tutorial about the requested product.
+        rows = assets.named(names) if isinstance(assets, catalog.CatalogView) else assets
+        identities = {name: _tokens(name) for name in names}
+        return any(
+            _named_in_title(a, identities[name])
+            for a in rows
+            if guide(a)
+            for name in names.intersection(a.get("related_products") or ())
+        )
+    # A guide without owner metadata may name a tool or model in its title.
+    query = _query(q, assets)
+    names = query.identifiers | (query.required - _ANCHORS)
+    if not names:
+        return False
+    terms = query.words - _ANCHORS
+    for asset in assets:
+        if not guide(asset):
+            continue
+        top, keys, _ = _keys(asset)
+        if names <= keys and not top.isdisjoint(names) and len(top & terms) >= 2:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class _Query:
     text: str
@@ -508,6 +647,20 @@ def _query(q, assets):
     account = "m5stack" in text and bool(_ACCOUNT.search(text))
     if download:
         text = center_downloads.strip(text)
+    # Avoid matching C++/Python control flow or a lone variable name for
+    # "I'm ... while ..." / "it won't ..." in a troubleshooting question.
+    if (
+        _QUESTION.search(text)
+        and (_NEXT_STEP.search(text) or _SYMPTOM.search(text))
+        and not _CODE_REQUEST.search(text)
+    ):
+        text = re.sub(
+            r"\b(?:(?:i|you|we|they)['’](?:m|re|ve|ll|d)|"
+            r"(?:is|are|do|does|did|ca|wo|could|would|should)n['’]t|while|if)\b",
+            " ",
+            text,
+            flags=re.ASCII,
+        )
     # Keep the CAN bus acronym while removing auxiliary verbs in questions.
     if "CAN" not in q:
         text = re.sub(r"\bcan\b", " ", text, flags=re.ASCII)
@@ -862,8 +1015,22 @@ def _references(db, assets, query, words):
         keys = _keys(a)[1]
         if query.required - keys != boards:
             continue
-        if any(_BOARD.fullmatch(t) and t not in _ANCHORS for t in keys):
-            continue
+        other = {t for t in keys - _ANCHORS if _BOARD.fullmatch(t)}
+        if other:
+            # A peripheral's own SKU can be an alias of the requested
+            # accessory, not a conflicting host. Only accept one named
+            # owner, in the title, with no competing board or SKU.
+            owners = _identities(tuple(a.get("related_products") or ()))
+            if (
+                len(other) != 1
+                or not re.fullmatch(r"[akmuf]\d{3}\w*", next(iter(other)))
+                or not other <= set(_tokens(" ".join(a.get("aliases") or ())))
+                or len(owners) != 1
+                or owners[0] not in query.products
+                or not _named_in_title(a, owners[0])
+                or not _PERIPHERAL.search(" ".join(owners[0]))
+            ):
+                continue
         candidates.append(a)
     return _body_pages(db, candidates, boards)
 
@@ -1005,11 +1172,17 @@ def _search_pages(db, assets, query, symbols):
         if any(c.isdigit() for c in name) and not _BOARD.fullmatch(name)
     }
     if technical:
+        # A bus can qualify the task rather than the model. Seeing it in
+        # some other product's name cannot restrict a named device to the
+        # protocol directory. Still require it in the selected evidence.
+        protocols = technical & _PROTOCOL_LABELS
         for asset in assets:
             for name in _identities(tuple(asset.get("related_products") or ())):
                 technical.difference_update(name)
             if not technical:
                 break
+        if protocols and query.products:
+            technical.update(protocols.difference(*query.products))
     if technical:
         query = replace(
             query,
@@ -1082,7 +1255,14 @@ def _search_pages(db, assets, query, symbols):
         )
     ancestors = center_evidence.parents(db, rows, _tokens, words)
     best = {}
-    choosing = _CHOICE.search(fold(query.text))
+    text = fold(query.text)
+    choosing = _CHOICE.search(text)
+    operation = bool(
+        _QUESTION.search(text)
+        and not (query.account or symbols or examples or _CODE_REQUEST.search(text))
+    )
+    fault = operation and _SYMPTOM.search(text)
+    step = operation and _FOLLOW_UP.search(text)
     detail = center_evidence.focus(query.text)
     focus = {}
     registering = query.account and _REGISTER.search(fold(query.text))
@@ -1105,8 +1285,9 @@ def _search_pages(db, assets, query, symbols):
             if not missing <= matches or not matches - query.required:
                 continue
             if re.search(
-                r"不适用|不支持|非対応|対象外|\b(?:not|except|excluded|without)\b",
-                fold(row["snippet"]),
+                r"不适用|不支持|不兼容|非対応|対象外|"
+                r"\b(?:not|except|excluded|without|incompatible|unsupported|cannot (?:use|be used))\b",
+                fold(row["heading"] + " " + row["snippet"]),
                 re.ASCII,
             ):
                 continue
@@ -1147,7 +1328,24 @@ def _search_pages(db, assets, query, symbols):
             # section that actually explains the available choices.
             details = body - _keys(scope[sid])[0]
             relevance += sum(weights.get(t, 1.0) for t in sorted(details))
-        anchor = (relevance, not bare and not label, local[1], score)
+        if operation and not bare and not label:
+            # A program loop or comment can mention many of the same words
+            # as a user reporting a problem. Prefer directions in prose,
+            # without dropping a single otherwise valid candidate.
+            content = fold(row["snippet"])
+            if _PROGRAM.search(content):
+                relevance *= 0.4
+            else:
+                if step and _NUMBERED.match(content):
+                    relevance *= 1.2
+                if body and (fault or detail.parameters):
+                    relevance += 0.5 * local[1]
+                    if fault and (_SYMPTOM.search(content) or _ADVICE.search(content)):
+                        relevance *= 1.5
+        # An illustration caption often ends in a colon. Prefer a full
+        # instruction when the passage evidence is otherwise equal.
+        caption = operation and row["snippet"].endswith((":", "："))
+        anchor = (relevance, not bare and not label, local[1], not caption, score)
         if sid not in focus or anchor > focus[sid][0]:
             focus[sid] = (anchor, row)
 

@@ -113,10 +113,10 @@ def manual(store, db, allowed, body, *, search_text=False, examined=None):
                 )
             ):
                 return INTERNAL
-    return CENTER if preferred(store, db, allowed, body) else None
+    return CENTER if preferred(store, db, allowed, body, search_text=search_text) else None
 
 
-def preferred(store, db, allowed, body):
+def preferred(store, db, allowed, body, *, search_text=False):
     """Separate instructional evidence from product, code, and hardware records."""
     if CENTER not in allowed:
         return False
@@ -144,9 +144,21 @@ def preferred(store, db, allowed, body):
         "subject",
     }:
         return False
-    from .center_search import intent
+    from . import center_search
 
-    return intent(body.q)
+    if center_search.intent(body.q):
+        return True
+    if not search_text or not center_search.task_request(body.q):
+        return False
+    from .catalog import filter_assets
+    from .files import by_collection
+    from .retrieval import ready
+
+    visible = by_collection(store, db, [CENTER], indexed=True)
+    rows = filter_assets(visible, filters, body.include_history)
+    if not all(map(ready, rows)):
+        rows = [a for a in rows if ready(a)]
+    return center_search.task_subject(body.q, rows)
 
 
 @consistent_read
