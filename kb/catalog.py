@@ -968,9 +968,39 @@ def _design_terms(text: str) -> str:
         r"(?<![\w.+-])['’]s\b|\b(?:a|the)\s+copy\s+of\b|\b(?:in|as)\s+format\b|"
         r"\bavailable(?:\s+for\s+download)?\s*(?=(?:for\s+)?[?.!]*$)",
         " ",
-        text,
+        re.sub(r"(结构|机械)(?:件|模型)", r"\1", text),
         flags=re.ASCII,
     )
+
+
+_PART_WORDS = {
+    "底壳": "bottom shell",
+    "面壳": "face shell",
+    "前壳": "front shell",
+    "外壳": "shell",
+    "中框": "middle frame",
+    "侧键": "side button",
+    "侧按键": "side button",
+    "按键": "button",
+    "按钮": "button",
+    "舵机": "servo",
+    "夹爪": "claw",
+    "左臂": "left arm",
+    "右臂": "right arm",
+    "支架": "bracket",
+}
+_PART_NAME = re.compile("|".join(_PART_WORDS))
+
+
+def _part_name(row, term):
+    """Translate complete part qualifiers only within an identified product."""
+    words = _PART_NAME.findall(term)
+    if not words or "".join(words) != term:
+        return False
+    # Neither a folder nor a caption identifies a piece of an assembly.
+    stem = _value(row, "filename").rsplit(".", 1)[0]
+    label = " " + " ".join(re.findall("[a-z0-9]+", _fold(stem))) + " "
+    return all(" " + _PART_WORDS[word] + " " in label for word in words)
 
 
 _FILLERS = re.compile(
@@ -1381,6 +1411,13 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
                 return False
         haystack = " ".join(_fold(row.get(k)) for k in ("path", "filename", "subject", "title", "role"))
         for term in intent.terms:
+            if (
+                structural
+                and (intent.products or filters.get("product") or filters.get("sku"))
+                and not term.isascii()
+                and _part_name(row, term)
+            ):
+                continue
             if term not in haystack:
                 return False
             # With a recognized intent, an unknown model is not a filename prefix.

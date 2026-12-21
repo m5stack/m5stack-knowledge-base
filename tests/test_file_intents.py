@@ -50,6 +50,56 @@ def test_older_model_not_visible_does_not_bind_a_new_design(wrap, product, sku, 
         assert ask(q)["outcome"] == "found", q
 
 
+@pytest.mark.parametrize("wrap", [list, catalog.CatalogView])
+def test_named_mechanical_parts_are_qualified_by_file_stem_and_model(wrap):
+    names = [
+        "Bottom_Shell",
+        "Side_Button",
+        "Button",
+        "Middle_Frame",
+        "Servo_Claw_B_Version_Left_Arm",
+        "Servo_Claw_B_Version_Right_Arm",
+    ]
+    rows = wrap(
+        [
+            design(
+                f"Orchid_{name}.stl",
+                path=f"Left_Arm/Orchid_{name}.stl",
+                product="Orchid Driver AC",
+                sku="Q711-B",
+                subject="Bottom Shell",
+            )
+            for name in names
+        ]
+    )
+
+    def ask(q):
+        return catalog.select_files(rows, {"q": q})
+
+    for q, i in [
+        ("Orchid Driver AC 的底壳结构件", 0),
+        ("Q711-B 侧键 STL", 1),
+        ("Q711-B 的中框结构模型", 3),
+        ("Q711-B 夹爪的左臂结构文件", 4),
+        ("Q711-B 舵机夹爪右臂 STL", 5),
+    ]:
+        result = ask(q)
+        assert result["outcome"] == "found"
+        assert [x["asset_id"] for x in result["results"]] == [f"Orchid_{names[i]}.stl"]
+    buttons = ask("Q711-B 按键 STL")
+    assert buttons["outcome"] == "ambiguous" and len(buttons["results"]) == 2
+    assert len(ask("Q711-B 结构件")["results"]) == len(names)
+    for q in (
+        "Orchid Driver 底壳 STL",
+        "Q711 底壳 STL",
+        "Q711-B 加长右臂 STL",
+        "Q711-B 左臂右臂 STL",
+        "Q711-B 左臂底壳 STL",
+        "Q711-B 面壳 STL",
+    ):
+        assert not ask(q)["results"], q
+
+
 @pytest.fixture(params=[list, catalog.CatalogView])
 def mixed(request):
     rows = [
