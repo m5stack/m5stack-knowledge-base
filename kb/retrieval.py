@@ -409,7 +409,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             elif (
                 mode == "search"
                 and not related
-                and (result := dimensions.lookup(idx, candidates, body))
+                and (result := dimensions.lookup(store, db, user, idx, candidates, body))
             ):
                 result["retrieval"] = semantic.local(body.retrieval, "dimension_drawing")
             else:

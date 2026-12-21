@@ -185,6 +185,9 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     const table = comparisonTable(result) || (!review && protocolValues(result));
     const original = el('blockquote', '', protocol ? result.table_header + '\n' + result.snippet : result.snippet);
     if (table) body.append(table, el('details', 'edition-source', el('summary', '', '查看原文节选'), original));
+    else if (c.dimension_drawing?.line === c.line_start && /^(?:<img\b|!?\[)/i.test(result.snippet)) {
+      body.append(el('details', 'edition-source', el('summary', '', '查看图纸引用原文'), original));
+    }
     else body.append(original);
   }
   const examples = !browse && topicExamples(result, openAsset);

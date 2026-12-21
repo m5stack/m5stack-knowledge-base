@@ -11,8 +11,8 @@ SCOPES = frozenset({"numeric_conflict", "component_only", "scope_conflict", "mea
 MEDIA = frozenset({"product-images", "product-pdfs"})
 _PARTS = {
     "module": ("主控模组", r"主控(?:模组|模块|板)?"),
-    "wall": ("挂墙底座", r"WALL(?:\s*/\s*1515)?|1515|(?:挂墙|壁挂|墙装)(?:底座|支座)?|底座"),
-    "brick": ("积木适配件", r"BRICK|(?:积木|乐高|LEGO)(?:适配件|转接件)?"),
+    "wall": ("挂墙底座", r"(?:WALL(?:\s*/\s*1515)?|1515|挂墙|壁挂|墙装)\s*(?:底座|支座)?"),
+    "brick": ("积木适配件", r"(?:BRICK|积木|乐高|LEGO)\s*(?:底座|适配件|转接件)?"),
     "clip": ("表带固定夹座", r"(?:表带)?(?:固定)?夹座|表带夹"),
     "host": ("主机", r"主机|带屏主机"),
     "controller": ("控制器", r"控制器|控制板"),
@@ -20,12 +20,14 @@ _PARTS = {
     "bracket": ("支架", r"(?:直角)?支架"),
     "motor": ("电机部件", r"电机(?:部件)?|马达"),
     "body": ("本体", r"本体|机身"),
+    "base": ("底座", r"底座"),
+    "relay": ("继电器本体", r"继电器(?:本体)?"),
 }
 # Restrict part selection to the phrase adjacent to the requested dimensions.
 _PART = re.compile(
     "(?:"
     + "|".join(f"(?P<{key}>{pat})" for key, (_, pat) in _PARTS.items())
-    + r")\s*的?\s*(?=(?:(?:PDF|PNG|JPE?G)\s*)?(?:外形|产品|机械|结构|模型)?尺寸|长宽高)",
+    + r")\s*的?\s*(?=(?:(?:PDF|PNG|JPE?G)\s*)?(?:外形|产品|机械|结构|模型|安装)?(?:尺寸|长宽高|长度|厚度))",
     re.IGNORECASE | re.ASCII,
 )
 _HEADER = [
@@ -139,25 +141,52 @@ def file_part(q):
     return None
 
 
-def file_notice(store, asset, item):
+def part_match(tag, label):
+    return label in {"wall", "brick"} if tag == "base" else tag == label
+
+
+def current_file(store, db, user, asset):
+    """Verify both sides before using a reviewed subject to select a file."""
+    from .files import _citation, _evidence_page
     from .originals import blob_path, valid_blob
 
-    if not (review := binding(asset)) or item.get("availability") != "available":
+    if (
+        not (review := binding(asset))
+        or asset.get("revision") != asset.get("current_revision")
+        or "products-docs" not in user.allowed("text.read")
+        or asset["collection"] not in user.allowed("files.read")
+    ):
+        return None
+    rev = asset.get("evidence_source_rev")
+    source = _evidence_page(db, "products-docs", review.page, rev, review.page_sha256)
+    if (
+        not _citation(source, "products-docs", rev, review.line)
+        or source["sku"] != review.sku
+        or source["product"] != asset.get("product")
+        or not valid_blob(
+            blob_path(store, review.page_sha256), review.page_sha256, source["size_bytes"]
+        )
+        or not valid_blob(blob_path(store, review.sha256), review.sha256, asset["size_bytes"])
+    ):
+        return None
+    return review
+
+
+def file_notice(store, db, user, asset, item):
+    if not binding(asset) or item.get("availability") != "available":
         return
-    if not valid_blob(blob_path(store, review.sha256), review.sha256, asset["size_bytes"]):
-        item.update(dimension_scope="unconfirmed", dimension_note="无法核对原图，请勿用作尺寸依据。")
+    if not item.get("source_citation") or not (review := current_file(store, db, user, asset)):
+        message = (
+            "历史版本，请按当前产品页重新核对尺寸。"
+            if asset.get("revision") != asset.get("current_revision")
+            else "无法同时核对图纸与对应产品页，请勿用作尺寸依据。"
+        )
+        item.update(dimension_scope="unconfirmed", dimension_note=message)
         return
     if review.part != "-":
         caption = _PARTS[review.part][0] + "尺寸图"
         item["title"] = f"{asset['product']} · {caption}"
         item["media"]["reviewed_caption"] = caption
-    if not item.get("source_citation"):
-        # An image-only reader may see its subject but not any source-page values.
-        item.update(
-            dimension_scope="unconfirmed",
-            dimension_note="请先核对产品规格和图中部件，不能按此图确定整机尺寸。",
-        )
-        return
     item.update(dimension_scope=review.scope, dimension_note=review.note)
 
 
@@ -194,7 +223,7 @@ def _page(asset):
     return _PAGES.get((asset.get("sku"), asset.get("path"), asset.get("sha256")))
 
 
-def lookup(idx, candidates, body):
+def lookup(store, db, user, idx, candidates, body):
     """A named part needs its own citation, not a package or product size as a fact."""
     from . import knowledge
 
@@ -210,21 +239,58 @@ def lookup(idx, candidates, body):
         if not name:
             continue
         rest = query[len(name) :].strip().removeprefix("的").strip()
+        if (
+            not re.match(r"[-_.a-z0-9+]", rest, re.IGNORECASE | re.ASCII)
+            and re.search("和|与|或|以及|还是|、|除了|不要|不是|排除", rest)
+            and _PART.search(rest)
+        ):
+            return {
+                "outcome": "ambiguous",
+                "results": [],
+                "total": 0,
+                "resolved_filters": body.filters,
+                "clarification": "涉及多个部件或排除条件，请一次说明一个要核对的部件。",
+            }
         target = _PART.match(rest)
         if target and re.fullmatch(
-            r"(?:外形|机械|结构|模型)?(?:尺寸|长宽高)(?:是?多少|多大|是多少毫米)?", rest[target.end() :]
+            r"(?:外形|产品|机械|结构|模型|安装)?(?:尺寸|长宽高|长度|厚度)(?:是?多少(?:毫米)?|多大)?",
+            rest[target.end() :],
         ):
-            matches = [r for r in pages if r.part == target.lastgroup]
-            if matches:
-                selected = min(matches, key=lambda r: (r.collection != "product-images", r.line))
-                choices.append((asset, selected.line, selected.part))
+            matches = [r for r in pages if part_match(target.lastgroup, r.part)]
+            if matches or any(r.part not in {"-", "body"} for r in pages):
+                choices.append((asset, matches, target.lastgroup))
         elif re.fullmatch(r"(?:产品)?(?:长度|厚度)(?:是?多少|是多少毫米)?", rest) and any(
             r.scope == "numeric_conflict" and r.spec_line for r in pages
         ):
             choices.append((asset, next(r.spec_line for r in pages if r.spec_line), ""))
     if len(choices) != 1:
         return None
-    asset, line, tag = choices[0]
+    asset, source, tag = choices[0]
+    resolved = dict(body.filters, sku=asset["sku"])
+    if tag:
+        missing = {
+            "outcome": "insufficient_evidence",
+            "results": [],
+            "total": 0,
+            "resolved_filters": resolved,
+        }
+        if not source or "products-docs" not in user.allowed("text.read"):
+            return missing
+        if tag == "base" and len({r.part for r in source}) > 1:
+            return {
+                **missing,
+                "outcome": "ambiguous",
+                "clarification": "请说明要查挂墙底座，还是积木适配件。",
+            }
+        allowed = user.allowed("files.read")
+        for option in sorted(source, key=lambda r: (r.collection != "product-images", r.line)):
+            if option.collection in allowed and _drawing(store, db, asset, option):
+                line, tag = option.line, option.part
+                break
+        else:
+            return missing
+    else:
+        line = source
     page = knowledge.read_text(idx, asset, 0, 2000, line=line)
     if not page or not (snippet := page["text"].partition("\n")[0].strip()):
         return None
@@ -242,7 +308,7 @@ def lookup(idx, candidates, body):
         "outcome": "found",
         "total": 1,
         "results": [row],
-        "resolved_filters": dict(body.filters, sku=asset["sku"]),
+        "resolved_filters": resolved,
     }
 
 
@@ -270,6 +336,12 @@ def annotate(store, db, user, citation, asset, question="", *, focus=None):
     ordered = [r for r in pages if start <= r.line <= end or start <= r.spec_line <= end]
     if (subject := part(question)) and (matches := [r for r in ordered if r.part == subject]):
         ordered = matches
+    elif subject and any(r.part != "-" for r in ordered):
+        citation.update(
+            dimension_scope="unconfirmed",
+            dimension_note="无法确认指定部件的尺寸。请核对部件名称与原图。",
+        )
+        return
     elif start != end and len({r.part for r in ordered}) > 1:
         return
     if not ordered:

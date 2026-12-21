@@ -247,7 +247,7 @@ def _evidence_page(db, collection, path, revision, sha, historical=False):
     # their line ambiguous, including when an old path is reused by another document.
     # (collection, path) is unique, so only superseded revisions can conflict.
     return db.execute(
-        """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.parse_status,a.indexed_version,
+        """SELECT c.show_path,d.doc_id,a.asset_id,a.revision,a.sha256,a.size_bytes,a.parse_status,a.indexed_version,
                   json_extract(a.metadata,'$.product') product,json_extract(a.metadata,'$.sku') sku
            FROM documents d JOIN assets a USING(doc_id)
            JOIN collections c ON c.id=d.collection
@@ -447,7 +447,7 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
         elif links:
             item["links"] = link(item["asset_id"])
     if item.get("role") == "dimension":
-        dimensions.file_notice(store, asset, item)
+        dimensions.file_notice(store, db, user, asset, item)
     return item
 
 
@@ -672,6 +672,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         assets = by_collection(store, db, allowed, indexed=True)
         if attachment:
             assets = media.matching_attachments(assets, attachment[0], query.q)
+            if attachment[1].get("role") == "dimension" and dimensions.file_part(query.q):
+                assets = [a for a in assets if dimensions.current_file(store, db, user, a)]
         result = select_files(assets, raw)
         if attachment:
             media.order_attachments(result, query.q)

@@ -254,14 +254,15 @@ def _image_request(q, role=None, pattern=None):
     if m := _FORMAT.search(text):
         terms["ext"] = m[0].casefold().replace("jpeg", "jpg")
         text = _FORMAT.sub(" ", text)
-    if role == "dimension" and (target := dimensions.file_part(text)):
+    target = dimensions.file_part(text) if role == "dimension" else None
+    if target:
         text = text[: target.start()] + " " + text[target.end() :]
     if pattern:
         text = pattern.sub(" ", text)
     if role == "schematic":
         text = re.sub("主板|主机", " ", text)
     text = _ORDINAL.sub(" ", _PICTURE.sub(" ", _PHOTO.sub(" ", text)))
-    return where, terms, text, not pdf
+    return where, terms, text, not pdf and not (target and target.lastgroup == "base")
 
 
 def media_terms(q):
@@ -417,7 +418,9 @@ def matching_attachments(assets, where, q):
         role == "dimension" and pattern.search(q) for role, pattern in _ROLES
     ):
         return [
-            a for a in assets if (review := dimensions.binding(a)) and review.part == part.lastgroup
+            a
+            for a in assets
+            if (review := dimensions.binding(a)) and dimensions.part_match(part.lastgroup, review.part)
         ]
     if labels := {label for _, pattern, label in _REVIEWED if pattern.search(q)}:
         if len(labels) != 1:

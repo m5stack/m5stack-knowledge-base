@@ -205,6 +205,8 @@ uv run kb query --lan-readonly 'K033-C 通信协议附件' --mcp |
 
 ### 核对部件与尺寸
 
+例如 `A173 底座尺寸图` 会列出候选。用 `A173 挂墙底座尺寸图` 或 `A173 积木底座尺寸图` 指定一种底座。问 `U139 继电器本体尺寸` 时，控制器图不能单独证明继电器的尺寸。
+
 在同一检索入口试试 `K016-H2 主机尺寸`、`U188 支架尺寸图` 和 `U200 产品尺寸`。查询带屏主机或支架时保留部件名。服务保留产品原文，核对意见单独显示。遇到 `conflict`，请分别列出两个来源的标注，核实版本和测量端点后再决定加工尺寸。
 
 在文件结果或证据的 `citation` 中查看 `dimension_note` 和 `dimension_scope`。`component_only` 仅描述指定部件，`measurement_endpoints` 提醒核对测量基准。`numeric_conflict` 表示两处数字不一致，`scope_conflict` 表示型号或部件范围有出入。`unconfirmed` 表示当前证据不足。没有这些字段也不能推断图纸和规格完全相符。
