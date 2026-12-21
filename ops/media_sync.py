@@ -29,8 +29,11 @@ def _state(db):
     withdrawn = [
         tuple(row)
         for row in db.execute(
-            """SELECT collection,doc_key,path FROM documents WHERE deleted_at IS NOT NULL
-               AND collection IN (SELECT value FROM json_each(?)) ORDER BY collection,doc_key""",
+            """SELECT d.collection,d.doc_key,d.path,a.metadata,a.sha256 FROM documents d
+               LEFT JOIN assets a ON d.collection='datasheets' AND a.doc_id=d.doc_id
+               WHERE d.deleted_at IS NOT NULL
+                 AND d.collection IN (SELECT value FROM json_each(?))
+               ORDER BY d.collection,d.doc_key,a.revision""",
             (canonical(COLLECTIONS),),
         )
     ]
@@ -58,11 +61,37 @@ def _source_pages(meta):
     return sources
 
 
+def _manual_traces(meta, sha, *, retired=False):
+    """A direct link and a shared link have different keys and archive paths.
+
+    Require the same host page. Earlier pilot references may only provide
+    a file name at that location. Such a match needs review, not publication.
+    """
+    media = meta.get("media") or {}
+    link = media.get("link_sha256")
+    for source in _source_pages(meta):
+        if link:
+            yield source, "link", link
+        if sha:
+            yield source, "bytes", sha
+        if not retired or not link:
+            name = media.get("filename") or meta["path"].rsplit("/", 1)[-1]
+            yield source, "name", name.casefold()
+
+
 def _changes(store, current, previous, withdrawn, records):
     writes = {}
     occupied = {(c, meta["path"]): k for (c, k), meta in previous.items()}
-    retired_keys = {(c, key) for c, key, _ in withdrawn}
-    retired_paths = {(c, path) for c, _, path in withdrawn}
+    retired_keys = {(c, key) for c, key, *_ in withdrawn}
+    retired_paths = {(c, path) for c, _, path, *_ in withdrawn}
+    # A manual withdrawal covers all its revisions, including any earlier
+    # single-product source before the file became shared.
+    retired_manuals = {
+        trace
+        for _, _, _, meta, sha in withdrawn
+        if meta
+        for trace in _manual_traces(json.loads(meta), sha, retired=True)
+    }
     actions = Counter()
     changes = []
     blocked = []
@@ -72,6 +101,13 @@ def _changes(store, current, previous, withdrawn, records):
         path = values["path"]
         if (collection, key) in retired_keys or (collection, path) in retired_paths:
             blocked.append({"path": path, "reason": "withdrawn"})
+            continue
+        if (
+            collection == "datasheets"
+            and retired_manuals
+            and not retired_manuals.isdisjoint(_manual_traces(values, h))
+        ):
+            blocked.append({"path": path, "reason": "review_withdrawn_source"})
             continue
         if occupied.get((collection, path), key) != key:
             blocked.append({"path": path, "reason": "occupied_path"})
