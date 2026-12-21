@@ -22,6 +22,34 @@ def design(name, role="mechanical", **extra):
     }
 
 
+@pytest.mark.parametrize("wrap", [list, catalog.CatalogView])
+@pytest.mark.parametrize(
+    "product, sku, filename, old",
+    [
+        ("Orchid Driver AC", "Q711-B", "Driver_AC_Shell.stl", "Orchid Driver"),
+        ("Unit Viola2", "Q718-B", "Unit_Viola2_Face.stl", "Unit Viola"),
+        ("Pocket v2.7", "Q732-V27", "Pocket_v2.7_Button.stl", "Pocket"),
+    ],
+)
+def test_older_model_not_visible_does_not_bind_a_new_design(wrap, product, sku, filename, old):
+    # A file-only grant may lack every other edition. The path is not
+    # evidence of an exact model, even when the filename is correct.
+    path = "Products/" + sku + "_Edition/Structures/" + filename
+    rows = wrap(
+        [design(filename, path=path, subject=filename[:-4].replace("_", " "), product=product, sku=sku)]
+    )
+
+    def ask(q):
+        return catalog.select_files(rows, {"q": q})
+
+    base = sku.split("-")[0]
+    for label in (old, base):
+        for suffix in ("STL", "的结构设计", filename):
+            assert not ask(label + " " + suffix)["results"], (label, suffix)
+    for q in (filename, path, sku + " STL", product + " STL", sku + " " + filename):
+        assert ask(q)["outcome"] == "found", q
+
+
 @pytest.fixture(params=[list, catalog.CatalogView])
 def mixed(request):
     rows = [

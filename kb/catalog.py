@@ -1359,7 +1359,10 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             and not filters.keys() & {"product", "sku", "subject", "path", "filename", "asset_id"}
         ):
             return False
-        targeted = intent.purpose == "template" or attachment
+        # A restricted view may contain only a newer accessory or board.
+        # An older name or SKU must not match part of its mechanical path.
+        structural = row.get("kind") == "design_source" and row.get("role") == "mechanical"
+        targeted = intent.purpose == "template" or attachment or structural
         if targeted:
             # A caption can repeat a shorter model name or contain words
             # like "product". Neither establishes a missing edition.
