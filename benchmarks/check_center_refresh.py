@@ -141,7 +141,8 @@ def _parse(store, actions):
     require(outcomes == ({"ready": len(expected)} if expected else {}), "worker")
     with store.connect() as db:
         require(
-            generation(db).index == previous.index + len(expected)
+            # One additional transaction removes the whole batch of retired IDs.
+            generation(db).index == previous.index + len(expected) + ("withdrawn" in actions.values())
             and not db.execute("SELECT 1 FROM jobs WHERE status!='ready'").fetchone(),
             "index_generation",
         )
@@ -181,9 +182,10 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
             and {p.path for p in bundle.pages} == current.keys(),
             "current_routes",
         )
-        # This store contains only these two snapshots. Historical assets keep
-        # their own immutable index entries even after a move or withdrawal.
-        assets = {r["asset_id"] for r in [*rows, *old.values()]}
+        # A moved or edited page keeps its prior text. A withdrawal retains
+        # the immutable blob but removes all derived entries for that document.
+        assets = {r["asset_id"] for r in rows}
+        assets.update(r["asset_id"] for path, r in old.items() if actions.get(path) != "withdrawn")
         require(
             {r[0] for r in idx.execute("SELECT asset_id FROM extracted")} == assets
             and titles.valid(idx, assets, exact=True),
@@ -235,6 +237,10 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
             require(row and row[0] == PARSER_VERSION and row[1] == normalized, "indexed_text")
         for path, prior in old.items():
             if actions.get(path) == "withdrawn":
+                require(
+                    hashlib.sha256(verified_bytes(store, db, prior)).hexdigest() == prior["sha256"],
+                    "withdrawn_blob",
+                )
                 try:
                     files.authorize_asset(db, reader, prior["asset_id"])
                 except HTTPException as exc:

@@ -200,6 +200,18 @@ def test_reject_unnecessary_reindex_on_repeat(pair, monkeypatch):
         check.replay(*pair)
 
 
+def test_reject_residual_text_even_if_the_generation_advanced(pair, monkeypatch):
+    from kb.db import advance
+
+    def leave_text(db, index):
+        if db.execute("SELECT 1 FROM documents WHERE deleted_at IS NOT NULL").fetchone():
+            advance(db, "index_generation")
+
+    monkeypatch.setattr(check.worker, "prune_withdrawn", leave_text)
+    with pytest.raises(check.Mismatch, match="indexed_assets"):
+        check.replay(*pair)
+
+
 def test_reject_mistagged_previous_revision(pair, monkeypatch):
     authorize = check.files.authorize_asset
 
