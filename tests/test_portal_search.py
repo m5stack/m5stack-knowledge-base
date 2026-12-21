@@ -1,0 +1,225 @@
+"""Synthetic guides only. Use the same parser, index and citation path as live reads."""
+
+import sqlite3
+
+import pytest
+
+from kb import knowledge, portal, titles
+
+
+@pytest.fixture
+def db():
+    with sqlite3.connect(":memory:") as conn:
+        conn.row_factory = sqlite3.Row
+        knowledge.init_index(conn)
+        yield conn
+    conn.close()
+
+
+def add(db, path, title, content, **attrs):
+    asset = {
+        "asset_id": "asset-" + path,
+        "doc_id": "doc-" + path,
+        "revision": 3,
+        "path": path,
+        "title": title,
+        "locale": "zh_CN",
+        "family": "范例",
+        "role": "guide",
+        "collection": "internal-docs",
+        "source_url": "https://example.org/forbidden",
+        **attrs,
+    }
+    data = f"# {title}\n\n{content}".encode()
+    knowledge.publish(db, asset, knowledge.parse(asset, data))
+    return asset
+
+
+@pytest.fixture
+def manuals(db):
+    return [
+        add(db, "a.md", "DawnPad 安装", "请打开安装包。\n\n## 路径\n\n桌面版安装后会创建图标。"),
+        add(db, "b.md", "DawnPad 桌面版", "选择菜单。\n\n## 配置\n\n在“偏好设置”内选择配色。"),
+        add(db, "c.md", "DawnPad 命令行", "进入工作目录。\n\n## 配置\n\n通过参数调整配色。"),
+        add(db, "d.md", "DawnPad 网页", "打开链接。\n\n## 配置\n\n在浏览器调整配色。"),
+        add(db, "e.md", "SketchFox 命令行", "先创建账号。\n\n## 配置\n\n调整配色。"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "q,index",
+    [
+        ("DawnPad install", 0),
+        ("如何设置 DawnPad 桌面端", 1),
+        ("DawnPad desktop configure", 1),
+        ("DawnPad CLI 配置", 2),
+        ("DawnPad 终端设置", 2),
+        ("DawnPad 网页版配置", 3),
+        ("SketchFox CLI", 4),
+    ],
+)
+def test_identify_the_requested_client_before_ranking_common_chapters(db, manuals, q, index):
+    assert portal.preferred(manuals, q)
+    assert portal.rank_files(manuals[::-1], q)[0] is manuals[index]
+    first = portal.search(db, manuals, q, 1)["results"][0]
+    assert first["citation"]["asset_id"] == manuals[index]["asset_id"]
+    assert not first["snippet"].startswith("#")
+    if index in (1, 2, 3):
+        assert first["heading"] == "配置"
+        assert first["citation"] == knowledge._citation(manuals[index], 7, 7)
+
+
+def test_only_the_authorized_snapshot_can_supply_aliases_or_evidence(db, manuals):
+    public = add(db, "public.md", "ColorFox", "配置颜色。", collection="docs-center")
+    new = add(db, "new.md", "绘图软件", "调整颜色。", aliases=["ColorFox"])
+    q = "ColorFox"
+    scope = [public, *manuals]
+    for assets, allowed in [(scope, False), ([*scope, new], True), (scope, False)]:
+        assert portal.preferred(assets, q) is allowed
+        assert portal.rank_files(assets, q) == ([new] if allowed else [])
+        rows = portal.search(db, assets, q, 10)["results"]
+        assert [r["citation"]["asset_id"] for r in rows] == ([new["asset_id"]] if allowed else [])
+
+
+def test_chapter_search_retains_real_source_lines_and_separate_scores(db):
+    doc = add(db, "manual.md", "绘图软件", "先新建画布。\n\n## 路径平滑\n\n选择自动拟合后松开鼠标。")
+    for q in ("路径平滑", "自动拟合"):
+        assert portal.rank_files([doc], q) == []
+        row = portal.search(db, [doc], q, 2)["results"][0]
+        assert row["type"] == "passage" and row["snippet"] == "选择自动拟合后松开鼠标。"
+        assert not set(row).intersection({"path", "source_url", "aliases"})
+        assert row["citation"] == knowledge._citation(doc, 7, 7)
+        titles.score(db, q, [row], knowledge._tokens)
+        assert row["title"] == "绘图软件 › 路径平滑"
+        assert row["scores"]["content"] == int(q == "自动拟合")
+        assert row["scores"]["title"] == int(q == "路径平滑")
+
+
+def test_browse_and_stable_ranking_without_invisible_frequency(db):
+    visible = [add(db, f"{name}.md", "光标工具", f"选择样式 {name}。") for name in ("b", "a")]
+    for q in ("", "光标工具", "样式"):
+        before = portal.search(db, visible, q, 5)
+        assert before["total"] == 2
+        for i in range(8):
+            add(db, f"{q}-private-{i}.md", "光标工具", "选择样式 a。")
+        assert portal.search(db, visible[::-1], q, 5) == before
+        assert portal.search(db, visible, q, 1)["results"] == before["results"][:1]
+        assert before["results"][0]["citation"] == knowledge._citation(visible[1], 3, 3)
+    assert portal.rank_files(visible, " ") == visible[::-1]
+
+
+def test_distinct_names_require_joint_evidence(db, manuals):
+    q = "DawnPad SketchFox"
+    assert portal.rank_files(manuals, q) == []
+    assert not portal.search(db, manuals, q, 4)["results"]
+    migration = add(db, "migration.md", "DawnPad 导入", "选择 SketchFox 导入模式。")
+    result = portal.search(db, [*manuals, migration], q, 4)
+    assert result["total"] == 1
+    assert result["results"][0]["citation"] == knowledge._citation(migration, 3, 3)
+
+
+@pytest.mark.parametrize("q", ["同事的绘图工具", "内网账号", "DawnPad 使用", "SketchFox", "公司平台"])
+def test_mixed_route_positive(manuals, q):
+    assert portal.preferred(manuals, q)
+    assert not portal.preferred([], q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "",
+        "引脚",
+        "配置",
+        "安装教程",
+        "API",
+        "接口文档",
+        "公开工具",
+        "Board47 如何安装",
+        "Board47 API 接入",
+        "DawnPad 开发板引脚",
+        "Board47 如何接入 DawnPad",
+        "How to connect Arduino to a web service",
+        "外部固件下载",
+        "How to flash firmware",
+        "Tab5 原理图",
+    ],
+)
+def test_public_hardware_and_generic_tutorials_do_not_select_staff_guides(manuals, q):
+    assert not portal.preferred(manuals, q)
+
+
+@pytest.mark.parametrize(
+    "q", ["☀", '" OR heading:* NOT xxx', "UnknownLab 配置", "DawnPad8 安装", "x" * 2048]
+)
+def test_absent_project_and_raw_fts_syntax(db, manuals, q):
+    assert portal.search(db, manuals, q, 1) == {"outcome": "not_found", "total": 0, "results": []}
+    assert not portal.rank_files(manuals, q)
+
+
+@pytest.mark.parametrize(
+    ("q", "limit"), [("hello", True), ("hello", 0), ("hello", 101), ("x" * 2049, 5)]
+)
+def test_bounds(db, q, limit):
+    with pytest.raises(ValueError):
+        portal.search(db, [], q, limit)
+
+
+@pytest.mark.parametrize(
+    ("platform", "line"), [("Mac", 7), ("苹果电脑", 7), ("Win", 11), ("Windows", 11)]
+)
+def test_platform_must_match_the_cited_section_not_just_the_app(db, platform, line):
+    doc = add(
+        db,
+        "manual.md",
+        "PlotMill 安装",
+        "首先选择系统。\n\n## macOS\n\n打开磁盘映像。\n\n## Windows\n\n运行安装向导。",
+    )
+    q = f"PlotMill {platform} 安装"
+    row = portal.search(db, [doc], q, 1)["results"][0]
+    assert row["citation"] == knowledge._citation(doc, line, line)
+    assert portal.rank_files([doc], q) == []
+
+
+@pytest.mark.parametrize(
+    "q",
+    ["PlotMill Linux", "PlotMill iOS 安装", "PlotMill 网页版配置", "PlotMill MCP", "PlotMill 停车缴费"],
+)
+def test_known_application_does_not_validate_an_unrelated_task_or_protocol(db, q):
+    doc = add(db, "config.md", "PlotMill 配置", "桌面版可选择 HTTP 接口。")
+    assert portal.search(db, [doc], q, 5)["outcome"] == "not_found"
+    assert portal.rank_files([doc], q) == []
+
+
+def test_locator_uses_a_numbered_section_even_with_an_unrelated_client_guide(db):
+    a = add(db, "a.md", "PlotMill 桌面版", "配置消息提示。")
+    b = add(db, "b.md", "PlotMill 提示设置", "通知。\n\n## 2.3 桌面版消息提示\n\n请选择提示时长。")
+    first = portal.search(db, [a, b], "PlotMill 桌面版消息提示", 1)["results"][0]
+    assert first["citation"] == knowledge._citation(b, 7, 7)
+
+
+def test_named_service_outranks_incidental_mention_and_comparison_keeps_two_clients(db, manuals):
+    addendum = add(db, "f.md", "SketchFox 说明", "DawnPad 桌面版配置参考。")
+    r = portal.search(db, [*manuals, addendum], "DawnPad 桌面版和命令行的配置", 2)
+    assert {row["citation"]["asset_id"] for row in r["results"]} == {
+        manuals[1]["asset_id"],
+        manuals[2]["asset_id"],
+    }
+
+
+def test_multi_system_title_cannot_confirm_the_wrong_installation_steps(db):
+    article = add(
+        db,
+        "systems.md",
+        "PlotMill Windows / Linux 安装",
+        "预备工作。\n\n## Windows\n\n启动图形安装向导。\n\n## Linux\n\n运行安装脚本。",
+    )
+    row = portal.search(db, [article], "PlotMill Linux 安装", 1)["results"][0]
+    assert row["heading"] == "Linux"
+    assert row["citation"] == knowledge._citation(article, 11, 11)
+
+
+def test_generic_task_navigation_is_flagged_for_review(db, manuals):
+    result = portal.search(db, manuals, "配置", 2)
+    assert result["total"] > 1
+    assert all(row["review_required"] for row in result["results"])
+    assert portal.search(db, manuals, "内网", 2) == portal.search(db, manuals, " ", 2)
