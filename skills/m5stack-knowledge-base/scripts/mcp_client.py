@@ -181,8 +181,9 @@ def readonly_packet(packet):
 
 
 class Client:
-    def __init__(self, config):
+    def __init__(self, config, *, search_only=False):
         self.guest = config.get("LAN_READONLY") is True
+        self.search_only = search_only
         self.verified = False
         url = config["BASE_URL"]
         require(url.isascii() and url.isprintable() and " " not in url, "invalid_address")
@@ -266,9 +267,14 @@ class Client:
 
     def exchange(self, packet):
         method = packet["method"]
-        if self.guest:
+        if self.search_only:
+            require(method in LAN_METHODS, "search_only")
+            if method == "tools/call":
+                params = packet.get("params")
+                require(isinstance(params, dict) and params.get("name") == "search", "search_only")
+        if self.guest or self.search_only:
             packet = readonly_packet(packet)
-            if not self.verified:
+            if self.guest and not self.verified:
                 self.verify_guest()
         body = encode(packet)
         require(len(body) <= MAX_REQUEST, "request_too_large")
@@ -305,6 +311,15 @@ class Client:
                 and not reply["result"].get("nextCursor"),
                 "unexpected_lan_tools",
             )
+        if self.search_only and method == "tools/list" and "result" in reply:
+            # Limit what the model sees and what it can actually call. Keep
+            # the full upstream read-only policy check above for LAN clients.
+            result = reply["result"]
+            only = [t for t in result["tools"] if t["name"] == "search"]
+            require(not result.get("nextCursor") and len(only) <= 1, "unexpected_tools")
+            if only:
+                require(only[0]["annotations"]["readOnlyHint"] is True, "unexpected_tools")
+            reply["result"] = {"tools": only}
         return reply
 
     def rpc(self, method, params, number):
@@ -419,6 +434,11 @@ def main():
     parser.add_argument(
         "--profile", type=Path, help="Private JSON profile instead of environment settings"
     )
+    parser.add_argument(
+        "--search-only",
+        action="store_true",
+        help="Expose only search for questions, file lookup, catalog and pinned reads",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="Initialize MCP and list this identity's tools")
     check.add_argument("--save-profile", type=Path, help="Save connection paths to a new private file")
@@ -433,8 +453,13 @@ def main():
     code = 2
     try:
         config = settings(args.profile, args.lan_readonly)
-        client = Client(config)
+        client = Client(config, search_only=args.search_only)
         code = 1
+        if args.search_only:
+            require(
+                args.command != "get" and (args.command != "call" or args.name == "search"),
+                "search_only",
+            )
         if args.command == "stdio":
             stdio(client)
             return 0

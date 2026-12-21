@@ -215,6 +215,48 @@ def test_bridge_does_not_relay_callers_transport_metadata_or_write_methods(lan):
 
 
 @pytest.mark.usefixtures("from_zip")
+def test_search_only_bridge_has_one_tool_and_never_passes_through_other_calls(lan):
+    one = "--search-only"
+    assert lan.invoke(LAN, one, "check")["tools"] == ["search"]
+    assert lan.invoke(one, "check", env=lan.env("editor"))["tools"] == ["search"]
+    assert lan.invoke(one, "check", env=lan.env("admin"))["tools"] == []
+    packets = [
+        ("tools/list", {}),
+        ("tools/call", {"name": "search", "arguments": {**QUESTION, "context_chars": 320}}),
+        ("tools/call", {"name": "search", "arguments": DRAWING}),
+        ("tools/call", {"name": "find_files", "arguments": DRAWING}),
+        ("tools/call", {"name": "write_document", "arguments": {"markdown": MARKER}}),
+        ("unknown/mutate", {}),
+    ]
+    data = "".join(
+        json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"
+        for i, (method, params) in enumerate(packets)
+    )
+    for args, role in (((LAN, one), "reader"), ((one,), "editor")):
+        lan.seen.clear()
+        replies = lan.invoke(*args, "stdio", env=lan.env(role), stdin=data)
+        assert [t["name"] for t in replies[0]["result"]["tools"]] == ["search"]
+        answer = replies[1]["result"]["structuredContent"]["results"][0]
+        assert "12MB" in answer["context"]["text"]
+        cite = answer["citation"]
+        pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
+        assert replies[2]["result"]["structuredContent"]["files"]["total"] == 1
+        assert all(r["error"]["data"]["error"] == "search_only" for r in replies[3:])
+        assert sum(p == "/mcp" for p, _, _ in lan.seen) == 3
+        assert not any(marker for _, _, marker in lan.seen)
+        text = lan.invoke(*args, "call", "search", env=lan.env(role), stdin=json.dumps({"read": pin}))
+        assert "12MB" in text["read"]["text"]
+        lan.seen.clear()
+        assert (
+            lan.invoke(*args, "call", "write_document", env=lan.env(role), code=1)["error"]
+            == "search_only"
+        )
+        assert not lan.seen
+    lan.extra_tool = True
+    assert lan.invoke(LAN, one, "check", code=1)["error"] == "unexpected_lan_tools"
+
+
+@pytest.mark.usefixtures("from_zip")
 def test_guest_real_sdk_https_and_profile_stdio_parity(lan):
     lan.invoke(LAN, "check", "--save-profile", lan.profile)
 
