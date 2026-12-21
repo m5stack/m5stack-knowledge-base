@@ -7,6 +7,48 @@ do not establish that a bare board or a particular accessory was weighed.
 import re
 
 _FLAGS = re.ASCII | re.IGNORECASE
+
+_INCLUDED = re.compile(
+    r"包装(?:内容|清单|包含)|装箱(?:说明|清单)|随(?:产品|机|盒|箱)(?:附|配|带|送)|标配(?:含|带|有)|随附|"
+    r"\b(?:package contents|in the box|ships? with|included in the kit|packing list)\b",
+    _FLAGS,
+)
+_BOX_HEADING = re.compile(
+    r"包装内容|包装清单|装箱|随附|产品清单|标配|套件清单|配件清单|"
+    r"\b(?:packag(?:e|ing) contents|includes?|in the box|packing list)\b",
+    _FLAGS,
+)
+
+
+def asks_contents(text):
+    return bool(_INCLUDED.search(text)) and not re.search(
+        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|\b(?:weight|dimensions|capacity|size|voltage)\b",
+        text,
+        _FLAGS,
+    )
+
+
+def contents_support(text):
+    items = [
+        re.compile(p, _FLAGS)
+        for p in (
+            r"电池|\bbatter(?:y|ies)\b",
+            r"数据线|连接线|USB\s*线|\bcables?\b",
+            r"支架|\bstand\b",
+            r"螺丝|螺钉|\bscrews?\b",
+            r"电源适配器|充电器|\bchargers?\b",
+        )
+        if re.search(p, text, _FLAGS)
+    ]
+
+    def supports(row, _):
+        return bool(
+            _BOX_HEADING.search(row["heading"]) and all(p.search(row["snippet"]) for p in items)
+        )
+
+    return supports
+
+
 ACCESSORY = r"贴纸|标签|螺丝|螺钉|螺帽|螺母|开孔|安装孔|贴膜|垫片|磁铁|镜头|卡槽|纸卷|热敏纸|相纸"
 _BOX = r"(?:外?包装(?:盒|箱|袋)?|外盒|纸盒|彩盒|盒子?|外箱|纸箱|箱子?)"
 _EN_BOX = r"(?:(?:the|its|a) )?(?:(?:outer|retail|shipping) )?(?:packag(?:e|ing)|packing|box|carton)\b"

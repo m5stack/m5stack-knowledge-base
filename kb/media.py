@@ -22,24 +22,33 @@ _PHOTO = re.compile(
     _FLAGS,
 )
 _PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b", _FLAGS)
+_BLOCK_DIAGRAM = re.compile(
+    r"(?:总体|整体|系统|硬件|电路|架构)?(?:设计)?框图|\b(?:overall[ _-]+)?(?:design[ _-]+)?block[ _-]+diagram\b",
+    _FLAGS,
+)
+_HANDBOOK = re.compile(r"(?:用户|使用|操作|安装)手册|产品使用说明书|\buser(?:'s)?\s+manual\b", _FLAGS)
+_FORMAT = re.compile(r"(?<![\w.])(?:png|webp|jpe?g|gif|bmp)(?!\w)", _FLAGS)
+_ORDINAL = re.compile(r"第\s*([零一二三四五六七八九十]|[0-9]{1,3})\s*张")
+_DRAWING = re.compile(r"(?<!尺寸)图纸(?:在哪(?:里|儿)?|怎么下(?:载)?|地址|链接)?")
 _ROLES = (
-    ("gallery", _PHOTO),
+    ("block_diagram", _BLOCK_DIAGRAM),
     (
         "pinout",
         re.compile(
-            r"(?:端口|引脚|管脚|脚位)(?:定义|映射|分布)?(?:图片?|图示)|\bpinout (?:images?|diagram)\b",
+            r"(?:端口|引脚|管脚|脚位)(?:定义|映射|分布|示意)?(?:图片?|图示)|\bpinout (?:images?|diagram)\b",
             _FLAGS,
         ),
     ),
     (
         "dimension",
         re.compile(
-            r"(?:外形|产品|机械|结构)?尺寸(?:图片?|图纸)|\bdimension(?:al|s)? (?:drawings?|diagram)\b",
+            r"(?:外形|产品|机械|结构|模型)?尺寸(?:示意图|图纸|图片?|(?=\s*(?:pdf|png)\b))|\bdimension(?:al|s)? (?:drawings?|diagram)\b",
             _FLAGS,
         ),
     ),
     ("diagram", re.compile(r"接线图|连接图|\bwiring diagram\b", _FLAGS)),
-    ("schematic", re.compile(r"原理图(?:片|预览图|附图|截图)|\bschematic image\b", _FLAGS)),
+    ("schematic", re.compile(r"原理图(?:的?图片?|预览图|附图|截图|片)|\bschematic image\b", _FLAGS)),
+    ("gallery", _PHOTO),
 )
 _PROCEDURE = re.compile(
     r"为什么|多[大少]|怎么(?:画|用|显示|连接|保存|生成)|如何(?:画|用|显示|连接|保存|生成)|教程|示例|分析|识别|图像处理|分辨率|是否|支持"
@@ -70,29 +79,81 @@ def page_request(q):
     return bool(_LOCATION.search(q)) or page_number(q) is not None
 
 
+def has_image(q):
+    return _PICTURE.search(q) or any(p.search(q) for _, p in _ROLES)
+
+
+def _delivery(q):
+    """Remove a purpose clause, never unknown identifiers or version hints."""
+    q = re.sub(
+        r"[，,。]\s*(?:用于|用来|放进|插入|作为|用在|我想拿来|以便)[^，,。？?]*[。？?]*$", " ", q
+    )
+    q = re.sub(
+        r"(?:给|发给)(?:结构|硬件|机械|电子|研发|产品|软件)?(?:工程师|同事|团队)(?:下载|查看|使用|参考)?",
+        " ",
+        q,
+    )
+    return re.sub(
+        r"能不能|可不可以|允许|可以|直接|原始|原版|导出|提供|取出|能否|顺便|还有|发给我|想看|吗|请问|麻烦|(?:^|[。？，?])要",
+        " ",
+        q,
+    )
+
+
+def _image_request(q, role=None, pattern=None):
+    pdf = bool(_PDF.search(q))
+    where = {PDFS} if pdf else {IMAGES}
+    terms = {"role": role} if role else {}
+    if role == "block_diagram":
+        where = {DRAWINGS} if pdf else {IMAGES}
+        if not pdf:
+            terms = {}
+    if not pdf and role in {"dimension", "pinout"} and not _PICTURE.search(q) and not _FORMAT.search(q):
+        where.add(PDFS)
+    text = _delivery(q)
+    if m := _FORMAT.search(text):
+        terms["ext"] = m[0].casefold().replace("jpeg", "jpg")
+        text = _FORMAT.sub(" ", text)
+    if pattern:
+        text = pattern.sub(" ", text)
+    if role == "schematic":
+        text = re.sub("主板|主机", " ", text)
+    text = _ORDINAL.sub(" ", _PICTURE.sub(" ", _PHOTO.sub(" ", text)))
+    return where, terms, text, not pdf
+
+
 def media_terms(q):
     """Return exact attachment constraints or None for a prose question."""
     example = (
         _UI.search(q) and _EXAMPLE.search(q) and (_ASK.search(q) or _BLOCK.search(q) or _CODE.search(q))
     )
     if (
-        _PROCEDURE.search(q)
+        page_request(q)
+        or _PROCEDURE.search(q)
         and not (
             example
-            and not re.search("怎么|如何|说明|操作|打开|运行|使用|烧录|教程|支持|上传|为什么", q)
+            and not re.search(
+                "怎么|如何|说明|操作|打开|运行|使用|烧录|教程|支持|上传|为什么|哪些|核对|条件|迁移|移到|挪到|分辨率",
+                q,
+            )
         )
-    ) or page_request(q):
+    ):
         return None
+    if _HANDBOOK.search(q) and not re.search(
+        r"如何|怎么|什么|哪(?:个|些)|有无|多久|能否|是多少|怎么用|方法|步骤", q
+    ):
+        return {PDFS}, {"role": "manual"}, _HANDBOOK.sub(" ", _delivery(q)), False
     for role, pattern in _ROLES:
         if pattern.search(q):
-            pdf = bool(_PDF.search(q))
-            where = {PDFS} if pdf else {IMAGES}
-            if not pdf and role in {"dimension", "pinout"} and not _PICTURE.search(q):
-                where.add(PDFS)
-            text = _PICTURE.sub(" ", pattern.sub(" ", q))
-            return where, {"role": role}, text, not pdf
+            return _image_request(q, role, pattern)
     if _PICTURE.search(q):
-        return {IMAGES}, {}, _PICTURE.sub(" ", q), True
+        return _image_request(q)
+    if _DRAWING.search(q) and not re.search(
+        r"原理图|版本|版次|硬件|结构|机械|模型|设计|电路|PCB|\b(?:step|stl|cad|dwg)\b", q, _FLAGS
+    ):
+        # Bare “图纸” covers incompatible targets. Keep the drawings and
+        # dimension sheets visible for clarification before a download.
+        return {DRAWINGS, PDFS}, {}, _DRAWING.sub(" ", _delivery(q)), False
     if example:
         ext = "m5f2" if _BLOCK.search(q) else "py" if _CODE.search(q) else None
         text = _BLOCK.sub(" ", _CODE.sub(" ", _EXAMPLE.sub(" ", _UI.sub(" ", q))))
@@ -114,7 +175,9 @@ def files(allowed, raw, literal):
     if not literal and (target := media_terms(q)):
         where, terms, text, many = target
         raw["q"] = text.strip()
-        if not raw["q"] and not (criteria or terms):
+        if not raw["q"] and where == {DRAWINGS, PDFS} and not (criteria or terms):
+            raw["q"] = "全部"
+        elif not raw["q"] and not (criteria or terms):
             terms["kind"] = "image" if IMAGES in where else "document"
         if any(k in criteria and criteria[k] != v for k, v in terms.items()):
             return [], raw
@@ -122,6 +185,11 @@ def files(allowed, raw, literal):
         if many:
             raw.setdefault("selection", "list")
         return [k for k in allowed if k in where], raw
+    if not literal and _SCHEMATIC.search(q) and re.search("主机|主板|mainboard", q, _FLAGS):
+        # A rejected accessory in a separate clause is not a positive target.
+        text = re.sub(r"[，,。]\s*(?:别给|不要|不需要|不用附上|不含)[^，,。？?]*[。？?]*$", "", q)
+        if text != q:
+            raw["q"] = _delivery(text)
     if raw.get("collections") or criteria.keys() & {
         "asset_id",
         "path",
@@ -151,6 +219,43 @@ def files(allowed, raw, literal):
     ):
         allowed = [c for c in allowed if c != IMAGES]
     return allowed, raw
+
+
+def matching_attachments(assets, where, q):
+    if where == {UIFLOW}:
+        # Do not substitute an API manual for a missing example.
+        return [a for a in assets if a.get("role") == "example"]
+    if where == {DRAWINGS, PDFS}:
+        return [a for a in assets if a["collection"] == DRAWINGS or a.get("role") == "dimension"]
+    if _BLOCK_DIAGRAM.search(q):
+        return [
+            a
+            for a in assets
+            if _BLOCK_DIAGRAM.search(
+                (a.get("filename", "") + " " + a.get("title", "")).replace("_", " ")
+            )
+        ]
+    return assets
+
+
+def order_attachments(result, q):
+    rows = result["results"]
+    if not rows:
+        return
+    if any(r["collection"] == IMAGES for r in rows):
+        rows.sort(
+            key=lambda r: (
+                r.get("product") or "",
+                r.get("role") != "gallery",
+                r.get("evidence_line", 10**9),
+                r.get("path", ""),
+            )
+        )
+        if (m := _ORDINAL.search(q)) and len({r.get("product") for r in rows}) == 1:
+            n = int(m[1]) if m[1].isdigit() else "零一二三四五六七八九十".index(m[1])
+            rows[:] = rows[n - 1 : n] if n > 0 else []
+            result.update(outcome="found" if rows else "not_found")
+            result.pop("clarification", None)
 
 
 def same_original(result):
@@ -216,18 +321,29 @@ def pdf_candidates(assets, q):
     rows = [a for a in assets if a.get("path", "").lower().endswith(".pdf")]
     text = q
     selected = {}
+    folded = q.casefold()
     exact = {
         a["filename"].casefold()
         for a in rows
-        if a.get("filename") and a["filename"].casefold() in q.casefold()
+        if a.get("filename") and a["filename"].casefold() in folded
     }
     if exact:
         longest = max(exact, key=len)
-        if not re.search(r"(?<![a-z0-9._+-])" + re.escape(longest) + r"(?![a-z0-9._+-])", q, _FLAGS):
+        if not re.search(r"(?<![a-z0-9._+/-])" + re.escape(longest) + r"(?![a-z0-9._+-])", q, _FLAGS):
             return [], q, {}
         selected["filename"] = longest
         text = re.sub(re.escape(longest), " ", text, flags=_FLAGS)
-    if _SCHEMATIC.search(text):
+    # Named originals, including unreadable ones, must not degrade to any
+    # PDF whose page number happens to exist. Never partially match a path.
+    if re.search(r"\.pdf\b", text, _FLAGS):
+        return [], q, selected
+    if _HANDBOOK.search(text):
+        selected["role"] = "manual"
+        text = _HANDBOOK.sub(" ", text)
+    elif _BLOCK_DIAGRAM.search(text):
+        selected["role"] = "block_diagram"
+        text = _BLOCK_DIAGRAM.sub(" ", text)
+    elif _SCHEMATIC.search(text):
         selected["kind"] = "schematic_pdf"
     elif _MANUAL.search(text) and "使用手册" not in text and "开发手册" not in text:
         selected["kind"] = "datasheet"
@@ -245,7 +361,7 @@ def pdf_candidates(assets, q):
                 selected[field] = hints[field]
         rows = catalog.filter_assets(rows, selected, True)
         text = rest
-    if rows and not _SCHEMATIC.search(q):
+    if rows and not _SCHEMATIC.search(q) and "role" not in selected:
         parts = [
             {
                 **r,
@@ -292,11 +408,41 @@ def page_hits(db, assets, request, limit):
     n = page_number(q)
     hits = []
     count = 0
+    if n is not None:
+        # Require a declared document identity. Page numbers are local to a
+        # revision; an unknown SKU is never an alias for a visible sibling.
+        first = _PAGE.split(text, 1)[0]
+        qualifier = _PDF.sub(" ", _MANUAL.sub(" ", _SCHEMATIC.sub(" ", first)))
+        qualifier = re.sub(
+            r"查阅|看看|阅读|请|打开|核对|帮我|文件|原件|原图|定位|查找|查看|翻到|跳到|规格|数据|中的|中|的|里|上|从|读|看|在|第|(?:\b(?:please|open|read|from|in|the|show|on|of|me)\b)",
+            " ",
+            qualifier,
+            flags=_FLAGS,
+        )
+        bound = request.get("filters", {}).keys() & {
+            "product",
+            "sku",
+            "subject",
+            "asset_id",
+            "filename",
+            "path",
+        } or selected.keys() & {"sku", "product", "subject", "filename"}
+        if not bound or re.search(r"[a-z0-9\u3400-\u9fff]", qualifier, _FLAGS):
+            rows = []
+        if len(rows) > 1 and n > 0:
+            return {
+                "outcome": "ambiguous",
+                "results": [],
+                "total": 0,
+                "clarification": "有多份 PDF，请指定原件文件名、型号或硬件版本后再查页码。",
+                "resolved_filters": {**request.get("filters", {}), **selected},
+            }
     if n is not None and n > 0:
         for a in rows:
             row = db.execute(
-                "SELECT * FROM chunks WHERE asset_id=? AND page=? ORDER BY id LIMIT 1",
-                (a["asset_id"], n),
+                """SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
+                    WHERE c.asset_id=? AND c.page=? AND e.parser=? ORDER BY c.id LIMIT 1""",
+                (a["asset_id"], n, knowledge.PARSER_VERSION),
             ).fetchone()
             if not row:
                 continue
@@ -314,7 +460,10 @@ def page_hits(db, assets, request, limit):
                     }
                 )
     elif n is None and rows:
-        hits, count = knowledge._page_evidence(db, {a["asset_id"]: a for a in rows}, text, limit)
+        text = re.sub("提到|可以找到|哪一页写了|有关于|写着", " ", text)
+        hits, count = knowledge._page_evidence(
+            db, {a["asset_id"]: a for a in rows}, text, limit, bound=True
+        )
     return {
         "outcome": "found" if hits else "insufficient_evidence",
         "results": hits,

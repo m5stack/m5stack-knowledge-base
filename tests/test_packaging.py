@@ -23,7 +23,7 @@ def query():
     db.row_factory = sqlite3.Row
     knowledge.init_index(db)
 
-    def run(q, *, labels=CN, omit=(), extra=(), mode="facts", **params):
+    def run(q, *, labels=CN, omit=(), extra=(), section="", mode="facts", **params):
         table = "## 规格参数\n| 项目 | 参数 |\n| --- | --- |\n"
         cells = [(k, VALUES[v]) for k, v in zip(labels, VALUES, strict=True) if v not in omit]
         table += "".join(f"| {k} | {v} |\n" for k, v in [*cells, *extra])
@@ -35,13 +35,24 @@ def query():
             "collection": "products-docs",
             "path": "test.md",
         }
-        knowledge.publish(db, page, knowledge.parse(page, table.encode()))
+        knowledge.publish(db, page, knowledge.parse(page, (table + section).encode()))
         return knowledge.query(db, [page], {"q": "Meter23 " + q, **params}, mode)
 
     try:
         yield run
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("contains", (True, False))
+def test_ask_what_is_in_the_box_requires_that_list(query, contains):
+    section = "\n## 包装内容\n- Meter23 主机\n" + ("- 电池 x 1\n" if contains else "")
+    result = query("随附电池吗", mode="search", extra=[("电池", "350mAh")], section=section)
+    if contains:
+        hit = result["results"][0]
+        assert "电池 x 1" in hit["snippet"] and "350mAh" not in hit["snippet"]
+    else:
+        assert not result["results"] and result["outcome"] == "insufficient_evidence"
 
 
 @pytest.mark.parametrize(

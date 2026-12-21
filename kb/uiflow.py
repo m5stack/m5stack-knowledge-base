@@ -50,7 +50,7 @@ _VERSION = re.compile(r"(?<![a-z0-9_.])uiflow\s*2(?:\.0)?(?![a-z0-9_.])", re.ASC
 _CALL = re.compile(
     r"(?:(?:中|的)?\s*(?:api|方法|如何调用|如何使用|怎么调用|调用|使用|查询)\s*)?"
     r"([a-z_]\w*(?:\.[a-z_]\w*)+)(?:\s*\([^()\n]*\))?"
-    r"(?:\s*的?\s*(?:用法|参数|返回值|怎么用|如何使用|方法|说明))?",
+    r"(?:\s*的?\s*(?:用法|参数|返回值|怎么用|如何使用|方法|说明|(?:需要|应该|要)?传(?:入)?(?:什么|哪些)参数))?",
     re.ASCII | re.IGNORECASE,
 )
 _FILE_LIKE_APIS = frozenset(
@@ -119,7 +119,30 @@ def explicit(q: str) -> bool:
             "net",
             "cn",
         }
+    if re.search(
+        r"(?<![a-z0-9_.])[a-z_]\w*(?:\.[a-z_]\w*)+\s*\([^()\n]{0,128}\)",
+        query,
+        re.ASCII | re.IGNORECASE,
+    ) and not re.search(
+        r"文档中心|服务|教程|下载|文件|烧录|安装|从哪里|怎么找|找不到|https?://", query, re.IGNORECASE
+    ):
+        return True
     return _operation(query) is not None or _board_reference(query) is not None
+
+
+def numeric_example(text):
+    """A question about one concrete call can be answered by its printed example."""
+    matches = re.findall(
+        r"\b[a-z_]\w*(?:\.[a-z_]\w*)*\.(\w+)\(\s*(-?(?:0x[\da-f]+|\d+(?:\.\d+)?))\s*\)",
+        text,
+        re.IGNORECASE | re.ASCII,
+    )
+    if len(matches) != 1:
+        return None
+    method, value = matches[0]
+    return re.compile(
+        r"\b" + re.escape(method) + r"\(\s*" + re.escape(value) + r"\s*\)", re.IGNORECASE | re.ASCII
+    )
 
 
 def declaration(text, required):

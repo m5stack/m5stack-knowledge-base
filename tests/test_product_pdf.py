@@ -112,6 +112,78 @@ def test_pdf_pages_through_unified_read_and_file_scopes(library, client, store):
         )
 
 
+@pytest.mark.parametrize(
+    "q",
+    [
+        "请查看 Scout7 数据手册第 3 页",
+        "BMP280.pdf 第3页",
+        "Please open BMP280.pdf page 3",
+        "K700 的 BMP280 数据手册 第3页",
+    ],
+)
+def test_request_physical_page_needs_a_document(library, client, q):
+    user, pdf, *_ = library
+    answer = client.post(URL + "/search", headers=user, json={"q": q}).raise_for_status().json()
+    assert answer["outcome"] == "found" and len(answer["results"]) == 1
+    hit = answer["results"][0]
+    cite = hit["citation"]
+    assert cite["page"] == 3 and cite["extraction"] == "ocr"
+    assert cite["asset_id"] == pdf["asset_id"] and "Sensor" in hit["snippet"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "第 3 页 PDF",
+        "K999 数据手册第3页",
+        "Scout7 K999 数据手册第3页",
+        "X-BMP280.pdf 第3页",
+        "private/BMP280.pdf 第3页",
+        "Scout7 未公开.pdf 第3页",
+        "BMP280.pdf 和 unknown.pdf 第3页",
+        "BMP280.pdf 第0页",
+        "BMP280.pdf 第5页",
+        "Scout7 原理图第3页",
+        "Scout7 用户手册第3页",
+    ],
+)
+def test_page_never_substitutes_another_original(library, client, q):
+    answer = client.post(URL + "/search", headers=library[0], json={"q": q}).raise_for_status().json()
+    assert answer["outcome"] == "insufficient_evidence" and not answer["results"]
+
+
+def test_multiple_manuals_with_identical_page_numbers(library, client, store):
+    user, *_ = library
+    raw = ORIGINAL.replace(b"fixture", b"another")
+    digest = hashlib.sha256(raw).hexdigest()
+    text, summary = pdf_text.encode(digest, PAGES, [3])
+    with store.connect() as db, transaction(db):
+        name = digest + ".json.gz"
+        blob = stage(store, name, text)
+        publish(
+            db,
+            pdf_text.COLLECTION,
+            "pdf-" + digest,
+            {"path": name, "source": pdf_text.COLLECTION, "role": "pdf-text"},
+            blob,
+            expected=0,
+        )
+        media = {**BASE, **summary, "text_sha256": blob.sha256, "filename": "Another.pdf"}
+        publish(
+            db,
+            "datasheets",
+            "another",
+            {**META, "subject": "Another", "path": "parts/Another.pdf", "media": media},
+            stage(store, "Another.pdf", raw),
+            expected=0,
+        )
+    assert run(store, once=True) == {"ready": 1}
+    answer = client.post(URL + "/search", headers=user, json={"q": "Scout7 数据手册第3页"})
+    result = answer.raise_for_status().json()
+    assert result["outcome"] == "ambiguous" and not result["results"]
+    assert result["clarification"]
+
+
 def test_extraction_cannot_cross_original_or_page_boundary():
     blob, summary = pdf_text.encode(DIGEST, PAGES, [3])
     assert pdf_text.decode(blob, DIGEST, summary) == PAGES

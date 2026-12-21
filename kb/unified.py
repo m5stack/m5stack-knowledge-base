@@ -61,7 +61,7 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 
 def _file_request(q):
-    if media.page_request(q):
+    if media.page_request(q) or portal.procedure(q):
         return False
     if media.media_terms(q):
         return True
@@ -117,7 +117,7 @@ def _pair(q):
         or _INTRO.match(q)
         or "结构文件" in q
         or "手册" in q
-        or media.media_terms(q)
+        or media.has_image(q)
         or ("." in q and named_file(q))
     ):
         return None
@@ -190,7 +190,11 @@ def _inherit(store, db, user, body, grant, text, other):
 
 
 def _separate(store, db, user, body):
-    if body.collections and set(body.collections) <= center.GUIDES:
+    if (
+        portal.procedure(body.q)
+        or media.page_request(body.q)
+        or (body.collections and set(body.collections) <= center.GUIDES)
+    ):
         return None
     if not (parts := _pair(body.q)):
         return None

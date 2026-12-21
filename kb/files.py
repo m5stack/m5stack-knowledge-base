@@ -359,10 +359,11 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             allowed = [name for name in allowed if name not in center.GUIDES]
         allowed, raw = media.files(allowed, raw, literal)
         assets = by_collection(store, db, allowed, indexed=True)
-        if attachment and attachment[0] == {media.UIFLOW}:
-            # A same-named API manual cannot override an example filename.
-            assets = [a for a in assets if a.get("role") == "example"]
+        if attachment:
+            assets = media.matching_attachments(assets, attachment[0], query.q)
         result = select_files(assets, raw)
+        if attachment:
+            media.order_attachments(result, query.q)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result)
     if result["outcome"] == "not_found" and user.allowed("search") and not guide:

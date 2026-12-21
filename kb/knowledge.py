@@ -393,7 +393,17 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
 # permissions filter. Recompute statistics on the visible snapshot to avoid
 # changing ranking when invisible or superseded documents are added.
 def _passages(
-    db, assets, q, limit, *, only_first=False, required=(), support=None, method=None, pages=False
+    db,
+    assets,
+    q,
+    limit,
+    *,
+    only_first=False,
+    required=(),
+    support=None,
+    method=None,
+    pages=False,
+    example_literal=None,
 ):
     guide = None if only_first or support or method else uiflow.focus(assets, q, required)
     if guide:
@@ -563,6 +573,8 @@ def _passages(
                     bool(direct and direct[1] != method),
                     bool(direct and asset.get("locale") == "zh_CN"),
                 )
+            elif example_literal:
+                priority = (not bool(example_literal.search(row["snippet"])),)
             elif guide:
                 priority = guide.priority(row)
             return priority, -score, row["asset_id"], row["id"]
@@ -917,12 +929,12 @@ UNRESOLVED_TARGET = re.compile(
 )
 
 
-def _page_evidence(db, scope, rest, limit):
+def _page_evidence(db, scope, rest, limit, *, bound=False):
     """Return only passages with a physical PDF page and the actual search terms."""
     # A component owns the manual. The product and SKU constrain which
     # manuals apply, but need not appear as text inside the manufacturer's PDF.
     linked = [a for a in scope.values() if a.get("media")]
-    if linked:
+    if linked and not bound:
         products, _, unbound = shared_target(linked, rest)
         if products:
             if len(products) != 1:
@@ -933,7 +945,7 @@ def _page_evidence(db, scope, rest, limit):
                 criteria["sku"] = request["sku"]
             scope = {a["asset_id"]: a for a in filter_assets(linked, criteria, True)}
             rest = unbound
-    request = resolve_query([], rest)
+    request = {} if bound else resolve_query([], rest)
     selected = {
         k: v
         for k, v in request.items()
@@ -1052,6 +1064,26 @@ def query(
             "results": [],
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
+    if scoped and not (attribute or api_scope or family) and packaging.asks_contents(rest):
+        # A battery specification describes capacity. It cannot establish
+        # whether every edition actually ships with that battery.
+        packages = {k: v for k, v in scope.items() if v.get("collection") == "products-docs"}
+        items, total = [], 0
+        if mode == "search" and packages:
+            items, total = _passages(
+                db,
+                packages,
+                "包装内容 " + rest,
+                limit,
+                support=packaging.contents_support(rest),
+                required=unknown,
+            )
+        return {
+            "results": items,
+            "total": total,
+            "outcome": "found" if items else "insufficient_evidence",
+            "resolved_filters": resolved,
+        }
     assembly = (
         packaging.assembly(rest, mass_attribute=bool(attribute))
         if not attribute or "product_weight" in keys
@@ -1208,6 +1240,7 @@ def query(
                 only_first=not q.strip() or (not terms and names),
                 required=required,
                 method=method,
+                example_literal=uiflow.numeric_example(spelling) if api_scope and not method else None,
             )
         if wants_fact or raw_count:
             # Lexical mentions are useful leads but not proof of a specification.
