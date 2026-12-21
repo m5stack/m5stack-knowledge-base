@@ -349,6 +349,17 @@ def retrieval_counts(samples):
     }
 
 
+def latencies(samples, prefix=""):
+    """Use identical clock boundaries for progress reports and the final summary."""
+    return {
+        prefix + "scheduler_ms": percentiles(s.enqueued - s.due for s in samples),
+        prefix + "queue_ms": percentiles(s.sent - s.enqueued for s in samples),
+        prefix + "dispatch_ms": percentiles(s.sent - s.due for s in samples),
+        prefix + "service_ms": percentiles(s.received - s.sent for s in samples),
+        prefix + "end_to_end_ms": percentiles(s.received - s.due for s in samples),
+    }
+
+
 def summary(samples, dropped, elapsed):
     errors = Counter(s.error for s in samples if s.error)
     if dropped:
@@ -369,11 +380,7 @@ def summary(samples, dropped, elapsed):
         "wrong_file_versions": errors["wrong_file_version"],
         "failures": dict(errors),
         "retrieval": retrieval_counts(samples),
-        "scheduler_ms": percentiles(s.enqueued - s.due for s in samples),
-        "queue_ms": percentiles(s.sent - s.enqueued for s in samples),
-        "dispatch_ms": percentiles(s.sent - s.due for s in samples),
-        "service_ms": percentiles(s.received - s.sent for s in samples),
-        "end_to_end_ms": percentiles(s.received - s.due for s in samples),
+        **latencies(samples),
         "server_timed": sum(s.app is not None for s in samples),
         "server_app_ms": percentiles(s.app for s in samples if s.app is not None),
         "server_audit_ms": percentiles(s.audit for s in samples if s.audit is not None),
@@ -442,6 +449,7 @@ async def phase(client, seconds, qps, concurrency, name, retrieval="auto"):
                     sent=sent,
                     completed=len(samples),
                     dropped=dropped.total(),
+                    interval_dropped=dropped.total() - previous_dropped,
                     inflight=inflight,
                     queued=queue.qsize(),
                     interval_errors=sum(bool(s.error) for s in recent)
@@ -450,8 +458,7 @@ async def phase(client, seconds, qps, concurrency, name, retrieval="auto"):
                     interval_wrong_files=sum(
                         s.error in {"wrong_file", "wrong_file_version"} for s in recent
                     ),
-                    interval_end_to_end_ms=percentiles(s.received - s.due for s in recent),
-                    interval_service_ms=percentiles(s.received - s.sent for s in recent),
+                    **latencies(recent, "interval_"),
                     interval_app_ms=percentiles(s.app for s in recent if s.app is not None),
                     interval_audit_ms=percentiles(s.audit for s in recent if s.audit is not None),
                 )

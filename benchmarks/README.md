@@ -161,6 +161,8 @@ uv run --frozen python -m benchmarks.service_load --lan-readonly --seconds 60 --
 
 `total.retrieval.routes` 和各组的同名项按响应计数。模型参与包含命中缓存的响应，付费调用以服务计量和提供方账单为准。检查 `warmup` 和 `total` 两处错误，并单独报告 `fast.end_to_end_ms.p99`。快速组不含电源手册多跳场景。局域网身份按来源限流，默认每分钟 6,000 次。
 
+每分钟进度中的 `interval_scheduler_ms` 统计计划时刻到任务入队的时间，`interval_queue_ms` 统计入队到真正发送，`interval_dispatch_ms` 是前两段合计。`interval_service_ms` 从客户端发起请求量到收到响应，含网络与客户端等待。`interval_end_to_end_ms` 从计划时刻量到收到响应。各项按本分钟完成的请求分别计算分位数，不能把两项 p99 直接相加。未能入队的请求列入 `interval_dropped` 和总错误数，最终统计还包括队列排空期间的响应。复测时保留原失败轮次，单独记录测试机和服务端的并发工作。
+
 ## 历史实验
 
 | 材料 | 复用限制 |

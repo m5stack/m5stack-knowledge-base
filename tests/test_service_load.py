@@ -226,3 +226,15 @@ def test_local_requires_explicit_confirmation_including_warmup(monkeypatch):
     warm = probe(monkeypatch, [clean, bad[4], clean], warmup=2, retrieval="local")
     assert warm["total"]["errors"] == 0 and warm["warmup"]["errors"] == 1
     assert not warm["passed"] and not warm["local_verified"]
+
+
+def test_progress_separates_client_scheduling_and_waiting_from_the_round_trip():
+    samples = [service_load.Sample("example", 10.0, 10.004, 10.010, 10.023, None)]
+    interval = service_load.latencies(samples, "interval_")
+    totals = service_load.summary(samples, 1, 1.0)
+    assert totals["failures"] == {"client_overflow": 1}
+    expected = {"scheduler": 4, "queue": 6, "dispatch": 10, "service": 13, "end_to_end": 23}
+    for name, elapsed in expected.items():
+        assert interval[f"interval_{name}_ms"] == totals[f"{name}_ms"]
+        assert totals[f"{name}_ms"]["p99"] == elapsed
+    assert not any(service_load.latencies([], "interval_").values())
