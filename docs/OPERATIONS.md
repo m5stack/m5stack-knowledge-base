@@ -1,23 +1,81 @@
 # 运行中央文件库
 
-在 Python 3.12、启用 FTS5 与 JSON 的 SQLite 上开发。使用 `uv sync --frozen`，维护服务时可用 `uv export --frozen --no-dev --no-emit-project` 导出带哈希的运行依赖。所有命令读取同一 `KB_HOME`，默认值为当前目录的 `.kb/`。把状态、凭据、导入清单与备份放在源码树之外，仅服务账号可读。
+新部署从[初始化和授权](#初始化和授权)开始。已有库请先看[切换索引](#更换解析器与切换索引)和[备份与恢复](#清单和原件)。v2 使用 `local-6` 解析器。保留旧代码、独立运行环境和上一次可验证的备份，直到新版本验收完成。
 
 ## 初始化和授权
 
+使用 Python 3.11 或更高版本，以及支持 FTS5、JSON 的 SQLite 3.35 或更高版本。以下命令由服务账号在固定版本的源码根目录运行。状态、凭据、导入清单与备份均放在源码树外。`KB_HOME` 默认指向当前工作目录下的 `.kb`，**每次维护先确认使用同一绝对路径**。命令行不会自动读取 systemd 的环境文件。
+
+### 全新部署
+
+仅对全新的状态目录执行一次。示例使用仓库中用户级 systemd 单元的默认布局，下文的 `config/` 和 `state/` 均位于 `$base` 下。`current` 与 `env` 分别指向这一版的源码和环境，服务运行期间不要在原位置换版本。每步成功后再继续。
+
 ```sh
 umask 077
-export KB_HOME="$HOME/.local/share/m5kb/state"
-uv run kb init --output "$HOME/.m5kb-admin"
-uv run kb serve
+base="$HOME/.local/share/m5kb"
+export KB_HOME="$base/state"
+runtime="$base/venvs/$(git rev-parse --short=12 HEAD)"
+mkdir -p "$base/config" "$base/venvs" "$HOME/.config/systemd/user"
+UV_PROJECT_ENVIRONMENT="$runtime" uv sync --frozen --no-dev
+kb="$runtime/bin/kb"
+"$kb" init --output "$base/config/bootstrap.key"
+"$kb" worker --once
+"$kb" verify
+ln -s "$(pwd -P)" "$base/current"
+ln -s "$runtime" "$base/env"
 ```
 
-首次初始化建立清单和管理身份。升级时先备份，再用 `kb migrate`，重复初始化会被拒绝。默认只监听本机。部署示例见 [用户级 systemd 单元](../ops/m5kb.service)。单元基目录为用户数据目录下的 `m5kb`，`current` 指向对应版本，`env` 为隔离环境，`state` 保存服务数据。在 `config/service.env` 指定 `KB_HOST` 和 `KB_PORT`。非回环地址必须提供匹配的 TLS 证书和私钥，示例单元使用 `config/tls.crt` 与 `config/tls.key`。仅在已授权网络开放监听。使用私有证书时先从可信通道取得并核对证书，客户端显式指定信任文件。
+`init` 写入清单及首次管理身份。保管好新建的 0600 文件，不带 `--output` 会把密钥输出到终端。已有库会拒绝重复初始化。首次登录后在「管理」中选择「创建密钥」，或使用 `admin.write` 权限向 `POST /api/v1/admin/keys` 提交[授权策略](ACCESS-AND-FILES.md)。新密钥仅展示一次。管理权限不自动授予原件、正文或搜索权限。
 
-向 `POST /api/v1/admin/keys` 提交[授权策略](ACCESS-AND-FILES.md)。HTTP 请求通过 Authorization 的 Bearer 方案认证，密钥创建时只展示一次。无隐式全库授权。Web 用 `POST /api/v1/session` 换取 8 小时 HttpOnly 会话，同源写请求要带 `X-KB-Request: web`。`GET /api/v1/me` 返回当前权限。撤销或轮换立即使旧会话失效。按身份每分钟默认 6000 次，可调 `KB_REQUESTS_PER_MINUTE`。
+个人 API 使用 Bearer 认证。网页用 `POST /api/v1/session` 换取 8 小时 HttpOnly 会话，同源写请求带 `X-KB-Request: web`。`GET /api/v1/me` 返回当前权限。撤销或轮换立即使旧会话失效。访问限额默认每分钟 6000 次，个人按身份、内网读者按直连来源计数，可用 `KB_REQUESTS_PER_MINUTE` 调整。
+
+### 端口、TLS 与常驻服务
+
+`kb serve` 手动运行默认监听 `127.0.0.1:8000`，不带证书时仅供本机调试。更改监听须显式传 `--host` 和 `--port`，非回环地址还须同时提供 `--cert` 与 `--key`。网页、`/api/v1`、`/mcp` 和 `/healthz` 共用一个端口。
+
+[API 单元](../ops/m5kb.service)总是启用 TLS。准备 `config/tls.crt` 证书链与 `config/tls.key` 匹配私钥，证书 SAN 应覆盖客户端使用的域名或 IP。服务账号须能读取文件，配置目录设为 0700，私钥与环境文件设为 0600。私有 CA 证书通过独立可信渠道核验后安装，客户端保持证书和主机名校验。以下是 `config/service.env` 的回环测试配置，正式部署改为获准监听的接口和端口，并用防火墙限制来源。
+
+```ini
+KB_HOST=127.0.0.1
+KB_PORT=8443
+```
+
+API 另读可选的 `config/lan.env` 与 `config/models.env`。[解析进程](../ops/m5kb-worker.service)独立处理本地队列。[标题向量进程](../ops/m5kb-titles.service)只读 `config/models.env`，仅在启用标题嵌入后启动。三个单元共享 `state`，各自设置 `KB_HOME`。不要在某一个环境文件中单独覆盖它。环境文件中使用实际绝对路径，`$HOME` 等 shell 变量不会展开。
+
+```sh
+install -m 600 ops/m5kb*.service "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now m5kb-worker.service m5kb.service
+systemctl --user is-active m5kb-worker.service m5kb.service
+```
+
+单元更新后重新安装、加载并重启受影响服务。仅修改环境文件或 TLS 文件时重启读取它们的进程。确认服务账号的用户管理器在无人登录和重启后仍会运行。
+
+### 服务验收
+
+- 使用受信任的 HTTPS 地址请求 `GET /healthz`。`{"status":"ok"}` 只说明清单版本通过检查。
+- 使用 `admin.read` 查看 `GET /api/v1/admin/status` 的 `parse_status`、`incidents` 和代际，再检查 `GET /api/v1/admin/retrieval` 的向量与模型状态。`kb verify` 检查原件和就绪索引，待解析或失败任务须另外排查。
+- 用读者身份从网页与 MCP 查同一份获准资料，回读引用并比对领取原件的 SHA-256。另测未授权集合、写入及管理入口的拒绝结果。
+
+### 内网免登录只读
+
+默认关闭。启用时在 `config/lan.env` 同时设置以下三项，多个值以逗号分隔。示例仅供回环测试，正式部署请填写获准的直连来源、实际访问地址和已批准的公开集合，重启 API 后生效。
+
+```ini
+KB_LAN_NETWORKS=127.0.0.1/32
+KB_LAN_HOSTS=127.0.0.1:8443
+KB_LAN_COLLECTIONS=products-docs
+```
+
+- 网段使用私有 IPv4 或 IPv6 ULA 的规范 CIDR，回环仅允许单一地址。`KB_LAN_HOSTS` 匹配实际 `Host` 头，包含客户端发送的端口，不加协议或路径。集合必须已存在且为 `sync`。缺项或无效配置会阻止启动。全部移除并重启 API 即关闭。
+- 仅向可信网段直连开放，不允许代理代转。服务使用连接来源，带 `Forwarded`、`X-Forwarded-For`、`X-Forwarded-Host`、`X-Forwarded-Proto` 或 `X-Real-IP` 的请求不适用免登录。提交了无效 Bearer 或会话的请求会被拒绝。
+- 从获准地址不带凭据访问 `GET /api/v1/me`，应见 `guest: true`、名称“公司内网”和 `files.read`、`search`、`text.read`。只开放指定集合的查询、回读与原件领取及配套客户端，禁止管理、写入、规则和内部报告。开放集合前应审查其中的原件和可读历史修订。
 
 ## 安装只读客户端
 
-用 `uv build --wheel` 打包当前版本，发布者核对 wheel 的 SHA-256 后，在独立环境安装受信任的文件。若需要可复现安装，先使用上文导出的带哈希依赖执行 `uv pip install --require-hashes -r requirements.txt`，再用 `uv pip install --no-deps` 安装指定 wheel。命令行入口 `kb query`、`kb read`、`kb find`、`kb get` 读取 `BASE_URL`、`KB_TOKEN_FILE` 和可选的 `KB_CA_FILE`，无需本地清单或服务管理权限。参见[查证据](QUERY.md)和[领原件](FETCH.md)。不要在用户终端分发引导密钥。
+用 `uv build --wheel` 打包当前版本，发布者核对 wheel 的 SHA-256 后，在独立环境安装受信任的文件。若需要可复现安装，先用 `uv export --frozen --no-dev --no-emit-project -o requirements.txt` 导出带哈希的依赖，执行 `uv pip install --require-hashes -r requirements.txt`，再用 `uv pip install --no-deps` 安装指定 wheel。
+
+命令行 `kb query`、`kb read`、`kb find`、`kb get` 读取 `BASE_URL` 和可选的 `KB_CA_FILE`，无需本地清单。个人模式设置 `KB_TOKEN_FILE`，不分发引导密钥。内网读者在每条子命令后显式加 `--lan-readonly`，使用 HTTPS，无需个人密钥。参见[查证据](QUERY.md)和[领原件](FETCH.md)。
 
 ## 受控来源
 
@@ -62,7 +120,18 @@ uv run kb serve
 
 ## 知识检索、Web 与 MCP
 
-运行 `uv run kb worker`，与 API 共用同一个状态目录。也可以用 `uv run kb worker --once` 处理完队列后退出。部署使用[独立进程](../ops/m5kb-worker.service)。本地解析器读取 UTF-8 文本和有文字层的 PDF，保留原文行号、表格列与 PDF 页码。无文字层的扫描件需要另行处理。解析失败保留原件。修复来源或解析配置后，管理员可提交 `POST /api/v1/admin/reindex`，请求体为 `{"doc_id":"…"}`、`{"collection":"products-docs"}` 或 `{}`。处理期间受影响内容标记待解析。
+使用与 API 同版本、同一 `KB_HOME` 的 `kb worker`。`kb worker --once` 在当前可处理的任务完成后退出。解析器读取 UTF-8 文本和有文字层的 PDF，保留原文行号、表格列与 PDF 页码。无文字层的扫描件需要另行处理。解析失败仍保留原件。修复来源或配置后，可用 `POST /api/v1/admin/reindex` 重试当前修订，请求体为 `{"doc_id":"…"}`、`{"collection":"products-docs"}` 或 `{}`，受影响内容进入待解析状态。更换解析版本请执行[完整索引切换](#更换解析器与切换索引)。
+
+### 可选的标题向量服务
+
+本地解析和标题索引不依赖模型。先验收本地查询，再按[检索与模型配置](RETRIEVAL-V2.md)设置 `config/models.env`。`KB_MODEL_COLLECTIONS` 留空时关闭外部模型。启用时只允许已获准外发的 `products-docs`、`uiflow2-docs`、`schematic-desc` 同步来源，和内网免登录集合分开配置。`KB_MODEL_KEY_FILE` 仅填写密钥文件的绝对路径，文件归服务账号所有，使用 0600 普通文件，禁止符号链接。
+
+- 启用嵌入后执行 `systemctl --user enable --now m5kb-titles.service`。进程运行 `kb titles --watch`，每轮最多处理 8 批，每批最多 32 个标题，间隔 30 秒。已有有效向量会复用。未启用嵌入时该命令正常退出。
+- 模型配置变更后重启 API 与已启用的标题进程。要完全停用外部调用，停用标题进程，移除共享模型配置并重启 API。仅停止标题进程时，API 仍可调用模型。单次查询可指定 `kb query --retrieval local`。
+- `kb titles --status` 只检查本地配置、计量和标题覆盖，不发起模型调用。运行它的终端须设置与服务相同的模型环境变量。优先在管理端检查 API 实际加载的配置与降级状态。`warming` 时观察 `titles.pending` 是否下降，`ready` 仍需实际查询确认模型可用。`degraded` 时检查密钥文件、额度、网络与服务日志。
+- 手工执行 `kb titles` 会向提供方发送待嵌入标题并计入额度。先停止常驻标题进程，完成后再恢复。不要手动删除锁文件。
+
+### 网页与引用回读
 
 网页入口为服务根路径。文件、内容、规格、协作和管理按登录者的权限显示。历史文本使用 `GET /api/v1/docs/{doc_id}/revisions/{revision}/text`，字符偏移从 0 开始，行号与页码从 1 开始。用 `line` 和可选的 `before` 可直接定位行号。带上引用里的 `asset_id` 可锁定资产。资产不符返回 409，行号不存在返回 400。下一页使用 `offset`，不再传行号和前文行数。原件与派生正文分别检查权限。问答返回证据和结构化判定，不自动编写推测性的答案。
 
@@ -74,7 +143,7 @@ uv run kb serve
 
 ### Agent 接入
 
-Agent 使用服务根路径下的 `/mcp`，选择 Streamable HTTP，绑定本人的 Bearer 身份。按授权公开 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read`、`applicable_rules`。对至少有一处有效上传授权的写入者，另提供 `write_document` 与 `get_write_job`。工具返回的原件地址是站内相对地址，仍须用同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
+Agent 通过服务根路径下的 `/mcp` 使用 Streamable HTTP。参见[客户端与 Skill 接入](AGENT-SETUP.md)。内网只读身份提供 `find_files`、`list_files`、`get_original_file`、`search`、`facts`、`read` 六个工具。个人 Bearer 身份按授权提供工具，可另有 `applicable_rules`。对至少有一处有效上传授权的写入者，另提供 `write_document` 与 `get_write_job`。工具返回的原件地址是站内相对地址，仍须以同一身份下载并比对 SHA-256。服务采用无状态 JSON 响应，不开放管理工具。每个客户端独立保管身份文件，避免把密钥写入参数或项目配置。
 
 例如，在已授权的进度集合调用 `write_document`，提交的是整篇 Markdown。首次创建明确传入整数 0。修改时填入读到的当前修订号，元数据可只传要修改的字段。
 
@@ -87,7 +156,7 @@ Agent 使用服务根路径下的 `/mcp`，选择 Streamable HTTP，绑定本人
 - 写入授权可限单篇或路径前缀。移动文档要求同时有权写入新旧路径。日报使用 `report:作者标识:YYYY-MM-DD`，`metadata.author_id` 和 `metadata.report_date` 必须与业务键一致。同步集合与规则发布不经过此工具。
 - `uv run python -m benchmarks.check_handoff` 用两个独立身份和本机临时库回放同时更新、冲突、合并、旧版回读和原件校验，不改变试点资料。
 
-设置上一节的环境变量后，可分开复验以下路径。
+对实际服务使用专用验收身份，设置 `BASE_URL`、`KB_TOKEN_FILE` 和可选的 `KB_CA_FILE` 后，可分开复验以下路径。
 
 ```sh
 uv run python -m benchmarks.replay_files --live
@@ -98,7 +167,7 @@ uv run python benchmarks/check_mcp.py
 uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview --plan OUT/plan.json
 ```
 
-浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。模型、外部 OCR 和向量服务默认无调用。
+浏览器测试依赖对应 Playwright 浏览器。独立的合成界面测试入口为 `python -m tests.web.browser --browser chromium`，也可指定 firefox 或 webkit。试点基准的 20 项统计包括资料冲突、证据不足和文档定位，不能用它代表 20 道题都有确定的事实答案。启用模型的服务可能产生外部调用，验收前确认测试范围和预算。
 
 导入下一节的全部扩展产品后，可给 `tests.web.pilot` 追加 `--expanded`，以只读身份实际核对主机原理图和结构件两件下载，复验按供电工况确认电流、超出量程时缺证，以及按候选型号重查。若已同时导入扩展模板和封装，再加 `--templates`。
 
@@ -212,7 +281,7 @@ uv run python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8
   > results.json 2> intervals.jsonl
 ```
 
-前两项使用临时库，分别测试 Git 版本切换和私有进度写入期间的并发查询。后两项访问 `BASE_URL`，需有独立且限时的试验身份，结束后撤销并核验身份失效。服务可临时设置 `KB_SERVER_TIMING=1`，在已认证的成功响应中分别报告应用与审计用时。结果文件应放在仓库外。
+前两项使用临时库，分别测试 Git 版本切换和私有进度写入期间的并发查询。后两项访问 `BASE_URL`，默认使用独立且限时的试验身份，结束后撤销并核验身份失效。`service_load` 也可加 `--lan-readonly` 复验获准网络上的 HTTPS 免登录访问，先核实已公开的资料范围与测试相符。服务可临时设置 `KB_SERVER_TIMING=1`，在已认证的成功响应中分别报告应用与审计用时。结果文件应放在仓库外。
 
 复现[完整试点](PILOT.md)的并发写入检查，先按[八批清单](../benchmarks/README.md#原件逐件核对与恢复对照)设置变量，使用已带 CoreS3 来源的新版基础清单。以下命令在本机临时库中重建目录。核对 `registered=949`、`progress_revisions=420`、`writer_readbacks=420`、`denied_unrelated=403` 以及各组错误数。此处的写入速率是设定值。
 
@@ -230,20 +299,78 @@ uv run python -m benchmarks.check_updates \
 
 ## 更换解析器与切换索引
 
-解析器从 `local-2` 升级至 `local-3` 后，旧索引不能提供新版引用。新版识别规格参数下的“参数 / 说明”双列表和单品重量、尺寸。请从新版本的代码目录运行下列命令，保持同一个 `KB_HOME`。先备份，再在新的受控目录构建候选。原服务在构建期间仍可使用。切换前暂停两项服务和其他写入者，切换后用匹配的版本启动 API 和 worker。
+### 从 v1 升级到 v2
+
+v1 的 `local-3` 索引缺少新版标题与引用信息。`kb migrate` 处理清单结构，`kb build-index` 和 `kb switch-index` 负责生成与切换 `local-6` 索引。只执行迁移、重启解析进程或在管理页重试当前修订，均不能完成历史索引升级。
+
+1. 在单独的 v2 源码目录准备新环境，保留原代码、环境、单元及配置。下面沿用[默认布局](#全新部署)，要求当前服务的实际 `KB_HOME` 与示例相同。先核对路径、已有清单、剩余磁盘空间和旧版本的校验结果。每一步都应检查退出状态，失败时停止后续操作。
 
 ```sh
-uv run kb backup BEFORE
-uv run kb build-index CANDIDATE
-# 暂停读写服务与 worker 后执行
-uv run kb switch-index CANDIDATE --save-current PREVIOUS
-uv run kb verify
+umask 077
+base="$HOME/.local/share/m5kb"
+export KB_HOME="$base/state"
+test -f "$KB_HOME/manifest.sqlite"
+old_code="$(cd "$base/current" && pwd -P)"
+old_env="$(cd "$base/env" && pwd -P)"
+new_code="$(pwd -P)"
+runtime="$base/venvs/$(git rev-parse --short=12 HEAD)"
+UV_PROJECT_ENVIRONMENT="$runtime" uv sync --frozen --no-dev
+new="$runtime/bin/kb"
+run="$(mktemp -d "$base/upgrade.XXXXXXXX")"
+(cd "$old_code" && "$old_env/bin/python" -m kb.cli verify)
+(cd "$old_code" && "$old_env/bin/python" -m kb.cli backup "$run/snapshot")
 ```
 
-- 逐件核对当前及历史可读修订的原始字节。构建中新增或撤回的就绪修订会在下一遍处理，最多执行四遍。封存后就绪集合发生变化时拒绝切换，应改用新目录重建。待解析和未能解析的修订保留其任务状态。
-- 切换核对来源指纹、完整性、行号、页边界、索引覆盖和解析器版本。候选与回退目录只保存派生数据及其校验信息，含可读正文，按原件权限保管。只使用服务自身在受控目录生成的索引。
-- 回退时暂停服务，仍从新版本目录执行 `uv run kb switch-index PREVIOUS --for-parser local-2`（替换为备份实际版本）。改回上一版代码并执行 `kb verify`，确认通过再启动。旧索引不能恢复已撤销的授权。存在新修订或已删除原件时，应以最新清单重新构建。
-- 清单和派生库各自独立提交。若在两次提交之间中断，服务保持停止，重新执行 `kb switch-index CANDIDATE` 并校验。新旧解析器的引用不可混用。普通单篇重试可直接使用管理页的重建索引操作。
+2. 独立保管备份回执里的 `manifest_sha256`，将其读入 `MANIFEST_SHA256`。按[备份步骤](#清单和原件)另存已有模型计量、向量及运行配置。以下构建可在旧服务在线时进行。候选、回退和快照目录须为未使用的新路径。
+
+```sh
+"$new" verify-backup "$run/snapshot" --manifest-sha256 "$MANIFEST_SHA256"
+"$new" build-index "$run/candidate"
+```
+
+构建核验所有未撤回且已就绪的当前和历史修订原件，最多四遍追赶变更。待解析和失败任务保留原状态。核对回执的 `parser` 为 `local-6` 和 `indexed_revisions` 数量。若原始资料或来源快照已变化，更新备份。封存后的就绪集合变化会使切换失败，使用新目录重新构建。
+
+3. 暂停导入、上传和其他写入者，停止已安装的标题进程、API 与解析进程。确认无残留任务后执行切换。v1 没有标题进程时只停后两项。
+
+```sh
+# 已安装标题进程的部署先执行 systemctl --user stop m5kb-titles.service
+systemctl --user stop m5kb.service m5kb-worker.service
+"$new" migrate
+"$new" switch-index "$run/candidate" --save-current "$run/previous"
+"$new" verify
+```
+
+切换检查输入指纹、索引覆盖、完整性、行号、页边界和解析版本。候选与回退目录含可读正文，按原件权限保存。清单与派生索引分别提交。两次提交之间若中断，保持停服，保留已生成的回退目录，重新执行 `"$new" switch-index "$run/candidate"` 后再校验。
+
+4. 验证通过后，将 `current` 与 `env` 同步指向 `$new_code` 和 `$runtime`。下例只适用于 GNU/Linux 且两个入口均为原有符号链接的布局。若原入口是实际目录，先保留原目录并调整单元路径，不覆盖旧版本。部署有定制单元时，在重新加载前合入现场参数。
+
+```sh
+test -L "$base/current" && test -L "$base/env" &&
+  ln -sfnT "$new_code" "$base/current" &&
+  ln -sfnT "$runtime" "$base/env" &&
+  install -m 600 ops/m5kb*.service "$HOME/.config/systemd/user/"
+```
+
+确认两个链接和单元参数后再启动。
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now m5kb-worker.service m5kb.service
+```
+
+按[服务验收](#服务验收)检查授权、当前和历史引用、下载完整性，确认解析版本为 `local-6`。按需启用标题进程，最后恢复写入。导入与后台脚本也要切换到对应版本。
+
+### 回退到原解析器
+
+若仅模型服务异常，可先停用外部调用，继续使用本地索引。确需回退时，再次暂停所有写入与服务，禁用新增的标题进程。核对 `$run/previous/index.json` 的 `parser` 与旧版实际解析器相符。有就绪修订的 v1 库应为 `local-3`。以下示例仍由 **v2 CLI** 执行索引切换，再由旧版校验。
+
+```sh
+old_parser="$("$runtime/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["parser"])' < "$run/previous/index.json")"
+"$new" switch-index "$run/previous" --for-parser "$old_parser"
+(cd "$old_code" && "$old_env/bin/python" -m kb.cli verify)
+```
+
+验证后将 `current` 与 `env` 指回 `$old_code` 和 `$old_env`，还原旧单元与对应配置，重新加载后只启动旧版需要的服务。复验授权、撤回、引用和原件。若就绪集合已变化，必须在最新清单与原件基础上用目标版本重建并验收，禁止强行复制旧索引或用旧清单覆盖新授权。
 
 ## 原件缺失或损坏
 
@@ -260,18 +387,73 @@ uv run kb verify
 
 ## 备份、恢复与撤回
 
+### 清单和原件
+
+以下示例沿用默认布局。先确认 `KB_HOME` 指向实际生产清单、`kb` 指向与现有索引匹配的版本。备份完成后，将回执中的 `manifest_sha256` 与备份目录分开保管，并将副本转存至独立的受控存储。
+
 ```sh
-uv run kb verify
-uv run kb backup SNAPSHOT
-uv run kb verify-backup SNAPSHOT --manifest-sha256 "$MANIFEST_SHA256"
-uv run kb restore SNAPSHOT RECOVERED --manifest-sha256 "$MANIFEST_SHA256"
-KB_HOME="$PWD/RECOVERED" uv run kb verify
+umask 077
+base="$HOME/.local/share/m5kb"
+export KB_HOME="$base/state"
+kb="$base/env/bin/kb"
+run="$(mktemp -d "$base/backup.XXXXXXXX")"
+"$kb" verify
+"$kb" backup "$run/snapshot"
 ```
 
-- 未关闭的原件故障或标记为 `unavailable` 的修订会阻止创建、校验和恢复该备份。仅将相同字节放回存储不会解除故障。先按上节运行 `kb repair`、`kb verify`，再创建新备份。恢复已核验的健康备份仍可用于处理当前库的原件丢失。
-- `verify-backup` 可在第二台机器或只读介质上离线复核已完成的备份目录。将创建备份时返回的 `manifest_sha256` 通过独立可信渠道保存到 `MANIFEST_SHA256`。此命令复核清单完整性、修订指针、数量以及每个原件的长度和摘要，不访问当前库、不恢复身份，也不启动服务。省略该参数时只验证目录内部一致性，返回 `pinned: false`。备份来源、可恢复性和最新撤权状态仍需另行确认。
-- 备份从 SQLite 在线备份接口取清单副本，逐件复制所有仍留存的历史原件，校验字节数和摘要。输出含敏感的授权摘要和审计，必须在受控存储上保管。缺少原件、校验失败或目标已存在时中止，不覆盖原目录。清单、来源策略和派生索引可以按此流程恢复，运行环境配置、TLS 私钥、服务单元需另行保护。
-- 校验和恢复都要求备份已关闭且完整。带上独立保存的摘要可固定本次恢复的确切清单，成功回执含 `pinned: true`。勿对冷备执行迁移、初始化或在其中创建恢复库。
-- 恢复到新目录并重新生成索引。原 `KB_HOME` 中的最新清单用于核对撤销、删除、集合策略、快照与审计。不同库、文档清单或修订有分歧、当前源码提交不同、来源快照已变化时均拒绝恢复。新增后又撤回的文档仍占用原业务键。即使正文不变，来源推进到新提交后也应重新备份。若仅发生撤权或下架，恢复时合并最新状态。普通会话和旧游标一律不沿用。无法取得最新授权和撤回记录时，禁止直接用历史备份开放服务。
-- 演练可在隔离网络下启动恢复实例，重复文件、历史引用、知识和权限检查。切换前暂停写入，确认授权与删除水位仍一致。停止 API 与 worker，同步将两者的 `KB_HOME` 指向验收通过的目录，再依次启动。保留原有目录，失败时按同样步骤切回并重新核对最新授权。
-- 单篇更正优先用带预期修订的回滚。删除时使用管理接口下架，保留全部历史引用的审计。索引可以用重建任务恢复，不能靠替换旧索引恢复旧授权。
+`kb backup` 在线复制 SQLite 清单，从副本中清除会话，逐件检查并复制仍留存的原件，包括历史修订。备份包括 `snapshot.sqlite`、`backup.json` 和原件，含授权摘要、来源策略与审计。未关闭的原件故障或标记为 `unavailable` 的修订会阻止创建、校验和恢复相应备份。先按[修复步骤](#原件缺失或损坏)处理故障。已有健康备份仍可用于修复当前库的原件丢失。
+
+**需另行保存**版本化代码、依赖锁、服务单元、环境配置、证书、私钥和模型凭据。密钥使用独立的机密存储。派生的 `index.sqlite` 在恢复时重建。模型数据库也不在 `kb backup` 中。
+
+### 模型计量和向量
+
+`model_usage.sqlite` 保存共享的请求计量和 UTC 日额度记录。`title_vectors.sqlite` 是按标题摘要和嵌入配置区分的派生缓存，缺失时可由标题进程重建，会再次消耗额度。不要复制正在使用的 SQLite 主文件或手动清理 WAL。正式切换前先停止 API、标题进程及所有模型调用者，再取最后一份模型库副本。
+
+从上节的同一终端执行以下命令，为每个存在的库创建独立快照，记录 SHA-256。确认缺失项符合预期，出现异常时弃用本轮未完成的模型副本，换新目录重做。
+
+```sh
+"$base/env/bin/python" - "$KB_HOME" "$run/model-db" <<'PY'
+from contextlib import closing
+from pathlib import Path
+import hashlib, sqlite3, sys
+
+root, out = map(Path, sys.argv[1:])
+out.mkdir(mode=0o700)
+for name in ("model_usage.sqlite", "title_vectors.sqlite"):
+    src, dst = root / name, out / name
+    if src.is_symlink():
+        raise SystemExit("unexpected link: " + name)
+    if not src.exists():
+        print("absent", name)
+        continue
+    with closing(sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)) as original:
+        with closing(sqlite3.connect(dst)) as copy:
+            original.backup(copy)
+            if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise SystemExit("integrity check failed: " + name)
+    with dst.open("rb") as data:
+        print(hashlib.file_digest(data, "sha256").hexdigest(), name)
+PY
+```
+
+### 校验和恢复
+
+从独立回执读取 `MANIFEST_SHA256`。`verify-backup` 可在第二台机器或只读介质上离线执行，核对清单、修订指针、数量、原件长度与摘要。省略摘要参数仅验证目录内部一致性，返回 `pinned: false`。备份目录须完整、关闭且保持只读，禁止在其中初始化、迁移或创建恢复库。
+
+```sh
+"$kb" verify-backup "$run/snapshot" --manifest-sha256 "$MANIFEST_SHA256"
+```
+
+恢复演练使用隔离环境，正式恢复前暂停全部服务和写入者。执行 `restore` 时让 `KB_HOME` 继续指向**最新授权清单**。目标必须是备份外未使用的新路径。
+
+```sh
+recovered="$base/state-recovered-$(date -u +%Y%m%dT%H%M%SZ)"
+"$kb" restore "$run/snapshot" "$recovered" --manifest-sha256 "$MANIFEST_SHA256"
+KB_HOME="$recovered" "$kb" verify
+```
+
+- 核对 `pinned: true`、`ready`、`history` 与 `failed`，复查当前和历史引用。不同库、文档或修订有分歧、当前源码提交不同、来源快照已变化时均拒绝恢复。即使正文不变，来源推进到新提交后也应重新备份。
+- 仅发生撤权或下架时，恢复过程合并最新权限、删除、集合策略和审计。会话和旧游标失效。拿不到最新授权与撤回记录时，禁止直接用历史备份开放服务。
+- 恢复模型调用前，复核独立记录的摘要和数据库完整性。仅将停服时的最新计量副本以 0600 放到新状态目录的 `model_usage.sqlite`，可同时放回匹配的 `title_vectors.sqlite`。禁止覆盖运行库或用旧计量回退额度。计量无法确认时先保持模型关闭。
+- 复查授权和撤回状态，将所有已安装单元与运维终端的 `KB_HOME` 一起切到验收通过的新目录，重新加载单元，再启动 API、解析及所需的标题进程。保留旧目录，按[服务验收](#服务验收)复验后恢复写入。若需切回，重新核对期间的授权、修订和用量变化。
+- 单篇更正优先用带预期修订的回滚。删除时使用管理接口下架，保留历史引用的审计。
