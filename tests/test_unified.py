@@ -1,5 +1,7 @@
 """One entry point, separate scopes and exact evidence for each caller."""
 
+import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -9,6 +11,7 @@ from fastapi import HTTPException
 from kb import indexes, knowledge, recovery, semantic, vectors, worker
 from kb.app import create_app
 from kb.center import CENTER, INTERNAL, portal_url
+from kb.client import center as directory_client
 from kb.client import fetch_original
 from kb.db import transaction
 from kb.originals import publish, stage
@@ -192,6 +195,16 @@ def test_discovery_copies_and_catalog_cursors(site):
     assert (
         site.post(URL, json={**args, "q": "changed", "cursor": first["next_cursor"]}).status_code == 409
     )
+
+
+@pytest.mark.parametrize("flags", [[], ["--mcp"]])
+def test_internal_directory_cli_uses_search(site, monkeypatch, capsys, flags):
+    monkeypatch.setattr(directory_client, "client", lambda **kwargs: nullcontext(site))
+    expected = ask(site, mode="catalog", collections=[INTERNAL])["catalog"]
+    assert directory_client.directory(expected, INTERNAL) == expected
+    assert directory_client.main(["--internal", "--lan-readonly", *flags]) == 0
+    response = json.loads(capsys.readouterr().out)
+    assert response == expected
 
 
 def test_grants_are_checked_per_operation(site, key):

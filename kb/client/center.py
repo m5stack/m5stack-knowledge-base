@@ -66,7 +66,10 @@ def directory(data, collection="docs-center"):
 
 def main(argv=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--mcp", action="store_true", help="Use the docs_center MCP tool")
+    parser.add_argument("--mcp", action="store_true", help="Use MCP for the selected directory")
+    parser.add_argument(
+        "--internal", action="store_true", help="Inspect internal services and tutorials"
+    )
     lan_option(parser)
     args = parser.parse_args(argv)
     try:
@@ -74,16 +77,25 @@ def main(argv=None):
     except (KeyError, ValueError, OSError, httpx.InvalidURL):
         return configuration_error(args.lan_readonly)
     try:
-        with http:
+        with http as connection:
             if args.lan_readonly:
-                verify_reader(http)
-            raw = (
-                metadata(http, True, "docs_center", {})
-                if args.mcp
-                else checked(http.get("/api/v1/center")).json()
-            )
-            result = directory(raw)
-            guard_output(http, result)
+                verify_reader(connection)
+            if args.internal:
+                query = {"mode": "catalog", "collections": ["internal-docs"]}
+                raw = (
+                    metadata(connection, True, "search", query)
+                    if args.mcp
+                    else checked(connection.post("/api/v1/search", json=query)).json()
+                )
+                result = directory(raw["catalog"], "internal-docs")
+            else:
+                raw = (
+                    metadata(connection, True, "docs_center", {})
+                    if args.mcp
+                    else checked(connection.get("/api/v1/center")).json()
+                )
+                result = directory(raw)
+            guard_output(connection, result)
     except Failure as exc:
         result = exc.report
     except (OSError, httpx.HTTPError, httpx.InvalidURL, httpx.StreamError):
