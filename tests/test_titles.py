@@ -127,6 +127,79 @@ def test_sensitive_title_not_exported(text):
     assert not titles.public_text(text)
 
 
+@pytest.mark.parametrize("sealed", [True, False])
+def test_subset_validation_only_visits_requested_assets(sealed):
+    with closing(sqlite3.connect(":memory:")) as db:
+        knowledge.init_index(db)
+        for sid in ("s1", "excluded", "s3"):
+            asset = page(asset_id=sid)
+            knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+
+        # Observe actual SQLite row visits, independently of query text or timing.
+        seen = set()
+
+        def visited(table, sid):
+            seen.add((table, sid))
+            return True
+
+        db.create_function("visited", 2, visited)
+        tables = ("extracted", "titles", "table_headers", "title_seals")
+        for table in tables:
+            db.execute(
+                f"CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} "
+                f"WHERE visited('{table}', asset_id)"
+            )
+        db.execute("PRAGMA query_only=ON")
+        assert titles.valid(db, [], sealed=sealed)
+        assert not seen
+        requested = ["s1", "s3", "s1"]
+        assert titles.valid(db, iter(requested), sealed=sealed)
+        read = tables if sealed else tables[:2]
+        assert seen == {(table, sid) for table in read for sid in requested}
+        assert not titles.valid(db, requested, exact=True, sealed=sealed)
+        assert titles.valid(db, [*requested, "excluded"], exact=True, sealed=sealed)
+
+
+@pytest.mark.parametrize(
+    "orphan",
+    [
+        "INSERT INTO table_headers VALUES('other', 2, 1)",
+        "INSERT INTO title_seals VALUES('other', 'bad')",
+    ],
+)
+def test_only_exact_sealed_validation_rejects_unrelated_header_or_seal(orphan):
+    with closing(sqlite3.connect(":memory:")) as db:
+        knowledge.init_index(db)
+        asset = page()
+        knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+        db.execute(orphan)
+        assert titles.valid(db, ["s1"])
+        assert titles.valid(db, ["s1"], exact=True, sealed=False)
+        assert not titles.valid(db, ["s1"], exact=True)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "DELETE FROM extracted WHERE asset_id='s1'",
+        "UPDATE extracted SET text='short' WHERE asset_id='s1'",
+        "DELETE FROM titles WHERE asset_id='s1' AND kind='document'",
+        "UPDATE titles SET text_hash='bad' WHERE asset_id='s1'",
+    ],
+)
+def test_unsealed_subset_still_requires_valid_titles_and_line_bounds(damage):
+    with closing(sqlite3.connect(":memory:")) as db:
+        knowledge.init_index(db)
+        for sid in ("s1", "s2"):
+            asset = page(asset_id=sid)
+            knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+        db.execute(damage)
+        for sealed in (True, False):
+            assert titles.valid(db, ["s2"], sealed=sealed)
+            assert not titles.valid(db, ["s1", "s2"], sealed=sealed)
+            assert not titles.valid(db, ["s2", "missing"], sealed=sealed)
+
+
 @pytest.mark.parametrize(
     "corruption",
     [
@@ -145,6 +218,8 @@ def test_a_plausible_but_incomplete_title_catalog_is_not_a_rollback_candidate(co
         assert titles.valid(db, ["s1"], exact=True)
         db.execute(corruption)
         assert not titles.valid(db, ["s1"], exact=True)
+        assert not titles.valid(db, ["s1"])
+        assert titles.valid(db, ["s1"], sealed=False)
 
 
 def test_table_fields_count_only_in_title_bm25_and_coverage():

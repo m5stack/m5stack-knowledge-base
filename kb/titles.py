@@ -144,15 +144,20 @@ def valid(db, asset_ids, *, exact=False, sealed=True):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='titles'").fetchone():
         return False
     expected = set(asset_ids)
+    # Exact validation must see stray rows. For a subset, restrict both sides
+    # before SQLite counts lines or returns titles. ?1 reuses one bound ID list.
+    scope = "" if exact else " WHERE asset_id IN (SELECT value FROM json_each(?1))"
+    params = () if exact else (json.dumps(sorted(expected)),)
     roots = set()
     records = {}
     bounds = {}
     for sid, kind, line, name, source, breadcrumb, checksum, lines in db.execute(
-        """WITH sizes AS MATERIALIZED (
-            SELECT asset_id,length(text)-length(replace(text,char(10),''))+1 AS n FROM extracted
+        f"""WITH sizes AS MATERIALIZED (
+            SELECT asset_id,length(text)-length(replace(text,char(10),''))+1 AS n FROM extracted{scope}
         )
         SELECT t.asset_id,kind,line,label,source,breadcrumb,text_hash,n FROM titles t
-        LEFT JOIN sizes USING(asset_id)"""
+        LEFT JOIN sizes USING(asset_id){scope}""",
+        params,
     ):
         if sid not in expected:
             if exact:
@@ -171,7 +176,7 @@ def valid(db, asset_ids, *, exact=False, sealed=True):
     if roots != expected or not sealed:
         return roots == expected
     headers = {}
-    for sid, line, first in db.execute("SELECT * FROM table_headers"):
+    for sid, line, first in db.execute("SELECT * FROM table_headers" + scope, params):
         if sid not in expected:
             if exact:
                 return False
@@ -179,7 +184,7 @@ def valid(db, asset_ids, *, exact=False, sealed=True):
         if not 1 <= first < line <= bounds[sid]:
             return False
         headers.setdefault(sid, []).append((sid, line, first))
-    checksums = dict(db.execute("SELECT * FROM title_seals"))
+    checksums = dict(db.execute("SELECT * FROM title_seals" + scope, params))
     if exact and set(checksums) != expected:
         return False
     return all(checksums.get(sid) == _seal(records[sid], headers.get(sid, [])) for sid in expected)
