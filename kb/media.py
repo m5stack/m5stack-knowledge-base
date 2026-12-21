@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import catalog
+from . import catalog, pdf_query
 
 IMAGES = "product-images"
 PDFS = "product-pdfs"
@@ -102,13 +102,13 @@ _EXAMPLE = re.compile(
 _BLOCK = re.compile(r"积木|图形化|(?:\b|\.)(?:m5f2|blockly|blocks?)\b", _FLAGS)
 _CODE = re.compile(r"(?:Micro)?Python|\.py\b|代码|源码", _FLAGS)
 _PAGE = re.compile(r"第\s*([0-9]{1,4})\s*页|\bpage\s+([0-9]{1,4})\b", _FLAGS)
-_LOCATION = re.compile(r"第几页|哪一?页|页码|\b(?:what|which) page\b", _FLAGS)
+_LOCATION = pdf_query.LOCATION
 _ASK = re.compile(r"下载|给我|取回|发我|文件|工程|查找|列出|\b(?:download|files?|projects?)\b", _FLAGS)
 
 
 def page_number(q):
     match = _PAGE.search(q)
-    if match and (_PDF.search(q) or _SCHEMATIC.search(q) or _MANUAL.search(q)):
+    if match and (_PDF.search(q) or _SCHEMATIC.search(q) or _MANUAL.search(q) or _PROTOCOL.search(q)):
         return int(match[1] or match[2])
     return None
 
@@ -433,9 +433,21 @@ def pdf_candidates(assets, q):
         for a in rows
         if a.get("filename") and a["filename"].casefold() in folded
     }
+    # Some Markdown clients copy "&amp;" from an escaped link label. A
+    # literal file takes precedence. Never decode paths or arbitrary entities.
+    if not exact and "&amp;" in q:
+        text = q = q.replace("&amp;", "&")
+        folded = q.casefold()
+        exact = {
+            a["filename"].casefold()
+            for a in rows
+            if a.get("filename") and a["filename"].casefold() in folded
+        }
     if exact:
         longest = max(exact, key=len)
-        if not re.search(r"(?<![a-z0-9._+/-])" + re.escape(longest) + r"(?![a-z0-9._+-])", q, _FLAGS):
+        if not re.search(
+            r"(?<![a-z0-9._+/\\-])" + re.escape(longest) + r"(?![a-z0-9_+/-]|\.[a-z0-9_+-])", q, _FLAGS
+        ):
             return [], q, {}
         selected["filename"] = longest
         text = re.sub(re.escape(longest), " ", text, flags=_FLAGS)
@@ -451,6 +463,9 @@ def pdf_candidates(assets, q):
         text = _BLOCK_DIAGRAM.sub(" ", text)
     elif _SCHEMATIC.search(text):
         selected["kind"] = "schematic_pdf"
+        # A block diagram is an independent original, even when the source
+        # stores it under the same collection and file type as the schematic.
+        rows = [r for r in rows if r.get("role") != "block_diagram"]
         if part := _board_part(text):
             rows = matching_attachments(rows, {DRAWINGS}, text)
             selected["role"] = part[0]
@@ -514,7 +529,7 @@ def pdf_candidates(assets, q):
 def page_hits(db, assets, request, limit):
     from . import knowledge
 
-    q = request["q"]
+    q, phrases = pdf_query.quoted(request["q"])
     rows, text, selected = pdf_candidates(assets, q)
     n = page_number(q)
     hits = []
@@ -522,14 +537,8 @@ def page_hits(db, assets, request, limit):
     if n is not None:
         # Require a declared document identity. Page numbers are local to a
         # revision; an unknown SKU is never an alias for a visible sibling.
-        first = _PAGE.split(text, 1)[0]
-        qualifier = _PDF.sub(" ", _MANUAL.sub(" ", _SCHEMATIC.sub(" ", first)))
-        qualifier = re.sub(
-            r"查阅|看看|阅读|请|打开|核对|帮我|文件|原件|原图|定位|查找|查看|翻到|跳到|规格|数据|中的|中|的|里|上|从|读|看|在|第|(?:\b(?:please|open|read|from|in|the|show|on|of|me)\b)",
-            " ",
-            qualifier,
-            flags=_FLAGS,
-        )
+        numbered = list(_PAGE.finditer(text))
+        qualifier = pdf_query.page_qualifier(_PAGE.sub(" ", text), phrases)
         bound = request.get("filters", {}).keys() & {
             "product",
             "sku",
@@ -538,7 +547,7 @@ def page_hits(db, assets, request, limit):
             "filename",
             "path",
         } or selected.keys() & {"sku", "product", "subject", "filename"}
-        if not bound or re.search(r"[a-z0-9\u3400-\u9fff]", qualifier, _FLAGS):
+        if not bound or len(numbered) != 1 or qualifier is None:
             rows = []
         if len(rows) > 1 and n > 0:
             return {
@@ -548,7 +557,20 @@ def page_hits(db, assets, request, limit):
                 "clarification": "有多份 PDF，请指定原件文件名、型号或硬件版本后再查页码。",
                 "resolved_filters": {**request.get("filters", {}), **selected},
             }
-    if n is not None and n > 0:
+    if n is not None and n > 0 and (phrases or qualifier):
+        # A numbered question with content must match that same physical
+        # page. Do not return its first chunk or search neighbouring pages.
+        if rows:
+            hits, count = knowledge._page_evidence(
+                db,
+                {a["asset_id"]: a for a in rows},
+                qualifier,
+                limit,
+                bound=True,
+                phrases=phrases,
+                page=n,
+            )
+    elif n is not None and n > 0:
         for a in rows:
             row = db.execute(
                 """SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
@@ -571,9 +593,8 @@ def page_hits(db, assets, request, limit):
                     }
                 )
     elif n is None and rows:
-        text = re.sub("提到|可以找到|(?:能|可)?找到|哪一页写了|有关于|写着", " ", text)
         hits, count = knowledge._page_evidence(
-            db, {a["asset_id"]: a for a in rows}, text, limit, bound=True
+            db, {a["asset_id"]: a for a in rows}, text, limit, bound=True, phrases=phrases
         )
     return {
         "outcome": "found" if hits else "insufficient_evidence",

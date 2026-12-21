@@ -15,7 +15,19 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter, defaultdict
 
-from . import lexical, literal, media, packaging, pdf_index, prose, technical, titles, uiflow, variants
+from . import (
+    lexical,
+    literal,
+    media,
+    packaging,
+    pdf_index,
+    pdf_query,
+    prose,
+    technical,
+    titles,
+    uiflow,
+    variants,
+)
 from .catalog import (
     _BRAND,
     _skus,
@@ -1009,13 +1021,13 @@ def _related(db, scope, members, resolved, rest, unknown, limit):
     return response
 
 
-PAGE_REQUEST = re.compile(r"第几页|哪一?页|页码|\b(?:what|which) page\b", re.IGNORECASE | re.ASCII)
+PAGE_REQUEST = pdf_query.LOCATION
 UNRESOLVED_TARGET = re.compile(
     r"(?:不存在|未知|另[一外]?|其他|其它|不同)(?:个|一[个款台块])?的?(?:新)?(?:型号|板子|开发板|产品|设备|模块)"
 )
 
 
-def _page_evidence(db, scope, rest, limit, *, bound=False):
+def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None):
     """Return only passages with a physical PDF page and the actual search terms."""
     # A component owns the manual. The product and SKU constrain which
     # manuals apply, but need not appear as text inside the manufacturer's PDF.
@@ -1045,23 +1057,57 @@ def _page_evidence(db, scope, rest, limit, *, bound=False):
     for key in ("path", "filename"):
         if key in selected:
             text = text.replace(fold(selected[key]), " ")
-    focus = re.sub(
-        r"帮我|请问|查一下|原理图|数据手册|手册|规格书|所在|位于|出现在|"
-        r"的|在|上|里|中|第|是|见|"
-        r"(?a:\b(?:the|a|of|in|on|show[s]?|list[s]?|mention[s]?|is|are|does|appear|"
-        r"schematics?|datasheet|manual|pdf|contain[s]?)\b)",
-        " ",
-        text,
-    )
+    focus = pdf_query.focus(text)
     terms = list(dict.fromkeys(_WORD.findall(focus)))
-    if not terms or len(terms) > 16:
+    if len(terms) + len(phrases) > 16:
         return [], 0
-    probes = [re.compile(r"(?<![a-z0-9_])" + re.escape(t) + r"(?![a-z0-9_])") for t in terms]
+    probes = [pdf_query.literal(t) for t in (*phrases, *terms)]
+    if not probes:
+        return [], 0
+
+    # A schematic or a wide table can put the requested labels in different
+    # chunks. Combine only hits in the same authorized original and physical
+    # page. Keep one real excerpt and its own line range, never a joined quote.
+    grouped = len(probes) > 1 and len(pdfs) <= 16
+    coverage = {}
+    direct = set()
+    complete = (1 << len(probes)) - 1
 
     def supports(row, _):
-        return bool(row["page"]) and all(p.search(fold(row["snippet"])) for p in probes)
+        if not row["page"] or (page is not None and row["page"] != page):
+            return False
+        snippet = pdf_query.normalized(row["snippet"])
+        if not grouped:
+            return all(p.search(snippet) for p in probes)
+        key = (row["asset_id"], row["page"])
+        seen = sum(1 << i for i, p in enumerate(probes) if p.search(snippet))
+        if seen:
+            coverage[key] = coverage.get(key, 0) | seen
+        if seen == complete:
+            direct.add(key)
+            return True
+        return False
 
-    return _passages(db, pdfs, " ".join(terms), limit, support=supports, pages=True)
+    query = " ".join((*phrases, *terms))
+    if len(pdfs) <= 16:
+        # OCR or typeset labels can be indexed as separate Han characters.
+        # Include those postings for recall, but require the entire phrase.
+        query += " " + " ".join(re.findall(r"[\u3400-\u9fff]", query))
+    found = _passages(db, pdfs, query, limit, support=supports, pages=True)
+    split = {key for key, seen in coverage.items() if seen == complete} - direct
+    if not split:
+        return found
+
+    def cooccurs(row, _):
+        key = (row["asset_id"], row["page"])
+        if key not in split and key not in direct:
+            return False
+        snippet = pdf_query.normalized(row["snippet"])
+        if key in split:
+            return bool(probes[0].search(snippet))
+        return all(p.search(snippet) for p in probes)
+
+    return _passages(db, pdfs, query, limit, support=cooccurs, pages=True)
 
 
 def query(
