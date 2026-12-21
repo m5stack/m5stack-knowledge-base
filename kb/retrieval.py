@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import center, knowledge, literal, semantic, titles, uiflow, variants
+from . import center, knowledge, literal, media, semantic, titles, uiflow, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -170,9 +170,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
     index_generation = snapshot.index
+    physical = (
+        mode == "search" and not related and not body.attribute.strip() and media.page_request(body.q)
+    )
     if (
         mode == "search"
         and "uiflow2-docs" in allowed
+        and not physical
         and not body.attribute.strip()
         and not related
         and uiflow.explicit(body.q)
@@ -187,15 +191,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             mode == "search"
             and not related
             and not body.attribute.strip()
-            and not (
-                knowledge.PAGE_REQUEST.search(body.q)
-                and re.search(
-                    r"\.pdf\b|原理图|数据手册|\b(?:schematic|datasheet)\b",
-                    body.q,
-                    re.IGNORECASE | re.ASCII,
-                )
-                and set(allowed) - center.GUIDES
-            )
+            and not (physical and set(allowed) - center.GUIDES)
             and (guide := center.manual(store, db, allowed, body, search_text=True))
             and not _product_field(store, db, allowed, body)
         ):
@@ -203,17 +199,27 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             # unrelated product claims and must not fall through to a model.
             return _guides(store, db, user, body, snapshot, guide)
         allowed = [name for name in allowed if name not in center.GUIDES]
+    allowed = media.text_scope(allowed, body, mode)
     visible = by_collection(store, db, allowed)
     rows = filter_assets(visible, body.filters, body.include_history)
-    series = knowledge.series_in_query(rows, body.q)
-    # Do not discard suffix variants before the model clarification step.
-    partial = variants.partial_family(
-        rows,
-        body.q,
-        selected=bool(body.filters.get("product") or body.filters.get("sku")),
-        series=series,
+    physical = physical and any(
+        a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
     )
-    if partial is not None:
+    series = None if physical else knowledge.series_in_query(rows, body.q)
+    # Do not discard suffix variants before the model clarification step.
+    partial = (
+        None
+        if physical
+        else variants.partial_family(
+            rows,
+            body.q,
+            selected=bool(body.filters.get("product") or body.filters.get("sku")),
+            series=series,
+        )
+    )
+    if physical:
+        rows = [r for r in rows if r.get("path", "").lower().endswith(".pdf")]
+    elif partial is not None:
         rows = [a for a in rows if knowledge._owner(a) in partial[0]]
     elif series:
         rows = filter_assets(rows, {"series": series}, body.include_history)
@@ -246,10 +252,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     try:
         with store.connect(index=True) as idx:
             context = {}
-            result = knowledge.query(
-                idx, list(candidates.values()), body.model_dump(), mode, members=rows, context=context
-            )
-            semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
+            if physical:
+                result = media.page_hits(idx, list(candidates.values()), body.model_dump(), body.limit)
+                result["retrieval"] = semantic.local(body.retrieval, "pdf_pages")
+            else:
+                result = knowledge.query(
+                    idx,
+                    list(candidates.values()),
+                    body.model_dump(),
+                    mode,
+                    members=rows,
+                    context=context,
+                )
+                semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
             terms = context.get("related_terms", body.q or body.attribute)
             titles.score(idx, terms, result["results"], knowledge._tokens)
             if result.get("identification"):

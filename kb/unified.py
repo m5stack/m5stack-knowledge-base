@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import center, center_search, knowledge, portal, semantic, technical, uiflow
+from . import center, center_search, knowledge, media, portal, semantic, technical, uiflow
 from .catalog import file_location_target, names_in_query, resolve_query, shared_target
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, named_file
@@ -61,7 +61,11 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 
 def _file_request(q):
-    if knowledge.PAGE_REQUEST.search(q) or uiflow.explicit(q):
+    if media.page_request(q):
+        return False
+    if media.media_terms(q):
+        return True
+    if uiflow.explicit(q):
         return False
     if _REFERENCE.match(q) and re.search(r"[，,；;。]\s*\S", q):
         # A reference followed by a question still asks for the evidence.
@@ -113,6 +117,7 @@ def _pair(q):
         or _INTRO.match(q)
         or "结构文件" in q
         or "手册" in q
+        or media.media_terms(q)
         or ("." in q and named_file(q))
     ):
         return None
@@ -138,7 +143,10 @@ def _pair(q):
             if _file_request(text):
                 continue
             if not (
-                _DELIVERABLE.search(file) or named_file(file) or (direct and _FILE_TARGET.search(file))
+                _DELIVERABLE.search(file)
+                or media.media_terms(file)
+                or named_file(file)
+                or (direct and _FILE_TARGET.search(file))
             ):
                 continue
             if direct or _QUESTION.search(text) or requested_keys(text, ""):
@@ -151,7 +159,14 @@ def _inherit(store, db, user, body, grant, text, other):
     if named_file(text) or named_file(other):
         return text
     authorized = user.restrict(grant, body.collections, body.filters)
-    assets = by_collection(store, db, [n for n in authorized if n not in center.GUIDES])
+    allowed = [n for n in authorized if n not in center.GUIDES]
+    if grant == "files.read":
+        allowed, _ = media.files(
+            allowed, {"q": text, "filters": body.filters, "collections": body.collections}, False
+        )
+    else:
+        allowed = media.text_scope(allowed, body, "search")
+    assets = by_collection(store, db, allowed)
     if not names_in_query(assets, text):
         names, product, rest = shared_target(assets, other)
         if not names and grant == "files.read" and not body.filters:

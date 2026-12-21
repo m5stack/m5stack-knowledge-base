@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center
+from . import center, media
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import _skus, _spelling, filter_assets, resolve_query, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
@@ -226,7 +226,8 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
                 "source_rev": notice_revision,
                 **dict(document),
             }
-    sources = item.pop("product_sources", None) or item.pop("protocol_sources", None)
+    drawings = item.pop("drawing_sources", None)
+    sources = item.pop("product_sources", None) or item.pop("protocol_sources", None) or drawings
     if sources and "products-docs" in user.allowed("text.read"):
         _shared_sources(db, {} if pages is None else pages, sources, item, filters or {})
     if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
@@ -259,10 +260,12 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
                 item["evidence_path"] = path
             if line is not None:
                 item["evidence_line"] = line
-                if origin in user.allowed("text.read") and (
-                    cite := _citation(ref, origin, revision or item["source_rev"], line)
+                if (
+                    origin in user.allowed("text.read")
+                    and (cite := _citation(ref, origin, revision or item["source_rev"], line))
+                    and not (drawings and item.get("source_unavailable"))
                 ):
-                    item["source_citation"] = cite
+                    item.setdefault("source_citation", cite)
     if item["availability"] == "available":
         p = blob_path(store, item["sha256"])
         try:
@@ -318,7 +321,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     # A known filename, even a versioned or multilingual one, must pass
     # catalog checks. A guide merely mentioning its stems is not that file.
     literal = named_file(query.q)
-    guide = None if literal else center.manual(store, db, allowed, query)
+    attachment = not literal and media.media_terms(query.q)
+    guide = None if literal or attachment else center.manual(store, db, allowed, query)
     if guide:
         if guide == center.INTERNAL:
             from .portal import rank_files
@@ -339,8 +343,14 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         # Do not feed thousands of incidental tutorial aliases into hardware disambiguation.
         if query.q.strip() and not literal and not query.filters.get("path"):
             allowed = [name for name in allowed if name not in center.GUIDES]
+        allowed, raw = media.files(allowed, raw, literal)
         assets = by_collection(store, db, allowed)
+        if attachment and attachment[0] == {media.UIFLOW}:
+            # A same-named API manual cannot override an example filename.
+            assets = [a for a in assets if a.get("role") == "example"]
         result = select_files(assets, raw)
+        if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
+            media.same_original(result)
     if result["outcome"] == "not_found" and user.allowed("search") and not guide:
         from .retrieval import follow_component
 

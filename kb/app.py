@@ -205,7 +205,7 @@ def create_app(store: Store | None = None):
                 "X-Frame-Options": "DENY",
                 "Content-Security-Policy": (
                     "default-src 'self'; script-src 'self'; style-src 'self'; "
-                    "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; "
+                    "img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; "
                     "base-uri 'none'; form-action 'self'"
                 ),
             }
