@@ -105,6 +105,8 @@ def _refresh_catalog(cache, db):
             and all(delta >= 0 for delta in changes.values())
         ):
             changed = {key for key, delta in changes.items() if delta}
+            if media.PRODUCTS in changed:
+                changed.add(media.PROTOCOLS)
             cache.pop("pdf_proofs", None)
             cache.pop("portal_index", None)
             for key in changed:
@@ -177,7 +179,10 @@ def by_collection(store, db, allowed, *, indexed=False):
         parts = store.catalog["parts"]
         for name in allowed:
             if name not in parts:
-                parts[name] = CatalogView(sections[name])
+                rows = sections[name]
+                if name == media.PROTOCOLS:
+                    rows = _current_protocols(db, rows)
+                parts[name] = CatalogView(rows)
         view = CatalogView.combine(parts[name] for name in allowed)
         if len(views) >= 16:
             del views[next(iter(views))]
@@ -187,6 +192,54 @@ def by_collection(store, db, allowed, *, indexed=False):
 
 def link(asset_id):
     return {"original": f"/api/v1/files/{asset_id}/original"}
+
+
+def _current_protocols(db, rows):
+    """Prune invalidated bindings even during the gap between two sync steps.
+
+    A protocol-only library can have its own standalone files. As soon as
+    product pages are managed here, check each pinned relationship against
+    the current manifest. Never use one valid parent to validate a sibling.
+    """
+    if (
+        not rows
+        or not db.execute(
+            "SELECT 1 FROM documents WHERE collection=? LIMIT 1", (media.PRODUCTS,)
+        ).fetchone()
+    ):
+        return rows
+
+    def current(source):
+        if not source.get("evidence_path"):
+            return True
+        ref = _evidence_page(
+            db,
+            media.PRODUCTS,
+            source["evidence_path"],
+            source.get("evidence_source_rev"),
+            source.get("evidence_sha256"),
+        )
+        return ref and all(ref[k] == source.get(k) for k in ("product", "sku"))
+
+    result = []
+    for item in rows:
+        if peers := item.get("protocol_sources"):
+            live = [source for source in peers if current(source)]
+            if not live:
+                continue
+            if len(live) != len(peers):
+                # Grouped labels on an attachment still describe the
+                # original publication. Keep them only for validation.
+                item = dict(
+                    item,
+                    protocol_sources=live,
+                    related_products=[x["product"] for x in live],
+                    _published_codes=tuple(x["sku"] for x in peers),
+                )
+        elif not current(item):
+            continue
+        result.append(item)
+    return result
 
 
 def _evidence_page(db, collection, path, revision, sha, historical=False):
@@ -268,7 +321,7 @@ def _shared_sources(db, pages, sources, item, filters):
 
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None):
-    item = {k: v for k, v in asset.items() if k != "indexed_version"}
+    item = {k: v for k, v in asset.items() if k not in {"indexed_version", "_published_codes"}}
     # Several separately cited product paths may contain the very same
     # export. Keep their IDs and citations separate. Only report equality
     # inside the authorized collection, without disclosing sibling names.
@@ -622,7 +675,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             media.order_attachments(result, query.q)
             if result["outcome"] == "not_found":
                 _page_choices(db, user, assets, query, raw, result)
-            if attachment[1].get("role") == "manual" and query.selection != "list":
+            if attachment[1].get("role") == "manual":
                 media.review_handbook(result)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result, assets, query.q)

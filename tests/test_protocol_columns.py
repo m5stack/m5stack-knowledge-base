@@ -192,7 +192,9 @@ def test_no_spill_across_pin_version_or_value(ask, q):
 
 def test_implicit_route_requires_authorized_identity_and_stays_inside_filters(ask, client, key):
     q = "RotorDrive7 P1 极性默认值"
-    assert ask("RotorDrive7 I2C 协议")["results"][0]["citation"]["line_start"] == 3
+    intro = ask("RotorDrive7 I2C 协议")["results"][0]
+    assert intro["citation"]["line_start"] == 3 and intro["citation"]["line_end"] == 7
+    assert "0x33" in intro["snippet"] and "Wire_A" not in intro["snippet"]
     assert ask("RotorDrive7 I2C 协议默认地址")["results"][0]["citation"]["line_start"] == 7
     reply = ask("What is the default I2C address in the M994-R protocol?")
     assert reply["results"][0]["citation"]["line_start"] == 7

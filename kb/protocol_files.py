@@ -28,7 +28,8 @@ _OWNER = re.compile(
     r"^(?:请|帮我|给我|发我|把|下载|取回|列出|查看|查找|获取|查一下|找一下|"
     r"(?:please |list |download |get |show |me |the |all )|\s)+"
 )
-_BUS = re.compile(r"\b(?:i2c|uart|esp[- ]?now|at|rs-?485|can)\b|串口", _FLAGS)
+_BUS = re.compile(r"\b(?:i2c|uart|esp[- ]?now|at|rs-?485|can|spi|i2s|modbus)\b|串口", _FLAGS)
+_VERSION = re.compile(r"(?<![a-z0-9])v[ ]?\d+(?:\.\d+)*(?![.a-z0-9])", _FLAGS)
 _NESTED = re.compile(r"协议(?:文档|页|正文)|\bprotocol pages?\b", _FLAGS)
 _DIRECT = re.compile(r"产品页|协议章(?:节)?|\bproduct pages?\b", _FLAGS)
 
@@ -162,6 +163,7 @@ def _matches(store, db, row, parent, page, owner, rest):
     if _DIRECT.search(rest) and embedded:
         return False
     firmware = "内置固件" in rest
+    requested = {_plain(bus) for bus in _BUS.findall(rest)}
     if firmware and (embedded or markdown):
         return False
     if not embedded and not markdown:
@@ -176,17 +178,47 @@ def _matches(store, db, row, parent, page, owner, rest):
         stem = protocol["path"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
         phrases = [title, stem]
         listed = {_plain(bus) for bus in _BUS.findall(title + " " + stem)}
-        if any(_plain(bus) not in listed for bus in _BUS.findall(rest)):
+        if not requested <= listed:
             return False
     if not markdown:
-        phrases.append(row.get("media", {}).get("label", ""))
+        label = row.get("media", {}).get("label", "")
+        phrases.append(label)
+        mentioned = {_plain(bus) for bus in _BUS.findall(label.replace("_", " "))}
+        # A request for the references *on* a given bus page includes
+        # all links on that page. A request for the protocol itself
+        # must not return a clearly different bus or a sibling product.
+        qualified = embedded and requested and not _NESTED.search(rest)
+        if qualified:
+            if mentioned and not requested <= mentioned:
+                return False
+            named = {
+                p["product"]
+                for p in parent.get("protocol_sources", ())
+                if re.search(
+                    r"(?<![a-z0-9])" + re.escape(p["product"]) + r"(?![a-z0-9])", label, _FLAGS
+                )
+            }
+            if named and owner["product"] not in named:
+                return False
+        if not embedded and row["collection"] != media.IMAGES and not requested <= mentioned:
+            return False
     target = _plain(_target(rest))
     qualifier = target.removeprefix("协议").removesuffix("协议")
-    if firmware or (not embedded and not markdown and qualifier and row["collection"] == media.IMAGES):
+    diagram = not qualifier and re.search(r"协议图(?!片)", rest)
+    if firmware or (
+        not embedded and not markdown and (diagram or qualifier) and row["collection"] == media.IMAGES
+    ):
         heading, caption = _context(store, db, page, owner)
         if firmware and heading != "内置固件":
             return False
         phrases.extend([heading, caption])
+        if not requested <= {_plain(bus) for phrase in phrases for bus in _BUS.findall(phrase)}:
+            return False
+    if diagram and not any(re.search("协议图|时序|寄存器|帧格式|数据帧", phrase) for phrase in phrases):
+        return False
+    versions = {_plain(v) for v in _VERSION.findall(rest)}
+    if versions and not versions <= {_plain(v) for phrase in phrases for v in _VERSION.findall(phrase)}:
+        return False
     if not qualifier:
         return True
     # A bus alone qualifies the parent protocol, not the device.
@@ -227,7 +259,10 @@ def select(store, db, assets, sources, query, *, citation):
             continue
         for owner in _owners(parent or row, targets, criteria):
             page = _proof(pages, owner)
-            if row["collection"] != media.PROTOCOLS and not page:
+            if row["collection"] == media.PROTOCOLS:
+                if query.evidence_collections and media.PRODUCTS not in query.evidence_collections:
+                    continue
+            elif not page:
                 continue
             if not _matches(store, db, row, parent, page, owner, rest):
                 continue

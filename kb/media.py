@@ -605,7 +605,8 @@ def protocol_parents(assets, proofs, *, images=False):
             # Compare the grouped label, then retain the original owner pairs.
             # Never turn individual slash-separated codes into new aliases.
             listed = {part.strip() for part in (row.get("sku") or "").split("/")}
-            codes = {part.strip() for s in sources for part in s["sku"].split("/")}
+            published = parent.get("_published_codes") or [s["sku"] for s in sources]
+            codes = {part.strip() for label in published for part in label.split("/")}
             if not codes or "" in codes or codes != listed:
                 continue
         elif not owner["product"] or owner["sku"] != row.get("sku"):

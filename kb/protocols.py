@@ -14,6 +14,11 @@ _BUS = {
     "UART": re.compile(r"\buart\b|串口", _FLAGS),
     "AT": re.compile(r"\bat(?=\s*(?:指令|命令|(?:控制)?协议|command|protocol|\+))", _FLAGS),
     "ESP-NOW": re.compile(r"\besp[-_ ]?now\b", _FLAGS),
+    "CAN": re.compile(r"\bcan\b", _FLAGS),
+    "SPI": re.compile(r"\bspi\b", _FLAGS),
+    "RS485": re.compile(r"\brs-?485\b", _FLAGS),
+    "I2S": re.compile(r"\bi2s\b", _FLAGS),
+    "MODBUS": re.compile(r"\bmodbus\b", _FLAGS),
 }
 _PROTOCOL = re.compile(r"协议|寄存器|通信指令|\b(?:protocols?|registers?|command format)\b", _FLAGS)
 _OTHER = re.compile(
@@ -78,6 +83,15 @@ def _in_product(db, rows, body):
             )
             level = 0
             matches = []
+            frame = rest.endswith("帧格式")
+            original = db.execute(
+                "SELECT text FROM extracted WHERE asset_id=? AND parser=?",
+                (page["asset_id"], parsers.PARSER_VERSION),
+            ).fetchone()
+            if not original:
+                return result
+            lines = original[0].splitlines()
+            command_table = False
             # Stay inside an actual Markdown section. A sibling table with
             # the same channel name cannot define a protocol command.
             for row in db.execute(
@@ -92,18 +106,39 @@ def _in_product(db, rows, body):
                         level = depth
                     elif depth <= level:
                         level = 0
+                    command_table = False
+                    # A heading and the first paragraph can share a chunk.
+                    text = text.partition("\n")[2].strip()
+                    if not text or row["line_start"] == row["line_end"]:
+                        continue
+                    row = dict(row, line_start=row["line_start"] + 1, snippet=text)
+                number = row["line_start"]
+                first_line = lines[number - 1].lstrip(" -*\t")
+                if not level or first_line.startswith(("<", "![", "[")):
                     continue
-                if not level or text.startswith(("<", "![", "- [", "[")):
+                table = text.startswith("|")
+                if not table:
+                    command_table = False
+                elif number < len(lines) and re.match(r"^\s*\|?\s*:?-{2,}:?\s*\|", lines[number]):
+                    command_table = bool(
+                        re.search("指令|命令|协议对象|帧格式|command|frame", text, _FLAGS)
+                    )
                     continue
+                if frame:
+                    if table and not command_table:
+                        continue
+                    if not (_HEX.search(text) or re.search("帧头|帧尾|数据帧|帧格式", text)):
+                        continue
                 if target:
                     first = text.strip("|").split("|", 1)[0].strip()
-                    if not text.startswith("|") or not first:
+                    if not table or not first:
                         continue
                     command = identity.normalized(first).casefold()
-                    if not target.endswith(command):
+                    if not target.endswith(command) or not _named(target, command):
                         continue
                     qualifier = target.removesuffix(command).strip()
-                    if qualifier and qualifier not in identity.normalized(row["heading"]).casefold():
+                    heading = identity.normalized(row["heading"]).casefold()
+                    if qualifier and not _named(heading, qualifier):
                         continue
                 matches.append(knowledge._passage(page, row, 0, {}))
                 if not target:
@@ -449,11 +484,16 @@ def search(db, rows, body):
         return result
     if names:
         selected["product"] = names[0]
+    if any(
+        catalog._spelling(selected[k]) != catalog._spelling(filters[k])
+        for k in selected.keys() & filters.keys()
+    ):
+        return {**result, "resolved_filters": filters}
     # Never let a protocol for another device or a different bus stand in
     # for the named product. Shared bindings must match the same product/SKU.
     if not names and not filters.keys() & {"product", "sku", "path", "asset_id"}:
         return result
-    candidates = catalog.filter_assets(rows, selected, True)
+    candidates = catalog.filter_assets(rows, {**selected, **filters}, True)
     buses = _buses(rest)
     if len(buses) > 1:
         return result
@@ -468,7 +508,11 @@ def search(db, rows, body):
     ids = _HEX.findall(text)
     narrowed = _HEX.sub(" ", text)
     narrowed = re.sub(r"\b\d+[ -]?bits?\b", " ", narrowed, flags=_FLAGS)
-    if knowledge.UNRESOLVED_TARGET.search(rest):
+    if knowledge.UNRESOLVED_TARGET.search(rest) or re.search(
+        r"[\u4e00-\u9fff]版(?!本号)|\b(?:old|new|legacy|latest)\s+(?:versions?|revisions?|firmware)\b",
+        rest,
+        _FLAGS,
+    ):
         return result
     column = _request(text)
     if column:
@@ -536,23 +580,45 @@ def search(db, rows, body):
         support=supports,
         preferred_literal=preferred,
     )
-    if not hits and not (spec or ids or words):
+    if not (spec or ids or words) and (not hits or hits[0]["snippet"].strip().startswith("#")):
         # Older protocol documents describe the interface under a numbered
         # heading. Prefer their first real interface row over a bare title.
         row = db.execute(
             """SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
             WHERE c.asset_id=? AND e.parser=? AND
-             (c.heading LIKE '%硬件接口' OR c.heading LIKE '%串口设置')
+             (c.heading LIKE '%基本信息' OR c.heading LIKE '%硬件接口' OR c.heading LIKE '%串口设置')
             ORDER BY c.line_start,c.id""",
             (candidates[0]["asset_id"], parsers.PARSER_VERSION),
         )
         for section in row:
-            if not re.fullmatch(r"(?:\d+[.、]?\s*)?(?:硬件接口|串口设置)", section["heading"]):
+            if not re.fullmatch(r"(?:\d+[.、]?\s*)?(?:基本信息|硬件接口|串口设置)", section["heading"]):
                 continue
             text = section["snippet"].strip()
-            if text.startswith(("#", "| 项目 |", "<", "![", "---")):
+            if text.startswith(("#", "<", "![", "---")) or re.match(
+                r"^\|\s*(?:项目|参数|设备|名称|类型)\s*\|", text
+            ):
                 continue
-            hits, total = [knowledge._passage(candidates[0], section, 0, {})], 1
+            if hits:
+                # Keep an existing citation anchored to the requested heading.
+                # Extend it only through a nearby row of that same section.
+                first = hits[0]
+                start = first["citation"]["line_start"]
+                end = section["line_end"]
+                if first["heading"] == section["heading"] and 0 < end - start <= 8:
+                    source = db.execute(
+                        "SELECT text FROM extracted WHERE asset_id=? AND parser=?",
+                        (candidates[0]["asset_id"], parsers.PARSER_VERSION),
+                    ).fetchone()
+                    lines = source[0].splitlines()[start - 1 : end]
+                    if not any(
+                        line.lstrip().startswith(("#", "<", "![", "~~~", "```")) for line in lines[1:]
+                    ):
+                        snippet = "\n".join(parsers._plain(line) for line in lines)
+                        if len(snippet) <= 800:
+                            first["snippet"] = snippet
+                            first["citation"]["line_end"] = end
+            else:
+                hits, total = [knowledge._passage(candidates[0], section, 0, {})], 1
             break
     if hits:
         result.update(results=hits, outcome="found", total=total)

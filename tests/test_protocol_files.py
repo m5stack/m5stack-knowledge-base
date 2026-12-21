@@ -200,6 +200,8 @@ def test_follow_both_sources_and_refuse_a_stale_binding(catalog, monkeypatch, mc
 
 
 def test_replaced_product_suppresses_only_its_own_binding(catalog, store):
+    for q in ("T1 UART 协议 Markdown", "T1 UART 通信协议"):
+        assert ask(catalog, q=q)["outcome"] == "found"
     by_name = {a["product"]: a for a in fixture.current(store, PRODUCTS)}
     page = by_name["Point"]
     with store.connect() as db, transaction(db):
@@ -215,6 +217,83 @@ def test_replaced_product_suppresses_only_its_own_binding(catalog, store):
     assert worker.run(store, once=True) == {"ready": 1}
     assert not ask(catalog, q="T1 通信协议附件")["files"]["results"]
     assert ask(catalog, q="U1 通信协议 PDF")["files"]["total"] == 1
+    for q in ("{} UART 协议 Markdown", "{} UART 通信协议", "{} 通信协议"):
+        assert ask(catalog, q=q.format("T1"))["outcome"] != "found"
+        assert ask(catalog, q=q.format("U1"))["outcome"] == "found"
+    assert "_published_codes" not in json.dumps(ask(catalog, q="U1 UART 协议 Markdown"))
+
+
+def test_filter_and_query_must_refer_to_the_same_owner_even_in_text(catalog):
+    for q in ("T1 通信协议", "T1 UART 通信协议", "T1 UART 协议 Markdown"):
+        for filters in ({"sku": "U1"}, {"product": "Tool"}):
+            assert ask(catalog, q=q, filters=filters)["outcome"] != "found"
+    for evidence in (PDFS, PROTOCOLS):
+        assert not ask(catalog, q="T1 UART 协议 Markdown", evidence_collections=[evidence])["files"][
+            "results"
+        ]
+    assert ask(catalog, q="T1 UART 协议 Markdown", evidence_collections=[PRODUCTS])["files"]["results"]
+
+
+def test_explicit_bus_is_more_specific_than_an_inventory_request(store, admin, tmp_path, monkeypatch):
+    doc = """# Scanner UART 协议 v2.11
+
+## 基本信息
+
+- 波特率 115200
+
+## 寄存器表
+
+| 地址 | 功能 |
+| --- | --- |
+| 0x81 | 运行 |
+
+[Point I2C Protocol](commands.pdf)
+[Tool 通信协议](tool.pdf)
+"""
+    point = """# Point
+
+## 通信协议
+
+### 固件更新
+
+![示例](flash.png)
+[Unit Scanner](scanner.pdf)
+"""
+    monkeypatch.setattr(fixture, "PROTOCOL", doc.encode())
+    folder = fixture.bundle(
+        tmp_path, monkeypatch, point + fixture.EMBED, "# Tool\n" + SECTION + fixture.EMBED
+    )
+    fixture.sync_products(store, folder)
+    fixture.pack(folder, {"flash.png": fixture.png(), "scanner.pdf": fixture.pdf("debug")})
+    fixture.pack(
+        folder,
+        {"commands.pdf": fixture.pdf("i2c"), "tool.pdf": fixture.pdf("tool")},
+        part="protocol-media",
+    )
+    fixture.apply(store, folder)
+    assert not worker.run(store, once=True).get("failed")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", ",".join(ALL))
+    with session(create_app(store)) as http:
+        for q in (
+            "T1 UART 协议 PDF",
+            "T1 协议中的 CAN PDF",
+            "T1 协议图",
+            "T1 的 V2.1 协议 Markdown",
+            "T1 通信协议 V2.1 PDF",
+            "T1 帧格式",
+        ):
+            assert ask(http, q=q)["outcome"] != "found"
+        for bus in ("SPI", "I2S", "RS485", "CAN 和 UART", "CAN", "旧版 UART"):
+            for field in ("寄存器 0x81", "波特率"):
+                assert ask(http, q=f"U1 {bus} 协议{field}")["outcome"] != "found"
+        assert "运行" in ask(http, q="U1 UART 协议寄存器 0x81")["results"][0]["snippet"]
+        assert "115200" in ask(http, q="U1 UART 协议波特率")["results"][0]["snippet"]
+        assert ask(http, q="U1 UART 协议 PDF")["files"]["total"] == 1
+        assert ask(http, q="列出 T1 UART 协议页引用的 PDF")["files"]["total"] == 2
+        manual = ask(http, q="T1 使用手册", selection="list")["files"]
+        assert manual["outcome"] == "ambiguous" and not any(x.get("links") for x in manual["results"])
 
 
 def test_text_uses_only_the_matching_section_and_table_key(catalog):
