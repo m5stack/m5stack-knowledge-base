@@ -173,7 +173,18 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview -
 
 ## 文档中心同步
 
-见[服务、教程和示例](CENTER-SYNC.md)。`python -m ops.center_sync` 负责准备、预览、审核后增量发布。首次导入完成且索引就绪后，可将 `docs-center` 追加到已开放的内网集合。已颁发的密钥保留原授权。升级后要同时运行新版 API 和解析 worker，确保教程进入独立的页面与段落索引。验证时先看 `kb center`，再运行[逐页清点与回读](../benchmarks/README.md#公开产品教程复验)。
+内网文档中心使用 [portal_sync](PORTAL-SYNC.md)，按固定 Git 提交核对线上目录、页面摘要、筛查记录和引用行。门户中的知识库使用说明也从这个来源维护。发布到 `internal-docs` 后，用 `{"mode":"catalog","collections":["internal-docs"]}` 检查快照，再用 `{"q":"如何查知识库的资料","collections":["internal-docs"],"retrieval":"local"}` 检查正文。没有变化的页面沿用原修订的来源提交，不能把整站提交号强加给每一页。
+
+公开产品教程见[服务、教程和示例](CENTER-SYNC.md)。`python -m ops.center_sync` 负责准备、预览、审核后增量发布。首次导入完成且索引就绪后，可将 `docs-center` 追加到已开放的内网集合。已颁发的密钥保留原授权。升级后要同时运行新版 API 和解析 worker，确保教程进入独立的页面与段落索引。验证时先看 `kb center`，再运行[逐页清点与回读](../benchmarks/README.md#公开产品教程复验)。
+
+## 持续更新产品、UIFlow2 和附件
+
+同一批次先处理[产品页](PRODUCT-SYNC.md)，再从同一提交准备[内嵌协议、原图和 PDF](PRODUCT-MEDIA.md)。[UIFlow2 文档、Python 示例和积木工程](UIFLOW-SYNC.md)单独按版本维护。三条链路都要审核预览差异和预期摘要，发布后等解析任务完成，逐项核验并重跑预览。对删除、改名、同地址换文件、原来有文字的新 PDF 变为不可读等情况逐一复核。保持最后一次可用快照，禁止用不完整的扫描覆盖已有目录。
+
+1. 重要更新先完成[备份与恢复](#备份恢复与撤回)。大批量图片核验和 PDF 提取放到离线目录。低优先级、分批限速传输，在隔离副本复演全量流程。压测分别记录平稳读取和导入并行时的响应、超时、客户端溢出、审计耗时与错件。
+2. 复用 `local-6` 索引的存量实例可以运行 `kb backfill-pdf-pages` 补建物理页偏移，再执行 `kb verify`。第二次补建在就绪修订不变时应返回 `updated=0`。无需为补偏移重新向外部模型发送正文。
+3. 先核实授权和正常取件，再决定是否把 `product-images`、`product-pdfs`、`product-protocols` 追加到 `KB_LAN_COLLECTIONS`。产品、原理图、数据手册和 UIFlow2 的集合仍需分别授权。`pdf-extractions` 仅存放解析依据，不向读者、内网访客或模型开放。读者凭对应原件集合的授权查询和回读。已有个人密钥保留原范围。
+4. 服务进程与后台解析进程必须切到同一版本。使用新访客会话和保留旧权限的个人身份各验一次，确认工具列表、旧引用、整页回读和下载字节。恢复时同时保留最新的撤销状态、会话、审计和模型计量。
 
 ## 产品扩容
 
@@ -209,7 +220,7 @@ uv run python -m benchmarks.check_drawing_refs DRAWINGS/plan.json --docs DOCS --
 
 ## UIFlow2 文档和手册出处
 
-基础清单含 IMU。先建好 `licenses` 同步集合，指定本机的产品文档和 UIFlow MicroPython 检出目录。导入后等待 worker 处理完，授予相应的 `search` 与 `files.read` 权限，再分协议验证。
+以下步骤只复现最早一批样例。更新完整语料请使用[版本化 UIFlow2 同步](UIFLOW-SYNC.md)。基础清单含 IMU。先建好 `licenses` 同步集合，指定本机的产品文档和 UIFlow MicroPython 检出目录。导入后等待 worker 处理完，授予相应的 `search` 与 `files.read` 权限，再分协议验证。
 
 ```sh
 uv run python ops/expand_uiflow.py API_DOCS DOCS UIFLOW

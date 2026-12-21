@@ -1,4 +1,4 @@
 interface:
   display_name: "M5Stack 企业知识库"
-  short_description: "用统一搜索查内网服务、操作教程和产品规格，核对引用或定位文件"
+  short_description: "用统一搜索查内网服务、产品和 UIFlow2，核对 PDF 页码或领取原件"
   default_prompt: "用 $m5stack-knowledge-base 核对 CoreS3 的 Flash 容量，给出引用行号并查找主机原理图。"

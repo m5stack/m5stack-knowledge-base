@@ -38,7 +38,15 @@
 
 使用同一个 `search` 工具或 `POST /api/v1/search`。例如 `{"q":"CoreS3 K128-V1B 原理图"}`、`{"q":"CoreS3 产品图","selection":"list"}`。`files.results` 给出文件版本、摘要及来源，`media.filename` 是原链接中的文件名，存储路径按实际图像格式确定。用确切 SKU 区分不同硬件。可通过 `collections` 限定 `schematics`、`datasheets`、`product-pdfs`、`product-images` 或 `product-protocols`。
 
-查页时可问 `{"q":"BMP280 手册里的 Digital Pressure Sensor 在第几页"}`。从 `content.results` 的引用中复制 `doc_id`、`asset_id`、`revision` 和 `page`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1,"limit":4000}}`。物理页从 1 开始，含封面和空白页，可能与印刷页码不同。下一次保留 `page`，把 `read.next_offset` 作为 `offset`，直至为空。不要同时传 `page` 和 `line`。`citation.extraction` 标明 `text` 或 `ocr`。尺寸、引脚、寄存器及电气参数必须回看原图，机器识别可能出错。受限、空白或无法提取的文件可以按文件名查找，`media.method` 标明情况。
+查页时可问 `{"q":"BMP280 手册里的 Digital Pressure Sensor 在第几页"}`。从 HTTP 的 `results` 或 MCP 的 `structuredContent.results` 引用中复制 `doc_id`、`asset_id`、`revision` 和 `page`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1,"limit":4000}}`。物理页从 1 开始，含封面和空白页，可能与印刷页码不同。下一次保留 `page`，把 `read.next_offset` 作为 `offset`，直至为空。不要同时传 `page` 和 `line`。`citation.extraction` 标明 `text` 或 `ocr`。尺寸、引脚、寄存器及电气参数必须回看原图，机器识别可能出错。受限、空白或无法提取的文件可以按文件名查找，`media.method` 标明情况。
+
+手册的完整文件名可能含空格、括号和版本号，请保留原样。例如 `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}`。若 `files.distinct_originals=1`，多条出处对应同一版字节，可任选一份已授权原件核验下载。回答适用型号时要回读具体出处。产品页和内嵌协议可以共享同一份附件。
+
+### 查 UIFlow2、协议和示例
+
+- 要 API 定义，传 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}`。要产品操作教程，可把集合改为 `docs-center` 并写明产品和操作。要通信协议正文，例如 `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？","collections":["product-protocols"]}`。
+- 要原始工程，传 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。要 Python 源码，传 `{"q":"下载 UIFlow2 示例 cores3_digi_clock_example.py 原件"}`。保留文件后缀，同名时补全路径。不可把示例可下载写成已经在用户的硬件上运行通过。
+- 内网文档中心的知识库说明也能用同一工具查询，例如 `{"q":"如何查知识库的资料","collections":["internal-docs"],"retrieval":"local","context_chars":1600}`。遇到未知工具或权限不足时，请在网页的接入页核对当前身份。
 
 ## 用 Codex 和独立客户端
 

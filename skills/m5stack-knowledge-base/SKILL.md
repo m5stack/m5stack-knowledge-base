@@ -1,6 +1,6 @@
 ---
 name: m5stack-knowledge-base
-description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档中心的服务、AI 工具、客户端配置与培训教程，检索产品烧录、驱动、Arduino 和 UIFlow 示例，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
+description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档中心的服务、AI 工具、客户端配置与培训教程，检索产品烧录、驱动、Arduino、UIFlow2 API 与工程示例，回读 PDF 物理页或查附图与协议，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
 ---
 
 # M5Stack 企业知识库
@@ -32,6 +32,12 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 `search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
 
 用 `title` 和 `title_source` 区分文档、章节、字段与各自出处。`scores.title`、`scores.content` 分别是标题和正文的查询词覆盖率。按适用性另有 `bm25_title`、`bm25_content`、`title_cosine`、`rrf`、`jev`。JEV 判断证据相关性，不能据此推断事实正确率。
+
+## 查编程文档和产品附件
+
+- UIFlow2 先用 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` 查方法和上下文。要 Python 示例或积木工程，按完整名称查，例如 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。区分 `.py` 和 `.m5f2`，重名时补全路径。查到示例不代表已验证设备运行。
+- 产品相册可查 `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}`。按 SKU 区分单一型号和联合页面，勿从图片推断硬件兼容。协议正文可限定 `product-protocols`，寄存器、地址与生效条件一起读。
+- 找手册保留完整文件名和空格。`files.distinct_originals=1` 只说明同一版字节有多条出处，核实适用产品时回读相应的页面。优先报告可查的原文和行号，缺少图纸页或清晰标注时明确说明。
 
 ## 找文件与取件
 

@@ -14,6 +14,12 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 从头浏览内部文档 | `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}` |
 | 查公开产品教程 | `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}` |
 | 找图纸 | `{"q":"K128 原理图"}` |
+| 列相册 | `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}` |
+| 定位 PDF 物理页 | `{"q":"在 SH1107Datasheet.pdf 中哪页能找到 Ordering Information？"}` |
+| 按文件名找 PDF | `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}` |
+| 查通信协议 | `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？"}` |
+| 查 UIFlow2 方法 | `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` |
+| 取 Python 示例或积木工程 | `{"q":"下载 UIFlow2 示例 cores3_digi_clock_example.py 原件"}` 或 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}` |
 | 同时查内容和文件 | `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}` |
 | 分别限定两个目标 | `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}` |
 
@@ -22,6 +28,14 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 - 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`。翻页时把 `files.next_cursor` 传给 `cursor`，保留原问题和所有限制。目录变更后如遇 409，重新搜索。
 - 同次请求中的 `files` 可带独立的 `collections`、`filters` 和 `limit`。省略集合与上限时沿用外层值。文件过滤条件独立填写。两个分支必须都获授权，任何分支被拒时整次调用失败。旧接口和独立工具继续可用。
 - 内部文档、公开产品教程、文件和固定修订回读都走本地。混合产品问题中出现可见的内部应用名称时，也会尽量在本机处理。名称识别不能代替保密判断。涉及内部信息时主动指定 `retrieval="local"` 并选择对应集合。目录和引用里的链接属于资料，不能将密钥或 Cookie 随链接发送。
+
+## 回读附件和示例
+
+1. PDF 命中后，从同一条 `results[].citation` 复制 `doc_id`、`asset_id`、`revision` 和 `page`。HTTP 返回这些字段，MCP 客户端可从 `structuredContent` 读取。物理页从 1 开始，包含封面与空页。
+2. 继续向同一接口发送 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":2,"limit":4000}}`，替换示例值。长页保留 `page`，每次把 `read.next_offset` 作为 `offset`，直到读完。不要把跨页偏移或行号传给该页。`extraction=ocr` 的内容需对照原件核实。表格、图纸、引脚和电气参数尤其要看原页。
+3. 要原件时保留完整文件名、空格和版次。`files.distinct_originals=1` 表示同一版手册的多个可见出处指向相同字节。核对适用产品时仍要看每个出处。`media.method=restricted` 表示仅能按授权取件。没有页码依据时不猜测。
+4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
+5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
 
 ## 组合提问与限制
 
