@@ -13,6 +13,7 @@ from pydantic import Field
 from . import (
     center,
     component_notes,
+    dimensions,
     guide_review,
     knowledge,
     literal,
@@ -405,6 +406,12 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             elif protocol:
                 result = protocols.search(idx, list(candidates.values()), body)
                 result["retrieval"] = semantic.local(body.retrieval, "product_protocol")
+            elif (
+                mode == "search"
+                and not related
+                and (result := dimensions.lookup(idx, candidates, body))
+            ):
+                result["retrieval"] = semantic.local(body.retrieval, "dimension_drawing")
             else:
                 result = knowledge.query(
                     idx,
@@ -440,6 +447,14 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             verify_index_source(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
+        dimensions.annotate(store, db, user, cite, asset, body.q)
+        if (
+            row.get("key") == "dimensions" or result["retrieval"].get("reason") == "dimension_drawing"
+        ) and (scope := cite.get("dimension_scope")):
+            if scope != "measurement_endpoints":
+                row["review_required"] = True
+            if scope in {"numeric_conflict", "scope_conflict"} and result["outcome"] == "found":
+                result["outcome"] = "conflict"
     result.update(index_generation=int(index_generation), index_status=state)
     return result
 
@@ -470,6 +485,7 @@ def read(store, db, user, body: TextRequest, *, page_focus=None):
         check(False, 503, "Index unavailable")
     check(result, 409, "Text unavailable for this revision")
     enrich(db, user, result["citation"], item)
+    dimensions.annotate(store, db, user, result["citation"], item, focus=body.line)
     user.recheck(db)
     check(
         db.execute(

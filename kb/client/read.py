@@ -13,6 +13,7 @@ from .fetch_original import (
     citation_source,
     client,
     configuration_error,
+    dimension_fields,
     distribution,
     drawing_primary,
     guard_output,
@@ -248,7 +249,10 @@ def request(http, args):
     )
     result = {
         "text": text,
-        "citation": {k: cite[k] for k in fields if k in cite} | guide_fields(cite) | distribution(cite),
+        "citation": {k: cite[k] for k in fields if k in cite}
+        | guide_fields(cite)
+        | distribution(cite)
+        | dimension_fields(cite, citation=True),
         "offset": offset,
         "next_offset": following,
         "total": total,

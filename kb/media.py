@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import catalog, pdf_query
+from . import catalog, dimensions, pdf_query
 
 IMAGES = "product-images"
 PDFS = "product-pdfs"
@@ -254,6 +254,8 @@ def _image_request(q, role=None, pattern=None):
     if m := _FORMAT.search(text):
         terms["ext"] = m[0].casefold().replace("jpeg", "jpg")
         text = _FORMAT.sub(" ", text)
+    if role == "dimension" and (target := dimensions.file_part(text)):
+        text = text[: target.start()] + " " + text[target.end() :]
     if pattern:
         text = pattern.sub(" ", text)
     if role == "schematic":
@@ -411,6 +413,12 @@ def files(allowed, raw, literal):
 
 
 def matching_attachments(assets, where, q):
+    if (part := dimensions.file_part(_delivery(q))) and any(
+        role == "dimension" and pattern.search(q) for role, pattern in _ROLES
+    ):
+        return [
+            a for a in assets if (review := dimensions.binding(a)) and review.part == part.lastgroup
+        ]
     if labels := {label for _, pattern, label in _REVIEWED if pattern.search(q)}:
         if len(labels) != 1:
             return []

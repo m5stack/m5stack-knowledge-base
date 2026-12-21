@@ -203,6 +203,14 @@ uv run kb query --lan-readonly 'K033-C 通信协议附件' --mcp |
   uv run kb read --lan-readonly --from-file 1 --source-sku K033-C --before 3 --limit 800 --mcp
 ```
 
+### 核对部件与尺寸
+
+在同一检索入口试试 `K016-H2 主机尺寸`、`U188 支架尺寸图` 和 `U200 产品尺寸`。查询带屏主机或支架时保留部件名。服务保留产品原文，核对意见单独显示。遇到 `conflict`，请分别列出两个来源的标注，核实版本和测量端点后再决定加工尺寸。
+
+在文件结果或证据的 `citation` 中查看 `dimension_note` 和 `dimension_scope`。`component_only` 仅描述指定部件，`measurement_endpoints` 提醒核对测量基准。`numeric_conflict` 表示两处数字不一致，`scope_conflict` 表示型号或部件范围有出入。`unconfirmed` 表示当前证据不足。没有这些字段也不能推断图纸和规格完全相符。
+
+若有 `citation.dimension_drawing`，`line` 是同一篇产品页引用图纸的行，其他字段定位已核对的图纸原件。在网页上点“核对尺寸图”。Agent 可用 `asset_id` 读取详情并核对 `source_citation`，下载后核对 `sha256`。图纸链接与表格行分开引用。没有权限或图纸已变更时，不能沿用旧的核对意见。
+
 ### 按用途找图片
 
 可以试试 `AtomS3 IMU 三轴方向图`、`AtomS3 下载模式动图`、`StamPLC 低电平接线图`、`A177 第十四张装配图`。序号按原文中符合条件的图片排序，和实际安装步骤编号可能不同。`media.reviewed_caption` 来自与原件摘要绑定的逐项复核。`shared_dimension_bytes=true` 说明其他产品也引用了同一张尺寸图。核对图上标注的部件和产品规格表，再报告整机尺寸。

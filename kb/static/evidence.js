@@ -2,7 +2,7 @@ import { api, button, canReadFile, canReadText, collectionName, compact, dialog,
   heading, icon, idPart, info, input, notify, setBusy, status } from './core.js';
 import { scoreDetails } from './scores.js';
 import { canDownload } from './transfer.js';
-import { distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
+import { designNotice, distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
 import { readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
 
@@ -150,6 +150,14 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   if (copy) body.append(copyNotice());
   const warning = guideNotice(c) || sourceReview(c) || sourceReview(result) || distributionNotice(c) || distributionNotice(result);
   if (warning) body.append(el('p', 'media-note', warning));
+  if (designNotice(c)) {
+    body.append(el('p', 'media-note', designNotice(c)));
+    const pin = c.dimension_drawing;
+    if (pin && canReadFile(pin.collection)) {
+      const inspect = () => openAsset(pin.asset_id, null, { pin, role: 'dimension', title: '尺寸图' });
+      body.append(button('核对尺寸图 · 原文第 ' + pin.line + ' 行', inspect, 'text', 'file'));
+    }
+  }
   const pdf = pageCitation(c);
   if (pdf) {
     const span = c.page_end > c.page ? `${c.page}–${c.page_end}` : c.page;
@@ -272,7 +280,7 @@ export function readText(citation, productLabel = '') {
       next.disabled = page.next_offset == null;
       controls.hidden = false;
       range.textContent = compact([position(page.citation || {}), `共 ${page.total} 字符`]);
-      notice.textContent = guideNotice(page.citation);
+      notice.textContent = guideNotice(page.citation) || designNotice(page.citation);
       notice.hidden = !notice.textContent;
       text.replaceChildren();
       const start = page.citation?.line_start;

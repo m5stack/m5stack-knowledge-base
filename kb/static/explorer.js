@@ -160,7 +160,7 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const center = isPage(asset);
   const owner = asset.protocol_origin || asset;
   const subject = center ? asset.title : compact([asset.subject || owner.product, owner.sku]);
-  const target = centerLabel(asset) || uiFlowLabel(asset) || (asset.protocol_origin && '协议页引用的附件')
+  const target = centerLabel(asset) || uiFlowLabel(asset) || asset.media?.reviewed_caption || (asset.protocol_origin && '协议页引用的附件')
     || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)]);
   const warning = sourceReview(asset) || guideNotice(asset) || distributionNotice(asset) || designNotice(asset)
     || (asset.protocol_origin && '请核对协议中的模块、型号和固件版本。') || contextNote(asset.media);

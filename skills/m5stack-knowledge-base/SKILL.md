@@ -46,6 +46,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 - 芯片对照表用 `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"],"context_chars":4000}`。按工作模式和符号核对表头、原表位置及冲突提示。有重叠定义时先澄清。不要把寄存器默认值当成地址，或从芯片表推定整机适配。
 - 列出协议附件可用 `{"q":"K033-C 通信协议附件","selection":"list"}`。`source_citation` 指向直接引用文件的行。出现 `protocol_origin` 时按其 `citation` 回读产品页的协议入口。保留完整版本后缀，勿将共享协议、旧固件资料或芯片手册当成整机说明。
 - 查配图可用 `AtomS3 IMU 三轴方向图`、`StamPLC 低电平接线图`。`shared_dimension_bytes` 表示多个产品共用图纸，请区分部件与整机。`source_review="model_conflict"` 表示型号冲突，排除此来源。
+- 查 `K016-H2 主机尺寸` 或 `U188 支架尺寸图` 时保留部件名。按 `dimension_scope` 和 `dimension_note` 区分部件、版本、测量端点和数值分歧。用 `citation.dimension_drawing` 核对图纸的原文行和文件摘要。遇到 `conflict` 分列原文与图示，不选定加工尺寸。
 - 核对 `media.context`。`illustrated_manual` 为图片版手册，`protocol_section` 为通信协议章节附件，`comparison` 为产品对比图，需回原表确认型号。
 - 找手册保留完整文件名和空格。`files.distinct_originals=1` 只说明同一版字节有多条出处，核实适用产品时回读相应的页面。优先报告可查的原文和行号，缺少图纸页或清晰标注时明确说明。
 

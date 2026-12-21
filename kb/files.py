@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center, guide_review, media, protocol_files, uiflow_examples
+from . import center, dimensions, guide_review, media, protocol_files, uiflow_examples
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import (
     CatalogView,
@@ -446,6 +446,8 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
             item["availability"] = "unavailable"
         elif links:
             item["links"] = link(item["asset_id"])
+    if item.get("role") == "dimension":
+        dimensions.file_notice(store, asset, item)
     return item
 
 

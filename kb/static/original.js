@@ -172,6 +172,7 @@ export function openAsset(id, navigate, selection, expected) {
       if (expected && (asset.role !== expected.role || !canDownload(asset)
         || (expected.pin.doc_id && asset.doc_id !== expected.pin.doc_id)
         || (expected.role === 'example' && asset.filename !== expected.pin.filename)
+        || (expected.role === 'dimension' && asset.source_citation?.line_start !== expected.pin.line)
         || asset.current_revision !== asset.revision
         || !['collection', 'asset_id', 'revision', 'source_rev', 'size_bytes', 'sha256']
           .every(field => asset[field] === expected.pin[field]))) {

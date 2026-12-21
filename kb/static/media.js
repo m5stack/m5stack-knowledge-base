@@ -20,6 +20,9 @@ export const productPdf = file => pdfCollections.includes(file.collection) && fi
 export const pageCitation = c => pdfCollections.includes(c.collection) && positive(c.pages)
   && positive(c.page) && c.page <= c.pages && ['ocr', 'text'].includes(c.extraction);
 export function designNotice(item) {
+  if (typeof item?.dimension_note === 'string') {
+    return item.dimension_note;
+  }
   if (item?.shared_dimension_bytes === true) {
     return '其他产品也引用了这张尺寸图。请核对图中部件和规格表，不能据此推断整机或套件的尺寸。';
   }
@@ -149,13 +152,13 @@ export function previewImage(pin) {
   if (!canPreviewImage(pin)) return;
   const { panel, content, signal } = dialog('预览图片', 'picture-viewer');
   const message = status();
-  const role = contextLabel(pin.media) ||
+  const role = pin.media.reviewed_caption || contextLabel(pin.media) ||
     (Object.hasOwn(mediaRoles, pin.media.role) ? mediaRoles[pin.media.role] : '附图');
   const name = el('h3', '', pin.product ? compact([pin.product, role]) : pin.filename);
   name.title = pin.filename;
   const caption = el('div', 'media-caption', name,
     el('p', 'sub', compact([pin.sku, mediaSummary(pin), bytes(pin.size_bytes), `修订 ${pin.revision}`])),
-    versionNote(pin.media));
+    versionNote(pin.media), designNotice(pin) && el('p', 'media-note', designNotice(pin)));
   const img = el('img');
   img.alt = compact([name.textContent, pin.media.label || pin.media.filename || pin.filename]);
   img.draggable = false;

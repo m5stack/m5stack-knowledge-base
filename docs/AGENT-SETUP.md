@@ -52,6 +52,8 @@
 
 给 `search` 传 `{"q":"K033-C 通信协议附件","selection":"list"}`。每项的 `source_citation` 指向直接引用附件的行。遇到 `protocol_origin` 时，还要回读其中的 `citation`，核对所问产品和完整 SKU。两者都能用 `search` 的 `read` 参数回读。共享资料可能只适用于某个外设或旧版固件。核对后再决定是否采用，勿把通信协议章节中的附件当成整机手册。
 
+核对尺寸可问 `K016-H2 主机尺寸`、`U188 支架尺寸图` 或 `U200 产品尺寸`。先读 `dimension_note`。若规格表和图纸有分歧，保留两组标注并用 `citation.dimension_drawing.line` 定位本页图纸。不要代替工程师确定加工尺寸。
+
 找配图可直接问 `AtomS3 IMU 三轴方向图` 或 `StamPLC 低电平接线图`。遇到 `shared_dimension_bytes` 先核对图纸上的零件名。`source_review="model_conflict"` 表示型号与资料不符，不能用于回答该型号的规格问题。[更多附件查询示例](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/QUERY.md#从通信协议找附件)
 
 ### 查 UIFlow2、协议和示例

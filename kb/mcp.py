@@ -183,7 +183,11 @@ def list_tools(store, user):
             if media.IMAGES in files:
                 desc += ' For product photos use selection="list" and check the SKU on each source.'
             if files & {media.IMAGES, media.PDFS}:
-                desc += " shared_dimension_bytes means another product cites this drawing. Verify which part it shows before using dimensions."
+                desc += (
+                    " shared_dimension_bytes means another product cites this drawing."
+                    " Check dimension_scope and dimension_note. Verify citation.dimension_drawing"
+                    " against its product line and file digest. Report conflicting values separately."
+                )
             if (primary & text) & media.PDF_COLLECTIONS:
                 desc += (
                     " For PDF pages, pass citation doc_id, asset_id, revision and physical page"

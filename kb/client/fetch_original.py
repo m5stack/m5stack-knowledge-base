@@ -155,7 +155,63 @@ def distribution(row):
     return {"distribution_notice": mode}
 
 
+def dimension_fields(row, *, citation=False):
+    if not {"dimension_scope", "dimension_note", "dimension_drawing"}.intersection(row):
+        return {}
+    from ..dimensions import MEDIA, SCOPES
+
+    scope, note = row.get("dimension_scope"), row.get("dimension_note")
+    product = citation and row.get("collection") == "products-docs"
+    if (
+        not isinstance(scope, str)
+        or scope not in SCOPES | {"unconfirmed"}
+        or not isinstance(note, str)
+        or not note.isprintable()
+        or not 1 <= len(note.strip()) <= 180
+        or not product
+        and row.get("collection") not in MEDIA
+        or not citation
+        and (
+            row.get("source") != "product-media"
+            or row.get("role") != "dimension"
+            or row.get("availability") != "available"
+        )
+        or (citation and scope != "unconfirmed" and not product)
+        or ("dimension_drawing" in row) != (product and scope != "unconfirmed")
+    ):
+        raise Failure("invalid_response")
+    result = {"dimension_scope": scope, "dimension_note": note}
+    if "dimension_drawing" in row:
+        pin = row["dimension_drawing"]
+        if (
+            not isinstance(pin, dict)
+            or set(pin)
+            != {
+                "collection",
+                "asset_id",
+                "doc_id",
+                "sha256",
+                "revision",
+                "line",
+                "size_bytes",
+                "source_rev",
+            }
+            or not isinstance(pin["collection"], str)
+            or pin["collection"] not in MEDIA
+            or not all(isinstance(pin[k], str) and ID.fullmatch(pin[k]) for k in ("asset_id", "doc_id"))
+            or not isinstance(pin["sha256"], str)
+            or not SHA.fullmatch(pin["sha256"])
+            or not isinstance(pin["source_rev"], str)
+            or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", pin["source_rev"])
+            or not all(type(pin[k]) is int and pin[k] > 0 for k in ("revision", "size_bytes", "line"))
+        ):
+            raise Failure("invalid_response")
+        result["dimension_drawing"] = pin
+    return result
+
+
 def design_fields(row):
+    dimensions = dimension_fields(row)
     if "shared_dimension_bytes" in row:
         if (
             row.get("collection") not in {"product-images", "product-pdfs"}
@@ -165,9 +221,9 @@ def design_fields(row):
             or "shared_design_bytes" in row
         ):
             raise Failure("invalid_response")
-        return {"shared_dimension_bytes": True}
+        return {"shared_dimension_bytes": True, **dimensions}
     if "shared_design_bytes" not in row:
-        return {}
+        return dimensions
     if (
         row.get("collection") != "design-sources"
         or row.get("role") != "mechanical"
