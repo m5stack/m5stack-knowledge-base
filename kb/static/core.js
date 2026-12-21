@@ -3,13 +3,14 @@ export const person = {};
 export const has = scope => person.scopes?.includes(scope);
 export const collections = {
   'products-docs': '产品文档', 'docs-center': '产品教程', 'internal-docs': '内部文档',
+  'product-images': '产品附图', 'product-pdfs': '产品 PDF', 'product-protocols': '通信协议',
   schematics: '原理图', 'schematic-desc': '原理图说明',
   'design-sources': '设计文件', datasheets: '数据手册', firmware: '固件',
   'uiflow2-docs': 'UIFlow2 文档', progress: '项目进度', 'daily-reports': '日报', rules: '规则', licenses: '许可证',
 };
 export const kinds = {
   schematic_pdf: '原理图 PDF', design_source: '设计源文件', source_code: '源码',
-  datasheet: '数据手册', firmware: '固件', document: '文档',
+  datasheet: '数据手册', firmware: '固件', document: '文档', image: '图片',
 };
 export const collectionName = id => Object.hasOwn(collections, id) ? collections[id] : id;
 export const kindName = kind => Object.hasOwn(kinds, kind) ? kinds[kind] : kind;

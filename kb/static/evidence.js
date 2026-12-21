@@ -1,6 +1,8 @@
 import { api, button, canReadFile, canReadText, collectionName, compact, dialog, el, field,
   heading, icon, idPart, info, input, notify, setBusy, status } from './core.js';
 import { scoreDetails } from './scores.js';
+import { pageCitation, productPdf, sourceReview } from './media.js';
+import { readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
 
 function position(citation) {
@@ -40,6 +42,16 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   const body = preview ? el('article', 'evidence guide-preview', el('header', '', name, label))
     : el('article', 'evidence', label, name, catalogNotice(c));
   if (copy) body.append(copyNotice());
+  const warning = sourceReview(c) || sourceReview(result);
+  if (warning) body.append(el('p', 'media-note', warning));
+  const pdf = pageCitation(c);
+  if (pdf) {
+    const span = c.page_end > c.page ? `${c.page}–${c.page_end}` : c.page;
+    const title = `第 ${span} 页 / 共 ${c.pages} 页`;
+    const link = canReadText(c.collection) ? button(title, () => readText(c), 'text', 'book') : el('strong', '', title);
+    if (canReadText(c.collection)) link.setAttribute('aria-label', `读第 ${c.page} 页`);
+    body.append(el('div', 'pdf-evidence', link, el('span', '', c.extraction === 'ocr' ? 'OCR 识别' : 'PDF 文字层')));
+  }
   const review = result.review_required === true;
   if (review) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
@@ -57,7 +69,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   if (scores) body.append(scores);
   if (c.doc_id) {
     const actions = el('div', 'actions');
-    if (canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
+    if (!pdf && canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
     if (c.links?.original && canReadFile(c.collection)) {
       const inspect = copy ? '查看副本' : isCatalog(c) ? '查看目录文件' : '查看原件';
       actions.append(button(inspect, () => openAsset(c.asset_id), 'text', 'file'));
@@ -94,6 +106,7 @@ export function readerForm() {
 }
 
 export function readText(citation, productLabel = '') {
+  if (pageCitation(citation) || productPdf(citation)) return readPdf(citation);
   const { panel, content, signal } = dialog('阅读正文', 'reader');
   const message = status();
   const text = el('div', 'reading');

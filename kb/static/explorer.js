@@ -3,6 +3,7 @@ import { api, button, bytes, canReadFile, collectionName, compact, el, empty, ha
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
+import { canPreviewImage, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
 import { evidence, relatedPassage } from './evidence.js';
 import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
@@ -43,6 +44,8 @@ function suggestions(form) {
   if (collections.includes('docs-center')) examples.push(['code', '产品教程', '如何用 M5Burner 烧录固件？', 'docs-center']);
   if (canReadFile('schematics')) examples.push(['file', '查找文件', '找一下 CoreS3 的原理图', 'schematics']);
   else if (canReadFile('products-docs')) examples.push(['file', '查找文件', '下载 CoreS3 产品文档', 'products-docs']);
+  if (canReadFile('product-images')) examples.push(['picture', '产品附图', '找一下 CoreS3 的引脚图', 'product-images']);
+  if (collections.includes('uiflow2-docs')) examples.push(['code', 'UIFlow2', 'UIFlow2 的 M5Label.set_text 怎么用？', 'uiflow2-docs']);
   if (!examples.length) return empty('搜索授权资料', '输入问题或选择筛选条件后查询。');
   const list = el('div', 'suggestions', el('h2', '', '试试这样问'));
   for (const [glyph, label, question, collection] of examples) {
@@ -61,8 +64,10 @@ function directoryTree(collections, browse) {
   const tree = el('details', 'tree', summary, items);
   const links = new Map();
   for (const id of collections) {
-    const glyph = id.startsWith('code:') ? 'code' : ['schematics', 'firmware', 'design-sources'].includes(id)
-      ? 'chip' : ['products-docs', 'datasheets', 'uiflow2-docs', 'docs-center', 'internal-docs'].includes(id) ? 'book' : 'file';
+    const glyph = id === 'product-images' ? 'picture' : id.startsWith('code:') ? 'code'
+      : ['schematics', 'firmware', 'design-sources'].includes(id) ? 'chip'
+      : ['products-docs', 'datasheets', 'product-protocols', 'product-pdfs', 'uiflow2-docs',
+        'docs-center', 'internal-docs'].includes(id) ? 'book' : 'file';
     const entry = button(collectionName(id), () => {
       if (narrow.matches) {
         tree.open = false;
@@ -135,21 +140,37 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
   const center = isPage(asset);
   const subject = center ? asset.title : compact([asset.subject || asset.product, asset.sku]);
-  const target = centerLabel(asset) || compact([kindName(asset.kind), roleName(asset.role)]);
+  const target = centerLabel(asset) || uiFlowLabel(asset) || compact([kindName(asset.kind), roleName(asset.role)]);
+  const warning = sourceReview(asset);
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
   const version = asset.version ? '资料 ' + asset.version : '';
   const revision = asset.commit || (center && asset.source_rev);
   const source = revision ? '提交 ' + revision.slice(0, 9) : '';
+  const media = mediaSummary(asset);
   const actions = el('div', 'actions');
-  if (!ambiguous && canDownload(asset)) actions.append(downloadButton(asset, message));
+  if (!ambiguous && canDownload(asset)) {
+    const download = downloadButton(asset, message);
+    if (canPreviewImage(asset)) {
+      actions.classList.add('quick-preview');
+      const preview = button('预览', () => previewImage(asset), 'text');
+      preview.setAttribute('aria-label', '预览图片');
+      download.setAttribute('aria-label', '下载');
+      download.title = '下载';
+      download.replaceChildren(icon('download'));
+      actions.append(preview);
+    }
+    actions.append(download);
+  }
   const detail = button(ambiguous ? '选定' : '详情', inspect, ambiguous ? 'outline' : 'quiet');
   detail.setAttribute('aria-description', compact([asset.filename, hardware, version, `修订 ${asset.revision}`]));
   actions.append(detail);
   const row = el('article', 'file-row',
-    el('div', 'identity', checkbox, name, el('div', 'sub', location)),
+    el('div', 'identity', checkbox, name, el('div', 'sub', location),
+      warning && el('p', 'media-note', warning)),
     el('div', 'target', el('strong', '', subject || '—'), el('div', 'sub', target)),
-    el('div', 'edition', compact([hardware, version]) || source || '—',
-      el('div', 'sub', compact([`修订 ${asset.revision}`, version && source || '']))),
+    el('div', 'edition', media || compact([hardware, version]) || source || '—',
+      el('div', 'sub', compact([`修订 ${asset.revision}`, media && hardware || '', media && version || '',
+        asset.media?.legacy ? '历史版本' : '', version && source || '']))),
     el('div', 'availability', stateLabel(asset), el('div', 'sub', bytes(asset.size_bytes)),
       ['pending', 'processing', 'failed'].includes(asset.parse_status)
         && el('div', 'sub', '内容' + parseStates[asset.parse_status])), actions);
@@ -166,6 +187,7 @@ function searchInfo(data, hasGaps) {
   const filters = Object.entries(data.resolved_filters || {}).map(([name, value]) => {
     if (hasGaps && ['product', 'products', 'attribute'].includes(name)) return '';
     if (name === 'kind') value = kindName(value);
+    if (name === 'role') value = roleName(value);
     if (name === 'attribute') value = attributes.get(value) || value;
     if (Array.isArray(value)) value = value.join('、');
     if (typeof value === 'object') return '';

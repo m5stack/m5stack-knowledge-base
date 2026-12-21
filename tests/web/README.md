@@ -22,6 +22,18 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.browser --browser
 
 “预览原件”使用 `files.read`。在用户点击时按固定资产标识重新取件，校验长度，在支持 Web Crypto 的环境中同时检查 SHA-256。仅支持白名单内不超过 1 MiB 的 UTF-8 文本文件，最多显示前 64 KiB 的完整字符，HTML 等标记按原样显示。“读正文”独立检查 `text.read`，读取已解析的指定修订。回归覆盖单独授权、超限、截断处的多字节字符、点击前无取件请求以及撤权后预览拒绝。
 
+## 产品附图和 PDF 页码
+
+```sh
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.media
+```
+
+这组回归在隔离的回环服务中使用合成资料，默认在 Chromium、Firefox、WebKit 各测 320 和 1440 像素宽度。可追加 `--browser chromium --width 390` 单测，或用 `--screenshots tests/web/.artifacts/media` 留存截图。PDF 测试直接构造固定修订的提取结果，验证浏览器读取和定位流程，不调用 OCR 服务。
+
+- 从文件列表点按预览图片。只允许授权的产品资料，重新核对修订、实际字节数、SHA-256 和格式。关闭弹窗立即释放预览地址。权限变化、长度或摘要不符、伪装成图片的标记均应停止预览。
+- 超大图纸和大幅动图只允许显式下载。网页预览限制为 16 MiB、6400 万像素、单边 32768 像素，GIF 另限 8 MiB。需要能使用 Web Crypto 的安全上下文，且服务仅在 `img-src` 中允许 `blob:` 图片。
+- 从 OCR 引用直达对应物理页，按页切换、跳转或回到引用页，检查空页、超长页的 Unicode 偏移量和重试。正文和文件分别授权。限制复制的原件不显示读正文入口，待复核引用只保留来源提示。网页显示已提取文字，下载原件后可用 PDF 阅读器核对版面。
+
 ## 内部文档与公开产品教程
 
 ```sh

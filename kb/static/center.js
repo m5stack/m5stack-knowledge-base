@@ -22,7 +22,9 @@ export function centerLabel(asset, browse = false) {
 }
 
 export const isPage = asset => ['docs-center', 'internal-docs'].includes(asset.collection);
-export const isCopy = asset => isPage(asset) && asset.redacted === true;
+export const isCopy = asset => (isPage(asset) && asset.redacted === true) ||
+  (asset.collection === 'uiflow2-docs' && (asset.redacted === true ||
+    (typeof asset.source === 'string' && asset.source.endsWith(' / screened copy'))));
 export function copyNotice() {
   return el('p', 'copy-note', el('strong', '', '脱敏副本'), '疑似密钥已替换，保留原行号。大小与 SHA-256 均以副本为准。');
 }
