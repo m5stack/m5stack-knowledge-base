@@ -106,6 +106,19 @@ done
 
 使用 `--missing` 时先核对 661 页都没有“测试占位字段”。在 660 个有样本的页面分别选第一项合格字段和占位名，正反各问一次，共 1,320 题。应返回 `insufficient_evidence`，准确指出缺的是哪一项，并且只给出另一项的原始单元格。此时 `found` 均为误报，冲突或只拒答也不算完全通过。用于检查一个已知值能否掩盖另一个缺项。这种合成问题无法估计真实业务的误答率。
 
+### 检查默认跨库检索
+
+给上面的 `check_labels` 加上 `--all-readable`，服务按测试身份的全部可读集合检索。应包含产品文档和同型号的原理图或 API 文档。命令只省略请求中的集合过滤，授权范围仍由服务决定。每道题都强制使用本地检索，并检查两种协议一致、没有使用嵌入或判定模型。单字段走 `search`，其余三组走 `facts`。
+
+```sh
+uv run --frozen python -m benchmarks.check_labels "$BUNDLE" --all-readable
+uv run --frozen python -m benchmarks.check_labels "$BUNDLE" --all-readable --adjacent
+uv run --frozen python -m benchmarks.check_labels "$BUNDLE" --all-readable --separate
+uv run --frozen python -m benchmarks.check_labels "$BUNDLE" --all-readable --missing
+```
+
+按组记录题数、快照、可见集合、`scope`、`counts` 和未通过题的页号、行号。单字段的无参数版本保留服务默认的检索策略，比较前先确认两轮模型设置。若没有原理图或其他同名文档，这组测试无法覆盖跨库歧义。
+
 ### 原件逐件核对与恢复对照
 
 设置 `RESULTS` 为私有结果目录，以下八个输入变量分别指向[准备命令](../docs/OPERATIONS.md)生成的目录。`CORE_MODEL` 只用于补齐 CoreS3 的元数据，已包含在 `OUT` 的交付检查中。确认服务身份只覆盖允许的集合。针对在用实例与恢复实例分别运行下列循环，切换实例时同时更换接入配置和结果目录。
