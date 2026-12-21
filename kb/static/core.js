@@ -177,7 +177,17 @@ export async function sha256(data) {
 // history.go() completes asynchronously. A tab activated during that gap
 // must be opened after the old page's popstate, or it will be undone.
 let closingDialog = false;
-window.addEventListener('popstate', () => { closingDialog = false; });
+const waitingForHistory = new WeakSet();
+window.addEventListener('popstate', ({ state }) => {
+  closingDialog = false;
+  // A second dialog can already be visible while the first one's history.go()
+  // is in flight. Give that dialog its own entry after this traversal settles.
+  for (const panel of [...document.querySelectorAll('dialog[open]')].reverse()) {
+    if (waitingForHistory.has(panel)) continue;
+    if (panel.getAttribute('aria-labelledby') === state?.panel) break;
+    panel.close();
+  }
+});
 export function afterDialogClose(action) {
   if (closingDialog) window.addEventListener('popstate', action, { once: true });
   else action();
@@ -207,10 +217,15 @@ export function dialog(title, css = '') {
   panel.showModal();
   // Keep URLs and history free of queries, document IDs and dialog contents.
   const depth = document.querySelectorAll('dialog[open]').length;
-  const state = { page: history.state?.page, panel: heading.id };
-  const previous = history.state?.panel;
-  if (previous && !document.getElementById(previous)?.closest('dialog[open]')) history.replaceState(state, '');
-  else history.pushState(state, '');
+  if (closingDialog) waitingForHistory.add(panel);
+  afterDialogClose(() => {
+    waitingForHistory.delete(panel);
+    if (!panel.open) return;
+    const state = { page: history.state?.page, panel: heading.id };
+    const previous = history.state?.panel;
+    if (previous && !document.getElementById(previous)?.closest('dialog[open]')) history.replaceState(state, '');
+    else history.pushState(state, '');
+  });
   panel.addEventListener('close', () => {
     if (history.state?.panel !== heading.id) return;
     // Two Escapes can close nested dialogs before either close event runs.

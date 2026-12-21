@@ -158,10 +158,6 @@ function navigate(id, options, restoring = false) {
 }
 
 window.addEventListener('popstate', ({ state }) => {
-  for (const panel of [...document.querySelectorAll('dialog[open]')].reverse()) {
-    if (panel.getAttribute('aria-labelledby') === state?.panel) break;
-    panel.close();
-  }
   // Restore only views already opened in this session. Never replay a request.
   if (state?.page !== currentPage && pages.get(state?.page)?.view) navigate(state.page, null, true);
 });

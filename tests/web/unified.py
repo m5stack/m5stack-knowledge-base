@@ -239,11 +239,33 @@ def journey(browser, width, shots, limited=False):
     modal = page.get_by_role("dialog")
     expect(button(modal, "下载")).to_be_visible()
     expect(modal).to_contain_text(PYTHON["sha256"])
-    page.keyboard.press("Escape")
-    button(group, BLOCKS["filename"]).press("Enter")
+    blocks = button(group, BLOCKS["filename"])
+    if width == 320:
+        # Dispatch the next click after close schedules history.go, before popstate.
+        modal.evaluate(
+            """(panel, next) => panel.addEventListener('close', () => {
+                window.addEventListener('popstate', () => { next.dataset.ready = 'yes'; }, {once: true});
+                next.focus();
+                next.click();
+            }, {once: true})""",
+            blocks.element_handle(),
+        )
+        page.keyboard.press("Escape")
+        expect(blocks).to_have_attribute("data-ready", "yes")
+        expect(modal).to_be_visible()
+        assert page.evaluate("history.state.panel") == modal.get_attribute("aria-labelledby")
+    else:
+        page.keyboard.press("Escape")
+        blocks.press("Enter")
     expect(modal).to_contain_text("示例原件已变更或不可用")
     expect(button(modal, "下载")).to_have_count(0)
-    page.keyboard.press("Escape")
+    if width == 320:
+        page.go_back()
+        expect(modal).to_have_count(0)
+        expect(blocks).to_be_focused()
+        assert "panel" not in page.evaluate("history.state")
+    else:
+        page.keyboard.press("Escape")
     ask("无效范围", answer({**TOPIC, "topic_examples": {**TOPIC["topic_examples"], "scope": "bad"}}))
     expect(group).to_have_count(0)
     protocol = {
