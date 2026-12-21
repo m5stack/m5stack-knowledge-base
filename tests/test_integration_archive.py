@@ -30,14 +30,8 @@ FILES = {
 }
 
 
-def register(app, store):
-    if not any(getattr(route, "path", None) == ROUTE for route in app.routes):
-        integration.register_integration(app, store)
-
-
 @pytest.fixture
-def portal(client, store):
-    register(client.app, store)
+def portal(client):
     return client
 
 
@@ -160,7 +154,6 @@ def test_incomplete_or_unapproved_packages_fail_closed(installed, portal, key, d
 def test_download_unpack_and_use_over_tls(tmp_path):
     trial = Trial(tmp_path)
     app = create_app(trial.store)
-    register(app, trial.store)
     with https_service(app, tmp_path) as (trial.url, trial.ca):
         headers = {"Authorization": "Bearer " + trial.keys["reader"]["token"]}
         response = httpx.get(
