@@ -24,6 +24,8 @@ def test_agent_search_help_tracks_operation_level_grants():
     for hint in ("uiflow2-docs", "product-protocols", "physical page", "OCR", ".m5f2", "photos"):
         assert hint in all_help
         assert hint not in help_for([media.PRODUCTS], [media.PRODUCTS], [media.PRODUCTS])
+    assert "protocol_origin" not in all_help
+    assert "protocol_origin" in help_for(assets, assets, [media.PRODUCTS, media.PROTOCOLS])
     mixed = help_for([media.PDFS], [media.PROTOCOLS, media.UIFLOW], [media.MANUALS])
     assert ".m5f2" in mixed and "photos" not in mixed
     assert "physical page" not in mixed and "product-protocols" not in mixed

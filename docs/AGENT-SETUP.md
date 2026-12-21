@@ -48,6 +48,12 @@
 
 手册的完整文件名可能含空格、括号和版本号，请保留原样。例如 `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}`。若 `files.distinct_originals=1`，多条出处对应同一版字节，可任选一份已授权原件核验下载。回答适用型号时要回读具体出处。产品页和内嵌协议可以共享同一份附件。
 
+### 协议页中的附件
+
+给 `search` 传 `{"q":"K033-C 通信协议附件","selection":"list"}`。每项的 `source_citation` 指向直接引用附件的行。遇到 `protocol_origin` 时，还要回读其中的 `citation`，核对所问产品和完整 SKU。两者都能用 `search` 的 `read` 参数回读。共享资料可能只适用于某个外设或旧版固件。核对后再决定是否采用，勿把通信协议章节中的附件当成整机手册。
+
+找配图可直接问 `AtomS3 IMU 三轴方向图` 或 `StamPLC 低电平接线图`。遇到 `shared_dimension_bytes` 先核对图纸上的零件名。`source_review="model_conflict"` 表示型号与资料不符，不能用于回答该型号的规格问题。[更多附件查询示例](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/QUERY.md#从通信协议找附件)
+
 ### 查 UIFlow2、协议和示例
 
 - 查表格的具体列时可传 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？","context_chars":4000}`。有 `table_cell` 时按 `selector` 核对引脚和地址，再按 `citation.column` 读取所问字段。表头和数据行分别在 `citation.header_line` 和 `line_start`，均从 1 开始。回读 `context.text` 核实相邻条件，缺少单元格或存在多重匹配时勿猜默认值。

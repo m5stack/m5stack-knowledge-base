@@ -164,6 +164,12 @@ def list_tools(store, user):
                     )
             if media.PROTOCOLS in primary:
                 desc += ' For bus protocols use "product-protocols". Check device and address width.'
+            if files & {media.IMAGES, media.PDFS} and {media.PRODUCTS, media.PROTOCOLS} <= text:
+                desc += (
+                    ' For attachments use a full SKU and "通信协议附件" with selection="list".'
+                    " Follow source_citation to the file reference and protocol_origin.citation"
+                    " to the product. Verify the module and version."
+                )
             if "component-notes" in primary:
                 desc += (
                     ' For register tables use "component-notes" with the chip, mode and symbol.'

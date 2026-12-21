@@ -181,6 +181,32 @@ uv run kb query 'M5Burner MacOS' --lan-readonly --collection docs-center \
 
 附件的 `media.context` 可标记图片版手册 `illustrated_manual`、协议章节附件 `protocol_section`、产品对比图 `comparison`。通信协议可能仅涉及某颗芯片。检索具体型号时，对比图的文件名和历史目录都不能证明兼容性。
 
+### 从通信协议找附件
+
+| 需要的证据 | 传给 `search` 的请求 |
+|---|---|
+| 产品页上的协议正文 | `{"q":"K053 的通信协议原文"}` |
+| 具体控制帧 | `{"q":"LidarBot 主控与底板 Wheels 控制的通信帧格式"}` |
+| 列出全部协议引用 | `{"q":"列出 LidarBot 的通信协议附件"}` |
+| 只看产品页的直链 | `{"q":"列出 K017-C 产品页通信协议章节的图片附件"}` |
+| 查看独立协议页的图片 | `{"q":"列出 K033-C 的 I2C 协议页引用的图片附件"}` |
+| 获取协议 Markdown | `{"q":"下载 M138-V11 的 I2C 协议 Markdown 文件"}` |
+
+不指定总线或范围时，一次查询可以同时列出产品页和协议页的引用。选择一份时，可能需要先补充模块、总线或完整文件名。查询中保留完整 SKU 和型号后缀。`files.results[].source_citation` 定位直接引用该文件的一行。如果文件来自内嵌协议，`protocol_origin` 列出所问产品、SKU 和产品页中的协议入口。产品和协议正文都需授权，文件下载还需文件授权。相邻硬件版本可能共用同一份附件。`review_required=true` 提醒核对芯片、固件和文件版本。
+
+以下命令分别回读插图所在的协议页和该协议所在的产品页。第二条管道使用 `--source-sku`，客户端会向服务重新核对两层来源以及文件修订。
+
+```sh
+uv run kb query --lan-readonly 'K033-C 通信协议附件' |
+  uv run kb read --lan-readonly --from-file 1 --before 3 --limit 800
+uv run kb query --lan-readonly 'K033-C 通信协议附件' --mcp |
+  uv run kb read --lan-readonly --from-file 1 --source-sku K033-C --before 3 --limit 800 --mcp
+```
+
+### 按用途找图片
+
+可以试试 `AtomS3 IMU 三轴方向图`、`AtomS3 下载模式动图`、`StamPLC 低电平接线图`、`A177 第十四张装配图`。序号按原文中符合条件的图片排序，和实际安装步骤编号可能不同。`media.reviewed_caption` 来自与原件摘要绑定的逐项复核。`shared_dimension_bytes=true` 说明其他产品也引用了同一张尺寸图。核对图上标注的部件和产品规格表，再报告整机尺寸。
+
 ## 看结果
 
 教程目录中的 `held_for_review` 只计暂缓提供的来源。文件出现 `guide_review` 时，不得用标题推断操作步骤。`guide_notice` 会标记需核对的链接、版次或局部信息。遇到 `check_title`、`check_claim` 时，请查其他可靠来源。不同语言文件应逐一核对型号。
