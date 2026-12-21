@@ -814,6 +814,29 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     return remaining
 
 
+def _named_pdf(assets, text):
+    """Protect a complete visible basename before parsing models and versions."""
+    if text.count(".pdf") != 1:
+        return None
+    end = text.index(".pdf") + 4
+    if end < len(text) and text[end] in _ID_CHARS:
+        return None
+    names = (
+        assets.files
+        if isinstance(assets, CatalogView)
+        else {_fold(_value(row, "filename")) for row in assets}
+    )
+    # Longest name first. Probe the caller's scoped dictionary, never a
+    # global list of suffixes. A path must pass the ordinary path matcher.
+    for start in range(end - 4):
+        if start and text[start - 1] in _ID_CHARS:
+            continue
+        name = text[start:end]
+        if name in names:
+            return start, end, name
+    return None
+
+
 def _interpret(assets: list[dict], q: str) -> _Intent:
     text = _query_text(q)
     intent = _Intent()
@@ -854,6 +877,13 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         intent.add(key, match[2] or match[3])
         return " "
 
+    if pdf := _named_pdf(assets, text):
+        start, end, name = pdf
+        file_hint(name)
+        # Keep every qualifier outside the basename except delivery wording.
+        before = re.sub(r"(?:资料|文档|附件)[里中]的?\s*$", " ", text[:start])
+        after = re.sub(r"^\s*的?原始文件", " ", text[end:])
+        text = before + " " + after
     # A dotted product name can look like an extension. Resolve the full
     # label first. Literal paths and exact basenames have already won above.
     text = _identify(assets, file_location_target(text), intent)

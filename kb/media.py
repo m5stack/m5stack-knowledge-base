@@ -304,7 +304,7 @@ def order_attachments(result, q):
             result.pop("clarification", None)
 
 
-def same_original(result):
+def same_original(result, assets, q):
     """Identical manual downloads can have distinct product-page proofs.
 
     Keep every eligible proof and path in the result. Distinct editions,
@@ -312,22 +312,33 @@ def same_original(result):
     """
     rows = result["results"]
     filters = result["resolved_filters"]
-    if (
-        not filters.get("filename")
-        or len(rows) < 2
-        or any(
-            not r.get("media")
-            or r.get("kind") != "datasheet"
-            or r.get("availability") != "available"
-            or not r.get("sha256")
-            for r in rows
-        )
-    ):
+    filename = filters.get("filename")
+    if not filename or not filename.casefold().endswith(".pdf") or len(rows) < 2:
         return
-    if (
-        len({(r["sha256"], r.get("role"), r.get("hardware_version"), r.get("version")) for r in rows})
-        == 1
-    ):
+    outside = q.casefold().replace(filename.casefold(), " ")
+    if len(catalog.names_in_query(assets, outside)) > 1:
+        return
+    for row in rows:
+        if (
+            not row.get("media")
+            or row.get("source") != "product-media"
+            or row.get("role") not in {"manual", "component", "protocol"}
+            or row.get("availability") != "available"
+            or not row.get("sha256")
+            or (row.get("collection"), row.get("kind"))
+            not in {(MANUALS, "datasheet"), (PDFS, "document")}
+        ):
+            return
+    # The same PDF can be a product manual, an embedded protocol appendix
+    # and a component reference. Keep their distinct proofs and scopes.
+    editions = {
+        (r["sha256"], r.get("hardware_version"), r.get("version"), r.get("locale")) for r in rows
+    }
+    if len(editions) == 1:
+        # For a bare filename put the manual's own attachment before parts
+        # lists that cross-reference it. Explicit product bindings win.
+        if not filters.keys() & {"product", "sku", "subject"}:
+            rows.sort(key=lambda r: r["collection"] != PDFS)
         result.update(outcome="found", distinct_originals=1)
         result.pop("clarification", None)
 

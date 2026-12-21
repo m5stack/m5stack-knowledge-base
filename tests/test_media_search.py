@@ -2,7 +2,95 @@
 
 import pytest
 
-from kb import media, uiflow
+from kb import catalog, media, uiflow
+
+
+def manual(product="Scout7", filename="GW2(A) Serial Reference v1.02.pdf", **kwargs):
+    row = {
+        "asset_id": product,
+        "collection": media.PDFS,
+        "source": "product-media",
+        "filename": filename,
+        "path": product + "/" + filename,
+        "product": product,
+        "revision": 1,
+        "current_revision": 1,
+        "kind": "document",
+        "role": "manual",
+        "availability": "available",
+        "media": {"filename": filename},
+        "sha256": "d" * 64,
+    }
+    return row | kwargs
+
+
+@pytest.mark.parametrize("view", [list, catalog.CatalogView])
+@pytest.mark.parametrize(
+    "filename", ["GW2(A) Serial Reference v1.02.pdf", "Device_1.4_Test.pdf", "Guide 中英 V5.pdf"]
+)
+def test_named_pdf_preserves_the_whole_product_request(view, filename):
+    first = manual(filename=filename)
+    rows = view([first, manual("Scout8", filename), manual("Scout9", "v1.02.pdf")])
+    q = f"请给我 Scout7 资料里的 {filename} 原始文件"
+    result = catalog.select_files(rows, {"q": q})
+    assert result["results"] == [first]
+    assert result["resolved_filters"]["product"] == "Scout7"
+    for mismatch in (
+        q.replace("Scout7", "Scout9"),
+        q.replace("Scout7", "Scout7 hardware version 2"),
+        q.replace(filename, "bad-" + filename),
+        q + " 不存在",
+        q.replace(".pdf", ".pdf.bak"),
+        q.replace(filename, "wrong/" + filename),
+    ):
+        assert not catalog.select_files(rows, {"q": mismatch})["results"]
+
+
+@pytest.mark.parametrize(
+    "kwargs,found",
+    [
+        ({"role": "protocol"}, True),
+        ({"collection": media.MANUALS, "role": "component", "kind": "datasheet"}, True),
+        ({"source": "upload"}, False),
+        ({"collection": media.DRAWINGS}, False),
+        ({"role": "dimension"}, False),
+        ({"media": {}}, False),
+        ({"availability": "reference_only"}, False),
+        ({"sha256": "a" * 64}, False),
+        ({"version": "2"}, False),
+        ({"locale": "en"}, False),
+        ({"hardware_version": "A"}, False),
+    ],
+)
+def test_byte_identical_download_retains_proofs_and_never_guesses_editions(kwargs, found):
+    rows = [manual(), manual("Scout8", **kwargs)]
+    q = "下载 " + rows[0]["filename"] + " 原件"
+    result = {
+        "results": rows,
+        "outcome": "ambiguous",
+        "resolved_filters": {"filename": rows[0]["filename"]},
+    }
+    joint = dict(result)
+    media.same_original(joint, rows, "Scout7 和 Scout8 " + q)
+    assert joint["outcome"] == "ambiguous"
+    media.same_original(result, rows, q)
+    assert (result["outcome"] == "found") == found
+    assert result["results"] == rows
+    assert result.get("distinct_originals") == (1 if found else None)
+
+
+def test_named_manual_is_primary_and_component_evidence_remains_addressable():
+    direct = manual()
+    part = manual("Scout8", collection=media.MANUALS, kind="datasheet", role="component")
+    rows = [part, direct]
+    result = {
+        "results": rows.copy(),
+        "outcome": "ambiguous",
+        "resolved_filters": {"filename": direct["filename"]},
+    }
+    media.same_original(result, rows, direct["filename"])
+    assert result["results"] == [direct, part]
+    assert result["outcome"] == "found"
 
 
 @pytest.mark.parametrize(

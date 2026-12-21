@@ -370,7 +370,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         if attachment:
             media.order_attachments(result, query.q)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
-            media.same_original(result)
+            media.same_original(result, assets, query.q)
     if result["outcome"] == "not_found" and user.allowed("search") and not (guide or example):
         from .retrieval import follow_component
 
