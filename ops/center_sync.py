@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from kb.db import Store, advance, audit, canonical, check, digest, now, transaction, uid
-from kb.guide_review import NOTICES
+from kb.guide_review import NOTICES, allows_move
 from kb.originals import (
     blob_path,
     metadata,
@@ -160,6 +160,16 @@ def _plan(store, bundle, state, channel):
             action = "metadata"
         else:
             continue
+        review = None
+        if action == "renamed" and channel.collection == COLLECTION:
+            decisions = store.guide_review.decisions or {}
+            origin = moves[path]
+            if origin in decisions:
+                prior = decisions[origin].get(page.sha256, "changed")
+                destination = decisions.get(path, {}).get(page.sha256)
+                review = {"previous": prior, "destination": destination}
+                if not allows_move(prior, destination):
+                    blocked.append({"reason": "review_moved_guide", "from": origin, "path": path})
         # The key is independent of the path, which can be reused after a move.
         key = old["doc_key"] if old else channel.name + "-" + digest(canonical([bundle.target, path]))
         writes[path] = (key, meta, prev)
@@ -172,6 +182,7 @@ def _plan(store, bundle, state, channel):
                 "before": old["sha256"] if old else None,
                 "after": page.sha256,
                 **({"from": moves[path]} if path in moves else {}),
+                **({"move_review": review} if review else {}),
                 **({"fields": fields} if old and fields else {}),
             }
         )

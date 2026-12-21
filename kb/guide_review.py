@@ -17,7 +17,25 @@ from types import MappingProxyType
 
 REASONS = frozenset({"wrong_product", "wrong_title", "wrong_example", "claim_conflict"})
 MANUAL = frozenset({"check_title", "check_claim"})
+HIDE_ALIASES = frozenset({"check_revision", "check_title"})
 NOTICES = MANUAL | {"wrong_link", "check_revision", "check_identifier"}
+
+
+def allows_move(before, after):
+    """Require an explicit destination decision for a reviewed, byte-identical move."""
+    if after == "approved" or after in REASONS:
+        return True
+    if after not in NOTICES:
+        return False
+    if before == "approved":
+        return True
+    # A notice must not reopen withheld text, broaden automatic recommendations
+    # or reintroduce a title-derived alias that the earlier review suppressed.
+    return (
+        before in NOTICES
+        and (before not in MANUAL or after in MANUAL)
+        and (before not in HIDE_ALIASES or after in HIDE_ALIASES)
+    )
 
 
 def eligible(asset, query):
@@ -97,7 +115,7 @@ class GuideReview:
         if status in NOTICES:
             # A stale outbound link need not invalidate the working example.
             row = dict(asset, guide_notice=status, review_required=True)
-            if status in {"check_revision", "check_title"}:
+            if status in HIDE_ALIASES:
                 # An ambiguous heading must not supply another revision's SKU.
                 row.pop("aliases", None)
                 row.pop("related_products", None)
