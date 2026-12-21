@@ -60,13 +60,28 @@ def _sku(row):
     choices = [x for x in _skus(row) if "/" not in x]
     if len(choices) < 2:
         return row["sku"]
-    # An exact code at the start of an official basename can narrow a joint
-    # page. Never infer a specific board from a different device's URL.
+    # A source page can list several variants. A generic phrase or a code
+    # embedded in an unrelated filename is not a binding to one of them.
     name = row["filename"].casefold()
+    filename_sku = None
     for code in sorted(choices, key=len, reverse=True):
         if re.match(re.escape(code.casefold()) + r"(?:[_. ]|-(?!v\d))", name):
-            return code
-    return row["sku"]
+            filename_sku = code
+            break
+    if row.get("role") == "dimension":
+        label = html.unescape(row.get("label", "")).strip().casefold()
+        # Some variant drawings use opaque filenames. Only accept one
+        # complete printed page SKU at the start of the dimension link.
+        printed = [
+            code
+            for code in choices
+            if re.search(r"(?<![a-z0-9+_.-])" + re.escape(code.casefold()) + r"(?![a-z0-9+_.-])", label)
+        ]
+        if len(printed) > 1 or (printed and filename_sku and filename_sku not in printed):
+            return row["sku"]
+        if printed and re.match(re.escape(printed[0].casefold()) + r"(?:[:：]|\s|$)", label):
+            return printed[0]
+    return filename_sku or row["sku"]
 
 
 def _drawing(row):
@@ -82,7 +97,9 @@ def _drawing(row):
     if row["series"] in {"Core", "Stick", "Atom", "Cardputer", "E-Paper"}:
         # A product page can link both its own board and a separate embedded
         # controller or extension. Only the printed label establishes the part.
-        if re.search(r"扩展板|核心模组|\bext(?:ension)?[ _-]+board\b", label) or (
+        if re.search(r"底板|小板|灯板|(?a:\b(?:mid[ _-]?layer|imu)\b)", label):
+            return "accessory"
+        if re.search(r"[扩拓]展板|核心模组|\bext(?:ension)?[ _-]+board\b", label) or (
             re.match(r"(?:m5)?(?:stamp|cap|module)[ -]", label)
             and not label.startswith(row["product"].lower())
         ):
@@ -115,7 +132,7 @@ def _type(row):
     if role == "schematic":
         drawing = _drawing(row)
         subject = row["product"]
-        if drawing in {"block_diagram", "expansion"}:
+        if drawing in {"block_diagram", "expansion", "accessory"}:
             subject = (
                 re.sub(r"(?i)\s*(?:原理图|schematic).*", "", row["label"]).strip() or row["product"]
             )
