@@ -266,12 +266,33 @@ def _model_spans(text: str, labels) -> list[tuple[int, int, str]]:
     ]
 
 
-def names_in_query(assets: list[dict], q: str) -> list[str]:
-    """Return canonical products in mention order; conflicting aliases stay plural."""
+def _mentions(assets, q):
     text = _query_text(q)
     labels = _labels(_visible(assets), text, mentions_only=True)
     spans = _model_spans(text, labels)
-    return list(dict.fromkeys(name for _, _, hit in spans for name in sorted(labels[hit])))
+    names = list(dict.fromkeys(name for _, _, hit in spans for name in sorted(labels[hit])))
+    return names, text, spans
+
+
+def names_in_query(assets: list[dict], q: str) -> list[str]:
+    """Return canonical products in mention order; conflicting aliases stay plural."""
+    return _mentions(assets, q)[0]
+
+
+def shared_target(assets, q):
+    """Preserve specific SKUs and revision constraints across two clauses."""
+    names, text, spans = _mentions(assets, q)
+    labels = dict.fromkeys(label for _, _, label in spans)
+    target = [(" 和 " if len(names) > 1 else " ").join(labels)]
+    rest = identity.normalized(_without(text, spans))
+
+    def keep(match):
+        target.append(match[0])
+        return " "
+
+    rest = _TYPED_VERSION.sub(keep, rest)
+    rest = re.sub(r"(?<![a-z0-9_.+-])\d+(?:\.\d+)*\s*版(?!本|次)", keep, rest)
+    return names, " ".join(target), _BRAND.sub(" ", rest) if names else rest
 
 
 def _version_number(value: str) -> tuple[int, ...] | None:
@@ -375,6 +396,7 @@ def _filter(
     sku = _fold(criteria.pop("sku", None))
     names = set()
     by_sku = set()
+    other_skus = set()
     if product or sku:
         direct = False
         for row in assets:
@@ -392,8 +414,16 @@ def _filter(
                         names.add(_fold(model))
             if canonical and product and any(_fold(a) == product for a in row.get("aliases") or []):
                 names.add(canonical)
-            if canonical and sku and any(_fold(s) == sku for s in _skus(row)):
-                by_sku.add(canonical)
+            if sku:
+                for source in row.get("product_sources") or (row,):
+                    owner = _fold(source.get("product"))
+                    if not owner:
+                        continue
+                    for code in _skus(source):
+                        if _fold(code) == sku:
+                            by_sku.add(owner)
+                        elif ":" not in code and "/" not in code:
+                            other_skus.add(owner)
         if product:
             names = {product} if direct else names | {product}
     legacy_names = names.intersection(by_sku) if by_sku else names
@@ -444,11 +474,17 @@ def _filter(
                 and _fold(row["product"]) not in legacy_names
             ):
                 continue
-            # Never override a declared SKU with a looser product match.
+            # A SKU-less asset can inherit a one-to-one binding only. A
+            # shared product page cannot certify a drawing for every variant.
             if (
                 sku
                 and not any(_fold(s) == sku for s in _skus(row))
-                and (row.get("sku") or len(by_sku) != 1 or not by_sku.intersection(subjects))
+                and (
+                    row.get("sku")
+                    or len(by_sku) != 1
+                    or not by_sku.intersection(subjects)
+                    or not by_sku.isdisjoint(other_skus)
+                )
             ):
                 continue
         if when:
@@ -749,7 +785,10 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         text = text.replace("模型", " ")
     for _, pattern in (*_KIND_WORDS, *_PURPOSE_WORDS):
         text = re.sub(pattern, " ", text)
-    intent.terms = re.findall(r"[a-z0-9_+.-]+|[\u3400-\u9fff]+", _FILLERS.sub(" ", text).strip(".?!"))
+    # Unknown fullwidth identifiers are constraints too. Normalize only after
+    # testing literal filenames and paths and resolving whole visible labels.
+    rest = _FILLERS.sub(" ", identity.normalized(text)).strip(".?!")
+    intent.terms = re.findall(r"[a-z0-9_+.-]+|[\u3400-\u9fff]+", rest)
     return intent
 
 

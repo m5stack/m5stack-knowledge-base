@@ -139,6 +139,22 @@ def record(id_, **attrs):
     return dict(row, **attrs)
 
 
+def test_sku_less_drawing_cannot_prove_compatibility_across_visible_variants():
+    generic = record("unmarked", sku=None)
+    page = record("page", kind="document", sku="T042/T042-B")
+    query = {"q": "T042-B 主机原理图"}
+    assert select_files([page, generic], query)["outcome"] == "not_found"
+    assert not filter_assets([page, generic], {"sku": "T042-B", "kind": "schematic_pdf"})
+    # A second SKU can also be declared on another asset for the same product.
+    separate = [dict(page, sku="T042"), dict(page, asset_id="page2", sku="T042-B")]
+    assert select_files([*separate, generic], query)["outcome"] == "not_found"
+    explicit = record("revision-b", sku="T042-B")
+    assert ids(select_files([page, generic, explicit], query)["results"]) == {"revision-b"}
+    assert ids(select_files([page, generic], {"q": "PanelX 主机原理图"})["results"]) == {"unmarked"}
+    single = [dict(page, sku="SKU: T042-B"), dict(page, sku="T042", lifecycle="deleted")]
+    assert ids(select_files([*single, generic], query)["results"]) == {"unmarked"}
+
+
 def test_standalone_brand_before_an_exact_model_only():
     rows = [record("board")]
     for q in ("找一下 M5Stack PanelX 的原理图", "找 m5stack T042 原理图"):

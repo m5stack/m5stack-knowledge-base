@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from . import center, center_search, knowledge, portal, semantic
-from .catalog import file_location_target, names_in_query, resolve_query
+from . import center, center_search, knowledge, portal, semantic, technical
+from .catalog import file_location_target, names_in_query, resolve_query, shared_target
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, named_file
 from .originals import BINARY_TYPES, TEXT_TYPES
@@ -153,15 +153,24 @@ def _inherit(store, db, user, body, grant, text, other):
     authorized = user.restrict(grant, body.collections, body.filters)
     assets = by_collection(store, db, [n for n in authorized if n not in center.GUIDES])
     if not names_in_query(assets, text):
-        names = names_in_query(assets, other)
+        names, product, rest = shared_target(assets, other)
         if not names and grant == "files.read" and not body.filters:
             # "Download files" in a procedure does not identify a deliverable.
             # A generic second clause must not enumerate the whole catalog.
             return None
         if len(names) == 1 or (grant == "files.read" and len(names) > 1):
-            product = " 和 ".join(names)
+            # The receiving branch must be as specific as a direct request.
+            # Keep recognized SKUs and unrecognized variant codes alike.
+            codes = knowledge.unbound_codes(rest, named=True)
+            if codes and grant == "files.read":
+                keys = technical.properties(rest, requested_keys(rest, ""))
+                codes = technical.scoped_identifiers(codes, keys)
+            elif grant == "search":
+                codes = [code for code in codes if code != "3d"]
+            product = " ".join([product, *dict.fromkeys(codes)])
             if len(product) + 1 + len(text) <= 2048:
                 return product + " " + text
+            return None
     return text
 
 
@@ -177,6 +186,8 @@ def _separate(store, db, user, body):
     keys = requested_keys(question, "")
     if keys and not knowledge.UNRESOLVED_TARGET.search(question):
         question = _inherit(store, db, user, body, "search", question, file)
+        if not question:
+            return None
     if _MANUAL.fullmatch(file) and len(keys) == 1 and keys[0] in COMPONENTS:
         # Keep the component question intact. follow_component verifies both
         # the part identifier and its applicability to the requested product.

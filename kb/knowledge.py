@@ -594,6 +594,19 @@ def series_in_query(assets: list[dict], q: str) -> str | None:
     return None
 
 
+def unbound_codes(rest, *, named):
+    """Unresolved identifiers outside the recognized product labels."""
+    return [
+        w
+        for w in _WORD.findall(fold(rest))
+        if w.isascii()
+        and re.search("[a-z]", w)
+        and (re.search("[0-9]", w) or w in {"se", "lite", "mini", "pro", "ultra", "plus"})
+        and not _QUANTITY.fullmatch(w)
+        and not (named and re.fullmatch(r"wi-?fi\d+[a-z]?", w))
+    ]
+
+
 def _scope(assets, q, resolved, members):
     # Only visible identifiers participate. A new lookup must never widen a
     # caller-supplied scope, even when that scope produced zero candidates.
@@ -665,15 +678,7 @@ def _scope(assets, q, resolved, members):
     rest = _without_models(q, (a for a in catalog if _owner(a) in names)) if names else q
     if names:
         rest = _BRAND.sub(" ", rest)
-    unknown = [
-        w
-        for w in _WORD.findall(fold(rest))
-        if w.isascii()
-        and re.search("[a-z]", w)
-        and (re.search("[0-9]", w) or w in {"se", "lite", "mini", "pro", "ultra", "plus"})
-        and not _QUANTITY.fullmatch(w)
-        and not (names and re.fullmatch(r"wi-?fi\d+[a-z]?", w))
-    ]
+    unknown = unbound_codes(rest, named=names)
     # Do not drop an unknown product simply because its name has no digits.
     for name in re.findall(
         r"(?<![a-zA-Z0-9])([A-Z][a-z]+[A-Z][a-zA-Z-]*(?![a-zA-Z0-9])|"

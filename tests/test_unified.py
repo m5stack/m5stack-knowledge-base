@@ -334,6 +334,79 @@ def test_composite_requests_preserve_targets_and_respect_a_content_only_request(
 
 
 @pytest.mark.parametrize(
+    "label",
+    ["Magnolia XL71", "Magnolia D-007-X", "Magnolia Ｄ－００７－Ｘ", "Magnolia Pro"],
+)
+def test_shared_unknown_variant_never_delivers_the_base_file(site, label):
+    direct = ask(site, q=f"{label} 的结构文件")
+    assert not direct["files"]["results"]
+    for q in (f"{label} 的产品重量是多少，结构文件也给我", f"给我结构文件，{label} 的产品重量是多少"):
+        combined = ask(site, q=q, retrieval="local")
+        assert not combined["files"]["results"]
+        assert combined["files"]["outcome"] == "not_found"
+    reverse = ask(site, q=f"给我 {label} 的结构文件，产品重量是多少", retrieval="local")
+    assert not reverse["files"]["results"]
+    assert not reverse["results"]
+
+
+def test_shared_sku_survives_a_product_page_expanding_to_a_new_variant(site, store):
+    # One page covers both SKUs. Only the base hardware drawing was approved.
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "products-docs",
+            "sample",
+            {"path": "sample.md", "kind": "document", "product": "Magnolia", "sku": "D-007/D-007-B"},
+            stage(store, "sample.md", SPEC.encode()),
+            expected=1,
+        )
+        publish(
+            db,
+            "shapes",
+            "Magnolia",
+            {
+                "path": "Magnolia.step",
+                "kind": "design_source",
+                "role": "mechanical",
+                "product": "Magnolia",
+                "sku": "D-007",
+            },
+            stage(store, "Magnolia.step", b"ISO-10303-21;\nEND-ISO-10303-21;"),
+            expected=1,
+        )
+    worker.run(store, once=True)
+    for label in ("D-007-B", "Magnolia D-007-B", "Ｄ－００７－Ｂ"):
+        direct = ask(site, q=f"{label} 的结构文件")["files"]
+        assert direct["outcome"] == "not_found"
+        result = ask(site, q=f"{label} 的产品重量是多少，结构文件也给我", retrieval="local")
+        assert result["results"][0]["value"] == "32g"
+        assert not result["files"]["results"]
+        assert result["files"]["resolved_filters"]["sku"] == "D-007-B"
+    base = ask(site, q="D-007 的产品重量是多少，结构文件也给我", retrieval="local")
+    assert base["files"]["results"][0]["path"] == "Magnolia.step"
+    assert base["files"]["resolved_filters"]["sku"] == "D-007"
+    other = ask(site, q="D-007-B 的重量是多少，给我 Jasmine 的结构文件", retrieval="local")
+    assert other["files"]["results"][0]["path"] == "Jasmine.step"
+
+
+@pytest.mark.parametrize("version", ["硬件版本 2.0", "hardware version 2.0", "v2.0", "2.0 版"])
+def test_shared_hardware_revision_does_not_disappear(site, version):
+    label = "Magnolia " + version
+    direct = ask(site, q=f"{label} 的结构文件")["files"]
+    assert direct["outcome"] == "not_found"
+    combined = ask(site, q=f"{label} 的产品重量是多少，给我结构文件", retrieval="local")
+    assert combined["files"]["outcome"] == "not_found"
+    assert combined["files"]["resolved_filters"] == direct["resolved_filters"]
+
+
+def test_paired_product_preserves_technical_questions_and_independent_targets(site):
+    for q in ("Magnolia 的 I2C 地址是多少，给我结构文件", "Magnolia 的重量是 32g 吗，给我结构文件"):
+        assert ask(site, q=q, retrieval="local")["files"]["outcome"] == "found"
+    result = ask(site, q="Magnolia XL71 的产品重量，给我 Jasmine 的结构文件", retrieval="local")
+    assert result["files"]["results"][0]["path"] == "Jasmine.step"
+
+
+@pytest.mark.parametrize(
     "q",
     [
         "K128 原理图",
