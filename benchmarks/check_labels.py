@@ -31,6 +31,7 @@ HEADERS = {("规格", "参数"), ("主控资源", "参数"), ("项目", "参数"
 TEMPLATE = "{product} 的{label}是什么？"
 ADJACENT = "{product} 的{left}和{right}分别是什么？"
 SEPARATE = "{product} 的{left}是什么？{right}是什么？"
+PLACEHOLDER = "测试占位字段"
 
 
 def fields(source):
@@ -76,13 +77,15 @@ def fields(source):
     return [row for row in cells if counts[row[1].casefold()] == 1]
 
 
-def corpus(folder):
+def corpus(folder, *, check_placeholder=False):
     bundle = Bundle.model_validate_json((folder / "products.json").read_bytes())
     if bundle.target != REVISION or len(bundle.pages) != 661 or fingerprint(bundle.pages) != SNAPSHOT:
         raise ValueError("Wrong snapshot")
     cases = []
     for number, page in enumerate(bundle.pages, 1):
         source = _bytes(folder, page, LIMIT).decode("utf-8-sig")
+        if check_placeholder and PLACEHOLDER in source:
+            raise ValueError("Placeholder appears in the source")
         for line, label, value in fields(source):
             cases.append((number, page, line, label, value))
     if (len(cases), len({r[0] for r in cases}), len({r[3] for r in cases})) != (7469, 660, 1466):
@@ -97,6 +100,10 @@ def assess(body, page, line, label, value):
         return body["outcome"]
     if body["outcome"] != "found" or not body["results"]:
         return "malformed"
+    return _match_cell(body, page, line, label, value)
+
+
+def _match_cell(body, page, line, label, value):
     for rank, row in enumerate(body["results"], 1):
         cite = row["citation"]
         if (
@@ -170,6 +177,20 @@ def _assess_pair(body, page, left, right):
         or policy["embedding"]
     ):
         return "wrong_route"
+    if left[0] is None or right[0] is None:
+        if body.get("degraded"):
+            return "degraded"
+        if body["outcome"] != "insufficient_evidence":
+            return body["outcome"]
+        # Both a precise, visible gap and the other original cell are required.
+        real = left if left[0] is not None else right
+        if (
+            body["total"] == len(body["results"]) == 1
+            and _match_cell(body, page, *real) == "first_cell"
+            and body.get("coverage", {}).get("missing_attributes") == {page.product: [PLACEHOLDER]}
+        ):
+            return "partial_verified"
+        return "insufficient_evidence"
     for cell in (left, right):
         status = assess(body, page, *cell)
         if status not in {"first_cell", "late_cell"}:
@@ -179,14 +200,28 @@ def _assess_pair(body, page, left, right):
     return "both_cells"
 
 
-def adjacent(client, cases, rate=30, *, template=ADJACENT):
-    """Every successive pair of distinct eligible labels, within a page only."""
+def _pairs(cases, missing):
+    if missing:
+        seen = set()
+        absent = (None, PLACEHOLDER, None)
+        for entry, page, *cell in cases:
+            if entry not in seen:
+                seen.add(entry)
+                yield entry, page, cell, absent
+                yield entry, page, absent, cell
+    else:
+        for (entry, page, *left), (other, _, *right) in pairwise(cases):
+            if entry == other:
+                yield entry, page, left, right
+
+
+def adjacent(client, cases, rate=30, *, template=ADJACENT, missing=False):
+    """Full pairs use successive fields. Partial pairs use the first field in each page."""
     counts = Counter()
     pages = set()
     misses = []
-    for (entry, page, *left), (other, _, *right) in pairwise(cases):
-        if entry != other:
-            continue
+    expected = "partial_verified" if missing else "both_cells"
+    for entry, page, left, right in _pairs(cases, missing):
         start = time.monotonic()
         pages.add(entry)
         q = template.format(product=page.product, left=left[1], right=right[1])
@@ -196,7 +231,7 @@ def adjacent(client, cases, rate=30, *, template=ADJACENT):
         except (httpx.HTTPError, TypeError, AttributeError, LookupError, ValueError):
             reason = "request_error"
         counts[reason] += 1
-        if reason != "both_cells":
+        if reason != expected:
             misses.append({"entry": entry, "lines": [left[0], right[0]], "reason": reason})
         if wait := max(0, 1 / rate - (time.monotonic() - start)):
             time.sleep(wait)
@@ -204,12 +239,13 @@ def adjacent(client, cases, rate=30, *, template=ADJACENT):
         "source_rev": REVISION,
         "snapshot_sha256": SNAPSHOT,
         "template": template,
+        **({"placeholder": PLACEHOLDER} if missing else {}),
         "tool": "facts",
         "retrieval": "local",
         "protocols": ["http", "mcp"],
         "total": counts.total(),
         "pages": len(pages),
-        "passed": counts["both_cells"],
+        "passed": counts[expected],
         "counts": dict(sorted(counts.items())),
         "other": misses,
     }
@@ -221,18 +257,21 @@ def main():
     pair = parser.add_mutually_exclusive_group()
     pair.add_argument("--adjacent", action="store_true", help="Ask for two printed fields at a time")
     pair.add_argument("--separate", action="store_true", help="Ask the same pairs in two sentences")
+    pair.add_argument("--missing", action="store_true", help="Ask for a printed and an absent field")
     parser.add_argument(
         "--pairs-per-second", type=int, choices=range(1, 41), default=30, metavar="1-40"
     )
     args = parser.parse_args()
     try:
-        cases = corpus(args.bundle)
+        cases = corpus(args.bundle, check_placeholder=args.missing)
     except (HTTPException, ValueError, OSError, TypeError):
         print(json.dumps({"error": "invalid_source_bundle"}))
         return 2
     evaluator = evaluate
-    if args.adjacent or args.separate:
-        evaluator = partial(adjacent, template=SEPARATE if args.separate else ADJACENT)
+    if args.adjacent or args.separate or args.missing:
+        evaluator = partial(
+            adjacent, template=ADJACENT if args.adjacent else SEPARATE, missing=args.missing
+        )
     return run(lambda client, _: evaluator(client, cases, args.pairs_per_second))
 
 

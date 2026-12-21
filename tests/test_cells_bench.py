@@ -114,3 +114,21 @@ def test_paired_raw_citations_across_line_endings(store, admin):
         assert paired["counts"] == {"both_cells": 3}
         assert paired["total"] == 3 and paired["pages"] == 1
         assert check_labels.adjacent(http, [labels[1], *bad])["counts"] == {"different_cell": 1}
+        partial = check_labels.adjacent(http, labels, template=check_labels.SEPARATE, missing=True)
+        assert partial["counts"] == {"partial_verified": 2}
+        assert partial["total"] == partial["passed"] == 2 and partial["pages"] == 1
+        wrong = check_labels.adjacent(http, bad, template=check_labels.SEPARATE, missing=True)
+        assert wrong["passed"] == 0
+        assert [x["lines"] for x in wrong["other"]] == [[7, None], [None, 7]]
+
+
+@pytest.mark.parametrize("outcome", ["found", "conflict", "insufficient_evidence", "ambiguous"])
+def test_omitted_gap_or_wrong_outcome_does_not_pass_missing_probe(outcome):
+    body = {
+        "retrieval": {"requested": "local", "route": "local", "judge": False, "embedding": False},
+        "results": [],
+        "total": 0,
+        "outcome": outcome,
+    }
+    real, absent = (4, "颜色", "红色"), (None, check_labels.PLACEHOLDER, None)
+    assert check_labels._assess_pair(body, None, real, absent) == outcome
