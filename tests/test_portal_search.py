@@ -223,3 +223,17 @@ def test_generic_task_navigation_is_flagged_for_review(db, manuals):
     assert result["total"] > 1
     assert all(row["review_required"] for row in result["results"])
     assert portal.search(db, manuals, "内网", 2) == portal.search(db, manuals, " ", 2)
+
+
+def test_shared_brand_and_service_names_do_not_capture_public_manuals(db):
+    team = add(db, "team.md", "示范团队桌面客户端", "演示。", aliases=["M5Stack", "AWS IoT", "Azure"])
+    assert portal.preferred([team], "Azure 桌面客户端")
+    assert portal.preferred([team], "内部 Azure API")
+    for q in (
+        "Azure API",
+        "M5Stack 开发工具",
+        "M5Stack 快速入口",
+        "M5Stack Camera guide",
+        "Azure Arduino",
+    ):
+        assert not portal.preferred([team], q)

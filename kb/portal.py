@@ -187,10 +187,18 @@ def preferred(assets: list[dict], q: str) -> bool:
     unknown = query.names - labels
     if any(re.search("[0-9]", w) for w in unknown):
         return False
-    if query.local or query.names & labels:
+    if query.local:
         return True
     if unknown:
         return False
+    if query.names:
+        # Public company names and service protocols also occur in staff
+        # manuals. They need a second, staff-specific cue to claim the query.
+        names = {w for w in query.names if not knowledge._BRAND.fullmatch(w)}
+        if any(not center_search.intent(name) for name in names):
+            return True
+        cues = {"智能体", "技能", "密钥", "配置", "记忆", "代理", "客户端"} | _CLIENTS
+        return bool(names and query.words & labels & cues)
     # A generic API, guide or installation query alone is ambiguous.
     hits = query.words & labels
     if "记忆" in hits and re.search("长期|持久|历史|清除|保存|重置", query.raw):
