@@ -1,0 +1,394 @@
+"""Independent synthetic center pages. No network, model, or production corpus is needed."""
+
+import sqlite3
+
+import pytest
+
+from kb import center_search, knowledge, titles
+from kb.parsers import Parsed, Passage
+
+
+@pytest.fixture
+def db():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    knowledge.init_index(conn)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def page(db, path, title, text, *, parsed=None, **metadata):
+    locale, family, *_ = path.split("/")
+    asset = {
+        "asset_id": "a-" + path,
+        "doc_id": "d-" + path,
+        "revision": 4,
+        "path": path,
+        "locale": locale,
+        "title": title,
+        "family": family,
+        "role": "tutorial",
+        "collection": "docs-center",
+        "source_url": "https://example.org/private",
+        **metadata,
+    }
+    knowledge.publish(db, asset, parsed or knowledge.parse(asset, text.encode()))
+    return asset
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "EzData 2.0 设备注册",
+        "M5Burner 串口助手",
+        "下载 USB 驱动",
+        "M5Stack 云服务",
+        "如何使用 Arduino 读取按键",
+        "如何恢复出厂固件？",
+        "M5Stack アカウント登録方法",
+        "UiFlow2 で始めたい",
+        "CoreS3 ESP-IDF BSP",
+        "AIFlow モデル設定",
+        "How to set up a Home Assistant voice satellite?",
+        "StackFlow API",
+        "Getting started with USB",
+    ],
+)
+def test_intent_detects_instructions(query):
+    assert center_search.intent(query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "CoreS3 Flash 和 PSRAM 各有多少？",
+        "Tab5 原理图",
+        "CoreS3 支持 Arduino 吗？",
+        "UIFlow2 M5.Display.fillRect()",
+        "UIFlow2 如何调用 M5.Display.fillRect()?",
+        "What is the API?",
+        "Does Board9 support Arduino?",
+        "What is the flash size of Board9?",
+        "电源接口",
+        "Board7 の仕様",
+    ],
+)
+def test_intent_leaves_hardware_and_bare_method_lookups_alone(query):
+    assert not center_search.intent(query)
+
+
+def test_chapter_inside_manual_beats_generic_title_and_retains_lines(db):
+    source = "# Portal\n\n## 设备注册\n\n输入确认码后启用测试模式。\n\n## Token 管理\n\nRotate."
+    portal = page(db, "zh_CN/service/portal.md", "Portal", source)
+    other = page(db, "zh_CN/service/owner.md", "授权设备", "# 授权设备\n\n配置默认网络。")
+    hidden = page(
+        db, "zh_CN/hidden/portal.md", "设备注册", "# 设备注册\n\n输入确认码。", collection="progress"
+    )
+    for query in ("设备注册", "确认码", "启用测试模式", "输入确认码后启用测试模式"):
+        result = center_search.search(db, [other, portal, hidden], query, 3)
+        assert result["outcome"] == "found"
+        first = result["results"][0]
+        assert first["type"] == "passage" and first["heading"] == "设备注册"
+        assert "source_url" not in first and "path" not in first
+        assert first["citation"] == knowledge._citation(portal, 5, 5)
+        assert first["snippet"] == source.splitlines()[4]
+        titles.score(db, query, [first], knowledge._tokens)
+        assert first["title"] == "Portal › 设备注册"
+        assert first["title_source"]["section_line"] == 3
+        if query == "确认码":
+            assert first["scores"]["title"] == 0
+            assert first["scores"]["content"] == 1
+    assert center_search.search(db, [hidden], "设备注册", 4)["outcome"] == "not_found"
+    assert center_search.rank_files([portal], "确认码") == []
+
+
+def test_visible_rank_does_not_depend_on_private_frequency_or_order(db):
+    rows = [
+        page(db, f"en/lab/{name}.md", "Steps", f"# Steps\n\n## Robot cable\n\nUse cable {name}.")
+        for name in ("B", "A")
+    ]
+    before = center_search.search(db, rows, "robot cable", 5)
+    assert [r["citation"]["asset_id"] for r in before["results"]] == [
+        r["asset_id"] for r in reversed(rows)
+    ]
+    for n in range(40):
+        page(db, f"en/lab/private{n}.md", "Robot cable", "# Robot cable\n\nrobot cable " * 5)
+    assert center_search.search(db, rows[::-1], "robot cable", 5) == before
+    assert center_search.search(db, rows, "robot cable", 1)["results"] == before["results"][:1]
+
+
+def test_browse_prefers_original_intro_without_concatenating_sections(db):
+    a = page(db, "en/lab/start.md", "Start", "# Start\n\nCalibrate first.\n\n## Plug in\n\nStart.")
+    b = page(db, "ja/lab/start.md", "開始", "# 開始\n\nはじめに")
+    result = center_search.search(db, [b, a], " ", 1)
+    assert result["total"] == 2
+    assert result["results"][0]["snippet"] == "Calibrate first."
+    assert result["results"][0]["citation"] == knowledge._citation(a, 3, 3)
+    assert center_search.rank_files([b, a], "") == [a, b]
+
+
+def test_preferred_language_and_explicit_locale_match_filtered_scope(db):
+    rows = [
+        page(db, f"{lang}/lab/robot.md", "Robot", f"# Robot\n\n## firmware\n\nFlash robot ({lang})")
+        for lang in ("ja", "zh_CN", "en")
+    ]
+    for q, lang in [
+        ("Robot firmware 怎么烧录", "zh_CN"),
+        ("Robot firmware の使い方", "ja"),
+        ("Robot firmware", "en"),
+        ("Robot firmware 英文版", "en"),
+        ("Robot firmware 日本語", "ja"),
+    ]:
+        result = center_search.search(db, rows, q, 1)["results"][0]
+        assert result["locale"] == lang
+        assert center_search.rank_files(rows, q)[0]["locale"] == lang
+    assert (
+        center_search.search(db, [rows[0]], "Robot firmware 英文版", 1)["results"][0]["locale"] == "ja"
+    )
+
+
+def test_model_constraints_are_whole_and_apply_before_top_k(db):
+    target = page(
+        db,
+        "zh_CN/arduino/m5cores3_se/touch.md",
+        "CoreS3-SE 触摸",
+        "# Touch\n\n## 配置\n\n设置触摸屏比例。",
+        aliases=["K999-SE"],
+    )
+    base = page(
+        db,
+        "zh_CN/arduino/m5cores3/touch.md",
+        "CoreS3 触摸屏配置",
+        "# 触摸屏配置\n\n不适用于 CoreS3-SE。",
+        aliases=["K999"],
+    )
+    for q in ("CoreS3 SE Arduino 触摸", "K999-SE Arduino 触摸", "M5CoreS3-SE 触摸"):
+        result = center_search.search(db, [base, target], q, 1)
+        assert (
+            result["total"] == 1 and result["results"][0]["citation"]["asset_id"] == target["asset_id"]
+        )
+        assert center_search.rank_files([base, target], q) == [target]
+    for q in (
+        "CoreS30 Arduino 触摸",
+        "K999-B 触摸",
+        "K998 触摸",
+        "测试 " * 90 + "CoreS99 Arduino 触摸",
+    ):
+        assert not center_search.search(db, [base, target], q, 1)["results"]
+        assert not center_search.rank_files([base, target], q)
+    for q in ("K999 Arduino 触摸", "CoreS3 触摸"):
+        assert center_search.rank_files([target, base], q) == [base]
+
+
+def test_software_versions_and_linked_non_numeric_product_names_do_not_mix(db):
+    a = page(
+        db,
+        "zh_CN/uiflow2/orchid-adv/program.md",
+        "UiFlow 2.0 固件烧录",
+        "# 编译\n\n烧录固件。",
+        related_products=["Orchid-Adv"],
+    )
+    b = page(
+        db,
+        "zh_CN/uiflow2/orchid/program.md",
+        "UiFlow2 烧录固件",
+        "# 编译\n\n烧录固件。",
+        related_products=["Orchid"],
+    )
+    for q, expected in [("Orchid ADV UiFlow2 烧录", a), ("Orchid UiFlow 2.0 烧录", b)]:
+        assert center_search.rank_files([a, b], q) == [expected]
+        assert center_search.search(db, [a, b], q, 3)["total"] == 1
+    assert center_search.search(db, [a, b], "UiFlow 3.0 烧录", 3)["outcome"] == "not_found"
+
+
+def test_dependency_must_be_visible_in_the_same_product_guide(db):
+    target = page(
+        db,
+        "zh_CN/arduino/board9/power.md",
+        "Board9 电源",
+        "# 电源\n\n## 依赖\n\n安装 M5Unified 库。\n\n## 电量\n\n读取电池电量。",
+    )
+    other = page(
+        db, "zh_CN/arduino/board3/power.md", "Board3 M5Unified 电源", "# 电源\n\n读取电池电量。"
+    )
+    unrelated = page(db, "zh_CN/arduino/board9/display.md", "Board9 显示屏", "# 电量\n\n读取电池电量。")
+    q = "如何用 M5Unified 读取 Board9 的电池电量？"
+    result = center_search.search(db, [target, other, unrelated], q, 5)
+    assert result["total"] == 1
+    row = result["results"][0]
+    assert row["citation"] == knowledge._citation(target, 9, 9)
+    assert row["review_required"] is True and row["type"] == "passage"
+    assert not center_search.rank_files([target, other, unrelated], q)
+    assert not center_search.search(db, [other, unrelated], q, 5)["results"]
+
+
+def test_account_registration_is_not_inferred_from_other_services(db):
+    target = page(db, "ja/guide/portal.md", "ログイン", "# 登録\n\nM5Stack アカウントを登録します。")
+    other = page(
+        db,
+        "ja/guide/device.md",
+        "アカウントの登録方法",
+        "# アカウントの登録方法\n\n他社のアカウントを登録してください。",
+    )
+    sign_in = page(
+        db, "ja/guide/login.md", "ログイン", "# ログイン\n\nM5Stack アカウントでログインしてください。"
+    )
+    q = "M5Stack アカウントの登録方法"
+    result = center_search.search(db, [target, other, sign_in], q, 10)
+    assert result["total"] == 1
+    assert result["results"][0]["citation"] == knowledge._citation(target, 3, 3)
+    assert not center_search.search(db, [other], q, 10)["results"]
+
+
+def test_body_match_outside_metadata_window_and_absent_topics(db):
+    pages = [
+        page(
+            db,
+            f"zh_CN/arduino/p{i:03}/program.md",
+            f"Board{i} Arduino",
+            "# 示例\n\n" + ("调试传感器零漂。" if i == 125 else "演示简单动画。"),
+        )
+        for i in range(128)
+    ]
+    result = center_search.search(db, pages, "Arduino 调试传感器零漂", 5)
+    assert result["total"] == 1
+    assert result["results"][0]["citation"] == knowledge._citation(pages[125], 3, 3)
+    assert not center_search.search(db, pages, "Arduino zzyyunsupported", 5)["results"]
+
+
+@pytest.mark.parametrize("q", ["?", "🙂", '" OR title:* NOT (foo)', "无关内容", "x" * 2048])
+def test_raw_fts_operators_never_execute(db, q):
+    page1 = page(db, "en/guide/intro.md", "Home", "# Home\n\nHi.")
+    assert center_search.search(db, [page1], q, 2)["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize("q,limit", [("abc", 0), ("abc", True), ("a" * 2049, 3), ("a", 101)])
+def test_bounds(db, q, limit):
+    with pytest.raises(ValueError):
+        center_search.search(db, [], q, limit)
+
+
+@pytest.fixture
+def download(db):
+    names = [
+        ("M5Burner", "M5Burner MacOS x64 v3.0"),
+        ("M5Burner", "M5Burner Win10 x64 v3.0"),
+        ("M5Burner", "M5Burner Linux x64 v3.0"),
+        ("Camera", "TimerCam App Android"),
+        ("USB Driver", "CH9102_VCP_Windows"),
+        ("USB Driver", "CH9102_VCP_MacOS"),
+        ("USB Driver", "CH9102 MacOS (M1 Silicon)"),
+        ("USB Driver", "CP210x_VCP_Linux"),
+    ]
+    data = Parsed("")
+    for i, (group, name) in enumerate(names, 1):
+        # A misleading filename belongs to this item; it confers no compatibility.
+        data.passages.append(
+            Passage(i, i, None, group + " › " + name, name + " https://example.org/android")
+        )
+    return page(
+        db,
+        "json/download.json",
+        "Software catalog",
+        "",
+        parsed=data,
+        locale="multi",
+        family="download",
+        role="service",
+        aliases=["USB Driver", *(name for _, name in names)],
+    )
+
+
+@pytest.mark.parametrize(
+    ("q", "numbers"),
+    [
+        ("M5Burner 下载", [1, 2, 3]),
+        ("M5Burner Mac OS 下载", [1]),
+        ("M5Burner Windows 下载", [2]),
+        ("Download M5Burner Windows 10", [2]),
+        ("M5Burner 苹果电脑 下载", [1]),
+        ("M5Burner Linux ダウンロード", [3]),
+        ("USB 驱动下载", [5, 6, 7, 8]),
+        ("Download USB drivers for Linux", [8]),
+        ("CH9102 driver download macOS", [6, 7]),
+        ("CH9102 M1 ドライバー ダウンロード", [7]),
+    ],
+)
+def test_catalog_entries_are_independent_and_readable_by_line(db, download, q, numbers):
+    result = center_search.search(db, [download], q, 10)
+    assert result["total"] == len(numbers)
+    assert [r["citation"]["line_start"] for r in result["results"]] == numbers
+    assert all(r["type"] == "passage" and r["review_required"] for r in result["results"])
+    assert all("links" not in r and "source_url" not in r for r in result["results"])
+    assert center_search.search(db, [download], q, 1)["total"] == len(numbers)
+    assert center_search.rank_files([download], q) == [download]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "M5Burner Windows 11 下载",
+        "M5Burner Android 下载",
+        "M5Burner MacOS M1 下载",
+        "CH9102 Linux 驱动下载",
+    ],
+)
+def test_never_merge_unrelated_tool_os_or_hardware_variants(db, download, q):
+    intro = page(db, "zh_CN/guide/intro.md", "M5Burner", "# M5Burner\n\nBuild firmware.")
+    assert not center_search.search(db, [download, intro], q, 3)["results"]
+    assert not center_search.rank_files([download, intro], q)
+
+
+def test_case_exact_titles_and_acronyms(db):
+    rows = [
+        page(db, "en/lab/a.md", "YOLO11", "# YOLO11\n\nEnglish"),
+        page(db, "en/lab/b.md", "Yolo11", "# Yolo11\n\nAnother"),
+        page(db, "en/lab/c.md", "CAN", "# CAN\n\nWiring"),
+    ]
+    for a in rows:
+        q = a["title"]
+        assert center_search.rank_files(rows, q)[0] == a
+        assert (
+            center_search.search(db, rows, q, 1)["results"][0]["citation"]["asset_id"] == a["asset_id"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("keyword", "role"),
+    [
+        ("指南", "guide"),
+        ("references", "reference"),
+        ("tutorial", "tutorial"),
+        ("服务", "service"),
+        ("サンプル", "example"),
+    ],
+)
+def test_role_only_query(db, keyword, role):
+    rows = [
+        page(db, f"en/lab/{i}.md", "Setup", "# Intro\n\nStart", role=i)
+        for i in ("guide", "reference", "tutorial", "service", "example")
+    ]
+    assert [a["role"] for a in center_search.rank_files(rows, keyword)] == [role]
+    assert [a["role"] for a in center_search.search(db, rows, keyword, 5)["results"]] == [role]
+
+
+def test_start_page_uses_the_matching_link_group(db):
+    data = Parsed("")
+    for i, name in enumerate(["Intro"] * 8 + ["Arduino", "M5Burner"], 1):
+        data.passages.append(Passage(i, i, None, "开发工具 › " + name, name + " 说明。"))
+    portal = page(
+        db,
+        "json/start_page_cn.json",
+        "快速入口",
+        "",
+        parsed=data,
+        locale="zh_CN",
+        family="start",
+        aliases=["Arduino", "M5Burner"],
+    )
+    first = center_search.search(db, [portal], "M5Burner", 1)["results"][0]
+    assert first["snippet"] == "M5Burner 说明。"
+    assert first["citation"] == knowledge._citation(portal, 10, 10)
+    assert not center_search.search(db, [portal], "M5Burner Arduino", 1)["results"]
