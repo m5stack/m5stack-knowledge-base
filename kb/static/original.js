@@ -1,5 +1,5 @@
 import { api, button, bytes, canReadFile, canReadText, collectionName, compact, copy, dateTime,
-  dialog, el, icon, idPart, info, kindName, notify, run, status } from './core.js';
+  dialog, el, icon, idPart, info, kindName, notify, run, sha256, status } from './core.js';
 import { canEdit } from './access.js';
 import { readText } from './evidence.js';
 
@@ -45,9 +45,7 @@ export async function getBytes(asset, signal) {
   const data = await api(downloadPath(asset), { signal, binary: true });
   if (asset.size_bytes != null && data.byteLength !== asset.size_bytes) throw new Error('原件长度不符，已停止取件。');
   if (asset.sha256 && globalThis.crypto?.subtle) {
-    const hash = await crypto.subtle.digest('SHA-256', data);
-    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-    if (hex !== asset.sha256.toLowerCase()) throw new Error('原件摘要不符，已停止取件。');
+    if (await sha256(data) !== asset.sha256.toLowerCase()) throw new Error('原件摘要不符，已停止取件。');
   }
   return data;
 }

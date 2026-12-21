@@ -1,5 +1,14 @@
 import { has, person, unique } from './core.js';
 
+// A short description of the current grants. Access checks always use the individual scopes.
+export function roleName() {
+  if (has('admin.write')) return '管理员';
+  if (has('admin.read')) return '审计员';
+  if (writable().length) return '协作者';
+  if (has('files.read') || has('search') || has('text.read')) return '读者';
+  return '待授权';
+}
+
 export function writable() {
   if (!has('write')) return [];
   const allowed = unique([

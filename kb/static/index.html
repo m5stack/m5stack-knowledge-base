@@ -8,6 +8,7 @@
   <title>M5Stack 企业知识库</title>
   <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/access.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -19,9 +20,11 @@
         <span>企业知识库</span>
       </a>
       <nav id="sections" aria-label="工作区" hidden></nav>
-      <button type="button" id="account" class="quiet" aria-label="账户和退出登录" hidden>
+      <button type="button" id="account" class="quiet" aria-label="账户和退出登录"
+              aria-describedby="username role-name" hidden>
         <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#user"></use></svg>
         <span id="username"></span>
+        <span id="role-name"></span>
         <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#down"></use></svg>
       </button>
     </div>
@@ -38,7 +41,7 @@
         </div>
         <form id="login" method="post" autocomplete="off">
           <h1 id="auth-title">登录知识库</h1>
-          <p>使用管理员分配的个人访问密钥。</p>
+          <p>使用管理员分配的个人访问密钥（API&nbsp;Key）。可用栏目由密钥权限决定。</p>
           <label for="access-key">访问密钥</label>
           <div class="secret-input">
             <input id="access-key" type="password" required maxlength="512" autocomplete="off"
@@ -47,6 +50,9 @@
           </div>
           <button type="submit" class="primary" disabled>登录</button>
           <div id="login-status" role="status"></div>
+          <p class="signin-help">要创建密钥，请使用有系统管理权限的密钥登录，在「管理」中选择「创建密钥」。</p>
+          <a class="guide-link" href="https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/AGENT-SETUP.md"
+             target="_blank" rel="noopener noreferrer">MCP 与 Skill 接入指南</a>
         </form>
       </div>
     </section>

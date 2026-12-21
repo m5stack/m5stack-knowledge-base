@@ -124,7 +124,7 @@ const errors = {
   428: '更新前请填写原修订号。', 429: '请求过于频繁，请稍后重试。',
   503: '服务暂时不可用，请稍后重试。',
 };
-export async function api(path, { method = 'GET', body, headers = {}, signal, binary = false } = {}) {
+export async function apiResponse(path, { method = 'GET', body, headers = {}, signal } = {}) {
   const request = {
     method, signal, cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
     // With no-referrer WebKit and Firefox serialize a same-origin POST's Origin as null.
@@ -139,7 +139,7 @@ export async function api(path, { method = 'GET', body, headers = {}, signal, bi
   }
   let response;
   try {
-    response = await fetch('/api/v1' + path, request);
+    response = await fetch(path === '/mcp' ? '/mcp' : '/api/v1' + path, request);
   } catch (error) {
     if (error.name === 'AbortError') throw error;
     throw new Error('无法连接服务，请检查网络后重试。');
@@ -153,12 +153,22 @@ export async function api(path, { method = 'GET', body, headers = {}, signal, bi
     const label = errors[response.status] || `操作失败（${response.status}）`;
     throw Object.assign(new Error(detail ? `${label} ${detail}` : label), { status: response.status });
   }
-  if (binary) return response.arrayBuffer();
+  return response;
+}
+
+export async function api(path, options = {}) {
+  const response = await apiResponse(path, options);
+  if (options.binary) return response.arrayBuffer();
   if (response.status === 204) return {};
   const text = await response.text();
   if (!text) return {};
   try { return JSON.parse(text); }
   catch { throw new Error('服务返回格式异常，请稍后重试。'); }
+}
+
+export async function sha256(data) {
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function dialog(title, css = '') {

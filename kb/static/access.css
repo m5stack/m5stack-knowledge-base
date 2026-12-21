@@ -1,0 +1,125 @@
+/* Keep the current identity visible even when its full name won't fit. */
+#role-name { font-size: 13px; font-weight: 600; color: var(--m5-blue-deep); white-space: nowrap; }
+#sections .short-text { display: none; }
+#sections .locked { gap: 4px; }
+#sections .locked .icon { width: 15px; height: 15px; }
+#login .signin-help { font-size: 13px; margin-top: 20px; }
+.guide-link {
+  display: inline-flex; align-items: center; min-height: 44px;
+  font-size: 14px; color: var(--m5-blue-deep); font-weight: 500;
+}
+.guide-link:hover { text-decoration: underline; }
+.access-help .panel { display: grid; gap: 16px; }
+.access-help p { max-width: 52em; }
+
+/* Key management and grant editor */
+.management .heading, .agent-guide .heading { flex-wrap: wrap; }
+.management .subnav .sub { margin-left: auto; }
+.management .subnav button:nth-child(3) { margin-left: 0; }
+.management .subnav select { min-width: 148px; }
+.key-table :is(th, td):first-child { width: 68px; min-width: 68px; }
+.key-table :is(th, td):nth-child(3) { width: 108px; min-width: 90px; }
+.key-table td:nth-child(2) { font-weight: 550; }
+.key-table tbody tr:hover { background: var(--m5-surface-subtle); }
+dialog.create-key { width: min(830px, calc(100% - 32px)); }
+.create-key .entry { gap: 16px; }
+.create-key .extra { margin-top: -4px; }
+.create-key .extra + .extra { margin-top: -16px; }
+.grant-picker legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
+.grant-list { margin-block: 12px 4px; display: grid; gap: 8px; }
+.grant-row {
+  display: grid; align-items: center; gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.grant-scopes { display: flex; align-items: center; gap: 16px; }
+.grant-scopes label:has(:disabled) { color: var(--m5-ink-muted); cursor: default; }
+.issue-actions {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px;
+}
+.issue-actions .notice { flex: 1 1 180px; }
+
+/* Agent connection guide */
+.agent-guide > .panel { display: grid; gap: 14px; }
+.agent-guide > .panel + .panel { margin-top: var(--pad); }
+.agent-guide p { max-width: 62em; }
+.agent-guide .endpoint, .skill-title { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.agent-guide .endpoint code {
+  display: block; background: var(--m5-surface-subtle); border-radius: var(--m5-radius-sm);
+  min-height: 44px; padding: 10px 14px; font-size: 15px; user-select: all;
+}
+.agent-guide .probe {
+  display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--m5-line);
+}
+.agent-guide .actions { gap: 4px 12px; }
+.agent-guide .skill-package .notice:not(:empty) { margin-top: 6px; }
+.skill-command .actions { justify-content: flex-end; }
+.skill-command .notice { max-width: 100%; }
+.agent-guide .info { margin: 0; }
+.agent-guide pre {
+  margin: 0; background: var(--m5-surface-subtle); border-radius: var(--m5-radius-sm);
+  padding: 12px 16px; white-space: pre-wrap; font: 13px/1.65 var(--m5-font-mono);
+}
+.tool-list {
+  margin: 0; padding: 0; list-style: none; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 276px), 1fr)); gap: 8px 16px;
+}
+.tool-list:empty { display: none; }
+.tool-list li { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 13px; }
+.tool-list code { color: var(--m5-blue-deep); }
+
+@media (max-width: 1180px) {
+  .mast-inner { gap: 18px; }
+  #sections { gap: 0; }
+  #sections button { padding-inline: 12px; }
+  #username { max-width: 100px; }
+}
+@media (max-width: 1023px) {
+  #username { display: none; }
+  #sections button { padding-inline: 9px; }
+  .mast-inner { gap: 12px; }
+}
+@media (max-width: 900px) {
+  #sections .full-text { display: none; }
+  #sections .short-text { display: inline; }
+  #sections button { padding-inline: 8px; }
+}
+@media (max-width: 760px) {
+  .mast-inner { gap: 0; }
+  #sections button { padding-inline: 2px; min-width: 44px; }
+  .grant-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
+  .grant-scopes { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 0 12px; }
+  .grant-list { gap: 12px; }
+  .management .subnav .sub { width: 100%; padding-top: 4px; }
+  .agent-guide .info { grid-template-columns: 116px minmax(0, 1fr); gap: 0 8px; }
+}
+@media (max-width: 500px) {
+  .management .heading .actions { width: 100%; }
+  .management .heading .actions button { flex: 1; }
+  .management .subnav select { flex: 1 1 60%; }
+  .grant-scopes { display: grid; grid-template-columns: 1fr 1fr; }
+  .agent-guide .info { display: block; }
+  .agent-guide .info dt { padding-bottom: 0; }
+  .agent-guide .info dd { padding-top: 0; }
+  .agent-guide .endpoint { align-items: stretch; flex-direction: column; }
+  .agent-guide .endpoint code { font-size: 13px; }
+}
+@media (max-width: 380px) {
+  #sections { margin-inline: -8px; width: calc(100% + 16px); }
+  #sections .section-button { font-size: 14px; white-space: nowrap; }
+  #sections .locked { gap: 1px; padding-inline: 0; }
+  #sections .locked .icon { width: 12px; height: 12px; }
+  #account { padding-inline: 0; }
+  #account .icon:last-child { display: none; }
+  #login .signin-help { margin-top: 12px; }
+  .agent-guide h2, .management h2, .access-help h2 { font-size: 18px; }
+}
+
+.retrieval-summary .metrics { margin-block: 20px; }
+.retrieval-summary .model-state { color: var(--m5-blue-deep); }
+.retrieval-summary progress { width: 100%; display: block; }
+.retrieval-summary .breakdown {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 24px 40px; margin-top: 24px;
+}
+.retrieval-summary details { margin-top: 16px; }
+.retrieval-summary details p + p { margin-top: 8px; }
