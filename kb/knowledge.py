@@ -13,7 +13,7 @@ import re
 import sqlite3
 import unicodedata
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 
 from . import lexical, literal, packaging, pdf_index, prose, technical, titles, uiflow, variants
 from .catalog import (
@@ -726,7 +726,29 @@ def unbound_codes(rest, *, named):
     ]
 
 
-def _scope(assets, q, resolved, members):
+def _field_owner(db, assets, catalog, names, q):
+    """A part number in a whole printed field need not be a second model."""
+    if db is None or not 2 <= len(names) <= 6:
+        return None
+    pages = defaultdict(list)
+    for row in catalog:
+        if row["collection"] == "products-docs" and row.get("product") in names:
+            pages[row["product"]].append(row)
+    ready = {a["asset_id"] for a in assets}
+    matches = []
+    for owner, group in pages.items():
+        if len(group) != 1 or group[0]["asset_id"] not in ready:
+            continue
+        page = group[0]
+        if page.get("lifecycle") == "superseded" or page.get("is_current") is False:
+            continue
+        rest = _without_models(q, group)
+        if literal.names_printed_field(db, page, rest):
+            matches.append(owner)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _scope(assets, q, resolved, members, *, field_db=None):
     q = re.sub(
         r"^uiflow\s*2(?:\.0)?\s+(?=[a-z_]\w*\.[a-z_])",
         "UIFlow2 ",
@@ -767,6 +789,8 @@ def _scope(assets, q, resolved, members):
         q = re.sub(pattern + r"\s*系列", " ", q, count=1, flags=re.IGNORECASE).strip()
     else:
         names = names_in_query([_owner_record(a) for a in catalog], q)
+        if owner := _field_owner(field_db, assets, catalog, names, q):
+            names = [owner]
         if not names and not resolved.get("series"):
             selected = bool(resolved.get("product") or resolved.get("sku"))
             products = [a for a in catalog if a["collection"] == "products-docs"]
@@ -1031,7 +1055,13 @@ def query(
         raise ValueError("limit must be between 1 and 100")
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
-    scope, names, q, unknown, api_scope, rest, family = _scope(assets, q.strip(), resolved, members)
+    scope, names, q, unknown, api_scope, rest, family = _scope(
+        assets,
+        q.strip(),
+        resolved,
+        members,
+        field_db=None if attribute or request.get("related") or request.get("include_history") else db,
+    )
     if (
         not attribute
         and not request.get("related")
@@ -1427,6 +1457,10 @@ def query(
             response["clarification"] = "不同负载下的参数不同，请补充负载和供电电压。"
         elif "peak_duration" in keys:
             response["clarification"] = "资料列有多个峰值和持续时间，请确认所需的测试条件。"
+        elif "sensitivity" in keys:
+            response["clarification"] = "不同模式下的灵敏度不同，请补充接收模式或测试条件。"
+        elif "startup_time" in keys:
+            response["clarification"] = "启动时间随初始状态变化，请指定启动方式或测试条件。"
         else:
             response["clarification"] = "资料列出多组电流，请补充供电接口、电压或工作模式。"
     if (

@@ -114,6 +114,9 @@ def test_attachment_constraints(q, collection, filters):
     "q",
     [
         "Scout7 的分辨率是否支持照片处理",
+        "Scout7 图像传感器",
+        "Scout7 的最大图像输出尺寸是什么？",
+        "Scout7 的摄像头固件默认输出图像是什么？",
         "Scout7 是怎么显示图片的",
         "UIFlow2 如何运行示例程序",
         "Scout7 照片在 PDF 的哪一页",

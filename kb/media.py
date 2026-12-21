@@ -22,6 +22,11 @@ _PHOTO = re.compile(
     _FLAGS,
 )
 _PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b", _FLAGS)
+_IMAGE_SPEC = re.compile(
+    r"(?:图片|图像)(?:处理|传感器|控制|大小|尺寸|像素|格式|质量|传输|输出)|"
+    r"(?:输出|获取|采集)(?:图片|图像)|\bimage (?:sensor|quality|format|resolution)\b",
+    _FLAGS,
+)
 _BLOCK_DIAGRAM = re.compile(
     r"(?:总体|整体|系统|硬件|电路|架构)?(?:设计)?框图|\b(?:overall[ _-]+)?(?:design[ _-]+)?block[ _-]+diagram\b",
     _FLAGS,
@@ -168,6 +173,10 @@ def media_terms(q):
         if pattern.search(q):
             return _image_request(q, role, pattern)
     if _PICTURE.search(q):
+        if _IMAGE_SPEC.search(q) or re.search(
+            r"是什么|是多少|为多少|哪种|(?a:\b(?:what|which)\b)", q, _FLAGS
+        ):
+            return None
         return _image_request(q)
     if part := _board_part(q):
         role, pattern = part

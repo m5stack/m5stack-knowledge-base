@@ -64,6 +64,20 @@ def test_soc_and_cpu_are_independent_fields_in_the_same_revision(db):
     assert ask(db, [b], "Scout7 CPU")["outcome"] != "found"
 
 
+def test_component_may_be_an_exact_product_field_but_not_an_implicit_constraint(db):
+    board = add(db, SPEC + "| Sensor X345 | 3-axis device |\n| 工作温度 | 5~25°C |\n")
+    sensor = add(db, SPEC + "| 工作温度 | 0~40°C |", "b", "X345", collection="datasheets")
+    both = [board, sensor]
+    row = ask(db, both, "Scout7 的 Sensor X345 是什么？")
+    assert row["outcome"] == "found"
+    assert row["resolved_filters"] == {"product": "Scout7"}
+    assert row["results"][0]["value"] == "3-axis device"
+    pair = ask(db, both, "Scout7 和 X345 工作温度")
+    assert {r["product"] for r in pair["results"]} == {"Scout7", "X345"}
+    extra = ask(db, both, "Scout7 的 Sensor X345 升级版在 40V 下的工作温度")
+    assert "products" in extra["resolved_filters"]
+
+
 def test_description_column_is_a_value_only_in_specifications(db):
     table = "| 参数 | 说明 |\n| --- | --- |\n"
     a = add(
