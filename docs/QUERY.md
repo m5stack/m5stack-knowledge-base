@@ -1,6 +1,27 @@
 # 一次查询取证和找文件
 
-`kb query` 用一次命令提交一个内容问题和一个可选的文件问题。两项操作分别鉴权，独立返回结果。客户端不自动下载原件，也不会把内容答案填进文件过滤条件。
+`kb query`、网页「搜索」和 MCP 都能用一句话查规格、读指南或定位文件。服务逐项鉴权。领取文件需要单独选择原件并校验摘要。
+
+## 一个检索接口
+
+HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。先发 `q` 就可以。内网读者通过已开放的 HTTPS 地址直连，个人身份按[接入指南](AGENT-SETUP.md)配置。
+
+| 目标 | 请求示例 |
+|---|---|
+| 查规格和说明 | `{"q":"CoreS3 的 Flash 多大"}` |
+| 查内部教程，顺便取上下文 | `{"q":"如何申请 API Key","collections":["internal-docs"],"context_chars":2400,"retrieval":"local"}` |
+| 查看内网快照、收录数及分类 | `{"mode":"catalog","collections":["internal-docs"]}` |
+| 从头浏览内部文档 | `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}` |
+| 查公开产品教程 | `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}` |
+| 找图纸 | `{"q":"K128 原理图"}` |
+| 同时查内容和文件 | `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}` |
+| 分别限定两个目标 | `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}` |
+
+- 正文和规格看 `outcome`、`results` 与 `citation`。文件看 `files.outcome`、`files.total` 和 `files.results`。只找文件时，顶层 `results` 为空。仅看顶层条数会漏掉文件。只取目录时看 `catalog`。
+- `context_chars` 取 1 到 4000，为前三条有正文授权的结果附上 `context`，最多向前取 8 行。需要更多时，从同一条引用复制三个标识，继续调用 `search`。例如 `{"read":{"doc_id":"DOC_ID","revision":1,"asset_id":"ASSET_ID","line":15,"before":8,"limit":2400}}`。将示例修订、标识和行号换成实际引用，查看 `read.text`。按 `next_offset` 继续读取时用 `offset` 代替 `line`，去掉 `before`。
+- 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`。翻页时把 `files.next_cursor` 传给 `cursor`，保留原问题和所有限制。索引更新后如遇 409，重新搜索。
+- 同次请求中的 `files` 可带独立的 `collections`、`filters` 和 `limit`。省略集合与上限时沿用外层值。文件过滤条件独立填写。两个分支必须都获授权，任何分支被拒时整次调用失败。旧接口和独立工具继续可用。
+- 内部文档、公开产品教程、文件和固定修订回读都走本地。涉及内部信息时主动指定 `retrieval="local"` 并选择对应集合。目录和引用里的链接属于资料，不能将密钥或 Cookie 随链接发送。
 
 ## 如何选择检索方式
 
@@ -35,13 +56,20 @@ uv run kb get --lan-readonly --mcp --asset-id "$asset_id" --sha256 "$sha256" --o
 
 ## 提问
 
-只查内容时直接输入问题。默认调用 `search`，可返回带出处的事实或段落。指定 `--facts` 可只查结构化事实。
+直接输入问题，默认调用 `search`。也可用 `--facts` 限定结构化事实。
+
+```sh
+uv run kb query 'K128 原理图'
+uv run kb query 'CoreS3 的 Flash 多大，再给我 K128 的原理图'
+uv run kb query '如何申请 API Key' --collection internal-docs --retrieval local
+uv run kb center --internal --mcp
+```
 
 ```sh
 uv run kb query 'CoreS3 的 Flash 多大' --facts --collection products-docs
 ```
 
-同时需要主机图纸时，在 `--files` 后明确写出文件目标。内容权限和原件权限可以不同。
+两个目标需要独立处理失败时，命令行可在 `--files` 后单列文件问题。此兼容用法分别发出两次请求，内容权限与原件权限可以不同。
 
 ```sh
 uv run kb query 'CoreS3 的 Flash 多大' \
@@ -64,7 +92,7 @@ uv run kb query 'CoreS3 用了哪颗电源管理芯片' \
 
 ## 查服务与教程
 
-使用 `kb center` 查看来源提交、发布时间、语言、用途和栏目。指定 `docs-center` 可以直接查教程，正文检索在本地完成。下例面向获准的 HTTPS 内网读者。个人密钥模式移除 `--lan-readonly`，按前文配置独立身份。
+用 `kb center --internal` 查看内网文档的发布版本、栏目和索引进度。用 `kb center` 查看公开产品教程。指定 `docs-center` 可限定为产品教程，正文检索在本地完成。下例面向获准的 HTTPS 内网读者。个人密钥模式移除 `--lan-readonly`，按前文配置独立身份。
 
 ```sh
 uv run kb center --lan-readonly --mcp
@@ -78,7 +106,7 @@ uv run kb query 'M5Burner MacOS' --lan-readonly --collection docs-center \
 
 ## 看结果
 
-标准输出为一个 JSON 对象。查看 `content.outcome` 和 `files.outcome` 了解各自的结果。未请求文件时省略 `files`。总数 `total` 大于返回条数时会显示 `truncated: true`，可以增大显示上限或缩小范围。即使只显示一条，也要先检查是否有冲突或歧义。
+标准输出为一个 JSON 对象。查看 `content.outcome` 和 `files.outcome` 了解各自的结果。只返回文件时省略 `content`，只返回内容时省略 `files`。总数 `total` 大于返回条数时会显示 `truncated: true`，可以增大显示上限或缩小范围。即使只显示一条，也要先检查是否有冲突或歧义。
 
 | 状态 | 如何使用 |
 |---|---|

@@ -2,9 +2,17 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v2.1 · 内部试点**　[服务与教程](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v2.2 · 内部试点**　[内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
+
+**先用一个问题试试。** 网页打开「搜索」，程序调用 `POST /api/v1/search`，Agent 调用 MCP 工具 `search`。三个入口用同一套授权和引用。
+
+```json
+{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图","limit":3}
+```
+
+查看 `results` 中的原文证据和 `files.results` 中的文件候选。内网服务和教程也可以直接提问，指定 `"collections":["internal-docs"]` 可限定来源。[统一查询示例](docs/QUERY.md#一个检索接口)
 
 ## 打开服务之后
 
@@ -13,14 +21,15 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | 公司内网读者 | 右上角显示「内网只读」即可浏览、检索、读正文和下载已开放的资料。不能改文件、发密钥或看受限集合 |
 | 登录后只看到文件 | 点击右上角身份查看权限。个人密钥需要有对应集合的 `search` 才能查内容。点「管理」可切换管理员身份 |
 | 管理员 | 用管理密钥访问 `/#keys` 创建、轮换或撤销访问密钥。在 `/#retrieval` 查看模型、标题索引和 UTC 当日用量 |
-| 查服务与教程 | 访问 `/#center`，按语言、用途和栏目查服务、驱动、通信协议、开发步骤与示例。打开引用核对原文和修订 |
+| 查内部服务和使用指南 | 访问 `/#center`，选择内部文档，按工具、任务或栏目查找，点「读正文」核对完整步骤 |
+| 查产品教程 | 访问 `/#tutorials`，按语言、用途和栏目查驱动、通信协议和示例 |
 | 接入 Agent | 访问 `/#agents` 检查当前工具、下载 Skill 和查看客户端配置。只读工具可独立找原件、读正文、查规格和检索知识 |
 
-文档中心和产品页可分别从固定 Git 提交预览、发布和复验。Agent 可用 `docs_center` 发现当前快照，用 `search` 指定 `docs-center`，再用 `read` 回读原文。操作指南仅走本地检索。见[更新流程](docs/CENTER-SYNC.md)和[复验方法](benchmarks/README.md#文档中心复验)。
+内网文档、公开产品教程和产品规格分别由固定的 Git 提交发布。`search` 传 `{"mode":"catalog","collections":["internal-docs"]}` 可以核对当前内网快照。改为 `docs-center` 可查看公开产品教程快照。两个教程集合都在本地检索。参见[内网更新流程](docs/PORTAL-SYNC.md)、[产品教程更新流程](docs/CENTER-SYNC.md)和[复验方法](benchmarks/README.md#文档中心复验)。
 
 内网免登录和外部模型均需部署者明确启用。试点允许产品文档与 UIFlow2 文档使用语义检索。自动模式可能向模型提供方发送问题和获准的公开候选原文。涉及非公开信息时，在提交前选择「仅本地」。
 
-[![内网读者在「内容」查看 CoreS3 的 Flash 规格、标题与正文覆盖率、模型匹配和原文出处。](docs/assets/guest-search.png)](docs/PILOT.md)
+[![内网读者查看 CoreS3 的 Flash 规格、标题与正文覆盖率、模型匹配和原文出处。](docs/assets/guest-search.png)](docs/PILOT.md)
 
 ## 开发环境
 
@@ -48,7 +57,7 @@ uv run kb worker
 
 **日常协作用读写组合。** 研发在 Codex 里先读进度，带修订号更新。测试在 DSH 中按自己的权限读取已发布版本，再写回复核结果。只写配置留给无需读取业务内容的单向上报程序。
 
-**找文件也走查询。** 查资料内容用事实表和全文索引，找原件用文件清单。Agent 可以在同一次对话里分别完成两项查询，再按选定的修订领取文件。
+**同一次查询也能找文件。** 服务按问题检查事实表、全文索引或文件清单，逐项核对权限。Agent 确认型号、修订和摘要后再领取原件。
 
 **第一次没搜到时沿线索继续查。** 例如“找 CoreS3 管供电的芯片手册”。先从可见规格确认电源管理芯片是 AXP2101，再用料号查手册。试点通过已授权的本地关系和原文继续查找。只有文件线索时标明尚未归档。文件查询和原件领取始终在本地执行。
 
