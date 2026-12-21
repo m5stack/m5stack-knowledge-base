@@ -164,22 +164,33 @@ def _state(db, bundle):
         (COLLECTION,),
     )
     current = {r["path"]: dict(r) for r in docs}
+    # A shared attachment can cite products retained from different releases.
+    # UNION counts each current asset once per cited page and revision, even
+    # when a drawing repeats its direct citation or a protocol is embedded twice.
     dependencies = Counter()
-    for row in db.execute(
-        """SELECT json_extract(metadata,'$.evidence_path'),
-                  coalesce(json_extract(metadata,'$.evidence_source_rev'),json_extract(metadata,'$.source_rev'))
+    for _, path, revision in db.execute(
+        """WITH bindings(collection, field) AS (
+               VALUES ('datasheets','$.product_sources'),
+                      ('schematics','$.drawing_sources'),
+                      ('product-protocols','$.protocol_sources')
+           )
+           SELECT asset_id, json_extract(metadata,'$.evidence_path'),
+                  coalesce(json_extract(metadata,'$.evidence_source_rev'),
+                           json_extract(metadata,'$.source_rev'))
            FROM documents JOIN assets USING(doc_id)
            WHERE deleted_at IS NULL AND revision=current_revision
              AND coalesce(json_extract(metadata,'$.evidence_collection'),'products-docs')='products-docs'
-             AND json_extract(metadata,'$.evidence_path') IS NOT NULL"""
+             AND json_extract(metadata,'$.evidence_path') IS NOT NULL
+           UNION
+           SELECT a.asset_id, json_extract(p.value,'$.evidence_path'),
+                  coalesce(json_extract(p.value,'$.evidence_source_rev'),
+                           json_extract(a.metadata,'$.source_rev'))
+           FROM bindings b JOIN documents d ON d.collection=b.collection
+           JOIN assets a USING(doc_id)
+           JOIN json_each(a.metadata,b.field) p
+           WHERE d.deleted_at IS NULL AND a.revision=d.current_revision"""
     ):
-        dependencies[tuple(row)] += 1
-    for row in db.execute(
-        """SELECT json_extract(p.value,'$.evidence_path'),json_extract(a.metadata,'$.source_rev')
-           FROM documents d JOIN assets a USING(doc_id), json_each(a.metadata,'$.product_sources') p
-           WHERE d.deleted_at IS NULL AND a.revision=d.current_revision AND d.collection='datasheets'"""
-    ):
-        dependencies[tuple(row)] += 1
+        dependencies[path, revision] += 1
     approval = digest(
         canonical(
             [

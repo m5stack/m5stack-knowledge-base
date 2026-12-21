@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from kb import worker
 from kb.db import Store, transaction
 from kb.importer import Source, sync
-from kb.originals import publish
+from kb.originals import publish, stage
 from ops import product_sync as ps
 
 
@@ -368,6 +368,134 @@ def test_shared_sources_recheck_the_changed_products_separately(store, admin, tm
         ps.refresh(store, b, expected=before["preview_sha256"])
     assert conflict.value.status_code == 409
     assert rows(store) == current
+
+
+def _shared_attachment(store, collection, key, pages, *, expected=0):
+    first, second = [
+        {
+            "product": product["name"],
+            "sku": product["sku"],
+            "evidence_path": path(product),
+            "evidence_line": 2,
+            "evidence_sha256": pages[path(product)]["sha256"],
+            "evidence_source_rev": json.loads(pages[path(product)]["metadata"])["source_rev"],
+        }
+        for product in BASE
+    ]
+    meta = {
+        "source": "product-media",
+        "source_rev": "2" * 40,
+        "related_products": ["Point", "Tool"],
+    }
+    if collection == "product-protocols":
+        # Multiple embeds of one protocol still require a single document review.
+        meta.update(
+            path=f"static/zh_CN/protocol/{key}.md",
+            role="protocol",
+            protocol_sources=[first, first, second],
+        )
+        data = b"# Protocol\n"
+    else:
+        meta.update(
+            path=f"{key}.pdf",
+            media={
+                "role": "schematic" if collection == "schematics" else "datasheet",
+                "filename": f"{key}.pdf",
+                "link_sha256": "4" * 64,
+                "method": "empty",
+                "pages": 1,
+            },
+        )
+        data = b"%PDF-1.7\n%fixture\n%%EOF\n"
+        if collection == "schematics":
+            # The primary page is present both directly and in drawing_sources.
+            meta.update(
+                first,
+                kind="schematic_pdf",
+                role="base",
+                related_products=["Tool"],
+                evidence_collection="products-docs",
+                drawing_sources=[first, second],
+            )
+        else:
+            meta.update(
+                kind="datasheet", role="component", subject="Part", product_sources=[first, second]
+            )
+    blob = stage(store, meta["path"], data)
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT OR IGNORE INTO collections VALUES(?, 'sync', 1)", (collection,))
+        publish(db, collection, key, meta, blob, expected=expected)
+
+
+@pytest.mark.parametrize("collection", ["datasheets", "schematics", "product-protocols"])
+def test_shared_assets_count_once_per_product_revision(store, tmp_path, monkeypatch, collection):
+    store.migrate()
+    apply(store, make(tmp_path, monkeypatch))
+    original = rows(store)
+    point, tool = map(path, BASE)
+    apply(
+        store,
+        make(tmp_path, monkeypatch, rev="2", parents=["1"], extra={tool: b"# Tool\nRevised link."}),
+    )
+    current = rows(store)
+    candidate = make(
+        tmp_path,
+        monkeypatch,
+        rev="3",
+        parents=["2"],
+        extra={point: b"# Point\nNew link.", tool: b"# Tool\nNew link."},
+    )
+
+    def preview(expected):
+        result = ps.refresh(store, candidate)
+        assert not result["blocked"]
+        assert {x["path"]: x["citations_to_review"] for x in result["changes"]} == expected
+        return result["preview_sha256"]
+
+    approval = preview({point: 0, tool: 0})
+    _shared_attachment(store, collection, "one", current)
+    preview({point: 1, tool: 1})
+    with pytest.raises(HTTPException) as conflict:
+        ps.refresh(store, candidate, expected=approval)
+    assert conflict.value.status_code == 409
+    assert rows(store) == current
+    _shared_attachment(store, collection, "two", current)
+    previous = preview({point: 2, tool: 2})
+    # The new edition cites an older Tool page. Neither the superseded asset
+    # nor its replacement should count against the current Tool revision.
+    _shared_attachment(store, collection, "two", {**current, tool: original[tool]}, expected=1)
+    assert preview({point: 2, tool: 1}) != previous
+    with store.connect() as db, transaction(db):
+        db.execute(
+            "UPDATE documents SET deleted_at='withdrawn' WHERE collection=? AND doc_key='one'",
+            (collection,),
+        )
+    preview({point: 1, tool: 0})
+
+
+def test_other_evidence_collections_do_not_affect_product_approval(store, tmp_path, monkeypatch):
+    store.migrate()
+    apply(store, make(tmp_path, monkeypatch))
+    location = path(BASE[0])
+    candidate = make(
+        tmp_path, monkeypatch, rev="2", parents=["1"], extra={location: b"# Point\nNew link."}
+    )
+    before = ps.refresh(store, candidate)
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "schematic-desc",
+            "elsewhere",
+            {
+                "path": "Reference.md",
+                "source_rev": "1" * 40,
+                "evidence_collection": "product-protocols",
+                "evidence_path": location,
+                "evidence_line": 2,
+            },
+            None,
+        )
+    assert ps.refresh(store, candidate) == before
 
 
 def test_previews_use_the_document_commit_for_external_structures(store, admin, tmp_path, monkeypatch):
