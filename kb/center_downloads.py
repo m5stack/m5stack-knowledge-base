@@ -13,15 +13,22 @@ _DOWNLOAD = re.compile(
     re.ASCII,
 )
 _DRIVER = re.compile(r"驱动(?:程序)?|ドライバ[ー]?|\bdrivers?\b", re.ASCII)
-_MAC = re.compile(r"\bmac(?:\s*os)?\b|苹果(?:电脑|系统)|マック", re.ASCII)
+_MAC = re.compile(r"\b(?:mac(?:\s*os(?: x)?)?|os x)\b|苹果(?:电脑|系统)|マック", re.ASCII)
 _WIN = re.compile(r"\bwin(?:dows)?[ -]?([0-9]*)\b|微软系统|ウィンドウズ", re.ASCII)
-_OS = {"macos", "linux", "windows", "android", "ios", "x64", "arm", "silicon"}
+_X64 = re.compile(r"\b(?:x86[_ -]?64|amd64)\b", re.ASCII)
+_OS = {"macos", "linux", "windows", "android", "ios", "x64", "arm", "arm64", "silicon", "64bit"}
 _IGNORE = {
     "available",
+    "build",
     "can",
     "could",
     "direct",
     "give",
+    "computer",
+    "binary",
+    "device",
+    "find",
+    "laptop",
     "latest",
     "me",
     "need",
@@ -44,17 +51,26 @@ _IGNORE = {
     "installer",
     "link",
     "links",
+    "machine",
     "os",
     "package",
     "pc",
+    "point",
+    "provide",
+    "run",
+    "running",
     "software",
     "tool",
     "tools",
+    "url",
     "version",
 }
 
 
 def normalize(text):
+    text = _X64.sub(" x64 ", text)
+    text = re.sub(r"\b64[ -]?bits?\b|64\s*(?:位|ビット)", " 64bit ", text, flags=re.ASCII)
+    text = re.sub(r"\bapple\s+silicon\b", " silicon ", text, flags=re.ASCII)
     text = _DRIVER.sub(" driver ", text)
     text = _MAC.sub(" macos ", text).replace("リナックス", " linux ")
     return _WIN.sub(lambda m: " win" + m[1] + " " if m[1] else " windows ", text)
@@ -73,9 +89,13 @@ def strip(text):
 
 
 def _tokens(text):
-    words = set(knowledge._tokens(normalize(re.sub(r"[_-]+", " ", fold(text)))))
+    words = set(knowledge._tokens(normalize(re.sub(r"[_-]+", " ", _X64.sub(" x64 ", fold(text))))))
     if any(re.fullmatch(r"win[0-9]+", word) for word in words):
         words.add("windows")
+    # An explicit CPU architecture stays mandatory. Bitness alone is
+    # satisfied only by an entry that actually names a 64-bit variant.
+    if words.intersection({"x64", "arm64"}):
+        words.add("64bit")
     return words
 
 
