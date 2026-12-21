@@ -10,7 +10,19 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import center, knowledge, literal, media, portal, protocols, semantic, titles, uiflow, variants
+from . import (
+    center,
+    knowledge,
+    literal,
+    media,
+    portal,
+    product_pages,
+    protocols,
+    semantic,
+    titles,
+    uiflow,
+    variants,
+)
 from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -151,6 +163,9 @@ def _product_field(store, db, allowed, body):
     pages = filter_assets(
         by_collection(store, db, ["products-docs"], indexed=True), body.filters, False
     )
+    # Names such as "Guide Rail" are products as well as guide vocabulary.
+    if (intro := product_pages.request(body.q)) and product_pages.named(pages, intro.subject):
+        return True
     names = names_in_query(pages, body.q)
     if len(names) != 1:
         return False
@@ -238,6 +253,15 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             originals = {a["asset_id"]: a for a in visible if a["asset_id"] in owners}
             visible = [owners.get(a["asset_id"], a) for a in visible]
     rows = filter_assets(visible, body.filters, body.include_history)
+    focus = None
+    pages = {}
+    if (
+        mode == "search"
+        and not (physical or protocol or related or body.attribute or body.include_history)
+        and media.PRODUCTS in allowed
+        and (focus := product_pages.request(body.q))
+    ):
+        pages = {a["asset_id"]: a for a in rows if a["collection"] == media.PRODUCTS and ready(a)}
     physical = physical and any(
         a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
     )
@@ -293,7 +317,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     state = Counter(
         r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
     )
-    if not candidates:
+    if not candidates and not pages:
         result = knowledge.query(None, [], body.model_dump(), mode, members=rows)
         result["retrieval"] = semantic.local(body.retrieval, "scope")
         result.update(index_generation=int(index_generation), index_status=state)
@@ -301,7 +325,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     try:
         with store.connect(index=True) as idx:
             context = {}
-            if physical:
+            if pages and (result := product_pages.lookup(idx, pages, focus, body)):
+                candidates.update(pages)
+                result["retrieval"] = semantic.local(body.retrieval, "product_page")
+            elif not candidates:
+                result = knowledge.query(None, [], body.model_dump(), mode, members=rows)
+                result["retrieval"] = semantic.local(body.retrieval, "scope")
+            elif physical:
                 result = media.page_hits(
                     idx,
                     list(candidates.values()),
