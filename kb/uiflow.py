@@ -124,7 +124,17 @@ def explicit(q: str) -> bool:
 
 def declaration(text, required):
     """Retain spelling through polite wrappers, without dropping model constraints."""
-    if (call := _CALL.fullmatch(text)) and required == [fold(call[1])]:
+    call = _CALL.fullmatch(text)
+    if not call or fold(call[1]) not in required:
+        return None
+    if required == [fold(call[1])]:
+        return call[1]
+    # A literal bus address in a numeric argument list is not a board name.
+    # Model names next to a call, including a mixed argument list, stay bound.
+    number = r"(?:0x[0-9a-f]{1,8}|[0-9]+)"
+    if re.search(rf"\(\s*{number}(?:\s*,\s*{number})*\s*\)", fold(text)) and all(
+        code == fold(call[1]) or re.fullmatch(r"0x[0-9a-f]{1,8}", code) for code in required
+    ):
         return call[1]
     return None
 
@@ -150,18 +160,25 @@ class BoardRow:
     model: str
     section: str
     chinese: bool
+    i2c: bool
     method: str = ""
 
-    def priority(self, row):
-        """Boost only a matching first cell. Never infer package support or pin values."""
+    def matches(self, row, owner=None):
+        """Require an exact controller label within the table's first cell."""
         page = self.pages[row["asset_id"]]
-        if (
+        return bool(
             page.get("family") == "quick-reference"
             and page.get("role") == "reference"
             and row["heading"].startswith(self.section)
             and (cell := re.match(r"- (?:Board|开发板): ([^|]+)\|", row["snippet"]))
             and self.model in {fold(v).replace(" ", "") for v in cell[1].split(",")}
-        ):
+            and (not self.i2c or ("| SCL:" in row["snippet"] and "| SDA:" in row["snippet"]))
+        )
+
+    def priority(self, row):
+        """Boost only a matching first cell. Never infer package support or pin values."""
+        if self.matches(row):
+            page = self.pages[row["asset_id"]]
             return (False, self.chinese != (page.get("locale") == "zh_CN"))
         return (True,)
 
@@ -172,16 +189,21 @@ def _board_focus(assets, text, target):
     # Removing the question words leaves the complete board label, including
     # suffixes such as ADV. Unknown text prevents a row from being promoted.
     words = re.findall(r"[a-z0-9]+", _VERSION.sub(" ", text.casefold()))
+    i2c = target == "pins" and "i2c" in words
+    if i2c:
+        words.remove("i2c")
     model = "".join(w for w in words if not _BOARD_QUERY_WORD.fullmatch(w))
     if model:
         section = "Board Port Pins" if target == "pins" else "Firmware Packages"
-        return BoardRow(assets, model, section, bool(re.search(r"[\u3400-\u9fff]", text)))
-    if target != "support":
-        return None
+        return BoardRow(assets, model, section, bool(re.search(r"[\u3400-\u9fff]", text)), i2c)
     # The English overviews include the full controller lists. The excerpts
     # may contain just the translated introductions. The package table only
     # compares selected controllers and must not stand for all supported ones.
-    if {"m5ui", "lvgl"}.intersection(words):
+    if target == "packages" and ("固件包" in text or "firmware" in words):
+        family, subject, phrase = "quick-reference", "Board Capabilities", "Firmware Packages"
+    elif target != "support":
+        return None
+    elif {"m5ui", "lvgl"}.intersection(words):
         family, subject, phrase = "m5ui", "M5UI", "Supported Controllers"
     elif set(words).isdisjoint({"usb", "device"}):
         family, subject, phrase = "get-started", "Get Started", "supports the following boards"
@@ -193,7 +215,7 @@ def _board_focus(assets, text, target):
         if a.get("family") == family
         and a.get("subject") == subject
         and a.get("locale") == "en"
-        and a.get("role") in {"api_reference", "tutorial"}
+        and a.get("role") in {"api_reference", "tutorial", "reference"}
     }
     return Focus(pages, phrase) if pages else None
 

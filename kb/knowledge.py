@@ -397,6 +397,11 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
     if guide:
         assets = guide.pages
         q += " " + guide.method
+        if isinstance(guide, uiflow.BoardRow) and guide.i2c:
+            # In the Port A table I2C is identified by the pair of column
+            # labels. Require both labels and the exact board in this row.
+            required = [v for v in required if v != "i2c"] + ["scl", "sda"]
+            support = guide.matches
     ids = _ids(assets)
     bindings = [ids, PARSER_VERSION]
     if only_first:
@@ -1162,7 +1167,7 @@ def query(
             # A product-free Chinese question often names an application or
             # service in Latin letters. An incidental match on "配置" alone
             # is not evidence about a tool absent from the visible sources.
-            required = unknown
+            required = [fold(method)] if method else unknown
             if not scoped and not resolved and not api_scope and re.search(r"[\u3400-\u9fff]", rest):
                 names_in_text = re.findall(r"\b[a-z][a-z0-9]{3,}\b", fold(rest), re.ASCII)
                 required = list(dict.fromkeys([*unknown, *names_in_text]))[:32]

@@ -181,6 +181,12 @@ def test_explicit_call_wrappers_still_prefer_the_declaration(library):
         assert hit["citation"]["asset_id"] == doc["asset_id"]
         assert hit["citation"]["line_start"] == 1
     assert not find("UIFlow2 IMU.getAccel(OtherBoard999)")["results"]
+    bus = add("### I2C.readfrom_mem(addr, register, n)\n\nRead a register.")
+    for args in ("0x38,1,2", "0X38, 0x02, 1"):
+        hit = find(f"UIFlow2 如何调用 I2C.readfrom_mem({args})？")["results"][0]
+        assert hit["citation"]["asset_id"] == bus["asset_id"]
+    assert not find("UIFlow2 I2C.readfrom_mem(OtherBoard999,0x38,2)")["results"]
+    assert not find("UIFlow2 0x38 I2C.readfrom_mem")["results"]
 
 
 def test_board_references_promote_the_exact_controller_cell_only(library):
@@ -196,6 +202,7 @@ def test_board_references_promote_the_exact_controller_cell_only(library):
         "\n\n- Board: CardputerADV | m5ui/LVGL: No",
         family="quick-reference",
         role="reference",
+        subject="Board Capabilities",
     )
     ask = "UIFlow2 AtomS3 GPIO 映射"
     hit = find(ask)["results"][0]
@@ -208,6 +215,14 @@ def test_board_references_promote_the_exact_controller_cell_only(library):
             and hit["citation"]["line_start"] == line
         )
     assert not find("UIFlow2 AtomS7 GPIO 映射")["results"]
+    add("## Unrelated\n\nAtomS3 I2C SCL SDA AtomS3 I2C SCL SDA", family="unit")
+    for pins_query in ("UIFlow2 AtomS3 I2C SCL SDA", "UIFlow2 AtomS3 I2C 引脚"):
+        hit = find(pins_query)["results"][0]
+        assert hit["citation"]["asset_id"] == pins["asset_id"] and hit["citation"]["line_start"] == 3
+    assert not find("UIFlow2 AtomS7 I2C 引脚")["results"]
+    assert not find("UIFlow2 AtomS3 I2C SCL SDA", allowed=[fallback])["results"]
+    hit = find("UIFlow2 固件包")["results"][0]
+    assert hit["citation"]["asset_id"] == packages["asset_id"]
     pages = {pins["asset_id"]: pins}
     cell = {
         "asset_id": pins["asset_id"],
