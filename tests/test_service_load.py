@@ -238,3 +238,42 @@ def test_progress_separates_client_scheduling_and_waiting_from_the_round_trip():
         assert interval[f"interval_{name}_ms"] == totals[f"{name}_ms"]
         assert totals[f"{name}_ms"]["p99"] == elapsed
     assert not any(service_load.latencies([], "interval_").values())
+
+
+def test_products_load_keeps_content_hashes_but_pins_new_lines_and_original():
+    current, cells = service_load.edition("products-v3")
+    assert current["source_rev"] != service_load.DATA["source_rev"]
+    for key, n in (("f02", 74), ("f07", 80), ("f10", 87)):
+        assert cells[key] == dict(service_load.CELLS[key], line=n)
+    src = {
+        "asset_id": "a",
+        "doc_id": "d",
+        "revision": 2,
+        "collection": "products-docs",
+        "line_start": 312,
+        "line_end": 312,
+        "sha256": current["sources"]["CoreS3"]["sha256"],
+        "source_rev": current["source_rev"],
+    }
+    row = {
+        "availability": "available",
+        "asset_id": "file",
+        "source_citation": src,
+        "evidence_line": 312,
+        "sha256": service_load.MANUAL_SHA,
+        "size_bytes": 1586117,
+        "media": {"pages": 64, "method": "restricted"},
+        "links": {"original": "/api/v1/files/file/original"},
+    }
+    assert service_load.manual_source(row, "products-v3")
+    assert not service_load.manual_source(row, "pilot-v1")
+    for field, bad in (
+        ("source_citation", dict(src, line_end=313)),
+        ("evidence_line", 319),
+        ("links", {}),
+        ("sha256", "a" * 64),
+        ("size_bytes", 1),
+    ):
+        assert not service_load.manual_source({**row, field: bad}, "products-v3")
+    with pytest.raises(ValueError):
+        service_load.edition("latest")

@@ -8,6 +8,8 @@ Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. For a credential-free
 HTTPS test use --lan-readonly instead of KB_TOKEN_FILE. Run
 `python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8`.
 Progress is JSON Lines on stderr. The final redacted JSON goes to stdout.
+Use --profile products-v3 after the reviewed product and PDF refresh. The
+same eight requests are checked against that edition's source and file bytes.
 
 Each request gets a fixed arrival deadline independent of previous responses.
 Durations use the monotonic client clock. "service" measures the entire HTTP
@@ -43,6 +45,51 @@ else:
 
 DATA = json.loads(Path(__file__).with_name("core-facts.json").read_text(encoding="utf-8"))
 CELLS = {case["id"]: case for case in DATA["cases"]}
+PRODUCTS = {
+    "source_rev": "2df258bc9e08b7063ee52190fc33a96e592513c4",
+    "collection": "products-docs",
+    "sources": {
+        "CoreS3": {
+            "path": "static/zh_CN/core/CoreS3.md",
+            "sha256": "93284eaeceeb1cc6b70cc4acc3e18a41fa31b88fc10a0969c3d9d2be2bdb2d8c",
+        }
+    },
+}
+PRODUCT_CELLS = {k: dict(CELLS[k], line=n) for k, n in (("f02", 74), ("f07", 80), ("f10", 87))}
+MANUAL_SHA = "421011983c56034e1074d28e22826e8414d55f8dc5344cd67967942e3bc8b8d9"
+
+
+def edition(profile):
+    if profile == "pilot-v1":
+        return DATA, CELLS
+    if profile == "products-v3":
+        return PRODUCTS, PRODUCT_CELLS
+    raise ValueError("Unknown load profile")
+
+
+def manual_source(row, profile):
+    if profile == "pilot-v1":
+        return (
+            row["availability"] == "reference_only"
+            and not row.get("links")
+            and row["evidence_line"] == 319
+        )
+    source = row.get("source_citation", {})
+    return (
+        row["availability"] == "available"
+        and row.get("sha256") == MANUAL_SHA
+        and row.get("size_bytes") == 1586117
+        and row.get("links", {}).get("original") == f"/api/v1/files/{row['asset_id']}/original"
+        and row.get("media", {}).get("method") == "restricted"
+        and row["media"]["pages"] == 64
+        and bound(source)
+        and source["collection"] == PRODUCTS["collection"]
+        and source["sha256"] == PRODUCTS["sources"]["CoreS3"]["sha256"]
+        and source["source_rev"] == PRODUCTS["source_rev"]
+        and row["evidence_line"] == source["line_start"] == source["line_end"] == 312
+    )
+
+
 FILES = {
     "mainboard": {
         "filename": "Sch_M5_CoreS3_v1.0.pdf",
@@ -169,8 +216,9 @@ def file_error(row, role):
     return None if correct_file(row, role) else "wrong_file"
 
 
-def validate(name, body):
+def validate(name, body, profile="pilot-v1"):
     """Return a fixed failure category, or None. Never save server-supplied text."""
+    data, cells = edition(profile)
     if body.get("degraded"):
         return "degraded"
     rows = body["results"]
@@ -209,32 +257,30 @@ def validate(name, body):
             and row["filename"] == "AXP2101_Datasheet_V1.0_en.pdf"
             and row["kind"] == "datasheet"
             and row["collection"] == "datasheets"
-            and row["availability"] == "reference_only"
-            and not row.get("links")
-            and row["evidence_line"] == 319
+            and manual_source(row, profile)
         ):
             return "wrong_file"
         trace = [(s["step"], s["outcome"]) for s in body["trace"]]
         if trace != [("catalog", "not_found"), ("facts", "found"), ("component", "found")]:
             return "wrong_route"
         evidence = {"outcome": "found", "results": body["evidence"]}
-        return "wrong_evidence" if assess(DATA, CELLS["f07"], evidence) else None
+        return "wrong_evidence" if assess(data, cells["f07"], evidence) else None
     if name == "passage":
         cite = row["citation"]
         ok = (
             row["type"] == "passage"
             and row["product"] == "CoreS3"
             and bound(cite)
-            and cite["collection"] == DATA["collection"]
-            and cite["source_rev"] == DATA["source_rev"]
-            and cite["sha256"] == DATA["sources"]["CoreS3"]["sha256"]
-            and cite["line_start"] <= 109 <= cite["line_end"]
+            and cite["collection"] == data["collection"]
+            and cite["source_rev"] == data["source_rev"]
+            and cite["sha256"] == data["sources"]["CoreS3"]["sha256"]
+            and cite["line_start"] <= (109 if profile == "pilot-v1" else 111) <= cite["line_end"]
             and "BUS_OUT_EN" in row["snippet"]
             and "USB_OTG_EN" in row["snippet"]
         )
         return None if ok else "wrong_evidence"
-    cell = CELLS[{"flash": "f02", "weight": "f10"}[name]]
-    return "wrong_evidence" if row["type"] != "fact" or assess(DATA, cell, body) else None
+    cell = cells[{"flash": "f02", "weight": "f10"}[name]]
+    return "wrong_evidence" if row["type"] != "fact" or assess(data, cell, body) else None
 
 
 async def request(client, case, seq):
@@ -278,7 +324,7 @@ class Routing:
         )
 
 
-def check(case, seq, response, routing=None):
+def check(case, seq, response, routing=None, profile="pilot-v1"):
     if response.status_code != 200:
         return f"http_{response.status_code}"
     try:
@@ -293,7 +339,7 @@ def check(case, seq, response, routing=None):
                 return f"tool_{code}" if type(code) is int and 400 <= code <= 599 else "tool_error"
         if routing is not None:
             routing.observe(body)
-        return validate(case.name, body)
+        return validate(case.name, body, profile)
     except (LookupError, TypeError, ValueError, AttributeError):
         return "response_schema"
 
@@ -391,7 +437,7 @@ def progress(**values):
     print(json.dumps(values), file=sys.stderr, flush=True)
 
 
-async def phase(client, seconds, qps, concurrency, name, retrieval="auto"):
+async def phase(client, seconds, qps, concurrency, name, retrieval="auto", profile="pilot-v1"):
     cases = workload(retrieval)
     count = math.ceil(seconds * qps)
     # Never slow the arrival clock or silently skip arrivals on overload.
@@ -418,7 +464,7 @@ async def phase(client, seconds, qps, concurrency, name, retrieval="auto"):
                 async with asyncio.timeout(10):
                     response = await request(client, case, seq)
                 after = perf_counter()
-                error = check(case, seq, response, routing)
+                error = check(case, seq, response, routing, profile)
                 if retrieval == "local" and routing and not routing.confirmed_local:
                     error = error or "local_retrieval_unconfirmed"
                 app, audit = timing(response)
@@ -503,20 +549,22 @@ async def phase(client, seconds, qps, concurrency, name, retrieval="auto"):
     }
 
 
-async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5, retrieval="auto"):
+async def evaluate(
+    client, *, seconds=30, qps=50, concurrency=8, warmup=5, retrieval="auto", profile="pilot-v1"
+):
     report = {
-        "profile": "pilot-v1",
+        "profile": profile,
         "retrieval": retrieval,
         "target_qps": qps,
         "concurrency": concurrency,
-        "source_rev": DATA["source_rev"],
+        "source_rev": edition(profile)[0]["source_rev"],
         "warmup_seconds": warmup,
         "passed": False,
     }
     if retrieval == "local":
         report["local_verified"] = False
     if warmup:
-        warm = await phase(client, warmup, qps, concurrency, "warmup", retrieval)
+        warm = await phase(client, warmup, qps, concurrency, "warmup", retrieval, profile)
         report["warmup"] = warm["total"]
         progress(
             phase="warmup_done",
@@ -529,7 +577,7 @@ async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5, retri
             report["error"] = "warmup_failed"
             report["warmup_scenarios"] = warm["scenarios"]
             return report
-    result = await phase(client, seconds, qps, concurrency, "measurement", retrieval)
+    result = await phase(client, seconds, qps, concurrency, "measurement", retrieval, profile)
     report.update(result)
     report["covered"] = all(s["completed"] for s in result["scenarios"].values())
     fast = result["fast"]["end_to_end_ms"]
@@ -597,6 +645,7 @@ async def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lan-readonly", action="store_true")
+    parser.add_argument("--profile", choices=("pilot-v1", "products-v3"), default="pilot-v1")
     parser.add_argument("--retrieval", choices=("auto", "local"), default="auto")
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--qps", type=float, default=50)
