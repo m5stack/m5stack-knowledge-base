@@ -154,7 +154,7 @@ def sweep(browser, args, origin, entries, stage):
     sizes = []
     try:
         stage[0] = "login"
-        page.goto(origin + "/")
+        page.goto(origin + "/#login")
         key = page.locator("#access-key")
         key.fill(Path(os.environ["KB_TOKEN_FILE"]).read_text().strip())
         key.press("Enter")
@@ -186,7 +186,7 @@ def sweep(browser, args, origin, entries, stage):
         stage[0] = "logout"
         page.locator("#account").click()
         button(page, "退出登录").click()
-        expect(page.locator("#login")).to_be_visible()
+        expect(page.locator("#login:visible, #guest-login:visible")).to_have_count(1)
         assert not blocked and not limited
         return {
             "status": "passed" if not failures else "failed",
@@ -219,7 +219,7 @@ def sweep(browser, args, origin, entries, stage):
         raise
     finally:
         try:
-            if page.url.startswith(origin + "/") and page.locator("#work").is_visible():
+            if page.url.startswith(origin + "/") and page.locator("#account:not(.guest)").is_visible():
                 ctx.request.delete(
                     origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
                 )

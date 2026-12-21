@@ -1,6 +1,6 @@
 """Read-only deployment check for the CoreS3 reader and optional administrator.
 
-Use BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE and KB_ADMIN_TOKEN_FILE.
+Use BASE_URL, KB_TOKEN_FILE (or --lan-readonly) and optionally KB_CA_FILE and KB_ADMIN_TOKEN_FILE.
 Only --models sends a fixed public question through semantic retrieval.
 """
 
@@ -68,6 +68,7 @@ class Network:
     def __init__(self, origin, client, models):
         self.origin, self.client, self.models = origin, client, models
         self.admin = False
+        self.lan = False
         self.error = None
 
     def allowed(self, request):
@@ -169,6 +170,16 @@ def login(page, network, token, admin=False):
     return profile
 
 
+def guest_view(page):
+    expect(page.locator("#role-name")).to_have_text("内网只读")
+    expect(page.locator("#guest-login")).to_be_visible()
+    expect(page.locator("#login")).to_be_hidden()
+    expect(page.locator(".management, .key-table")).to_have_count(0)
+    expect(button(page, "创建密钥")).to_have_count(0)
+    expect(button(page, "协作")).to_have_count(0)
+    assert not any(c["name"] == "kb_session" for c in page.context.cookies())
+
+
 def sign_out(page, network, tokens, *, switch=False, sibling=None):
     if not switch:
         page.locator("#account").click()
@@ -177,9 +188,12 @@ def sign_out(page, network, tokens, *, switch=False, sibling=None):
     assert session.value.status == 200 and session.value.request.method == "DELETE"
     network.admin = False
     for view in [page, sibling] if sibling else [page]:
-        expect(view.locator("#login")).to_be_visible()
-        for selector in ("#work", "#username", "#role-name", "#sections"):
-            expect(view.locator(selector)).to_be_empty()
+        if network.lan and not switch:
+            guest_view(view)
+        else:
+            expect(view.locator("#login")).to_be_visible()
+            for selector in ("#work", "#username", "#role-name", "#sections"):
+                expect(view.locator(selector)).to_be_empty()
         check_storage(view, tokens)
     assert not any(c["name"] == "kb_session" for c in page.context.cookies())
 
@@ -327,12 +341,12 @@ def management(page, origin, models):
     return state
 
 
-def run(models, report):
+def run(models, report, lan_readonly=False):
     origin, tls = target()
-    tokens = [credential("KB_TOKEN_FILE")]
-    if os.getenv("KB_ADMIN_TOKEN_FILE"):
-        tokens.append(credential("KB_ADMIN_TOKEN_FILE"))
-        assert tokens[0] != tokens[1]
+    reader = None if lan_readonly else credential("KB_TOKEN_FILE")
+    admin = credential("KB_ADMIN_TOKEN_FILE") if os.getenv("KB_ADMIN_TOKEN_FILE") else None
+    tokens = [key for key in (reader, admin) if key]
+    assert len(set(tokens)) == len(tokens)
     with (
         httpx.Client(verify=tls, trust_env=False, follow_redirects=False, timeout=45) as client,
         sync_playwright() as pw,
@@ -353,8 +367,21 @@ def run(models, report):
         page.set_default_navigation_timeout(45000)
         try:
             report["stage"] = "reader-login"
-            page.goto(origin)
-            profile = login(page, network, tokens[0])
+            with page.expect_response(origin + "/api/v1/me") as initial:
+                page.goto(origin)
+            if initial.value.status == 200:
+                profile = initial.value.json()
+                assert profile["guest"] is True and profile["id"] == "lan-reader"
+                assert set(profile["scopes"]) == {"files.read", "search", "text.read"}
+                network.lan = True
+                guest_view(page)
+                if reader:
+                    page.locator("#guest-login").click()
+            else:
+                assert initial.value.status == 401 and reader
+            if reader:
+                profile = login(page, network, reader)
+            report["lan"] = network.lan
             check_storage(page, tokens)
             report["stage"] = "local-scores"
             report["local"] = search(page, origin, profile)
@@ -363,16 +390,22 @@ def run(models, report):
                 report["semantic"] = search(page, origin, profile, True)
             report["stage"] = "agent-guide"
             report.update(onboarding(page, origin, profile))
-            button(page, "了解密钥权限").click()
-            expect(page.locator(".access-help")).to_contain_text("没有系统管理权限")
-            expect(button(page, "创建密钥")).to_have_count(0)
-            report["stage"] = "identity-switch"
-            sign_out(page, network, tokens, switch=True)
+            if lan_readonly:
+                assert report["tools"] == 6
+                expect(page.locator(".agent-guide")).to_contain_text("--lan-readonly check")
+                expect(page.locator(".agent-guide")).not_to_contain_text("KB_TOKEN_FILE")
+                button(page, "登录管理密钥").click()
+            else:
+                button(page, "了解密钥权限").click()
+                expect(page.locator(".access-help")).to_contain_text("没有系统管理权限")
+                expect(button(page, "创建密钥")).to_have_count(0)
+                report["stage"] = "identity-switch"
+                sign_out(page, network, tokens, switch=True)
             expect(page.locator("#auth-title")).to_have_text("登录管理界面")
             page.set_viewport_size({"width": 1440, "height": 940})
-            if len(tokens) > 1:
+            if admin:
                 report["stage"] = "admin-login"
-                login(page, network, tokens[1], True)
+                login(page, network, admin, True)
                 report["stage"] = "admin-navigation"
                 report["admin"] = management(page, origin, models)
                 check_storage(page, tokens)
@@ -382,16 +415,26 @@ def run(models, report):
                     sibling.goto(origin + "/#keys")
                     expect(sibling.locator(".key-table")).to_be_visible()
                     sign_out(page, network, tokens, sibling=sibling)
+            elif network.lan:
+                button(page, "返回内网只读浏览").click()
             report["stage"] = "reader-return"
-            login(page, network, tokens[0])
-            page.go_back()
-            expect(page.locator("#role-name")).to_have_text("读者")
-            expect(page.locator(".management, .key-table, .score-details")).to_have_count(0)
-            check_storage(page, tokens)
-            report["stage"] = "reader-logout"
-            sign_out(page, network, tokens)
+            if network.lan:
+                guest_view(page)
+                if reader:
+                    page.locator("#guest-login").click()
+            if reader:
+                login(page, network, reader)
+                page.go_back()
+                expect(page.locator("#role-name")).to_have_text("读者")
+                expect(page.locator(".management, .key-table, .score-details")).to_have_count(0)
+                check_storage(page, tokens)
+                report["stage"] = "reader-logout"
+                sign_out(page, network, tokens)
+            else:
+                check_storage(page, tokens)
             assert not errors and not network.error
-            report["sessions"] = "reader_admin_reader" if len(tokens) > 1 else "reader_only"
+            role = "reader" if reader else "guest"
+            report["sessions"] = f"{role}_admin_{role}" if admin else f"{role}_only"
             report["storage_check"] = "passed"
         finally:
             # A failed browser response (e.g. a missing no-store header) can hide the
@@ -408,14 +451,17 @@ def main():
         sys.exit("Run without Python optimization")
     parser = argparse.ArgumentParser(prog="navigation", description=__doc__, allow_abbrev=False)
     parser.add_argument("--models", action="store_true", help="Require title vectors and JEV")
-    if set(sys.argv[1:]) - {"--models", "-h", "--help"}:
-        parser.error("Only --models is supported")
+    parser.add_argument(
+        "--lan-readonly", action="store_true", help="Use LAN access instead of a reader key"
+    )
+    if set(sys.argv[1:]) - {"--models", "--lan-readonly", "-h", "--help"}:
+        parser.error("Only --models and --lan-readonly are supported")
     args = parser.parse_args()
     for key in ("DEBUG", "PWDEBUG", "NODE_DEBUG", "SSLKEYLOGFILE"):
         os.environ.pop(key, None)
     report = {"stage": "setup", "admin": "not_run", "semantic": "not_run"}
     try:
-        run(args.models, report)
+        run(args.models, report, args.lan_readonly)
     except Exception as error:  # noqa: BLE001 - redact browser diagnostics
         # Diagnostics from the browser can include private origin, paths or login input.
         sys.exit(f"FAILED {report['stage']} ({type(error).__name__})")

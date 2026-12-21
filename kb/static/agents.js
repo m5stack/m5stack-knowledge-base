@@ -107,9 +107,10 @@ export function agentGuide(navigate) {
   const copyStatus = status();
   const guide = externalLink('完整接入指南', $('#login .guide-link').href);
   const manager = has('admin.write');
-  const keys = button(manager ? '前往密钥管理' : '了解密钥权限', () => {
+  const guest = person.guest;
+  const keys = button(guest ? '登录管理密钥' : manager ? '前往密钥管理' : '了解密钥权限', () => {
     navigate('admin', { keys: true });
-    $('#sections [aria-current]').focus({ preventScroll: true });
+    $('#sections [aria-current]')?.focus({ preventScroll: true });
   }, 'text');
   const skill = externalLink('获取 Skill', 'https://github.com/m5stack/m5stack-knowledge-base/tree/main/skills/m5stack-knowledge-base');
   const root = el('section', 'agent-guide',
@@ -119,9 +120,12 @@ export function agentGuide(navigate) {
       el('div', 'endpoint', el('code', '', address.href),
         button('复制地址', () => copy(address.href, copyStatus), 'primary', 'link')),
       copyStatus,
-      el('p', '', '选择 Streamable HTTP，在客户端凭据设置中填写单独签发的 Bearer 密钥。自签名证书需先核对并信任。'),
+      el('p', '', guest
+        ? '在获准的公司内网选择 Streamable HTTP，使用上方 HTTPS 地址，无需填写密钥。可查找文件、检索、阅读和下载资料。自签名证书需先核对并信任。'
+        : '选择 Streamable HTTP，在客户端凭据设置中填写单独签发的 Bearer 密钥。自签名证书需先核对并信任。'),
       el('div', 'actions',
-        el('p', 'sub', manager ? '给每个 Agent 创建独立身份，仅授予所需集合。请勿共用管理员密钥。'
+        el('p', 'sub', guest ? '免登录访问仅限只读。内网以外、写入、管理、自定义权限或独立审计需要单独签发的密钥。'
+          : manager ? '给每个 Agent 创建独立身份，仅授予所需集合。请勿共用管理员密钥。'
           : '请向管理员申请 Agent 专用密钥。不要把密钥放进地址、项目文件或对话。'), keys),
       checkTools()),
     el('div', 'panel pad',
@@ -134,10 +138,11 @@ export function agentGuide(navigate) {
       el('p', '', '在客户端环境中配置以下变量，再运行检查命令。'),
       info([
         [el('code', '', 'BASE_URL'), el('code', '', location.origin)],
-        [el('code', '', 'KB_TOKEN_FILE'), '仅当前用户可读的密钥文件绝对路径'],
+        [el('code', '', 'KB_TOKEN_FILE'), guest ? '' : '仅当前用户可读的密钥文件绝对路径'],
         [el('code', '', 'KB_CA_FILE'), '可选，已核对的服务证书 PEM 文件绝对路径'],
       ]),
-      command('复制检查命令', 'python3 -I "$HOME/.agents/skills/m5stack-knowledge-base/scripts/mcp_client.py" check'),
+      command('复制检查命令', 'python3 -I "$HOME/.agents/skills/m5stack-knowledge-base/scripts/mcp_client.py" '
+        + (guest ? '--lan-readonly check' : 'check')),
       el('p', 'sub', '重启 Codex 或打开新会话，使用 $m5stack-knowledge-base 试查已授权的产品。安装 Skill 不会改变访问权限。')));
   return { root };
 }

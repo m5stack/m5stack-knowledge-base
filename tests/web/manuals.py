@@ -321,18 +321,18 @@ def probe(browser, width, origin, stage, shots):
     page.on("pageerror", lambda _: blocked.append("javascript"))
     page.set_default_timeout(15000)
     try:
-        page.goto(origin + "/")
+        page.goto(origin + "/#login")
         report = exercise(page, stage, shots)
         stage[0] = "logout"
         page.locator("#account").click()
         button(page, "退出登录").click()
-        expect(page.locator("#login")).to_be_visible()
+        expect(page.locator("#login:visible, #guest-login:visible")).to_have_count(1)
         stage[0] = "request-boundary"
         assert not blocked
         return report
     finally:
         try:
-            if page.url.startswith(origin + "/") and page.locator("#work").is_visible():
+            if page.url.startswith(origin + "/") and page.locator("#account:not(.guest)").is_visible():
                 context.request.delete(
                     origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
                 )

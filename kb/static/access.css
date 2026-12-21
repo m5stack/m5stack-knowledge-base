@@ -1,5 +1,9 @@
 /* Keep the current identity visible even when its full name won't fit. */
 #role-name { font-size: 13px; font-weight: 600; color: var(--m5-blue-deep); white-space: nowrap; }
+.identity { display: flex; gap: 12px; align-items: center; margin-left: auto; }
+#account.guest #username { display: none; }
+#guest-login { flex: none; }
+#return-guest { width: 100%; }
 #sections .short-text { display: none; }
 #sections .locked { gap: 4px; }
 #sections .locked .icon { width: 15px; height: 15px; }
@@ -93,6 +97,9 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
   .agent-guide .info { grid-template-columns: 116px minmax(0, 1fr); gap: 0 8px; }
 }
 @media (max-width: 500px) {
+  .mast-inner:has(#guest-login:not([hidden])) .brand span { display: none; }
+  .identity { gap: 8px; }
+  #guest-login { padding-inline: 12px; }
   .management .heading .actions { width: 100%; }
   .management .heading .actions button { flex: 1; }
   .management .subnav select { flex: 1 1 60%; }

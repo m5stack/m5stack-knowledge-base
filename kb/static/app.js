@@ -1,4 +1,4 @@
-import { $, api, button, collectionName, dateTime, dialog, el, has, heading, icon, info, notify, person,
+import { $, api, button, collectionName, dateTime, dialog, el, has, heading, icon, info, person,
   run, scopes, status } from './core.js';
 import { explorer } from './explorer.js';
 import { openAsset } from './original.js';
@@ -18,6 +18,8 @@ const loginStatus = $('#login-status');
 const work = $('#work');
 const navigation = $('#sections');
 const account = $('#account');
+const guestLogin = $('#guest-login');
+const returnGuest = $('#return-guest');
 const pages = new Map();
 let currentPage;
 
@@ -37,13 +39,13 @@ function titleForLogin() {
     : location.hash === '#agents' ? '登录后接入 MCP' : '登录知识库';
 }
 
-function showLogin(error = '') {
+function showLogin(canBrowse = false) {
   $('#boot').hidden = true;
   $('#auth').hidden = false;
+  returnGuest.hidden = !canBrowse;
   document.title = '登录 · M5Stack 企业知识库';
   resetSecret();
   submit.disabled = false;
-  notify(loginStatus, error, 'error');
   titleForLogin();
 }
 
@@ -55,6 +57,17 @@ function invalidate() {
 channel?.addEventListener('message', invalidate);
 window.addEventListener('kb-expired', invalidate, { once: true });
 window.addEventListener('pageshow', event => { if (event.persisted) invalidate(); });
+
+// Switching away from the LAN reader also drops its in-memory pages. Ask /me
+// again before offering a return path. Never infer permission from the URL.
+function changeView(hash) {
+  history.replaceState({ page: currentPage }, '', '/' + hash);
+  invalidate();
+}
+guestLogin.addEventListener('click', () => changeView('#login'));
+returnGuest.addEventListener('click', () => {
+  if (submit.getAttribute('aria-busy') !== 'true') changeView(history.state?.page === 'agents' ? '#agents' : '');
+});
 
 function signOut(message, change = false) {
   const logout = button(change ? '切换身份' : '退出登录', () => run(logout, message, '正在退出…', async () => {
@@ -71,23 +84,30 @@ function signOut(message, change = false) {
 }
 
 function accountInfo() {
-  const { content, panel } = dialog('当前账户');
+  const { content, panel } = dialog(person.guest ? '内网只读权限' : '当前账户');
   const message = status();
   const access = button(has('admin.write') || has('admin.read') ? '访问密钥' : '管理权限说明', () => {
     panel.close();
     navigate('admin', { keys: true });
     pages.get('admin').button.focus({ preventScroll: true });
   });
-  content.append(info([
+  const details = info([
     ['名称', person.name], ['身份', roleName()], ['权限', person.scopes.map(id => scopes[id]).join('、') || '未分配'],
-    ['密钥到期', person.expires_at ? dateTime(person.expires_at) + '（上海时间）' : '未设置'],
+    ['密钥到期', person.guest ? '' : person.expires_at ? dateTime(person.expires_at) + '（上海时间）' : '未设置'],
     ['原件', has('files.read') && person.files_collections.map(collectionName).join('、') || ''],
     ['检索', has('search') && person.search_collections.map(collectionName).join('、') || ''],
     ['正文', has('text.read') && person.text_collections.map(collectionName).join('、') || ''],
     ['可写集合', has('write') && person.write_collections.map(collectionName).join('、') || ''],
     ['可写文档', has('write') && person.write_docs.map(d => collectionName(d.collection) + ' / ' + d.doc_key).join('、') || ''],
     ['可写目录', has('write') && person.write_prefixes.map(d => collectionName(d.collection) + ' / ' + d.prefix).join('、') || ''],
-  ]), el('p', 'sub', '需要切换身份时，请先保存工作，退出后使用另一枚密钥登录。'),
+  ]);
+  if (person.guest) {
+    content.append(details, el('p', 'sub', '当前网络允许免登录浏览已开放的资料。协作、管理和个人授权需要使用相应的密钥登录。'),
+      el('div', 'actions', button('使用个人密钥登录', () => changeView('#login'), 'primary'),
+        button('登录管理界面', () => changeView('#keys'))));
+    return;
+  }
+  content.append(details, el('p', 'sub', '需要切换身份时，请先保存工作，退出后使用另一枚密钥登录。'),
   el('div', 'actions', access, signOut(message)), message);
 }
 
@@ -109,6 +129,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function navigate(id, options, restoring = false) {
+  if (person.guest && id === 'admin') return changeView('#keys');
   const page = pages.get(id);
   if (!page) return;
   if (!currentPage) history.scrollRestoration = 'manual';
@@ -157,8 +178,11 @@ function shortcut(hash = location.hash) {
   if (hash === '#agents') return ['agents'];
 }
 
+const needsLogin = hash => hash === '#login' || shortcut(hash)?.[0] === 'admin';
+
 function openShared(hash = location.hash) {
   if (!person.scopes) return;
+  if (person.guest && needsLogin(hash)) return changeView(hash);
   const entry = shortcut(hash);
   if (entry) {
     history.replaceState({ page: entry[0] }, '', location.pathname);
@@ -172,6 +196,7 @@ function openShared(hash = location.hash) {
   else dialog('查看原件').content.append('此账户没有原件权限。请用获准访问该集合的账户登录。');
 }
 window.addEventListener('hashchange', ({ newURL }) => {
+  if (!returnGuest.hidden && !needsLogin(location.hash)) return invalidate();
   if (!person.scopes) return titleForLogin();
   // Escape can finish removing a dialog history entry between the fragment
   // navigation and hashchange. Keep the requested link unless a newer one won.
@@ -180,12 +205,19 @@ window.addEventListener('hashchange', ({ newURL }) => {
 });
 
 function start(me) {
+  if (me.guest && needsLogin(location.hash)) return showLogin(true);
   Object.assign(person, me);
+  if (location.hash === '#login') history.replaceState(null, '', location.pathname);
   $('#boot').hidden = true;
   $('#auth').hidden = true;
   work.hidden = false;
   navigation.hidden = false;
   account.hidden = false;
+  if (me.guest) {
+    guestLogin.hidden = false;
+    account.classList.add('guest');
+    account.setAttribute('aria-label', '内网只读权限');
+  }
   $('#username').textContent = me.name;
   $('#role-name').textContent = roleName();
 
@@ -203,7 +235,7 @@ function start(me) {
     const help = addPage('admin', '管理', managementHelp);
     help.classList.add('locked');
     help.prepend(icon('lock'));
-    help.title = '管理权限说明';
+    help.title = me.guest ? '登录管理界面' : '管理权限说明';
     help.setAttribute('aria-label', help.title);
   }
   const agents = addPage('agents', 'MCP 与 Skill 接入', () => agentGuide(navigate));
@@ -227,9 +259,12 @@ login.addEventListener('submit', event => {
     if (!token) throw new Error('请输入个人访问密钥。');
     resetSecret();
     await api('/session', { method: 'POST', body: { token } });
-    channel?.postMessage('login');
     try {
-      start(await api('/me'));
+      const me = await api('/me');
+      if (me.guest) throw new Error('登录会话未生效。请检查浏览器是否允许本站 Cookie。');
+      channel?.postMessage('login');
+      returnGuest.hidden = true;
+      start(me);
       pages.get(currentPage)?.button.focus();
     } catch (error) {
       if (error.status === 401) throw new Error('无法建立登录会话。请检查浏览器是否允许本站 Cookie。');

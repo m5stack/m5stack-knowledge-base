@@ -435,15 +435,15 @@ def main(args, stage):
         page = context.new_page()
         page.set_default_timeout(15000)
         try:
-            page.goto(origin + "/")
+            page.goto(origin + "/#login")
             report = sample(page, args, stage)
             stage[0] = "logout"
             page.locator("#account").click()
             button(page, "退出登录").click()
-            expect(page.locator("#login")).to_be_visible()
+            expect(page.locator("#login:visible, #guest-login:visible")).to_have_count(1)
             print(json.dumps(report, ensure_ascii=False, indent=2))
         finally:
-            if page.url.startswith(origin + "/") and page.locator("#work").is_visible():
+            if page.url.startswith(origin + "/") and page.locator("#account:not(.guest)").is_visible():
                 context.request.delete(
                     origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
                 )

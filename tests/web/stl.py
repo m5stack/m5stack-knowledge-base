@@ -406,7 +406,7 @@ def run(browser, args, width, stage):
         server = Catalog(page)
     try:
         stage[0] = "login"
-        page.goto(origin + "/")
+        page.goto(origin + "/#login")
         key = page.locator("#access-key")
         key.fill(Path(os.environ["KB_TOKEN_FILE"]).read_text().strip() if args.live else "offline")
         key.press("Enter")
@@ -444,7 +444,7 @@ def run(browser, args, width, stage):
         stage[0] = "logout"
         page.locator("#account").click()
         button(page, "退出登录").click()
-        expect(page.locator("#login")).to_be_visible()
+        expect(page.locator("#login:visible, #guest-login:visible")).to_have_count(1)
         assert not blocked
         return {
             "engine": browser.browser_type.name,
@@ -458,7 +458,11 @@ def run(browser, args, width, stage):
         }
     finally:
         try:
-            if args.live and page.url.startswith(origin + "/") and page.locator("#work").is_visible():
+            if (
+                args.live
+                and page.url.startswith(origin + "/")
+                and page.locator("#account:not(.guest)").is_visible()
+            ):
                 context.request.delete(
                     origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
                 )

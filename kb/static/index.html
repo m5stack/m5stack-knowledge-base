@@ -21,13 +21,16 @@
         <span>企业知识库</span>
       </a>
       <nav id="sections" aria-label="工作区" hidden></nav>
-      <button type="button" id="account" class="quiet" aria-label="账户和退出登录"
-              aria-describedby="username role-name" hidden>
-        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#user"></use></svg>
-        <span id="username"></span>
-        <span id="role-name"></span>
-        <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#down"></use></svg>
-      </button>
+      <div class="identity">
+        <button type="button" id="account" class="quiet" aria-label="账户和退出登录"
+                aria-describedby="username role-name" hidden>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#user"></use></svg>
+          <span id="username"></span>
+          <span id="role-name"></span>
+          <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#down"></use></svg>
+        </button>
+        <button type="button" id="guest-login" class="primary" hidden>登录</button>
+      </div>
     </div>
   </header>
   <main id="main" tabindex="-1" class="wrap">
@@ -51,6 +54,7 @@
           </div>
           <button type="submit" class="primary" disabled>登录</button>
           <div id="login-status" role="status"></div>
+          <button type="button" id="return-guest" class="text" hidden>返回内网只读浏览</button>
           <p class="signin-help">要创建密钥，请使用有系统管理权限的密钥登录，在「管理」中选择「创建密钥」。</p>
           <a class="guide-link" href="https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/AGENT-SETUP.md"
              target="_blank" rel="noopener noreferrer">MCP 与 Skill 接入指南</a>

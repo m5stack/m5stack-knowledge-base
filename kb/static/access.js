@@ -2,6 +2,7 @@ import { has, person, unique } from './core.js';
 
 // A short description of the current grants. Access checks always use the individual scopes.
 export function roleName() {
+  if (person.guest) return '内网只读';
   if (has('admin.write')) return '管理员';
   if (has('admin.read')) return '审计员';
   if (writable().length) return '协作者';

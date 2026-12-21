@@ -268,7 +268,7 @@ def run(browser, width, origin, shots, stage, cases):
     page.on("download", lambda _: downloads.append(stage[0]))
     try:
         stage[0] = "login"
-        page.goto(origin + "/")
+        page.goto(origin + "/#login")
         key = page.locator("#access-key")
         expect(key).to_be_visible()
         key.fill(Path(os.environ["KB_TOKEN_FILE"]).read_text().strip())
@@ -289,7 +289,7 @@ def run(browser, width, origin, shots, stage, cases):
         stage[0] = "logout"
         page.locator("#account").click()
         button(page, "退出登录").click()
-        expect(page.locator("#login")).to_be_visible()
+        expect(page.locator("#login:visible, #guest-login:visible")).to_have_count(1)
         stage[0] = "request-boundary"
         assert not blocked and not allowed
         assert downloads == ["license-download", "structure-download"] * len(cases)
@@ -319,7 +319,7 @@ def run(browser, width, origin, shots, stage, cases):
         }
     finally:
         try:
-            if page.url.startswith(origin + "/") and page.locator("#work").is_visible():
+            if page.url.startswith(origin + "/") and page.locator("#account:not(.guest)").is_visible():
                 context.request.delete(
                     origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
                 )
