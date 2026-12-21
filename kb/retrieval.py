@@ -93,7 +93,7 @@ def ready(asset):
     )
 
 
-def _guides(store, db, user, body, snapshot, collection):
+def _guides(store, db, user, body, snapshot, collection, examined):
     if collection == center.INTERNAL:
         from . import portal as engine
     else:
@@ -103,7 +103,11 @@ def _guides(store, db, user, body, snapshot, collection):
     candidates = {r["asset_id"]: r for r in rows if ready(r)}
     try:
         with store.connect(index=True) as idx:
-            options = {"index": engine.document_index(store)} if collection == center.INTERNAL else {}
+            options = (
+                {"index": engine.document_index(store), "examined": examined}
+                if collection == center.INTERNAL
+                else {}
+            )
             result = engine.search(
                 idx, list(candidates.values()), body.q.strip(), body.limit, **options
             )
@@ -200,6 +204,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     if protocol:
         allowed = [media.PROTOCOLS]
     if center.GUIDES.intersection(allowed):
+        examined = {}
         # Tutorials are evidence for instructions. Code examples, sample
         # credentials and threshold values cannot establish a hardware fact.
         if (
@@ -207,12 +212,12 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             and not related
             and not body.attribute.strip()
             and not (physical and set(allowed) - center.GUIDES)
-            and (guide := center.manual(store, db, allowed, body, search_text=True))
+            and (guide := center.manual(store, db, allowed, body, search_text=True, examined=examined))
             and not _product_field(store, db, allowed, body)
         ):
             # A missing API, register or software build is not answered by
             # unrelated product claims and must not fall through to a model.
-            return _guides(store, db, user, body, snapshot, guide)
+            return _guides(store, db, user, body, snapshot, guide, examined)
         allowed = [name for name in allowed if name not in center.GUIDES]
     allowed = media.text_scope(allowed, body, mode)
     visible = by_collection(store, db, allowed, indexed=True)

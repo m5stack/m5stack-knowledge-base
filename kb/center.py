@@ -72,7 +72,7 @@ def public_details(asset, *, show_path):
     return details
 
 
-def manual(store, db, allowed, body, *, search_text=False):
+def manual(store, db, allowed, body, *, search_text=False, examined=None):
     """Return a single authorized manual source, respecting explicit locators first."""
     if INTERNAL in allowed:
         from . import portal
@@ -97,7 +97,7 @@ def manual(store, db, allowed, body, *, search_text=False):
 
                 try:
                     with store.connect(index=True) as idx:
-                        return portal.joint_evidence(idx, query, ready)
+                        return portal.joint_evidence(idx, query, ready, examined=examined)
                 except sqlite3.DatabaseError:
                     # Let the normal internal lookup report the unavailable
                     # index. Never fall through to a different source or model.

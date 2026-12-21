@@ -414,6 +414,45 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
 # SQLite's built-in bm25() uses global document frequencies, even after a SQL
 # permissions filter. Recompute statistics on the visible snapshot to avoid
 # changing ranking when invisible or superseded documents are added.
+def _bm25(n, average, df):
+    idf = {term: math.log(1 + (n - count + 0.5) / (count + 0.5)) for term, count in df.items()}
+
+    def rank_candidate(entry):
+        tf, body_tf, size, row = entry
+        norm = 1.2 * (0.25 + 0.75 * size / average)
+        # Split each term's *saturated* BM25 contribution proportionally,
+        # so the fields add back to the actual ordering score.
+        score = body_score = 0.0
+        for t, f in tf.items():
+            factor = idf[t] * 2.2 / (f + norm)
+            score += factor * f
+            body_score += factor * body_tf[t]
+        return (
+            score,
+            row,
+            {
+                "bm25_title": round(score - body_score, 6),
+                "bm25_content": round(body_score, 6),
+            },
+        )
+
+    return rank_candidate
+
+
+def _passage(asset, row, score, fields):
+    return {
+        "type": "passage",
+        "product": _owner(asset),
+        "sku": asset.get("sku"),
+        "version": asset.get("version"),
+        "heading": row["heading"],
+        "snippet": row["snippet"],
+        "score": round(score, 6),
+        **({"scores": fields} if fields else {}),
+        "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
+    }
+
+
 def _passages(
     db,
     assets,
@@ -547,26 +586,7 @@ def _passages(
             if tf:
                 df.update(tf.keys())
                 stats.append((tf, body_tf, size, row))
-        idf = {term: math.log(1 + (n - count + 0.5) / (count + 0.5)) for term, count in df.items()}
-
-        def rank_candidate(entry):
-            tf, body_tf, size, row = entry
-            norm = 1.2 * (0.25 + 0.75 * size / average)
-            # Split each term's *saturated* BM25 contribution proportionally,
-            # so the fields add back to the actual ordering score.
-            score = body_score = 0.0
-            for t, f in tf.items():
-                factor = idf[t] * 2.2 / (f + norm)
-                score += factor * f
-                body_score += factor * body_tf[t]
-            return (
-                score,
-                row,
-                {
-                    "bm25_title": round(score - body_score, 6),
-                    "bm25_content": round(body_score, 6),
-                },
-            )
+        rank_candidate = _bm25(n, average, df)
 
         # For a bare API identifier the declaration owns the reference. An
         # example nested under it may repeat the method many times. Keep the
@@ -615,22 +635,9 @@ def _passages(
         else:
             total = len(stats)
             ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
-    results = []
-    for score, row, fields in ranked[:limit]:
-        asset = assets[row["asset_id"]]
-        results.append(
-            {
-                "type": "passage",
-                "product": _owner(asset),
-                "sku": asset.get("sku"),
-                "version": asset.get("version"),
-                "heading": row["heading"],
-                "snippet": row["snippet"],
-                "score": round(score, 6),
-                **({"scores": fields} if fields else {}),
-                "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
-            }
-        )
+    results = [
+        _passage(assets[row["asset_id"]], row, score, fields) for score, row, fields in ranked[:limit]
+    ]
     return results, total
 
 

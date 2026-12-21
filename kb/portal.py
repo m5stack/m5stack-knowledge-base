@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from . import center_search, knowledge
 from .parsers_facts import fold
+from .portal_index import Hit, Postings
 
 COLLECTION = "internal-docs"
 
@@ -375,6 +376,7 @@ class DocumentIndex:
     def __init__(self):
         self.rows = {}
         self.lock = threading.Lock()
+        self.postings = Postings()
 
     def __call__(self, sid, text):
         if not text:
@@ -763,12 +765,19 @@ def _strongest(hits):
     return [item for rank, item in hits if rank[0] == exact and 2 * rank[1] > coverage]
 
 
-def joint_evidence(db, query, ready):
+def joint_evidence(db, query, ready, *, examined=None):
     """Confirm the requested tools in a single accessible, indexed passage."""
     usable = [p.asset for p in query.pages if ready(p.asset)]
     if not usable:
         return False
-    ranked = _rank(db, _Query(usable, query.raw, query.source_terms))
+    # A mixed request may need the full ranking to choose a collection.
+    # Reuse it for this request alone, only for the identical authorized set.
+    prepared = (
+        query if len(usable) == len(query.pages) else _Query(usable, query.raw, query.source_terms)
+    )
+    ranked = _rank(db, prepared)
+    if examined is not None:
+        examined[(prepared.raw, tuple(a["asset_id"] for a in usable))] = ranked
     if query.names and all(center_search.intent(w) for w in query.names):
         # A public service plus "flash firmware" describes many guides.
         # Require actual task words, not the service or a hardware example.
@@ -801,25 +810,44 @@ def _rank(db, query):
     for sid, page in scope.items():
         if not query.measurement and (score := query.score(page, passage=True)):
             best[sid] = score
+
     # Retrieve only authorized passages. Suppress repeated Markdown headings
     # when a real paragraph in their section gives the same evidence.
-    rows, _ = knowledge._passages(db, {k: p.asset for k, p in scope.items()}, query.index, 512)
-    for row in rows:
-        if not _value_supported(query.measurement, row["snippet"], row["heading"]):
-            continue
-        sid = row["citation"]["asset_id"]
-        page = scope[sid]
-        section = "" if row["heading"] == page.asset.get("title") else row["heading"]
-        if section not in sections:
-            sections[section] = query.source_terms(sid, section), _phrase(section)
-        heading, phrase = sections[section]
+    def features(sid, row):
+        section = "" if row["heading"] == assets[sid].get("title") else row["heading"]
+        key = (sid, section)
+        if key not in sections:
+            sections[key] = query.source_terms(sid, section), _phrase(section)
+        heading, phrase = sections[key]
         bare = bool(_HEADING.fullmatch(row["snippet"]))
-        body = set() if bare else query.source_terms(sid, row["snippet"])
-        if not query.words.intersection(heading | body):
+        body = frozenset() if bare else query.source_terms(sid, row["snippet"])
+        fields = frozenset(_FIELD.findall(fold(row["snippet"])))
+        return heading, phrase, bare, body, row["snippet"].startswith("# "), fields
+
+    assets = {sid: p.asset for sid, p in scope.items()}
+    postings = getattr(query.source_terms, "postings", None)
+    rows = None
+    if postings and not (query.measurement or query.list_item):
+        rows = postings.search(db, assets, query.index, 512, lambda r: features(r["asset_id"], r))
+    if rows is None:
+        rows, _ = knowledge._passages(db, assets, query.index, 512)
+    for row in rows:
+        if isinstance(row, Hit):
+            sid = row.point.sid
+            start = row.point.line
+            heading, phrase, bare, body, root, fields = row.point.terms
+            weight = round(row.score, 6)
+        else:
+            if not _value_supported(query.measurement, row["snippet"], row["heading"]):
+                continue
+            sid = row["citation"]["asset_id"]
+            start = row["citation"]["line_start"]
+            heading, phrase, bare, body, root, fields = features(sid, row)
+            weight = row["score"]
+        page = scope[sid]
+        if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
             continue
-        # A guide may introduce its subject once and discuss it in a later
-        # chapter. Allow a single identifier from that same revision's lead,
-        # never combine two named tools across unrelated paragraphs.
+        # Only one identifier may come from the same revision's introduction.
         introduced = frozenset()
         if (
             len(query.names) == 1
@@ -836,14 +864,14 @@ def _rank(db, query):
         if query.measurement and not query.words.intersection(body | heading) - _QUANTIFIERS:
             continue
         score = query.score(page, heading, body, phrase, passage=True, introduced=introduced)
-        if not score or (bare and row["snippet"].startswith("# ") and sid in best):
+        if not score or (bare and root and sid in best):
             continue
         # Select an excerpt independently from the document score. Prefer
         # the named field, the circumstance under which a fault occurred, or
         # the requested verification step over an introductory overview.
-        tail = not bare, row["score"], -row["citation"]["line_start"]
+        tail = not bare, weight, -start
         best[sid] = max(best.get(sid, ()), (*score, *tail))
-        literal = query.fields and query.fields.intersection(_FIELD.findall(fold(row["snippet"])))
+        literal = query.fields and query.fields.intersection(fields)
         focus = bool(literal or query.context & body)
         check = bool(
             query.checks & heading & body and (query.words & body) - heading - page.labels - _COMMON
@@ -874,16 +902,17 @@ def _rank(db, query):
         )
         if sid not in excerpts or rank > excerpts[sid][0]:
             excerpts[sid] = (rank, row)
-    return _strongest(
+    ranked = _strongest(
         [
             (best[sid], (page.asset, excerpts[sid][1] if sid in excerpts else None))
             for sid, page in scope.items()
             if sid in best
         ]
     )
+    return [(a, row.read(db, a) if isinstance(row, Hit) else row) for a, row in ranked]
 
 
-def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached) -> dict:
+def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached, examined=None) -> dict:
     """One original, revision-bound excerpt per page, with no path or URL enrichment."""
     if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(q, str) or len(q) > 2048:
         raise ValueError("Invalid question or limit")
@@ -893,7 +922,11 @@ def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached) -> di
     elif not q.strip() or query.local and not query.words:
         ranked = [(page.asset, None) for page in query.pages]
     else:
-        ranked = _rank(db, query) if query.pages and query.words else []
+        ranked = None
+        if examined and query.words:
+            ranked = examined.pop((query.raw, tuple(p.asset["asset_id"] for p in query.pages)), None)
+        if ranked is None:
+            ranked = _rank(db, query) if query.pages and query.words else []
     results = []
     for asset, row in ranked:
         row = row or center_search._introduction(db, asset)

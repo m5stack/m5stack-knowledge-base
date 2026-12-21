@@ -82,6 +82,74 @@ def test_document_terms_track_source_data_and_bound_growth(monkeypatch):
     assert all(isinstance(v, frozenset) for v in index.rows.values())
 
 
+def test_staff_postings_are_identical_to_authorized_sqlite_scores(db, manuals):
+    manual = add(
+        db,
+        "large.md",
+        "DeskLamp 桌面版",
+        "\n\n".join(f"## 设置 {i}\n\n桌面端配置颜色 theme.color 版本 {i}。" for i in range(280)),
+    )
+    index = portal.DocumentIndex()
+    for group in ([manual], manuals, [manual, *manuals], manuals[1:], [manuals[-1]]):
+        scope = {a["asset_id"]: a for a in group}
+        for question in ("设置 桌面版", "theme.color 配置", "DawnPad 版本", "未找到", "颜色"):
+            expected, _ = knowledge._passages(db, scope, question, 111)
+            actual = index.postings.search(db, scope, question, 111, lambda row: ())
+            assert actual is not None
+            assert [hit.read(db, scope[hit.point.sid]) for hit in actual] == expected
+    assert index.postings.rows > 512
+    assert index.postings.search(db, scope, "1.5mm", 1, lambda row: ()) is None
+
+
+def test_staff_candidates_always_read_the_current_authorized_text(db, manuals):
+    index = portal.DocumentIndex()
+    scope = {a["asset_id"]: a for a in manuals}
+    rows = index.postings.search(db, scope, "安装", 5, lambda row: ())
+    hit = rows[0]
+    selected = scope[hit.point.sid]
+    assert hit.read(db, selected)["snippet"]
+    with pytest.raises(sqlite3.DatabaseError):
+        hit.read(db, next(a for sid, a in scope.items() if sid != hit.point.sid))
+    db.execute("UPDATE chunks SET snippet='changed' WHERE id=?", (hit.point.rid,))
+    with pytest.raises(sqlite3.DatabaseError):
+        hit.read(db, selected)
+
+
+@pytest.mark.parametrize("bound", ["max_assets", "max_rows", "max_words"])
+def test_large_staff_corpora_fall_back_without_changing_results(db, manuals, bound):
+    index = portal.DocumentIndex()
+    setattr(index.postings, bound, 1)
+    question = "DawnPad 桌面版怎样配置配色"
+    expected = portal.search(db, manuals, question, 3)
+    assert portal.search(db, manuals, question, 3, index=index) == expected
+    assert index.postings.docs == {}
+
+
+def test_joint_evidence_is_local_to_one_question_and_exact_scope(db, manuals, monkeypatch):
+    index = portal.DocumentIndex()
+    question = "DawnPad 桌面版怎样配置配色"
+    examined = {}
+    expected = portal.search(db, manuals, question, 4)
+    query = portal._Query(manuals, question, index)
+    assert portal.joint_evidence(db, query, lambda _: True, examined=examined)
+    calls = []
+    rank = portal._rank
+
+    def track(*args):
+        calls.append(True)
+        return rank(*args)
+
+    monkeypatch.setattr(portal, "_rank", track)
+    portal.search(db, manuals, "DawnPad 的安装路径", 4, index=index, examined=examined)
+    other = [a for a in manuals if a["path"] != "b.md"]
+    result = portal.search(db, other, question, 4, index=index, examined=examined)
+    assert result != expected and len(calls) == 2
+    assert portal.search(db, manuals, question, 4, index=index, examined=examined) == expected
+    assert len(calls) == 2 and not examined
+    assert portal.search(db, manuals, question, 4, index=index, examined=examined) == expected
+    assert len(calls) == 3
+
+
 @pytest.fixture
 def db():
     with sqlite3.connect(":memory:") as conn:
