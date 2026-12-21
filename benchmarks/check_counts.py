@@ -8,6 +8,7 @@ No personal data, answers, access keys, or service addresses are printed.
 import argparse
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -91,18 +92,28 @@ INTERFACES = {
 }
 
 
-def paired(http, mode, product, query):
+class PairError(ValueError):
+    """An unsuccessful protocol pair. Never echo provider data or a question."""
+
+
+def paired(http, mode, product, query, *, rate=None):
+    start = time.monotonic()
     request = {"q": f"{product} {query}", "collections": [COLLECTION]}
     if mode == "facts":
         request["filters"] = {"product": product}
     direct = checked(http.post("/api/v1/" + mode, json=request)).json()
     other = metadata(http, True, mode, request)
-    if direct != other or direct.get("degraded"):
-        raise ValueError("Unequal or degraded response")
+    if any(r.get("degraded") for r in (direct, other)):
+        budget = any(r.get("retrieval", {}).get("reason") == "budget" for r in (direct, other))
+        raise PairError("model_budget" if budget else "degraded")
+    if direct != other:
+        raise PairError("protocol_mismatch")
+    if rate and (delay := max(0, 1 / rate - (time.monotonic() - start))):
+        time.sleep(delay)
     return direct
 
 
-def replay(http, folder, cases=CASES):
+def replay(http, folder, cases=CASES, *, rate=None):
     plan = Bundle.model_validate_json((folder / "products.json").read_bytes())
     if plan.target != REVISION or fingerprint(plan.pages) != SNAPSHOT:
         raise ValueError("Expected the reviewed product snapshot")
@@ -114,7 +125,7 @@ def replay(http, folder, cases=CASES):
         expected = _bytes(folder, page, LIMIT).decode("utf-8-sig").splitlines()[line - 1]
         if marker not in expected:
             raise ValueError("Review source fixture")
-        result = paired(http, mode, product, query)
+        result = paired(http, mode, product, query, rate=rate)
         first = next(iter(result["results"]), {})
         citation = first.get("citation", {})
         if (
@@ -133,7 +144,7 @@ def replay(http, folder, cases=CASES):
         else:
             failures.append([index, "control"])
         for i, question in enumerate(negatives, 1):
-            result = paired(http, mode, product, question + "?")
+            result = paired(http, mode, product, question + "?", rate=rate)
             if (
                 result["outcome"] == "insufficient_evidence"
                 and not result["results"]
@@ -148,6 +159,7 @@ def replay(http, folder, cases=CASES):
         "snapshot_sha256": SNAPSHOT,
         "fixture_sha256": hashlib.sha256(json.dumps(cases, separators=(",", ":")).encode()).hexdigest(),
         "protocols": ["http", "mcp"],
+        "max_pairs_per_second": rate,
         "controls": len(cases),
         "controls_verified": positive,
         "unsupported": sum(len(case[3]) for case in cases.values()),
@@ -160,6 +172,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--live", action="store_true", required=True)
+    parser.add_argument("--pairs-per-second", type=int, choices=range(1, 41), metavar="1-40")
     parser.add_argument("--interfaces", choices=("search", "facts"), help="Use the connector controls")
     options = parser.parse_args()
     try:
@@ -167,7 +180,9 @@ if __name__ == "__main__":
             cases = CASES
             if options.interfaces:
                 cases = {name: (*case[:4], options.interfaces) for name, case in INTERFACES.items()}
-            report = replay(service, options.bundle, cases)
+            report = replay(service, options.bundle, cases, rate=options.pairs_per_second)
+    except PairError as exc:
+        report = {"status": "ERROR", "error": str(exc)}
     except (ValueError, LookupError, TypeError, Failure, HTTPException, httpx.HTTPError, OSError):
         report = {"status": "ERROR", "error": "service_or_input"}
     print(json.dumps(report, indent=2))

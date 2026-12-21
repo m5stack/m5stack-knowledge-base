@@ -94,6 +94,8 @@ done
 | `uv run python -m benchmarks.check_semantic --suite acceptance --live` | 独立冻结的[36 道验收题](products-acceptance-blind.json)，覆盖 41 款另外的产品与 24 个系列。只传问题和条数。每题须同时满足证据和双协议一致性要求 |
 | `uv run python -m benchmarks.check_semantic --suite transfer-a --live` | [A 组 50 题](products-transfer-a.json)与 [B 组 50 题](products-transfer-b.json)独立编写，另一组用 `--suite transfer-b`。按源路径 UTF-8 的 SHA-256 首字节奇偶划分，两组共 111 个新产品。每组各 28 道规格、12 道正文、5 道澄清和 5 道缺证，沿用同一评分规则 |
 
+数量、接口及电流工况回放可给 `check_counts` 和 `check_power` 添加 `--pairs-per-second 2`，限制每秒开始的成对查询。每对含 HTTP 与 MCP 各一次请求，独立回读另计。它不改变问题、通过条件或线上限额。多套同时执行仍会共享模型预算和身份配额。遇到 `model_budget`、`degraded`、`protocol_mismatch` 均以错误退出。保留该次结果，分开回放并核对用量记录。
+
 ### 成对查原表列出的规格
 
 `uv run --frozen python -m benchmarks.check_labels "$BUNDLE" --adjacent` 对同一页相邻的两个可核对字段提一个问题，共 6,809 题。按上面单字段检查的规则排除重复列名、富文本、空值及过长文本，再在同一页内依序配对。可用 `--pairs-per-second` 控制每秒发出的问题数。每题分别请求 HTTP 和 MCP，固定用 `facts` 和 `retrieval=local`，不调用模型。

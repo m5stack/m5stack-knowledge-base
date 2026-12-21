@@ -2,11 +2,13 @@
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from benchmarks import check_counts
 from kb import models, vectors
 from kb.access import revoke
 from kb.app import create_app
@@ -299,6 +301,32 @@ def test_budget_stops_second_hop_and_preserves_originals(live):
     assert body["retrieval"]["reason"] == "budget"
     assert len(probe.requests) == 1
     assert ask(client, "Board Seven 的产品重量")["results"][0]["value"] == "7.1g"
+
+
+def test_benchmark_differentiates_budget_from_transport_and_answer_errors(live):
+    client, _, rt = live
+    rt.usage.settings = replace(rt.settings, per_day=rt.usage.today()["requests"])
+    with pytest.raises(check_counts.PairError, match="^model_budget$"):
+        check_counts.paired(client, "search", "Board Seven", Q.removeprefix("Board Seven "))
+    result = check_counts.paired(client, "facts", "Board Seven", "的产品重量")
+    assert result["results"][0]["value"] == "7.1g"
+
+
+def test_benchmark_paces_pairs_without_masking_protocol_or_model_errors(live, monkeypatch):
+    client, _, _ = live
+    pauses = []
+    clock = SimpleNamespace(sleep=pauses.append, monotonic=lambda: 0.0)
+    monkeypatch.setattr(check_counts, "time", clock)
+    result = check_counts.paired(client, "search", "Board Seven", "的产品重量", rate=1)
+    assert result["outcome"] == "found" and pauses == [1.0]
+    for expected, reply in [
+        ("protocol_mismatch", {"results": []}),
+        ("degraded", {"degraded": "private detail"}),
+    ]:
+        monkeypatch.setattr(check_counts, "metadata", lambda *a, body=reply: body)
+        with pytest.raises(check_counts.PairError, match=f"^{expected}$"):
+            check_counts.paired(client, "search", "Board Seven", "的产品重量", rate=1)
+    assert len(pauses) == 1
 
 
 @pytest.mark.parametrize("phase", [models.EMBEDDING, models.JUDGE])

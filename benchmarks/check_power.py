@@ -20,7 +20,7 @@ from kb.client.query import evidence
 from ops.product_sync import LIMIT, Bundle, _bytes
 
 from .check_cells import SNAPSHOT, _read, fingerprint
-from .check_counts import paired
+from .check_counts import PairError, paired
 from .check_identity import REVISION
 
 OBSERVATIONS = "7b3978e61ceb4bc3106846ace4254d93ff497a47bfc2cad9808b43915926c8e2"
@@ -139,7 +139,7 @@ def assess(body, page, case):
     return "verified"
 
 
-def replay(http, folder):
+def replay(http, folder, *, rate=None):
     bundle = Bundle.model_validate_json((folder / "products.json").read_bytes())
     if bundle.target != REVISION or fingerprint(bundle.pages) != SNAPSHOT:
         raise ValueError("Expected the reviewed product snapshot")
@@ -153,7 +153,7 @@ def replay(http, folder):
         page = bundle.pages[int(case["id"][1:])]
         expected, unsupported = probes(case)
         for label, prompt in expected.items():
-            body = paired(http, "search", page.product, prompt + "？")
+            body = paired(http, "search", page.product, prompt + "？", rate=rate)
             reason = assess(body, page, case)
             if reason == "verified":
                 cite = body["results"][0]["citation"]
@@ -174,7 +174,7 @@ def replay(http, folder):
             outcomes[reason] += 1
         for label, prompt in unsupported.items():
             negatives += 1
-            body = paired(http, "search", page.product, prompt + "？")
+            body = paired(http, "search", page.product, prompt + "？", rate=rate)
             if body["outcome"] in ("insufficient_evidence", "not_found") and not body["results"]:
                 denied += 1
             else:
@@ -182,6 +182,7 @@ def replay(http, folder):
     return {
         "status": "PARTIAL" if errors else "PASS",
         "protocols": ["http", "mcp"],
+        "max_pairs_per_second": rate,
         "source_rev": REVISION,
         "snapshot_sha256": SNAPSHOT,
         "observations_sha256": digest,
@@ -201,10 +202,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--live", action="store_true", required=True)
+    parser.add_argument("--pairs-per-second", type=int, choices=range(1, 41), metavar="1-40")
     options = parser.parse_args()
     try:
         with client() as service:
-            report = replay(service, options.bundle)
+            report = replay(service, options.bundle, rate=options.pairs_per_second)
+    except PairError as exc:
+        report = {"status": "ERROR", "error": str(exc)}
     except (ValueError, LookupError, TypeError, Failure, HTTPException, httpx.HTTPError, OSError):
         report = {"status": "ERROR", "error": "service_or_input"}
     print(json.dumps(report, indent=2))
