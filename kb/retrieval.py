@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import Counter
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import knowledge, titles, variants
+from . import knowledge, semantic, titles, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -21,6 +22,10 @@ from .worker import reindex
 
 class ContentQuery(Query):
     attribute: str = Field(default="", max_length=128)
+    retrieval: Literal["auto", "local", "semantic"] = Field(
+        default="auto",
+        description="Use automatic routing, local-only matching, or request title vectors and JEV on eligible public sources.",
+    )
 
 
 class SearchQuery(ContentQuery):
@@ -114,14 +119,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     )
     if not candidates:
         result = knowledge.query(None, [], body.model_dump(), mode, members=rows)
+        result["retrieval"] = semantic.local(body.retrieval, "scope")
         result.update(index_generation=int(index_generation), index_status=state)
         return result
     try:
         with store.connect(index=True) as idx:
+            context = {}
             result = knowledge.query(
-                idx, list(candidates.values()), body.model_dump(), mode, members=rows
+                idx, list(candidates.values()), body.model_dump(), mode, members=rows, context=context
             )
+            semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
             titles.score(idx, body.q or body.attribute, result["results"], knowledge._tokens)
+            if result.get("identification"):
+                titles.score(idx, body.q, result["identification"], knowledge._tokens)
     except sqlite3.DatabaseError:
         return {
             **({"related": True} if related else {}),
@@ -133,7 +143,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             "index_generation": int(index_generation),
         }
     checked = set()
-    for row in result["results"]:
+    for row in [*result["results"], *result.get("identification", [])]:
         cite = row["citation"]
         asset = candidates[cite["asset_id"]]
         if asset["asset_id"] not in checked:

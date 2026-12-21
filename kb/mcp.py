@@ -66,7 +66,10 @@ TOOLS = {
             "Respect missing evidence and conflicts. A review_required passage is a reading lead. "
             "Check its field and conditions before using a value. After missing evidence, "
             "related=true offers passages for manual review on a single current product page. "
-            "It does not establish any fact or resolve conflicting conditions."
+            "It does not establish any fact or resolve conflicting conditions. "
+            "Use retrieval=local to prevent external model requests. Inspect identification and "
+            "table_header before interpreting inferred model matches and operating conditions. "
+            "Title and content scores measure term coverage. JEV measures relevance, not correctness."
         ),
     ),
     "facts": (

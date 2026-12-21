@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 
 import httpx
@@ -28,6 +30,11 @@ def parse(argv):
     mode.add_argument("--facts", action="store_true", help="Request structured facts")
     mode.add_argument("--related", action="store_true", help="Review passages from one product page")
     parser.add_argument("--mcp", action="store_true", help="Use MCP tools for both queries")
+    parser.add_argument(
+        "--retrieval",
+        choices=("auto", "local", "semantic"),
+        help="Select a search strategy. Use local to prevent model requests.",
+    )
     parser.add_argument("--collection", action="append", help="Content collection, repeatable")
     parser.add_argument("--filters", type=filters, default={}, metavar="JSON")
     parser.add_argument("--files", metavar="QUESTION", help="Separate file question, no download")
@@ -50,6 +57,60 @@ def strings(row, fields):
     if not all(isinstance(v, str) for v in values.values()):
         raise Failure("invalid_response")
     return values
+
+
+def numeric(value, minimum=0, maximum=1):
+    if type(value) not in (float, int) or not minimum <= value <= maximum or not math.isfinite(value):
+        raise Failure("invalid_response")
+    return value
+
+
+def explanation(row):
+    details = strings(row, ("title", "matched_title", "table_header"))
+    if "title_source" in row:
+        raw = row["title_source"]
+        source = strings(raw, ("document", "section", "field", "source"))
+        for key in ("document_line", "section_line"):
+            if key in raw:
+                if type(raw[key]) is not int or raw[key] < 1:
+                    raise Failure("invalid_response")
+                source[key] = raw[key]
+        if not source.get("document") or not source.get("source"):
+            raise Failure("invalid_response")
+        details["title_source"] = source
+    if "scores" in row:
+        raw = row["scores"]
+        if not isinstance(raw, dict):
+            raise Failure("invalid_response")
+        values = {}
+        for key in ("title", "content", "title_cosine", "jev", "rrf", "bm25_title", "bm25_content"):
+            if key in raw:
+                values[key] = numeric(
+                    raw[key], -1 if key == "title_cosine" else 0, 1e9 if key.startswith("bm25_") else 1
+                )
+        details["scores"] = values
+    return details
+
+
+def routing(raw):
+    details = strings(raw, ("requested", "route", "reason"))
+    if (
+        details["requested"] not in {"auto", "local", "semantic"}
+        or details["route"] not in {"local", "hybrid", "fallback"}
+        or not re.fullmatch("[a-z_]{1,48}", details["reason"])
+    ):
+        raise Failure("invalid_response")
+    for key in ("embedding", "judge"):
+        if type(raw.get(key)) is not bool:
+            raise Failure("invalid_response")
+        details[key] = raw[key]
+    if "candidates" in raw:
+        if type(raw["candidates"]) is not int:
+            raise Failure("invalid_response")
+        details["candidates"] = numeric(raw["candidates"], 0, 100)
+    if "support" in raw:
+        details["support"] = numeric(raw["support"])
+    return details
 
 
 def evidence(row):
@@ -97,6 +158,7 @@ def evidence(row):
     if "header_line" in location and location["header_line"] >= location["line_start"]:
         raise Failure("invalid_response")
     item["citation"] = location
+    item.update(explanation(row))
     return item
 
 
@@ -109,6 +171,8 @@ def string_list(items):
 def content(http, args):
     mode = "facts" if args.facts else "search"
     query = {"q": args.question, "filters": args.filters, "limit": args.limit}
+    if args.retrieval:
+        query["retrieval"] = args.retrieval
     if args.related:
         query["related"] = True
     if args.collection:
@@ -130,6 +194,15 @@ def content(http, args):
         "total": body["total"],
         "results": [evidence(row) for row in body["results"]],
     }
+    if "retrieval" in body:
+        result["retrieval"] = routing(body["retrieval"])
+        if args.retrieval and result["retrieval"]["requested"] != args.retrieval:
+            raise Failure("invalid_response")
+    if "identification" in body:
+        rows = [evidence(row) for row in body["identification"]]
+        if len(rows) != 1 or rows[0].get("review_required") is not True:
+            raise Failure("invalid_response")
+        result["identification"] = rows
     if args.related:
         if (
             body.get("related") is not True

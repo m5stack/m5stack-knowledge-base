@@ -1,0 +1,253 @@
+"""Use synthetic documents, mock only the upstream models. All other paths are real."""
+
+import json
+from dataclasses import replace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from kb import models, vectors
+from kb.access import revoke
+from kb.app import create_app
+from kb.client import query
+from kb.db import transaction
+from tests.test_models import DOC, PRODUCTS, seed, settings, simulate
+
+SOURCE = (
+    DOC
+    + """
+## 产品简介
+Board Seven 配有彩色墨水屏和可更换键盘。
+
+## 功耗测试
+
+| 模式 | DC 5V 下电流值 |
+| --- | --- |
+| PX7 | 12.6mA |
+| PX8 | 26.0mA |
+"""
+)
+Q = "Board Seven 在 5 V 下调到 PX7 档，电流是多少？"
+FIND = "带彩色墨水屏的产品重量是多少"
+URL = "/api/v1/search"
+
+
+class Probe:
+    def __init__(self):
+        self.requests = []
+        self.on_call = lambda packet: None
+        self.status = 200
+        self.enough = 0.99
+        self.pick = "PX7"
+        self.identify_all = False
+
+    def __call__(self, req):
+        packet = json.loads(req.content)
+        self.requests.append(packet)
+        self.on_call(packet)
+        if self.status != 200:
+            return httpx.Response(self.status, text="private upstream diagnostics")
+        response = simulate(req)
+        if packet["model"] != models.JUDGE:
+            return response
+        data = response.json()
+        identify = "识别" in packet["questions"]["enough"]["instructions"]
+        state = json.loads(packet["state"])
+        for name, value in state["evidence"].items():
+            if identify:
+                matched = self.identify_all or "墨水屏" in value
+            else:
+                matched = self.pick in value
+            data["answers"][name]["noul"] = 0.98 if matched else 0.02
+        data["answers"]["enough"]["noul"] = self.enough
+        return httpx.Response(200, json=data)
+
+
+@pytest.fixture
+def live(store, tmp_path, admin, key):
+    probe = Probe()
+    cfg = settings(tmp_path)
+    rt = models.Runtime(store.root, cfg, transport=httpx.MockTransport(probe))
+    seed(store, SOURCE)
+    seed(
+        store,
+        "# Something Hidden\n\n## 产品简介\n\nUnapproved prose\n",
+        key="other",
+        product="Other",
+        collection="uiflow2-docs",
+    )
+    user = key(scopes=["search"], search_collections=[PRODUCTS])
+    assert vectors.refresh(store, rt)["embedded"] > 0
+    assert not any(
+        "12.6mA" in word or "PX7" in word or "Unapproved" in word or "墨水屏" in word
+        for req in probe.requests
+        for word in req["input"]
+    )
+    probe.requests.clear()
+    with TestClient(create_app(replace(store, models=rt)), headers=user) as client:
+        yield client, probe, rt
+
+
+def ask(client, q=Q, **more):
+    body = client.post(URL, json=dict(q=q, **more))
+    assert body.status_code == 200
+    return body.json()
+
+
+def test_same_search_over_http_and_mcp_with_header_and_scoped_egress(live):
+    client, probe, rt = live
+    body = ask(client)
+    assert body["outcome"] == "found" and body["retrieval"]["route"] == "hybrid"
+    assert body["retrieval"]["embedding"] and body["retrieval"]["judge"]
+    (row,) = body["results"]
+    assert row["review_required"] is True
+    assert "DC 5V" in row["table_header"] and "12.6mA" in row["snippet"]
+    assert row["citation"]["header_line"] < row["citation"]["line_start"]
+    assert "links" not in row["citation"] and "path" not in row["citation"]
+    assert row["scores"]["jev"] == 0.98 and "title_cosine" in row["scores"]
+    assert len(probe.requests) == 2
+    emb, judge = probe.requests
+    assert emb["model"] == models.EMBEDDING and len(emb["input"]) == 1
+    assert "12.6" not in emb["input"][0] and "12.6" in judge["state"]
+    assert "26.0" not in judge["state"] and "Unapproved" not in judge["state"]
+    assert not any(
+        x in judge["state"] for x in ("asset_id", "doc_id", "revision", "collection", "secret", ".md")
+    )
+    assert client.headers["authorization"].split()[1] not in str(probe.requests)
+    assert query.evidence(row)["scores"] == row["scores"]
+    packet = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "search", "arguments": {"q": Q}},
+    }
+    res = client.post("/mcp", json=packet).json()["result"]
+    assert res["structuredContent"] == json.loads(res["content"][0]["text"]) == body
+    assert len(probe.requests) == 2 and not rt.usage.today()["failed"]
+
+
+def test_auto_does_not_spend_on_exact_facts_and_semantic_preserves_them(live):
+    client, probe, _ = live
+    q = "Board Seven 的产品重量"
+    assert ask(client, q)["retrieval"]["reason"] == "structured"
+    assert ask(client, q, retrieval="local")["retrieval"]["reason"] == "requested"
+    assert not probe.requests
+    probe.enough = 0
+    r = ask(client, q, retrieval="semantic")
+    assert r["results"][0]["value"] == "7.1g"
+    assert r["results"][0]["type"] == "fact" and r["retrieval"]["judge"]
+    assert len(probe.requests) == 2
+
+
+def test_no_egress_from_private_sources_denied_requests_or_credentials(live, key):
+    client, probe, _ = live
+    foreign = key(scopes=["search"], search_collections=["uiflow2-docs"])
+    for q in [Q, "Unknown9948 多少克", "Board Seven " + "kb_" + "A" * 48]:
+        assert (
+            client.post(URL, headers=foreign, json={"q": q, "retrieval": "semantic"}).status_code == 200
+        )
+    for q in [
+        "Board Seven 密钥为测试",
+        "Board Seven 令牌为" + "kb_" + "A" * 48,
+        "Board Seven 见https://example.org",
+    ]:
+        assert ask(client, q, retrieval="semantic")["retrieval"]["route"] == "local"
+    assert ask(client, retrieval="local")["retrieval"]["route"] == "local"
+    for args in [{"include_history": True}, {"attribute": "产品重量"}, {"related": True}]:
+        assert ask(client, retrieval="semantic", **args)["retrieval"]["route"] == "local"
+    assert client.post(URL, json={"q": Q, "collections": ["uiflow2-docs"]}).status_code == 403
+    assert client.post(URL, json={"q": Q, "retrieval": "arbitrary"}).status_code == 400
+    assert not probe.requests
+
+
+def test_identification_is_separate_evidence_and_not_an_extra_result(live):
+    client, probe, rt = live
+    probe.pick = "7.1g"
+    body = ask(client, FIND, limit=1)
+    assert body["outcome"] == "found"
+    (evidence,) = body["identification"]
+    assert evidence["review_required"] and "墨水屏" in evidence["snippet"]
+    (row,) = body["results"]
+    assert "7.1g" in row["snippet"] and row["review_required"]
+    assert row["citation"]["asset_id"] == evidence["citation"]["asset_id"]
+    assert "墨水屏" in json.loads(probe.requests[-1]["state"])["product_evidence"]
+    assert rt.usage.today()["operations"]["identify"]["completed"] == 1
+
+
+def test_similar_products_trigger_clarification_before_looking_up_values(live, store):
+    client, probe, _ = live
+    seed(
+        store,
+        "# Board Other\n\n## 描述\n\n彩色墨水屏和可更换键盘。",
+        key="other-public",
+        product="Board Other",
+    )
+    probe.identify_all = True
+    body = ask(client, FIND)
+    assert body["outcome"] == "ambiguous" and not body["results"]
+    assert set(body["candidate_products"]) == {"Board Seven", "Board Other"}
+    assert len(probe.requests) == 1 and probe.requests[0]["model"] == models.JUDGE
+
+
+def test_query_cannot_escape_an_unknown_model_with_similarity(live):
+    client, probe, _ = live
+    assert ask(client, "Z988-X 的彩色墨水屏，重量是多少？")["outcome"] != "found"
+    assert not probe.requests
+
+
+def test_failure_keeps_local_result_and_redacts_private_diagnostics(live):
+    client, probe, _ = live
+    probe.status = 503
+    local = ask(client, retrieval="local")
+    r = ask(client)
+    assert r["retrieval"]["route"] == "fallback" and r["degraded"] == "models_unavailable"
+    assert local["results"] == r["results"] and local["outcome"] == r["outcome"]
+    assert "private upstream" not in str(r)
+    assert len(probe.requests) == 1
+
+
+def test_budget_stops_second_hop_and_preserves_originals(live):
+    client, probe, rt = live
+    rt.usage.settings = replace(rt.settings, per_day=rt.usage.today()["requests"] + 1)
+    body = ask(client)
+    assert body["retrieval"]["reason"] == "budget"
+    assert len(probe.requests) == 1
+    assert ask(client, "Board Seven 的产品重量")["results"][0]["value"] == "7.1g"
+
+
+@pytest.mark.parametrize("phase", [models.EMBEDDING, models.JUDGE])
+def test_revocation_between_hops_or_during_review_is_effective_immediately(live, store, phase):
+    client, probe, _ = live
+    uid = client.get("/api/v1/me").json()["id"]
+
+    def on_call(packet):
+        if packet["model"] == phase:
+            with store.connect() as db, transaction(db):
+                revoke(db, "operator", uid)
+
+    probe.on_call = on_call
+    result = client.post(URL, json={"q": Q})
+    assert result.status_code == 401 and "12.6mA" not in result.text
+    assert len(probe.requests) == (1 if phase == models.EMBEDDING else 2)
+
+
+def test_replaced_page_during_judgment_cannot_publish_a_stale_snippet(live, store):
+    client, probe, _ = live
+
+    def replace_page(packet):
+        if packet["model"] == models.JUDGE:
+            probe.on_call = lambda packet: None
+            seed(store, SOURCE.replace("12.6mA", "14.9mA"), expected=1)
+
+    probe.on_call = replace_page
+    result = ask(client)
+    assert "12.6mA" not in str(result) and "14.9mA" in result["results"][0]["snippet"]
+    assert result["results"][0]["citation"]["revision"] == 2
+    assert len(probe.requests) == 3
+
+
+@pytest.mark.parametrize("bad", [True, -1, 2, "0.7", float("nan"), float("inf")])
+def test_cli_rejects_invalid_rank(bad):
+    with pytest.raises(query.Failure):
+        query.explanation({"scores": {"jev": bad}})

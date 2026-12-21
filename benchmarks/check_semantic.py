@@ -381,8 +381,10 @@ def compare(http_responses: dict[str, dict], mcp_responses: dict[str, dict], sui
     }
 
 
-def _request(client, protocol, number, query):
+def _request(client, protocol, number, query, retrieval=None):
     args = {"q": query, "limit": LIMIT}
+    if retrieval:
+        args["retrieval"] = retrieval
     if protocol == "http":
         return client.post("/api/v1/search", json=args).raise_for_status().json()
     packet = (
@@ -407,13 +409,13 @@ def _request(client, protocol, number, query):
     return body
 
 
-def evaluate(client: httpx.Client, suite="semantic") -> dict:
+def evaluate(client: httpx.Client, suite="semantic", retrieval=None) -> dict:
     captures = {"http": {}, "mcp": {}}
     errors = []
     for number, case in enumerate(load_fixture(suite)["cases"], 1):
         for protocol, results in captures.items():
             try:
-                results[case["id"]] = _request(client, protocol, number, case["q"])
+                results[case["id"]] = _request(client, protocol, number, case["q"], retrieval)
             except (httpx.HTTPError, ValueError, LookupError, TypeError):
                 errors.append({"id": case["id"], "protocol": protocol})
     return {**compare(captures["http"], captures["mcp"], suite), "request_errors": errors}
@@ -425,9 +427,10 @@ def main(argv=None) -> int:
     action.add_argument("--live", action="store_true")
     action.add_argument("--verify-git", type=Path, metavar="DOCS")
     parser.add_argument("--suite", choices=SUITES, default="semantic")
+    parser.add_argument("--retrieval", choices=("auto", "semantic", "local"))
     args = parser.parse_args(argv)
     if args.live:
-        return run_service(lambda client, _: evaluate(client, args.suite))
+        return run_service(lambda client, _: evaluate(client, args.suite, args.retrieval))
     try:
         print(json.dumps(verify_git(args.verify_git, args.suite), indent=2))
     except (ValueError, LookupError, OSError, subprocess.SubprocessError):
