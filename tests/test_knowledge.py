@@ -784,6 +784,35 @@ def test_coordinated_baud_rate_and_chinese_distance_keep_printed_values(db, mode
     assert [r["value"] for r in bad["results"]] == ["5V"]
 
 
+@pytest.mark.parametrize("mode", ["search", "facts"])
+@pytest.mark.parametrize(
+    ("label", "rating"),
+    [
+        ("负载能力", "4 通道最大负载能力 24W (DC 24V@1A)"),
+        ("驱动器最大负载能力", "8 通道最大负载能力: DC 5V@3A"),
+        ("转接板负载能力", "输出 5V@4A，输出 3.3V@6A"),
+        ("负载能力", "100 W"),
+    ],
+)
+def test_electrical_load_is_retrievable_by_name_but_cannot_supply_a_mass(db, mode, label, rating):
+    a = add(db, SPEC + f"| {label} | {rating} |\n| 外壳材质 | PC |\n| 机身重量 | 32 g |")
+    for suffix in ("", "是什么？", "和外壳材质分别是什么？"):
+        r = ask(db, [a], f"Scout7 的{label}" + suffix, mode=mode)
+        assert r["outcome"] == "found"
+        assert [x["value"] for x in r["results"]] == [rating] + (["PC"] if "和" in suffix else [])
+        assert r["results"][0].get("matched_key") != "payload"
+    for q in ["承重上限", "最大承重", label + "多少克", label + "有多少公斤"]:
+        r = ask(db, [a], f"Scout7 {q}", mode=mode)
+        assert r["outcome"] != "found" and not r["results"]
+
+
+@pytest.mark.parametrize("value", ["9kg·cm", "待确认", "测试环境 5V", "5 kg，电源 2 A", "型号 AX95A"])
+def test_do_not_reinterpret_unclear_or_mechanical_load_as_a_current(db, value):
+    a = add(db, SPEC + f"| 负载能力 | {value} |")
+    r = ask(db, [a], "Scout7 的负载能力是什么", mode="facts")
+    assert not r["results"] or all(x.get("matched_key") == "payload" for x in r["results"])
+
+
 def test_literal_field_does_not_relax_extra_constraints_or_use_neighbors(db):
     a = add(db, SPEC + "| 最大功率 | 5W |\n| 发射频率 | 44mA |\n| SPI 通信速率 | 22Mbps |")
     b = add(db, SPEC + "| 发射频率 | 9MHz |\n| USB 模式 | 连接设备 |", "b", "Scout8")

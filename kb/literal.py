@@ -378,6 +378,26 @@ def _candidates(rest):
             yield name.replace("的", "")
 
 
+def _electrical_load(table, part):
+    """A named load rating may be electrical. Never reinterpret it as a mass."""
+    name = _name(part)
+    rows = table.get(name, ())
+    if len(rows) != 1 or not name.endswith("负载能力"):
+        return False
+    text = rows[0]["value"]
+    if re.search(
+        r"承重|重量|负重|\d\s*(?:[km]?g\b|克|千克|公斤|牛顿|N\b)", text, re.IGNORECASE | re.ASCII
+    ):
+        return False
+    return bool(
+        re.search(
+            r"(?<![a-z0-9_.])\d+(?:\.\d+)?\s*(?:[mμµu]?A\b|[mk]?W\b|VA\b|[毫千]?瓦|[毫微]?安培)",
+            text,
+            re.IGNORECASE | re.ASCII,
+        )
+    )
+
+
 def key(db, scope, rest, keys):
     """Resolve a single literal field on one authorized page, with no extra conditions.
 
@@ -388,6 +408,12 @@ def key(db, scope, rest, keys):
     """
     if len(scope) != 1 or not rest.strip() or len(rest) > 160 or technical.tare(rest):
         return None
+    if set(keys) == {"payload"}:
+        # Only strip a neutral question ending. In particular retain any
+        # explicit quantity or required unit so it cannot match the label.
+        label = _TAIL.sub("", _PREFIX.sub("", fold(rest).strip(" ,。?!")))
+        table = _labels(db, scope)
+        return _resolve(table, [_name(label)]) if _electrical_load(table, label) else None
     if set(keys) & _QUALIFIED:
         return None
     wanted = dict.fromkeys(_candidates(rest))
@@ -499,11 +525,12 @@ def coordinated(db, scope, rest, keys, unknown):
                 for term in terms
                 if term in technical.TERMS and technical.TERMS[term][1].fullmatch(part)
             }
-            if qualified:
+            electrical = set(terms) == {"payload"} and _electrical_load(table, part)
+            if qualified and not electrical:
                 if len(qualified) != 1:
                     return None
                 (name,) = qualified
-            elif set(terms) & _QUALIFIED:
+            elif not electrical and set(terms) & _QUALIFIED:
                 return None
             if name in found:
                 return None
