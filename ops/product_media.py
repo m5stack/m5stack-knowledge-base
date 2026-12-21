@@ -173,9 +173,13 @@ def _masked(text):
     def mask(m):
         return re.sub(r"[^\r\n]", " ", m[0])
 
+    # Consume complete Markdown code spans before their literal tags can start
+    # an HTML body extending to EOF. Keep comments opaque. The line pass below
+    # masks the spans after checking fences, preserving the original offsets.
     text = re.sub(
-        r"<!--.*?(?:-->|\Z)|<(script|style|pre|code)\b[^>]*>.*?(?:</\1\s*>|\Z)",
-        mask,
+        r"<!--.*?(?:-->|\Z)|<(script|style|pre|code)\b[^>]*>.*?(?:</\1\s*>|\Z)"
+        r"|(?<![\\`])(?P<ticks>`+)(?!`)(?![^`\r\n]*<!--)[^`\r\n]+(?P=ticks)(?!`)",
+        lambda m: m[0] if m["ticks"] else mask(m),
         text,
         flags=re.IGNORECASE | re.DOTALL,
     )
