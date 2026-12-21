@@ -273,9 +273,18 @@ def _context(store, db, user, result, n):
         if cite["collection"] not in user.allowed("text.read"):
             continue
         pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
-        row["context"] = read(
-            store, db, user, TextRequest(**pin, line=cite["line_start"], before=8, limit=n)
-        )
+        if page := cite.get("page"):
+            row["context"] = read(
+                store,
+                db,
+                user,
+                TextRequest(**pin, page=page, limit=n),
+                page_focus=(cite["line_start"], row.get("snippet")),
+            )
+        else:
+            row["context"] = read(
+                store, db, user, TextRequest(**pin, line=cite["line_start"], before=8, limit=n)
+            )
 
 
 @consistent_read

@@ -358,3 +358,67 @@ def test_no_color_substitution_on_a_technical_drawing(pages):
     add, ask = pages
     original = add("Delta.pdf", ["Red LED"])
     assert not ask("Delta.pdf 蓝色指示灯接线表在哪一页？", original)["results"]
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_expanded_context_never_crosses_an_adjacent_physical_page(
+    store, client, key, indexed, monkeypatch
+):
+    from kb import pdf_index
+
+    grants = {"search_collections": ["datasheets"]}
+    limited = key(scopes=["search"], **grants)
+    full = key(scopes=["search", "text.read"], text_collections=["datasheets"], **grants)
+    data = [
+        "foreign heading",
+        "",
+        "RDX_1\n找到了\npage three",
+        "foreign notes",
+        "長" * (MAX_SNIPPET + 512) + "\n\n" + "RDX_2\n" + "终" * 4096,
+        "foreign appendix",
+        "長" * 5000 + " RDX_3 " + "尾" * 80,
+        "other appendix",
+    ]
+    with store.connect() as db, transaction(db):
+        pair(store, db, *pdf_text.encode(DIGEST, data, [3]))
+    assert run(store, once=True) == {"ready": 1}
+    if not indexed:
+        monkeypatch.setattr(pdf_index, "read", lambda *args: None)
+
+    def ask(label, size=120):
+        body = {"q": f"BMP280.pdf 的哪一页有“{label}”？", "retrieval": "local", "context_chars": size}
+        return (
+            client.post(URL + "/search", headers=full, json=body)
+            .raise_for_status()
+            .json()["results"][0]
+        )
+
+    body = {"q": "BMP280.pdf 第 3 页", "retrieval": "local", "context_chars": 120}
+    assert client.post(URL + "/search", headers=limited, json=body).status_code == 403
+    for n, label in [(3, "RDX_1"), (5, "RDX_2")]:
+        hit = ask(label)
+        context = hit["context"]
+        cite = context["citation"]
+        assert hit["citation"]["page"] == cite["page"] == cite["page_end"] == n
+        assert hit["citation"]["sha256"] == cite["sha256"] == DIGEST
+        assert label in context["text"] and context["text"] in data[n - 1]
+        start = context["offset"]
+        if n == 3:
+            assert context["text"] == data[2] and context["next_offset"] is None
+        else:
+            assert context["next_offset"] == start + 120
+            ref = {k: cite[k] for k in ("asset_id", "doc_id", "revision", "page")}
+            resp = client.post(
+                URL + "/search",
+                headers=full,
+                json={"read": {**ref, "offset": context["next_offset"], "limit": 16000}},
+            )
+            tail = resp.raise_for_status().json()["read"]
+            assert tail["next_offset"] is None
+            assert data[4].endswith(context["text"] + tail["text"])
+            assert tail["citation"]["page"] == tail["citation"]["page_end"] == 5
+    long = ask("RDX_3", size=600)
+    assert long["citation"]["page"] == 7
+    assert long["snippet"] in long["context"]["text"]
+    assert long["context"]["text"] in data[6]
+    assert long["context"]["next_offset"] is None

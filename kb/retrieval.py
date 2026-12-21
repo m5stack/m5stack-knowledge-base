@@ -344,7 +344,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     return result
 
 
-def read(store, db, user, body: TextRequest):
+def read(store, db, user, body: TextRequest, *, page_focus=None):
     user.require("text.read")
     item = as_asset(
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
@@ -357,7 +357,14 @@ def read(store, db, user, body: TextRequest):
     try:
         with store.connect(index=True) as idx:
             result = knowledge.read_text(
-                idx, item, body.offset, body.limit, line=body.line, before=body.before, page=body.page
+                idx,
+                item,
+                body.offset,
+                body.limit,
+                line=body.line,
+                before=body.before,
+                page=body.page,
+                page_focus=page_focus,
             )
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")

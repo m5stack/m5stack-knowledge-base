@@ -243,12 +243,49 @@ def _line_offset(text: str, line: int, *, allow_end=False) -> int:
     return start
 
 
+def _context_offset(text, line, before, limit, *, start=0, stop=None, snippet=None):
+    """Keep the cited line in view without walking into an earlier sheet."""
+    target = offset = _line_offset(text, line)
+    if target < start or (stop is not None and target >= stop):
+        raise ValueError("Line outside context page")
+    if snippet:
+        # Long PDF lines create several chunks with the same line number.
+        # Never locate a snippet in a different row, even on the same sheet.
+        fragment = snippet.partition("\n")[0].strip()
+        end = text.find("\n", target, stop)
+        at = text.find(fragment, target, stop if end < 0 else end)
+        if at > target:
+            centered = at - max(0, limit - len(fragment)) // 2
+            if centered > target:
+                return centered
+    for _ in range(min(before, line - 1)):
+        if offset <= start:
+            break
+        earlier = max(start, text.rfind("\n", start, offset - 1) + 1)
+        if target - earlier > limit // 2:
+            break
+        offset = earlier
+    return offset
+
+
 def read_text(
-    db: sqlite3.Connection, asset: dict, offset: int, limit: int, *, line=None, before=0, page=None
+    db: sqlite3.Connection,
+    asset: dict,
+    offset: int,
+    limit: int,
+    *,
+    line=None,
+    before=0,
+    page=None,
+    page_focus=None,
 ) -> dict | None:
     """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
     if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
         raise ValueError("Invalid text range")
+    # Only the unified endpoint supplies the line from a verified hit.
+    # The public read contract still forbids a page plus a line or "before".
+    if page_focus is not None and (page is None or offset or line is not None or before):
+        raise ValueError("Expected a pinned PDF context")
     part = None
     if type(page) is int and 1 <= page <= pdf_index.MAX_PAGES and line is None and not before:
         part = pdf_index.read(db, asset["asset_id"], PARSER_VERSION, page)
@@ -277,18 +314,24 @@ def read_text(
             start = _line_offset(text, pages[page - 1], allow_end=True)
             if page < len(pages):
                 boundary = _line_offset(text, pages[page], allow_end=True) - 1
+        if page_focus is not None:
+            absolute_line, snippet = page_focus
+            offset = base + _context_offset(
+                text,
+                absolute_line - first + 1,
+                8,
+                limit,
+                start=start - base,
+                stop=boundary - base,
+                snippet=snippet,
+            )
         offset = offset or start
         if not start <= offset <= boundary:
             raise ValueError("Offset outside PDF page")
     elif line is not None:
         if offset:
             raise ValueError("Choose a line or a character offset")
-        target = offset = _line_offset(text, line)
-        for _ in range(min(before, line - 1)):
-            earlier = text.rfind("\n", 0, offset - 1) + 1
-            if target - earlier > limit // 2:
-                break
-            offset = earlier
+        offset = _context_offset(text, line, before, limit)
     elif before:
         raise ValueError("Context requires a line number")
     segment = text[offset - base : min(boundary, offset + limit) - base]
