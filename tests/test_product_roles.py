@@ -160,3 +160,37 @@ def test_replacement_keeps_the_comparison_without_asserting_its_premise(lookup, 
     assert row["citation"]["line_start"] == 7
     current = lookup("What does BA929 do on Acorn Board?", source)
     assert not current or current["outcome"] != "insufficient_evidence"
+
+
+@pytest.mark.parametrize("separator", ["", "\n\n"])
+@pytest.mark.parametrize(
+    ("initial", "notice"),
+    [
+        ("KA728 是温湿度传感器。", "本版将 KA728 替换为 BA929。"),
+        ("板上集成 KA728 电平转换芯片。", "KA728 已被 BA929 取代。"),
+        ("The KA728 is a sensor. ", "The KA728 was replaced by the BA929."),
+        ("The KA728 is a motor driver. ", "This revision replaces KA728 with BA929."),
+    ],
+)
+def test_later_replacement_takes_precedence_over_a_generic_role(lookup, separator, initial, notice):
+    a = lookup("What does KA728 do on Acorn Board?", initial + separator + notice)
+    assert a["outcome"] == "insufficient_evidence" and not a["results"]
+    row = a["identification"][0]
+    assert row["review_required"] and notice in row["snippet"]
+    assert row["citation"]["line_start"] == (9 if separator else 7)
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "本版将 KA728-L 替换为 BA929。",
+        "KA728 was not replaced by BA929.",
+        "This revision replaces BA929 with KA728.",
+        "可将 KA728 替换为 BA929。",
+        "仅在其他系列使用 BA929。",
+    ],
+)
+def test_other_editions_or_optional_changes_do_not_cancel_a_supported_role(lookup, notice):
+    a = lookup("What does KA728 do on Acorn Board?", "KA728 是电平转换芯片。\n\n" + notice)
+    assert a["outcome"] == "found"
+    assert a["results"][0]["citation"]["line_start"] == 7

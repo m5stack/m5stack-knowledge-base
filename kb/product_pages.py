@@ -60,6 +60,14 @@ _ROLE = [
 _REPLACED = re.compile(
     rf"\s*(?:替换为|更换为|(?:was |has been )?replaced by (?:the )?)\s*({_ID})\b", _FLAGS
 )
+_REPLACED_CN = re.compile(rf"\s*(?:已|已经)?被\s*({_ID})\s*(?:替换|取代)", _FLAGS)
+_REPLACES = re.compile(r"\breplaces\s+(?:the\s+)?$", _FLAGS)
+_WITH = re.compile(rf"\s+with\s+(?:the\s+)?({_ID})\b", _FLAGS)
+_HYPOTHETICAL = re.compile(
+    r"可(?:以|选)?(?:把|将)?\s*$|如(?:果|需)|若|假设|无需|不(?:再)?(?:把|将)|未将|"
+    r"\b(?:if|unless|might|could|can|optional|not|never)\b",
+    _FLAGS,
+)
 _SUCCESSOR = re.compile(rf"\b({_ID})\s*是\s*$", _FLAGS)
 _PREDECESSOR = re.compile(r"\s*(?:[\u3400-\u9fff]{0,8}(?:传感器|芯片|模组))?的(?:升级版|替代品)")
 _NEGATIVE = re.compile(
@@ -252,14 +260,19 @@ def _part_evidence(text, target):
     """Keep a literal component and an explanation together in the source description."""
     literal = re.compile(r"(?<![\w./+-])" + re.escape(target.part) + r"(?![\w/+-]|\.\w)", _FLAGS)
     need = _SENSOR if target.measurement else _FUNCTION
+    supported = False
     for sentence in re.split(r"[。!?;\n]|\.\s", identity.normalized(text)):
         for label in literal.finditer(sentence):
             before = sentence[: label.start()]
             after = sentence[label.end() :]
-            newer = _REPLACED.match(after)
+            newer = _REPLACED.match(after) or _REPLACED_CN.match(after)
+            if not newer and _REPLACES.search(before):
+                newer = _WITH.match(after)
             if not newer and _PREDECESSOR.match(after):
                 newer = _SUCCESSOR.search(before)
             if newer and newer[1].casefold() != target.part.casefold():
+                if _HYPOTHETICAL.search(before[-48:]):
+                    continue
                 return "replaced"
             if _NEGATIVE.search(sentence):
                 continue
@@ -273,12 +286,14 @@ def _part_evidence(text, target):
                 and not re.search(r"\b[a-z][a-z-]*\d", continuation[1], _FLAGS)
                 and need.search(continuation[1])
             ):
-                return "supported"
+                supported = True
+                continue
             role = need.search(left)
             if need.search(right) or (
                 role and re.fullmatch(r"(?:芯片|器|模组)?(?:采用)?", left[role.end() :].strip())
             ):
-                return "supported"
+                supported = True
+    return "supported" if supported else None
 
 
 def _paragraphs(db, page, headings):
@@ -298,6 +313,8 @@ def _paragraphs(db, page, headings):
 
 
 def _component(db, page, target, filters):
+    # Later lines can explicitly retire the component described in the introduction.
+    first = None
     for row in _paragraphs(db, page, _DESCRIPTION):
         if status := _part_evidence(row["snippet"], target):
             row["review_required"] = True
@@ -310,7 +327,10 @@ def _component(db, page, target, filters):
                     "identification": [row],
                     "clarification": "描述中存在器件更替，不能据此确认所查器件用于该版本。请核对原文。",
                 }
-            return {"results": [row], "total": 1, "outcome": "found", "resolved_filters": filters}
+            if first is None:
+                first = row
+    if first:
+        return {"results": [first], "total": 1, "outcome": "found", "resolved_filters": filters}
 
 
 def _section(db, page, headings):
