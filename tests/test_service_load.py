@@ -1,16 +1,17 @@
 import asyncio
+import json
 from argparse import Namespace
+from copy import deepcopy
 
 import httpx
 import pytest
 
+from benchmarks import service_load
 from benchmarks.replay_files import service
 from benchmarks.service_load import Sample, summary, timing
 
 
 def test_load_guest_does_not_reuse_cookies_or_tokens(monkeypatch):
-    from benchmarks import service_load
-
     profile = {
         "id": "lan-reader",
         "name": "公司内网",
@@ -97,3 +98,131 @@ def test_timing_aggregation_keeps_all_planned_requests():
     assert result["end_to_end_ms"]["p99"] == 300
     assert result["planned"] == 3 and result["correct"] == 1
     assert result["failures"] == {"timeout": 1, "client_overflow": 1}
+
+
+def test_local_changes_only_search_and_facts_on_the_wire():
+    original = deepcopy(service_load.CASES)
+    assert len(original) == 8
+
+    async def run():
+        transport = httpx.MockTransport(lambda req: httpx.Response(200))
+        async with httpx.AsyncClient(transport=transport, base_url="https://kb.example") as client:
+            for mode in ("auto", "local", "auto"):
+                changed = set()
+                cases = service_load.workload(mode)
+                assert [case[:3] for case in cases] == [case[:3] for case in original]
+                for seq, case in enumerate(cases):
+                    sent = (await service_load.request(client, case, seq)).request
+                    expected = original[seq].args
+                    if case.operation == "files":
+                        assert sent.method == "GET" and sent.url.params == httpx.QueryParams(expected)
+                        continue
+                    body = json.loads(sent.content)
+                    args = body["params"]["arguments"] if case.protocol == "mcp" else body
+                    if args != expected:
+                        changed.add(case.name)
+                        assert args == {**expected, "retrieval": "local"}
+                assert changed == (
+                    {"weight", "passage", "flash", "abstention"} if mode == "local" else set()
+                )
+
+    asyncio.run(run())
+    assert service_load.CASES == original
+    with pytest.raises(ValueError):
+        service_load.workload("invalid")
+
+
+LOCAL = {"route": "local", "requested": "local", "embedding": False, "judge": False}
+PRIVATE = "sensitive-response-marker"
+
+
+def probe(monkeypatch, responses, *, warmup=0, **kwargs):
+    # Exercise the real abstention scorer without needing the rest of the pilot archive.
+    case = next(c for c in service_load.CASES if c.name == "abstention")
+    monkeypatch.setattr(service_load, "CASES", (case,))
+    replies = iter(responses)
+
+    def handle(request):
+        rpc = json.loads(request.content)
+        body = {
+            "results": [],
+            "outcome": "insufficient_evidence",
+            "resolved_filters": {"product": "CoreS3"},
+            "index_status": {"ready": 1},
+            "detail": PRIVATE,
+            **next(replies),
+        }
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": rpc["id"],
+                "result": {"structuredContent": body, "isError": False},
+            },
+        )
+
+    async def run():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handle), base_url="https://kb.example"
+        ) as client:
+            return await service_load.evaluate(
+                client,
+                seconds=(len(responses) - warmup) / 128,
+                qps=128,
+                concurrency=1,
+                warmup=warmup / 128,
+                **kwargs,
+            )
+
+    return asyncio.run(run())
+
+
+def test_auto_routes_include_fallback_but_never_provider_text(monkeypatch, capsys):
+    legacy = probe(monkeypatch, [{}])
+    assert legacy["passed"] and legacy["total"]["retrieval"]["routes"]["unknown"] == 1
+    result = probe(
+        monkeypatch,
+        [
+            {"retrieval": {"route": PRIVATE}},
+            {"retrieval": dict(LOCAL, requested="auto")},
+            {"retrieval": {"route": "hybrid", "embedding": True, "judge": True, "reason": PRIVATE}},
+            {"retrieval": {"route": "fallback", "embedding": True}, "degraded": PRIVATE},
+            {},
+        ],
+        warmup=1,
+    )
+    assert result["retrieval"] == "auto" and not result["passed"]
+    assert result["total"]["failures"] == {"degraded": 1}
+    assert result["warmup"]["correct"] == 1
+    counts = result["total"]["retrieval"]
+    assert counts["routes"] == {"local": 1, "hybrid": 1, "fallback": 1, "unknown": 1}
+    assert counts["requests"] == 4 and counts["embedding"] == 2 and counts["judge"] == 1
+    assert counts == result["protocols"]["mcp"]["retrieval"]
+    assert counts == result["scenarios"]["abstention"]["retrieval"]
+    assert result["protocols"]["http"]["retrieval"]["requests"] == 0
+    progress = capsys.readouterr().err
+    assert PRIVATE not in json.dumps(result) + progress
+    assert json.loads(progress)["interval_retrieval"]["routes"]["unknown"] == 1
+
+
+def test_local_requires_explicit_confirmation_including_warmup(monkeypatch):
+    clean = {"retrieval": LOCAL}
+    result = probe(monkeypatch, [clean], retrieval="local")
+    assert result["passed"] and result["local_verified"]
+    bad = [
+        {},
+        {"retrieval": dict(LOCAL, route=[PRIVATE])},
+        {"retrieval": dict(LOCAL, route="hybrid")},
+        {"retrieval": dict(LOCAL, requested="auto")},
+        {"retrieval": dict(LOCAL, embedding=True)},
+        {"retrieval": dict(LOCAL, judge=True)},
+        {"retrieval": dict(LOCAL, judge=0)},
+        {"retrieval": {"requested": "local", "route": "local"}},
+    ]
+    failed = probe(monkeypatch, bad, retrieval="local")
+    assert not failed["passed"] and not failed["local_verified"]
+    assert failed["total"]["failures"] == {"local_retrieval_unconfirmed": len(bad)}
+    assert PRIVATE not in json.dumps(failed)
+    warm = probe(monkeypatch, [clean, bad[4], clean], warmup=2, retrieval="local")
+    assert warm["total"]["errors"] == 0 and warm["warmup"]["errors"] == 1
+    assert not warm["passed"] and not warm["local_verified"]

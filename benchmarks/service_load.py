@@ -1,4 +1,8 @@
-"""Open-loop pilot benchmark. No file downloads, parsing work or model calls.
+"""Open-loop pilot benchmark. No file downloads or parsing work.
+
+The default auto workload can use configured models. Use --retrieval local
+to require local-only search and facts, including during warmup. Route and
+model participation counts describe server responses, not provider calls.
 
 Set BASE_URL, KB_TOKEN_FILE and optionally KB_CA_FILE. For a credential-free
 HTTPS test use --lan-readonly instead of KB_TOKEN_FILE. Run
@@ -25,6 +29,7 @@ import re
 import ssl
 import sys
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import NamedTuple
@@ -74,6 +79,10 @@ class Case(NamedTuple):
     args: dict
 
 
+CONTENT = ("search", "facts")
+ROUTES = ("local", "hybrid", "fallback")
+
+
 CASES = (
     Case("directory", "http", "files", {"collection": "schematics", "path": "K128", "limit": 100}),
     Case("weight", "mcp", "search", {"q": "CoreS3 机身有多沉", "limit": 1}),
@@ -111,6 +120,17 @@ CASES = (
         {"q": "CoreS3 一次充电能撑多久", "collections": ["products-docs"]},
     ),
 )
+
+
+def workload(retrieval):
+    if retrieval == "auto":
+        return CASES
+    if retrieval != "local":
+        raise ValueError("Expected auto or local retrieval")
+    return tuple(
+        case._replace(args={**case.args, "retrieval": "local"}) if case.operation in CONTENT else case
+        for case in CASES
+    )
 
 
 def bound(item):
@@ -235,7 +255,30 @@ async def request(client, case, seq):
     return await client.post(url, json=case.args)
 
 
-def check(case, seq, response):
+@dataclass(slots=True)
+class Routing:
+    route: str = "unknown"
+    embedding: bool = False
+    judge: bool = False
+    confirmed_local: bool = False
+
+    def observe(self, body):
+        meta = body.get("retrieval")
+        if not isinstance(meta, dict):
+            return
+        if meta.get("route") in ROUTES:
+            self.route = meta["route"]
+        self.embedding = meta.get("embedding") is True
+        self.judge = meta.get("judge") is True
+        self.confirmed_local = (
+            meta.get("requested") == "local"
+            and self.route == "local"
+            and meta.get("embedding") is False
+            and meta.get("judge") is False
+        )
+
+
+def check(case, seq, response, routing=None):
     if response.status_code != 200:
         return f"http_{response.status_code}"
     try:
@@ -248,6 +291,8 @@ def check(case, seq, response):
             if result.get("isError"):
                 code = body.get("status")
                 return f"tool_{code}" if type(code) is int and 400 <= code <= 599 else "tool_error"
+        if routing is not None:
+            routing.observe(body)
         return validate(case.name, body)
     except (LookupError, TypeError, ValueError, AttributeError):
         return "response_schema"
@@ -262,6 +307,7 @@ class Sample(NamedTuple):
     error: str | None
     app: float | None = None
     audit: float | None = None
+    routing: Routing | None = None
 
 
 def timing(response):
@@ -285,6 +331,24 @@ def percentiles(seconds):
     }
 
 
+def retrieval_counts(samples):
+    routes = Counter()
+    embedding = judge = confirmed = 0
+    for sample in samples:
+        if info := sample.routing:
+            routes[info.route] += 1
+            embedding += info.embedding
+            judge += info.judge
+            confirmed += info.confirmed_local
+    return {
+        "requests": routes.total(),
+        "routes": {key: routes[key] for key in (*ROUTES, "unknown")},
+        "embedding": embedding,
+        "judge": judge,
+        "confirmed_local": confirmed,
+    }
+
+
 def summary(samples, dropped, elapsed):
     errors = Counter(s.error for s in samples if s.error)
     if dropped:
@@ -304,6 +368,7 @@ def summary(samples, dropped, elapsed):
         "wrong_files": errors["wrong_file"] + errors["wrong_file_version"],
         "wrong_file_versions": errors["wrong_file_version"],
         "failures": dict(errors),
+        "retrieval": retrieval_counts(samples),
         "scheduler_ms": percentiles(s.enqueued - s.due for s in samples),
         "queue_ms": percentiles(s.sent - s.enqueued for s in samples),
         "dispatch_ms": percentiles(s.sent - s.due for s in samples),
@@ -319,7 +384,8 @@ def progress(**values):
     print(json.dumps(values), file=sys.stderr, flush=True)
 
 
-async def phase(client, seconds, qps, concurrency, name):
+async def phase(client, seconds, qps, concurrency, name, retrieval="auto"):
+    cases = workload(retrieval)
     count = math.ceil(seconds * qps)
     # Never slow the arrival clock or silently skip arrivals on overload.
     # Bound the pending queue at one second of demand or two worker batches.
@@ -334,7 +400,8 @@ async def phase(client, seconds, qps, concurrency, name):
         nonlocal sent, inflight, peak
         while (job := await queue.get()) is not None:
             seq, due, enqueued = job
-            case = CASES[seq % len(CASES)]
+            case = cases[seq % len(cases)]
+            routing = Routing() if case.operation in CONTENT else None
             sent += 1
             inflight += 1
             peak = max(peak, inflight)
@@ -344,13 +411,15 @@ async def phase(client, seconds, qps, concurrency, name):
                 async with asyncio.timeout(10):
                     response = await request(client, case, seq)
                 after = perf_counter()
-                error = check(case, seq, response)
+                error = check(case, seq, response, routing)
+                if retrieval == "local" and routing and not routing.confirmed_local:
+                    error = error or "local_retrieval_unconfirmed"
                 app, audit = timing(response)
             except (httpx.TimeoutException, TimeoutError):
                 after, error = perf_counter(), "timeout"
             except (httpx.HTTPError, OSError):
                 after, error = perf_counter(), "transport"
-            samples.append(Sample(case.name, due, enqueued, before, after, error, app, audit))
+            samples.append(Sample(case.name, due, enqueued, before, after, error, app, audit, routing))
             inflight -= 1
 
     marker = 60
@@ -366,6 +435,8 @@ async def phase(client, seconds, qps, concurrency, name):
                 recent = samples[offset:]
                 progress(
                     phase=name,
+                    retrieval=retrieval,
+                    interval_retrieval=retrieval_counts(recent),
                     seconds=marker,
                     scheduled=seq,
                     sent=sent,
@@ -393,7 +464,7 @@ async def phase(client, seconds, qps, concurrency, name):
                 queue.put_nowait((seq, due, perf_counter()))
                 peak_queue = max(peak_queue, queue.qsize())
             except asyncio.QueueFull:
-                dropped[CASES[seq % len(CASES)].name] += 1
+                dropped[cases[seq % len(cases)].name] += 1
         for _ in range(concurrency):
             await queue.put(None)
     elapsed = perf_counter() - start
@@ -419,32 +490,39 @@ async def phase(client, seconds, qps, concurrency, name):
         "completed_qps": stats["completed_qps"],
         "correct_qps": stats["correct_qps"],
         "total": stats,
-        "fast": group_stats(c for c in CASES if c.name != "power_manual"),
-        "protocols": {p: group_stats(c for c in CASES if c.protocol == p) for p in ("http", "mcp")},
-        "scenarios": {case.name: group_stats([case]) for case in CASES},
+        "fast": group_stats(c for c in cases if c.name != "power_manual"),
+        "protocols": {p: group_stats(c for c in cases if c.protocol == p) for p in ("http", "mcp")},
+        "scenarios": {case.name: group_stats([case]) for case in cases},
     }
 
 
-async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5):
+async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5, retrieval="auto"):
     report = {
         "profile": "pilot-v1",
+        "retrieval": retrieval,
         "target_qps": qps,
         "concurrency": concurrency,
         "source_rev": DATA["source_rev"],
         "warmup_seconds": warmup,
         "passed": False,
     }
+    if retrieval == "local":
+        report["local_verified"] = False
     if warmup:
-        warm = await phase(client, warmup, qps, concurrency, "warmup")
+        warm = await phase(client, warmup, qps, concurrency, "warmup", retrieval)
         report["warmup"] = warm["total"]
         progress(
-            phase="warmup_done", errors=warm["total"]["errors"], completed=warm["total"]["completed"]
+            phase="warmup_done",
+            retrieval=retrieval,
+            interval_retrieval=warm["total"]["retrieval"],
+            errors=warm["total"]["errors"],
+            completed=warm["total"]["completed"],
         )
         if warm["total"]["errors"] and not warm["total"]["correct"]:
             report["error"] = "warmup_failed"
             report["warmup_scenarios"] = warm["scenarios"]
             return report
-    result = await phase(client, seconds, qps, concurrency, "measurement")
+    result = await phase(client, seconds, qps, concurrency, "measurement", retrieval)
     report.update(result)
     report["covered"] = all(s["completed"] for s in result["scenarios"].values())
     fast = result["fast"]["end_to_end_ms"]
@@ -452,6 +530,12 @@ async def evaluate(client, *, seconds=30, qps=50, concurrency=8, warmup=5):
     report["passed"] = (
         report["covered"] and report["fast_below_200ms"] and result["total"]["errors"] == 0
     )
+    if retrieval == "local":
+        groups = [report[k]["retrieval"] for k in ("total", "warmup") if k in report]
+        report["local_verified"] = groups[0]["requests"] > 0 and all(
+            g["confirmed_local"] == g["requests"] for g in groups
+        )
+        report["passed"] = report["passed"] and report["local_verified"]
     return report
 
 
@@ -506,6 +590,7 @@ async def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lan-readonly", action="store_true")
+    parser.add_argument("--retrieval", choices=("auto", "local"), default="auto")
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--qps", type=float, default=50)
     parser.add_argument("--concurrency", type=int, default=8)
