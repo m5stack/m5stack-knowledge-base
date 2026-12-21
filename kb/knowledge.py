@@ -302,7 +302,7 @@ def _fact_results(db, assets, keys, q):
                 item["_ask_condition"] = True
         if match == "runtime" and not technical.supports_runtime(q, item["value"]):
             continue
-        if (
+        if match == "operating_power" or (
             match in {"standby_current", "current", "load_point", "sleep_current", "read_current"}
             and keys
             and (
@@ -310,6 +310,7 @@ def _fact_results(db, assets, keys, q):
                 or re.search(r"\s+/\s+|[;；]", item["value"])
                 or technical.points(q)
                 or technical.ports(q)
+                or technical.has_operating_condition(q)
             )
         ):
             valid, ambiguous = technical.conditioned(item, q)

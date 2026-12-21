@@ -16,6 +16,7 @@ FLAGS = re.IGNORECASE | re.ASCII
 
 # Short labels on product sheets often mean more than their literal wording.
 # Each cue must be substantiated by the corresponding type of original cell.
+_POWER_LABEL = r"(?:工作|待机|休眠|睡眠|运行)功耗"
 _TERMS = {
     "ambient_temperature": (
         r"工作环境温度|环境工作温度|环境温度(?:范围|限制)|ambient (?:operating )?temperature",
@@ -134,8 +135,9 @@ _TERMS = {
         r"(?:启动|重捕捉|首次定位).{0,12}(?:时间|时长|多久|几秒|多少秒|多少毫秒)",
         r"(?:首次定位|[冷热温]?启动|定位|捕获|重捕捉)(?:时间|时长)|time to first fix",
     ),
+    "operating_power": (_POWER_LABEL, _POWER_LABEL),
     "mode_current": (
-        r"(?:显示|亮度|rgb|灯光|发光|背光|led|数码管).{0,24}(?:电流|多少毫安|多少微安)",
+        r"(?:显示|亮度|rgb|灯光|关灯|开灯|熄灯|发光|背光|led|数码管).{0,24}(?:电流|多少毫安|多少微安)",
         r"(?:工作|显示|运行)(?:电流|功耗)|current consumption",
     ),
     "sleep_current": (
@@ -361,7 +363,7 @@ def properties(q, keys):
     if re.search(r"(?:能用|可以用|能撑|连续工作|能坚持).{0,3}(?:几天|多少天|几日|几个月)", text):
         keys.append("runtime")
     for code, (cue, _) in TERMS.items():
-        if cue.search(text):
+        if cue.search(text) and (code != "operating_power" or has_operating_condition(text)):
             keys.append(code)
     # A wiring or coexistence question mentions a property without asking
     # for the product's own numeric value. Retain any separately requested
@@ -376,6 +378,17 @@ def properties(q, keys):
         "battery_capacity" in keys
         and re.search(r"充电.{0,12}(?:接口|端口|接头|插口)|(?:接口|端口|接头|插口).{0,12}充电", text)
         and not re.search(r"容量|多少|多大|毫安时|mah|续航|多久", text)
+    ):
+        keys.remove("battery_capacity")
+    # "电池供电" can qualify a reading without asking for battery capacity.
+    # Keep a second, independently named battery or capacity question.
+    if (
+        "battery_capacity" in keys
+        and re.search(r"电流|功耗|微安|毫安|\bcurrent\b|power consumption", text, FLAGS)
+        and _SUPPLY.search(text)
+        and not re.search(
+            r"电池|容量|毫安时|\bbattery\b|capacity|\bm?ah\b", _SUPPLY.sub(" ", text), FLAGS
+        )
     ):
         keys.remove("battery_capacity")
     supersedes = {
@@ -449,6 +462,8 @@ def label_key(item, keys, q):
         if key == "accessory_size" and not any(
             subject in label for subject in re.findall(ACCESSORY, q)
         ):
+            continue
+        if key == "operating_power" and label not in fold(q):
             continue
         if key in {"mode_current", "sleep_current", "read_current"}:
             if not _CURRENT.search(item["value"]) and item.get("unit") not in _CURRENT_UNITS:
@@ -546,6 +561,7 @@ _NUMBER = r"(?<![0-9a-z.+-])([+-]?\d+(?:\.\d+)?)"
 _POINT = re.compile(_NUMBER + r"\s*(千克|公斤|克|毫伏|伏特?|kg|g|mV|V)(?![a-z0-9])", FLAGS)
 _PORT = re.compile(r"(?<![a-z0-9])(?:Grove|GPIO|RS[- ]?485|CAN|USB(?:-C)?|PoE)(?![a-z0-9])", FLAGS)
 _CURRENT_UNITS = {"A", "mA", "µA", "μA", "uA"}
+_OTHER_READING = re.compile(r"rpm|转速|\d\s*(?:[mμµu]?W\b|[毫微]?瓦)", FLAGS)
 _CURRENT = re.compile(r"\d\s*[mμµu]?A(?![a-z])", FLAGS)
 _BUS = re.compile(r"\b(?:RS[- ]?(?:232|485)|CAN|I[2I]C|UART|SPI|I2S|USB|LIN|Modbus)\b", FLAGS)
 _INTERFACE = re.compile(r"(?:USB[- ]?[ABC]|Type[- ]?C|PoE|HDMI|RJ45|DP|Ethernet|NFC)", FLAGS)
@@ -597,6 +613,47 @@ def points(text):
 
 def ports(text):
     return {re.sub(r"[- ]", "", fold(port)) for port in _PORT.findall(text) if port != "can"}
+
+
+# A voltage does not identify the power source. A mention of a light or
+# loss does not say whether it was enabled or included in the reading.
+_EXTERNAL = r"(?:外(?:部|接|置)(?:直流|交流)?(?:电源|供电)|\bexternal (?:power|supply)\b)"
+_SUPPLY = re.compile(
+    rf"(?P<disconnected>(?:未接|断开|无|不使用|不用|without )\s*{_EXTERNAL})"
+    rf"|(?P<external>{_EXTERNAL})"
+    r"|(?P<no_battery>(?:不使用|不用|非|不|未使用)电池供电|\bnot battery[- ]powered\b)"
+    r"|(?P<battery>电池供电|(?:使用|靠|用)电池(?:时|工作|运行)|\b(?:on battery|battery[- ]powered|powered by (?:the )?battery)\b)",
+    FLAGS,
+)
+_LIGHT = r"(?:灯光|背光|照明|(?:白|彩|指示|rgb\s*|led\s*)?灯|\b(?:rgb|leds?|lights?|backlight)\b)"
+_LIGHTING = re.compile(
+    rf"(?P<off>(?:关闭|关掉|熄灭|禁用|[未不](?:开启|打开|开)|关|熄|switch off|turn off)\s*{_LIGHT}"
+    rf"|{_LIGHT}\s*(?:关闭|关掉|熄灭|全灭|不亮|未开启|off|disabled))"
+    rf"|(?P<on>全亮|(?:打开|开启|点亮|开|启用|switch on|turn on)\s*{_LIGHT}"
+    rf"|{_LIGHT}\s*(?:开启|打开|点亮|on|enabled))",
+    FLAGS,
+)
+_LOSS = re.compile(
+    r"(?:(?P<excluded>不(?:包括|包含|含|计入|计|算)|扣除|扣掉|去除|除去|排除|忽略|\b(?:without|excluding|minus)\b)"
+    r"|(?P<included>包括|包含|含|计入|算上|\b(?:with|including)\b))"
+    r"[^,，;；。|/()]{0,18}(?:损耗|\bloss(?:es)?\b)",
+    FLAGS,
+)
+_OPERATING = (_SUPPLY, _LIGHTING, _LOSS)
+
+
+def has_operating_condition(query: str) -> bool:
+    """Single-valued current fields also need explicit operating qualifiers."""
+    return any(pattern.search(query) for pattern in _OPERATING)
+
+
+def operating_matches(query: str, evidence: str) -> bool:
+    """Require each stated condition in the same observation, with its polarity."""
+    for pattern in _OPERATING:
+        requested = {m.lastgroup for m in pattern.finditer(query)}
+        if requested and requested != {m.lastgroup for m in pattern.finditer(evidence)}:
+            return False
+    return True
 
 
 def _segments(value):
@@ -670,6 +727,8 @@ def state_condition(row, q, key):
             modes.append(("all", None))
     segments = list(_segments(row["value"]))
     if not modes:
+        if key == "mode_current" and has_operating_condition(q):
+            return conditioned(row, q)
         return True, key == "mode_current" and len(segments) > 1
     matches = set()
     ambiguous = False
@@ -678,6 +737,8 @@ def state_condition(row, q, key):
         for part in segments:
             text = part + " " + (row.get("condition") or "")
             if key == "mode_current":
+                if not operating_matches(q, row["attribute"] + " " + text):
+                    continue
                 if not points(q).issubset(points(text)) or not _CURRENT.search(text):
                     continue
                 if mode[0] == "all":
@@ -711,7 +772,7 @@ def conditioned(row, q):
     segments = list(_segments(row["value"]))
     if (
         len(segments) > 1
-        and sum(bool(_CURRENT.search(s) or re.search("rpm|转速", s, FLAGS)) for s in segments) < 2
+        and sum(bool(_CURRENT.search(s) or _OTHER_READING.search(s)) for s in segments) < 2
     ):
         # A slash may separate voltage and current, not two operating points.
         segments = [row["value"]]
@@ -721,9 +782,11 @@ def conditioned(row, q):
         text = part + " " + context
         if not requested.issubset(points(text)) or not port.issubset(ports(text)):
             continue
+        if not operating_matches(q, row["attribute"] + " " + text):
+            continue
         if any(
             term in q and term not in text + row["attribute"]
-            for term in ("空载", "接收", "发送", "发射", "按键模式", "休眠", "关闭模式", "电池供电")
+            for term in ("空载", "接收", "发送", "发射", "按键模式", "休眠", "关闭模式")
         ):
             continue
         if re.search(r"装上|装了|换上|带载|挂上", q) and ("空载" in text or not requested):
