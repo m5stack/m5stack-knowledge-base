@@ -528,6 +528,16 @@ class _Query:
         # are stronger evidence than an incidental overlap with navigation.
         direct = matched & body
         specificity = 2 * bool(_FAULT & direct) + bool(named & direct) + 0.4 * len(direct)
+        # One repeated term in a client overview should not displace the
+        # guide dedicated to the named service and action. Keep this bonus
+        # below the contribution of a missing query term.
+        dedicated = (
+            primary
+            and self.names <= page.names
+            and (matched & page.title) - self.names - _CLIENTS - _SYSTEMS
+        )
+        access = service and "密钥" in matched and "api" in matched & page.title
+        specificity += 0.5 * bool(dedicated or access)
         return (
             self.exact(page),
             len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic) + specificity,

@@ -340,6 +340,42 @@ def test_instructions_with_primary_service_and_task_outrank_a_client_integration
     assert row["citation"]["asset_id"] == service["asset_id"]
 
 
+def test_authoritative_guide_beats_one_extra_term_in_a_client_description(db):
+    client = add(
+        db,
+        "client.md",
+        "InkShell 安装配置",
+        "InkShell 可配置 CloverAI 进行联网搜索。",
+        aliases=["CloverAI"],
+    )
+    guide = add(
+        db,
+        "lookup.md",
+        "CloverAI 搜索指南",
+        "## 接入\n\n配置 CloverAI 的搜索。",
+        aliases=["联网"],
+    )
+    issuer = add(
+        db,
+        "issuer.md",
+        "API 接入指南",
+        "## 创建密钥\n\n获取 API Key 后妥善保存。",
+        aliases=["开通"],
+        role="service",
+    )
+    intro = add(
+        db, "reader.md", "AtlasBox 使用", "无需申请 API Key 就能浏览。", aliases=["注册"]
+    )
+    for q, page in (
+        ("CloverAI 搜索接入方法，能否联网？", guide),
+        ("如何申请 API Key？", issuer),
+        ("AtlasBox 要申请 API Key 吗？", intro),
+        ("InkShell 怎么配置 CloverAI 联网搜索？", client),
+    ):
+        out = portal.search(db, [intro, client, guide, issuer], q, 2)
+        assert out["results"][0]["citation"]["asset_id"] == page["asset_id"]
+
+
 def test_translation_of_documents_needs_a_matching_approved_title(db):
     editor = add(db, "a.md", "DawnPad 翻译实战", "在工作区中选择文档。")
     other = add(db, "b.md", "文档配置", "替换翻译。")
