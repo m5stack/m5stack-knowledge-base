@@ -19,7 +19,7 @@ from kb.client.fetch_original import Parser, _anonymous
 from kb.db import canonical
 from kb.lan import _PRIVATE
 from kb.parsers import MAX_TEXT
-from ops import portal_source
+from ops import portal_catalog, portal_source
 
 _INDEX_LIMIT = 4 * 1024 * 1024
 _ORIGIN = re.compile(r"https?://(?:[A-Za-z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[1-9][0-9]{0,4})?/?")
@@ -64,13 +64,14 @@ def _client(origin):
 
 
 def _read(http, path, media_type, limit, *, params=None):
+    allowed = (media_type,) if isinstance(media_type, str) else media_type
     with http.stream("GET", path, params=params) as response:
         headers = response.headers
         types = headers.get_list("content-type")
         if (
             response.status_code != 200
             or len(types) != 1
-            or types[0].partition(";")[0].strip().lower() != media_type
+            or types[0].partition(";")[0].strip().lower() not in allowed
         ):
             return None
         if headers.get("content-encoding", "identity").lower() != "identity":
@@ -125,8 +126,9 @@ def _listing(http):
     return [row["path"] for row in rows]
 
 
-def _verify(http, docs, target, pages):
+def _verify(http, docs, target, pages, catalog=None):
     paths = _listing(http)
+    catalog_match = None
     identical = routes = 0
     # Never request a name missing from the portal or follow a link supplied by a response.
     if len(paths) == len(pages) and set(paths) == pages.keys():
@@ -145,11 +147,22 @@ def _verify(http, docs, target, pages):
             routes += bool(html and html.strip())
         if remaining:
             raise ValueError
+        if catalog is not None:
+            # Only the fixed same-origin module, never execute it or follow its imports.
+            served = _read(
+                http,
+                "/catalog.js",
+                ("text/javascript", "application/javascript"),
+                portal_catalog._MAX_BYTES,
+            )
+            catalog_match = served == catalog
         # Catch additions and withdrawals during a rolling update.
         paths = _listing(http)
     matched = len(paths) == len(pages) and set(paths) == pages.keys()
+    catalog_ok = catalog is None or catalog_match is True
     return {
-        "ok": matched and identical == routes == len(pages),
+        "ok": matched and identical == routes == len(pages) and catalog_ok,
+        **({"catalog_match": catalog_match} if catalog is not None else {}),
         "files": len(pages),
         "served": len(paths),
         "inventory_match": matched,
@@ -170,10 +183,13 @@ def main(argv=None):
     try:
         stage = "source"
         pages = _snapshot(args.docs, args.target)
+        catalog = portal_catalog.read_bytes(portal_source._git, args.docs, args.target)
+        if catalog is not None and not catalog.decode("utf-8-sig").strip():
+            raise ValueError
         stage = "origin"
         with _client(os.environ["KB_PORTAL_ORIGIN"]) as http:
             stage = "response"
-            result = _verify(http, args.docs, args.target, pages)
+            result = _verify(http, args.docs, args.target, pages, catalog)
     except (
         HTTPException,
         KeyError,

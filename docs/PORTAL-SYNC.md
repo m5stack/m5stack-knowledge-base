@@ -12,13 +12,17 @@
 python -m ops.portal_verify --docs "$DOCS" --target "$TARGET"
 ```
 
-命令只读本地提交，先比对 `/api/files` 与 Git 的完整 Markdown 路径集合，含重复项的清单会失败。两者一致后，逐篇读取 `/api/content`，将正文按 UTF-8 编码与脱敏前的 Git 原文字节比对，包括 BOM、行尾和末尾换行。再确认对应的 `/docs/` 路由直接返回非空 HTML 和 HTTP 200。结束前重新核对目录，以发现核验期间的增删。该结果仅覆盖本轮读取，不能证明源站的部署提交号、浏览器渲染效果或附件可用性。
+命令只读本地提交，先比对 `/api/files` 与 Git 的完整 Markdown 路径集合，含重复项的清单会失败。两者一致后，逐篇读取 `/api/content`，将正文按 UTF-8 编码与脱敏前的 Git 原文字节比对，包括 BOM、行尾和末尾换行。再确认对应的 `/docs/` 路由直接返回非空 HTML 和 HTTP 200。结束前重新核对目录，以发现核验期间的增删。
+
+若目标提交含 `public/catalog.js`，还会逐字节比对同一站点的 `/catalog.js`。只接受非空的 UTF-8 普通文件，最大 256 KiB。源站须直接返回 HTTP 200 和 `text/javascript` 或 `application/javascript`。核验不执行脚本，也不访问其中的链接。仅更新导航时也要核对 `catalog_match`。值为 `false` 时检查是否仍在提供旧导航，为 `null` 时表示首次目录核验未通过，尚未请求导航。目标提交无此文件时不请求导航，也不输出此字段。计划撤下导航时需另行确认源站状态。
+
+核验结果仅覆盖本轮读取，不能证明源站的部署提交号、浏览器渲染效果或附件可用性。
 
 所有请求均为匿名 GET，只向指定源站请求固定接口和双方已有的相对路径。命令不发送正文、提交号、摘要或身份凭据，不使用代理，不跟随重定向和正文链接。仅接受未压缩响应，目录上限为 4 MiB，单篇正文 JSON 上限为原始字节数的 6 倍加 64 KiB，单个 HTML 页面上限为 16 MiB。
 
 | 退出码 | 结果与操作 |
 | --- | --- |
-| `0` | `ok=true`，Git 文档数 `files`、源站条目数 `served`、正文一致数 `identical`、可访问路由数 `matched_routes` 相等。`bytes` 为 Git 原文总字节数 |
+| `0` | `ok=true`，Git 文档数 `files`、源站条目数 `served`、正文一致数 `identical`、可访问路由数 `matched_routes` 相等。若有 `catalog_match`，须为 `true`。`bytes` 只统计 Markdown 原文总字节数 |
 | `1` | 存在差异。先看 `inventory_match`，首次目录不符时不会请求单篇，正文和路由计数均为零。确认源站发布完成、提交选择和页面路由后重试 |
 | `2` | 核验未完成。按 `portal_source_failed`、`portal_origin_failed` 或 `portal_response_failed` 分别排查本地提交、站点配置、连接和响应格式 |
 
@@ -81,12 +85,12 @@ python -m ops.portal_sync preview "$BUNDLE" > "$REVIEW"
 
 改名同时改内容、合并多篇文章、重复原文等情况可能显示为新增和撤下。核实每个旧路径都确实应撤下。来源撤下后再使用同一路径会建立新文档。管理员手工撤回会保留原路径，原样改名也不能自动恢复。
 
-将通过审核的非空 `preview_sha256` 原样设为 `PIN`。先完成[备份与校验](OPERATIONS.md#备份恢复与撤回)，再应用。只有已逐条批准撤稿时才在 `apply` 的命令末尾附加 `--allow-withdrawals`。
+将通过审核的非空 `preview_sha256` 原样设为 `PIN`。先完成[备份与校验](OPERATIONS.md#备份恢复与撤回)，再应用。只有已逐条批准撤稿时才在 `--expect "$PIN"` 后面加上 `--allow-withdrawals`。整段执行，备份或应用失败时就会停止。
 
 ```sh
-python -m kb.cli backup "$BACKUP" > "$BACKUP_RECEIPT"
-python -m ops.portal_sync apply "$BUNDLE" --expect "$PIN" > "$RECEIPT"
-python -m kb.cli verify
+python -m kb.cli backup "$BACKUP" > "$BACKUP_RECEIPT" &&
+  python -m ops.portal_sync apply "$BUNDLE" --expect "$PIN" > "$RECEIPT" &&
+  python -m kb.cli verify
 ```
 
 命令返回非零状态时先停止，核实候选、上次发布和审批摘要。候选或已发布状态有变时需重新预览。清单和解析任务在同一事务内发布，保留正常运行的 worker。隔离演练可用 `python -m kb.cli worker --once` 排空队列。核实任务成功，再按 `internal-docs` 检索新增和修改页面，抽查原件摘要、引用行号、撤回状态及访问授权。首次开放前检查内网身份和 Agent 各自的集合权限。

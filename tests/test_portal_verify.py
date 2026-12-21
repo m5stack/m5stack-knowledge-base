@@ -335,3 +335,103 @@ def test_prepare_stays_offline_and_screens_a_copy(portal, tmp_path, capsys):
     assert b"synthetic-value" not in (bundle / "pages" / PAGE).read_bytes()
     assert (portal.docs / "doc" / PAGE).read_bytes() == BODY.encode()
     assert portal_source.load_bundle(bundle).target == portal.target
+
+
+CATALOG = (
+    f"\ufeffexport const topics = [['Group','icon',[['demo','{PAGE}','Demo']]]];\r\n"
+    "export const tools = []; export const tasks = [];\r\n"
+).encode()
+JS = {"Content-Type": "text/javascript; charset=utf-8"}
+
+
+def install_catalog(portal, content=CATALOG):
+    file = portal.docs / "public/catalog.js"
+    file.parent.mkdir(exist_ok=True)
+    file.write_bytes(content)
+    portal.target = commit(portal.docs, {})
+    return file
+
+
+def serve_catalog(portal, response):
+    def reply(request):
+        if request.url.path == "/catalog.js":
+            assert not request.url.query and str(request.url) == ORIGIN + "catalog.js"
+            return response
+        return portal.normal(request)
+
+    portal.reply = reply
+
+
+@pytest.mark.parametrize("mime", ["text/javascript; charset=utf-8", "Application/JavaScript"])
+def test_pinned_catalog_is_compared_without_executing_it(portal, capsys, mime):
+    file = install_catalog(portal)
+    file.write_bytes(b"uncommitted")
+    serve_catalog(portal, httpx.Response(200, headers={"Content-Type": mime}, content=CATALOG))
+    result = portal.invoke(capsys, 0)
+    assert result["ok"] and result["catalog_match"] is True
+    assert result["bytes"] == len(BODY.encode()) and result["files"] == 1
+    assert [r.url.path for r in portal.seen] == [
+        "/api/files",
+        "/api/content",
+        "/docs/" + PAGE,
+        "/catalog.js",
+        "/api/files",
+    ]
+
+
+def test_navigation_only_release_detects_old_label_with_identical_pages(portal, capsys):
+    install_catalog(portal)
+    install_catalog(portal, CATALOG.replace(b"Demo", b"Next"))
+    serve_catalog(portal, httpx.Response(200, headers=JS, content=CATALOG))
+    result = portal.invoke(capsys, 1)
+    assert not result["ok"] and result["catalog_match"] is False
+    assert result["inventory_match"] and result["identical"] == result["matched_routes"] == 1
+    assert "Demo" not in str(result) and "Next" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "status,headers,body",
+    [
+        (200, JS, CATALOG.removeprefix(b"\xef\xbb\xbf")),
+        (200, JS, CATALOG.replace(b"\r\n", b"\n")),
+        (200, HTML, CATALOG),
+        (200, {"Content-Type": "text/javascriptx"}, CATALOG),
+        (200, [("Content-Type", "text/javascript"), ("Content-Type", "text/javascript")], CATALOG),
+        (302, {"Location": "https://other.invalid/"}, b""),
+        (404, JS, b""),
+    ],
+)
+def test_catalog_must_be_exact_direct_javascript(portal, capsys, status, headers, body):
+    install_catalog(portal)
+    serve_catalog(portal, httpx.Response(status, headers=headers, content=body))
+    result = portal.invoke(capsys, 1)
+    assert result["catalog_match"] is False and not result["ok"]
+    assert all(str(r.url).startswith(ORIGIN) for r in portal.seen)
+
+
+def test_catalog_is_not_requested_for_unmatched_inventory(portal, capsys):
+    install_catalog(portal)
+    portal.reply = lambda _: httpx.Response(200, json=[])
+    result = portal.invoke(capsys, 1)
+    assert not result["inventory_match"] and result["catalog_match"] is None
+    assert [r.url.path for r in portal.seen] == ["/api/files"]
+
+
+@pytest.mark.parametrize("content", [None, b"\xff", b"\xef\xbb\xbf\n", b"a" * (256 * 1024 + 1)])
+def test_invalid_pinned_catalog_stops_before_contact(portal, capsys, content):
+    if content is None:
+        file = portal.docs / "public/catalog.js"
+        file.parent.mkdir()
+        file.symlink_to("../doc/" + PAGE)
+        portal.target = commit(portal.docs, {})
+    else:
+        install_catalog(portal, content)
+    assert portal.invoke(capsys, 2) == {"error": "portal_source_failed"}
+    assert not portal.seen
+
+
+def test_catalog_stream_is_bounded_without_content_length(portal, capsys):
+    install_catalog(portal)
+    stream = httpx.ByteStream(b"x" * (256 * 1024 + 1))
+    serve_catalog(portal, httpx.Response(200, headers=JS, stream=stream))
+    assert portal.invoke(capsys, 2) == {"error": "portal_response_failed"}

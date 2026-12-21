@@ -27,7 +27,8 @@ _UNSAFE = re.compile(
 MAX_ADDED = 18
 
 
-def _read(git, docs, target):
+def read_bytes(git, docs, target):
+    """Read the pinned regular blob without losing its BOM or following links."""
     entry = git(docs, "ls-tree", "-z", "-l", target, "--", _FILE)
     if not entry:
         return None
@@ -40,7 +41,12 @@ def _read(git, docs, target):
     raw = git(docs, "cat-file", "blob", oid.decode())
     if len(raw) != int(size):
         raise ValueError
-    return raw.decode("utf-8-sig")
+    return raw
+
+
+def _read(git, docs, target):
+    raw = read_bytes(git, docs, target)
+    return None if raw is None else raw.decode("utf-8-sig")
 
 
 def _statements(text):
