@@ -635,6 +635,7 @@ class _Intent:
     terms: list[str] = field(default_factory=list)
     purpose: str = ""
     source: bool = False
+    archived_pdf: bool = False
     model_3d: bool = False
     many: bool = False
     inconsistent: bool = False
@@ -660,7 +661,7 @@ _SHAPE_EXT = {"stl", "step", "stp", "iges", "igs", "obj", "x_t", "sldprt", "slda
 _FOOTPRINT = r"封装库?|(?a:\bfootprints?(?:\s+library)?\b)"
 _BOARD = r"主板|主机|(?a:\b(?:main ?board|motherboard)\b)"
 _BASE = r"底座|(?a:\bbase\b)"
-_SCHEMATIC = r"原理图|(?a:\bschematics?\b)"
+_SCHEMATIC = r"原理图|电路图|(?a:\bschematics?\b)"
 _DRAWING_SUFFIX = rf"(?:\s*的?\s*(?:{_SCHEMATIC}))?"
 _AND = r"\s*(?:和|与|及|、|&|(?a:\band\b))\s*(?:the\s+)?"
 _JOINT_ROLES = re.compile(
@@ -670,11 +671,11 @@ _JOINT_ROLES = re.compile(
 
 # Put specific intents before more general forms ("firmware source" vs firmware).
 _KIND_WORDS = (
-    ("document", r"原理图(?:说明|描述)|(?a:\bschematic (?:description|notes)\b)"),
+    ("document", r"(?:原理图|电路图)(?:说明|描述)|(?a:\bschematic (?:description|notes)\b)"),
     (
         "design_source",
         (
-            rf"硬件(?:设计|工程|源文件)|电路设计|原理图(?:源文件|工程)|结构|机械|{_FOOTPRINT}|设计源文件|"
+            rf"硬件(?:设计|工程|源文件)|电路设计|(?:原理图|电路图)(?:源文件|工程)|结构|机械|{_FOOTPRINT}|设计源文件|"
             r"(?a:\b(?:pcb|hardware (?:design|source|project)|mechanical|cad)\b)"
         ),
     ),
@@ -696,7 +697,7 @@ _PURPOSE_WORDS = (
     ("adapter", r"转接板|适配板|(?a:\badapter\b)"),
     ("mechanical", r"结构|机械|(?a:\b(?:mechanical|cad)\b)"),
     ("pcb", r"(?a:\bpcb\b)"),
-    ("schematic_source", r"原理图(?:源文件|工程)"),
+    ("schematic_source", r"(?:原理图|电路图)(?:源文件|工程)"),
     ("electronics", r"硬件(?:设计|工程|源文件)|电路设计|(?a:\bhardware (?:design|source|project)\b)"),
     ("mainboard", _BOARD),
     ("module", r"模块|(?a:\bmodule\b)"),
@@ -859,6 +860,11 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
     if intent.products:
         text = _BRAND.sub(" ", text)
     text = _FILE_WORD.sub(file_word, text)
+    if intent.filters.get("filename", "").endswith(".pdf") and re.search("旧版|历史版", text):
+        # A dated page citation is required, even when a different product
+        # still links to identical bytes with the same basename.
+        intent.archived_pdf = True
+        text = re.sub("旧版|历史版", " ", text)
     text = _COMMIT.sub(commit_word, _COMMIT_CUE.sub(commit_word, text))
     text = _TYPED_VERSION.sub(version_word, text)
     text = re.sub(
@@ -960,6 +966,8 @@ def _purpose_match(row: dict, purpose: str, product: str, related: bool) -> bool
 
 
 def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
+    if intent.archived_pdf and not row.get("media", {}).get("legacy"):
+        return False
     if intent.model_3d and _fold(_value(row, "ext")) not in _SHAPE_EXT:
         return False
     if intent.source and row.get("kind") not in {"design_source", "source_code"}:
@@ -1011,12 +1019,20 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
         if not any(_equal(k, _value(row, k), version) for k in ("version", "hardware_version")):
             return False
     if intent.terms:
+        grouped = row.get("media", {}).get("grouped")
+        if grouped:
+            # A code absent from the visible SKU dictionary remains a loose
+            # term. Do not recover it from the generated joint-page path,
+            # or from a caption that mentions several different variants.
+            codes = {_fold(code) for code in _skus({"sku": row.get("sku")}) if "/" not in code}
+            if not codes.isdisjoint(intent.terms):
+                return False
         haystack = " ".join(_fold(row.get(k)) for k in ("path", "filename", "subject", "title", "role"))
         for term in intent.terms:
             if term not in haystack:
                 return False
             # With a recognized intent, an unknown model is not a filename prefix.
-            if "kind" in filters and term.isascii() and not _word_spans(haystack, [term]):
+            if ("kind" in filters or grouped) and term.isascii() and not _word_spans(haystack, [term]):
                 return False
     return True
 

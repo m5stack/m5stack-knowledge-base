@@ -17,8 +17,8 @@ PDF_COLLECTIONS = frozenset({PDFS, DRAWINGS, MANUALS})
 _IMAGE_FORMATS = {"jpg", "jpeg", "gif", "webp", "png", "bmp"}
 _FLAGS = re.IGNORECASE | re.ASCII
 _PHOTO = re.compile(
-    r"产品(?:主图|配图|附图|图片?|照(?:片)?)|实物(?:图片?|照(?:片)?)|外观(?:图片?|照(?:片)?)|"
-    r"主图|展示图|相册|\b(?:product (?:images?|photos?)|gallery|photos?)\b",
+    r"产品(?:主图|首图|配图|附图|图片?|照(?:片)?)|实物(?:图片?|照(?:片)?)|外观(?:图片?|照(?:片)?)|"
+    r"主图|首图|展示图|相册[中里]?|\b(?:product (?:images?|photos?)|gallery|photos?)\b",
     _FLAGS,
 )
 _PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b", _FLAGS)
@@ -42,19 +42,30 @@ _ROLES = (
     (
         "dimension",
         re.compile(
-            r"(?:外形|产品|机械|结构|模型)?尺寸(?:示意图|图纸|图片?|(?=\s*(?:pdf|png)\b))|\bdimension(?:al|s)? (?:drawings?|diagram)\b",
+            r"(?:外形|产品|机械|结构|模型)?尺寸(?:示意图片?|图纸|图片?|(?=\s*的?\s*(?:pdf|png)\b))|"
+            r"\bdimension(?:al|s)? (?:drawings?|diagram)\b",
             _FLAGS,
         ),
     ),
     ("diagram", re.compile(r"接线图|连接图|\bwiring diagram\b", _FLAGS)),
-    ("schematic", re.compile(r"原理图(?:的?图片?|预览图|附图|截图|片)|\bschematic image\b", _FLAGS)),
+    (
+        "schematic",
+        re.compile(r"(?:原理图|电路图)(?:的?图片?|预览图|附图|截图|片)|\bschematic image\b", _FLAGS),
+    ),
     ("gallery", _PHOTO),
 )
 _PROCEDURE = re.compile(
     r"为什么|多[大少]|怎么(?:画|用|显示|连接|保存|生成)|如何(?:画|用|显示|连接|保存|生成)|教程|示例|分析|识别|图像处理|分辨率|是否|支持"
 )
 _PDF = re.compile(r"(?a:\bpdf\b)|\.pdf\b", _FLAGS)
-_SCHEMATIC = re.compile(r"原理图|回路図|\bschematics?\b", _FLAGS)
+_SCHEMATIC = re.compile(r"原理图|电路图|回路図|\bschematics?\b", _FLAGS)
+_PARTS = (
+    ("expansion", re.compile(r"[拓扩]展板|\bext(?:ension)?[ _-]+board\b", _FLAGS)),
+    ("accessory", re.compile(r"底板|\bbottom[ _-]+board\b", _FLAGS)),
+    ("accessory", re.compile(r"小板")),
+    ("accessory", re.compile(r"灯板")),
+    ("accessory", re.compile(r"中间层|\bmid[ _-]?layer\b", _FLAGS)),
+)
 _MANUAL = re.compile(r"手册|规格书|\b(?:data[ -]?sheets?|manuals?)\b", _FLAGS)
 _PROTOCOL = re.compile(r"协议|寄存器|指令格式|\b(?:registers?|protocol|command format)\b", _FLAGS)
 _UI = re.compile(r"\buiflow\s*2(?:\.0)?\b", _FLAGS)
@@ -81,6 +92,16 @@ def page_request(q):
 
 def has_image(q):
     return _PICTURE.search(q) or any(p.search(q) for _, p in _ROLES)
+
+
+def _board_part(q):
+    """Only a single explicit drawing part can narrow a schematic request."""
+    if not _SCHEMATIC.search(q) or re.search(
+        r"主板|主机|底座|转接板|源文件|工程|说明|描述|\b(?:main ?board|base|pcb)\b", q, _FLAGS
+    ):
+        return None
+    matches = [(role, pattern) for role, pattern in _PARTS if pattern.search(q)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _delivery(q):
@@ -148,6 +169,9 @@ def media_terms(q):
             return _image_request(q, role, pattern)
     if _PICTURE.search(q):
         return _image_request(q)
+    if part := _board_part(q):
+        role, pattern = part
+        return {DRAWINGS}, {"role": role}, pattern.sub(" ", _delivery(q)), False
     if _DRAWING.search(q) and not re.search(
         r"原理图|版本|版次|硬件|结构|机械|模型|设计|电路|PCB|\b(?:step|stl|cad|dwg)\b", q, _FLAGS
     ):
@@ -233,6 +257,15 @@ def files(allowed, raw, literal):
 
 
 def matching_attachments(assets, where, q):
+    if where == {DRAWINGS} and (part := _board_part(q)):
+        # Embedded controllers share a role with expansion boards. Only the
+        # printed link label proves which particular part was requested.
+        role, pattern = part
+        return [
+            a
+            for a in assets
+            if a.get("role") == role and pattern.search(a.get("media", {}).get("label", ""))
+        ]
     if where == {UIFLOW}:
         # Do not substitute an API manual for a missing example.
         return [a for a in assets if a.get("role") == "example"]
@@ -262,8 +295,10 @@ def order_attachments(result, q):
                 r.get("path", ""),
             )
         )
-        if (m := _ORDINAL.search(q)) and len({r.get("product") for r in rows}) == 1:
-            n = int(m[1]) if m[1].isdigit() else "零一二三四五六七八九十".index(m[1])
+        m = _ORDINAL.search(q)
+        if (m or "首图" in q) and len({r.get("product") for r in rows}) == 1:
+            number = m[1] if m else "1"
+            n = int(number) if number.isdigit() else "零一二三四五六七八九十".index(number)
             rows[:] = rows[n - 1 : n] if n > 0 else []
             result.update(outcome="found" if rows else "not_found")
             result.pop("clarification", None)
@@ -356,6 +391,10 @@ def pdf_candidates(assets, q):
         text = _BLOCK_DIAGRAM.sub(" ", text)
     elif _SCHEMATIC.search(text):
         selected["kind"] = "schematic_pdf"
+        if part := _board_part(text):
+            rows = matching_attachments(rows, {DRAWINGS}, text)
+            selected["role"] = part[0]
+            text = part[1].sub(" ", text)
     elif _MANUAL.search(text) and "使用手册" not in text and "开发手册" not in text:
         selected["kind"] = "datasheet"
     rows = catalog.filter_assets(rows, selected, True)
