@@ -6,7 +6,7 @@ import re
 import sqlite3
 import time
 
-from . import discovery, knowledge, ranking, titles, vectors
+from . import discovery, knowledge, ranking, technical, titles, vectors
 from .db import generation
 from .models import MAX_CANDIDATES, MAX_QUERY, Unavailable
 from .originals import verified_bytes
@@ -19,6 +19,44 @@ _MEASURE = re.compile(
 )
 _PRIVATE = {"author", "doc_date", "path", "path_in_repo", "commit", "repo", "doc_id", "asset_id"}
 _SPECIAL = re.compile(r"\b[a-z_]+\.[a-z_]+\b|(?<!\w)[A-Z][A-Z0-9]+_[A-Z0-9_]+(?!\w)", re.ASCII)
+_CURRENT_KEYS = {"current", "standby_current", "sleep_current", "mode_current", "read_current"}
+_DURATION = re.compile(
+    r"(?:[一二两三四五六七八九十百千万半\d.]+|数)\s*(?:个?小时|分钟|秒钟?|天|周|个月|日"
+    r"|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|days?|weeks?|months?)(?![a-z])"
+    r"|(?:续航|工作时长|运行时间|battery life|runtime)[^|\n]{0,20}(?:小时|分钟|秒|天|\b(?:h|s|min)\b)",
+    re.IGNORECASE,
+)
+
+
+def _requires(ctx):
+    """Check only hard evidence requirements, never infer a value from the unit."""
+    keys = ctx["keys"]
+    if keys == ["runtime"]:
+        return lambda text: bool(
+            _DURATION.search(text) and technical.supports_runtime(ctx["rest"], text)
+        )
+    if len(keys) == 1 and keys[0] in _CURRENT_KEYS and (points := technical.points(ctx["rest"])):
+        # A header may specify the voltage for an entire table. An unrelated
+        # line mentioning the desired voltage must not qualify a current row.
+        return lambda text: points.issubset(technical.points(text))
+    return None
+
+
+def _missing_measurement(idx, scoped, ctx, result):
+    """Avoid a paid query if one complete scoped source has no possible measurement."""
+    if (
+        not ctx["scoped"]
+        or len(scoped) != 1
+        or result["outcome"] != "insufficient_evidence"
+        or result["results"]
+        or not (requires := _requires(ctx))
+    ):
+        return False
+    row = idx.execute(
+        "SELECT text FROM extracted WHERE asset_id=? AND parser=? AND length(text)<=131072",
+        (next(iter(scoped)), knowledge.PARSER_VERSION),
+    ).fetchone()
+    return bool(row and not requires(row[0]))
 
 
 def local(requested, reason):
@@ -110,9 +148,14 @@ def _change(result, body, ctx, choices, decision):
     if _protected_answer(ctx, result) or body.attribute or ctx["literal"]:
         return "structured"
     selected = []
+    requires = _requires(ctx)
     for c, value in zip(choices, decision.scores, strict=True):
         if value < SUPPORT:
             continue
+        if requires:
+            source = " ".join(c.row.get(k) or "" for k in ("heading", "table_header", "snippet"))
+            if not requires(source):
+                continue
         row = dict(c.row, review_required=True)
         c.annotate(row, value)
         selected.append(row)
@@ -143,16 +186,20 @@ def _change(result, body, ctx, choices, decision):
         first = [next(r for r in selected if r["product"] == p) for p in products]
         selected = first + [r for r in selected if r not in first]
     if decision.enough < COVERAGE or not selected:
-        if result["outcome"] == "found" and (
-            ctx.get("prose")
-            or (
-                ctx["scoped"]
-                and ctx["unknown"]
-                and not ctx["unresolved"]
-                and not ctx["keys"]
-                and not _MEASURE.search(ctx["rest"])
-                and len(result["results"]) == 1
-                and result["results"][0]["type"] == "passage"
+        if (
+            not requires
+            and result["outcome"] == "found"
+            and (
+                ctx.get("prose")
+                or (
+                    ctx["scoped"]
+                    and ctx["unknown"]
+                    and not ctx["unresolved"]
+                    and not ctx["keys"]
+                    and not _MEASURE.search(ctx["rest"])
+                    and len(result["results"]) == 1
+                    and result["results"][0]["type"] == "passage"
+                )
             )
         ):
             for row in result["results"]:
@@ -190,6 +237,9 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
         return
     scoped = _eligible(db, ctx, rt, result)
     if not scoped:
+        return
+    if _missing_measurement(idx, scoped, ctx, result):
+        meta["reason"] = "insufficient_support"
         return
 
     def check_source():

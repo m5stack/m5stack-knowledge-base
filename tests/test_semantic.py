@@ -206,6 +206,32 @@ def test_query_cannot_escape_an_unknown_model_with_similarity(live):
     assert not probe.requests
 
 
+def test_missing_duration_cannot_be_inferred_from_weight_or_power(live):
+    client, probe, _ = live
+    probe.pick = "7.1g"
+    result = ask(client, "Board Seven 满电能工作多久？")
+    assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert result["retrieval"]["reason"] == "insufficient_support"
+    assert not probe.requests
+
+
+def test_unsupported_operating_point_is_not_a_match_even_with_high_model_scores(live):
+    client, probe, _ = live
+    result = ask(client, Q.replace("5 V", "12 V"))
+    assert result["outcome"] == "insufficient_evidence" and not result["results"]
+    assert result["retrieval"]["reason"] == "insufficient_support"
+    assert not probe.requests
+
+
+def test_unrelated_point_in_another_paragraph_cannot_qualify_power_table(live, store):
+    client, _, rt = live
+    seed(store, SOURCE + "\n## 接线\n\n若使用外部稳压器，可接在 12 V 转接线一侧。\n", expected=1)
+    vectors.refresh(store, rt)
+    result = ask(client, Q.replace("5 V", "12 V"))
+    assert result["retrieval"].get("judge") and result["retrieval"]["support"] == 0.99
+    assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
 def test_cold_title_cache_does_not_bill_for_an_unusable_query_vector(live):
     client, probe, rt = live
     (rt.root / "title_vectors.sqlite").unlink()
