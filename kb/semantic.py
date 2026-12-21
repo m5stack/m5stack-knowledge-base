@@ -6,7 +6,7 @@ import re
 import sqlite3
 import time
 
-from . import discovery, knowledge, ranking, technical, titles, vectors
+from . import constraints, discovery, knowledge, ranking, technical, titles, vectors
 from .db import generation
 from .models import MAX_CANDIDATES, MAX_QUERY, Unavailable
 from .originals import verified_bytes
@@ -19,7 +19,6 @@ _MEASURE = re.compile(
 )
 _PRIVATE = {"author", "doc_date", "path", "path_in_repo", "commit", "repo", "doc_id", "asset_id"}
 _SPECIAL = re.compile(r"\b[a-z_]+\.[a-z_]+\b|(?<!\w)[A-Z][A-Z0-9]+_[A-Z0-9_]+(?!\w)", re.ASCII)
-_CURRENT_KEYS = {"current", "standby_current", "sleep_current", "mode_current", "read_current"}
 _DURATION = re.compile(
     r"(?:[一二两三四五六七八九十百千万半\d.]+|数)\s*(?:个?小时|分钟|秒钟?|天|周|个月|日"
     r"|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|days?|weeks?|months?)(?![a-z])"
@@ -35,7 +34,11 @@ def _requires(ctx):
         return lambda text: bool(
             _DURATION.search(text) and technical.supports_runtime(ctx["rest"], text)
         )
-    if len(keys) == 1 and keys[0] in _CURRENT_KEYS and (points := technical.points(ctx["rest"])):
+    if (
+        len(keys) == 1
+        and keys[0] in constraints.CURRENT_KEYS
+        and (points := technical.points(ctx["rest"]))
+    ):
         # A header may specify the voltage for an entire table. An unrelated
         # line mentioning the desired voltage must not qualify a current row.
         return lambda text: points.issubset(technical.points(text))
@@ -149,8 +152,9 @@ def _change(result, body, ctx, choices, decision):
         return "structured"
     selected = []
     requires = _requires(ctx)
+    supports = constraints.validator(ctx)
     for c, value in zip(choices, decision.scores, strict=True):
-        if value < SUPPORT:
+        if value < SUPPORT or (supports and not supports(c.row)):
             continue
         if requires:
             source = " ".join(c.row.get(k) or "" for k in ("heading", "table_header", "snippet"))
