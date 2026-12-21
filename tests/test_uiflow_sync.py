@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
+from benchmarks import check_uiflow_sync
 from kb import worker
 from kb.client.fetch_original import metadata, original
 from kb.db import canonical, generation, transaction
@@ -190,6 +191,11 @@ def test_release_is_pinned_replayable_and_readable(repo, store, tmp_path, client
         )
     )
     for mcp in (False, True):
+        check = check_uiflow_sync.evaluate(
+            client, folder, mcp=mcp, expected_sha256=result["bundle_sha256"]
+        )
+        assert check["available"] == check["passed"] == 1
+        assert check["cases"][0]["line"] == 8
         q = {"q": "UIFlow2 Probe.readInt", "limit": 1}
         found = (
             metadata(client, True, "search", q)

@@ -1,0 +1,138 @@
+"""Hardware references, class identifiers and scope-safe natural language lookup."""
+
+import sqlite3
+
+import pytest
+
+from kb import knowledge
+
+
+@pytest.fixture
+def library():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    knowledge.init_index(db)
+    records = []
+
+    def add(
+        text,
+        *,
+        subject="Probe",
+        role="api_reference",
+        locale="en",
+        family="hardware",
+        product="UIFlow2",
+        collection="uiflow2-docs",
+    ):
+        sid = str(len(records) + 1)
+        asset = {
+            "asset_id": sid,
+            "doc_id": "d" + sid,
+            "revision": 1,
+            "product": product,
+            "collection": collection,
+            "role": role,
+            "locale": locale,
+            "family": family,
+            "subject": subject,
+            "path": sid + ".md",
+        }
+        knowledge.publish(db, asset, knowledge.parse(asset, text.encode()))
+        records.append(asset)
+        return asset
+
+    def find(q, allowed=None, **extra):
+        return knowledge.query(
+            db, records if allowed is None else allowed, {"q": q, "limit": 1, **extra}, "search"
+        )
+
+    try:
+        yield add, find
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "DisplayUnit.get_brightness",
+        "SensorChain.get_adc12",
+        "ConsoleDriver.readRate",
+        "TimerIO.Port.read",
+        "CAN.is",
+        "Response.json",
+        "Point.h",
+        "Device.step",
+    ],
+)
+def test_dotted_names_survive_model_extraction_and_prose_stop_words(library, method):
+    add, find = library
+    doc = add("### `" + method + "`\n\nSee " + (method + " ") * 5)
+    add("### " + method + "()\n\n" + method + "()", role="example")
+    add("### " + method + "()\n\nOther source", collection="products-docs", product="SomeProduct")
+    for q in [method, "UIFlow2 " + method, "UIFlow 2.0 " + method + "()？"]:
+        result = find(q, allowed=[doc] if q == method else None)
+        assert result["outcome"] == "found", q
+        row = result["results"][0]
+        assert row["citation"]["asset_id"] == doc["asset_id"] and row["citation"]["line_start"] == 1
+        assert abs(sum(row["scores"].values()) - row["score"]) < 0.00001
+    for q in [method + "X", method + ".missing", "WrongBoard98 " + method]:
+        assert not find("UIFlow2 " + q)["results"]
+
+
+def test_preserve_declared_case_language_and_explicit_permissions(library):
+    add, find = library
+    alias = add("### `DemoBus.config_OTAA`\n\nVariant\n\n### `DemoBus.config_otaa`\n\nVariant")
+    localized = add("### `DemoBus.config_OTAA`\n\n译文", locale="zh_CN")
+    for name, line in [("config_OTAA", 1), ("config_otaa", 5)]:
+        found = find("UIFlow2 DemoBus." + name)["results"][0]
+        assert found["citation"]["asset_id"] == alias["asset_id"]
+        assert found["citation"]["line_start"] == line
+    # Origin language only breaks ties among visible candidates.
+    found = find("UIFlow2 DemoBus.config_OTAA", allowed=[localized])["results"][0]
+    assert found["citation"]["asset_id"] == localized["asset_id"]
+    assert not find("UIFlow2 DemoBus.config_OTAA", allowed=[])["results"]
+
+
+@pytest.mark.parametrize(
+    "subject,question,method",
+    [
+        ("IMU", "IMU 初始化", "M5.begin"),
+        ("IMU", "如何获取加速度", "IMU.getAccel"),
+        ("Button", "按钮单击", "Button.wasSingleClicked"),
+        ("Button", "按键双击", "Button.wasDoubleClicked"),
+        ("Button", "按键回调", "Button.setCallback"),
+        ("Mic", "麦克风录音", "Mic.record"),
+        ("RTC", "RTC 获取时间", "RTC.datetime"),
+        ("Speaker", "调节扬声器音量", "Speaker.setVolume"),
+        ("Display", "显示屏显示文本", "M5.Display.drawString"),
+    ],
+)
+def test_match_chinese_hardware_questions_to_the_documented_operation(
+    library, subject, question, method
+):
+    add, find = library
+    add("## " + question + "\n\n" + question * 5, subject="Other", family="unit", locale="zh_CN")
+    add("### " + method + "()\n\nEnglish explanation.", subject=subject)
+    correct = add("### 说明 · " + method + "()\n\n操作说明与参数。", subject=subject, locale="zh_CN")
+    hit = find("UIFlow2 " + question)["results"][0]
+    assert hit["citation"]["asset_id"] == correct["asset_id"]
+    assert hit["citation"]["line_start"] == 3 and method in hit["heading"]
+
+
+def test_no_implicit_hardware_scope_for_explicit_units_or_other_collections(library):
+    add, find = library
+    built_in = add("### IMU.getAccel()\n\n读取加速度。", subject="IMU")
+    external = add(
+        "### IMUUnit.get_accelerometer()\n\n外接 Unit IMU 读取加速度。",
+        subject="IMU Unit",
+        family="unit",
+    )
+    question = "UIFlow2 外接 Unit IMU 读取加速度"
+    assert find(question)["results"][0]["citation"]["asset_id"] == external["asset_id"]
+    assert (
+        find("UIFlow2 读取加速度", allowed=[external])["results"][0]["citation"]["asset_id"]
+        == external["asset_id"]
+    )
+    assert not find("UIFlow2 MissingSensor77 读取加速度")["results"]
+    assert not find("ESP32-S3 支持 Wi-Fi 6 吗", allowed=[built_in, external])["results"]

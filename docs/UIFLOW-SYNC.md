@@ -55,3 +55,16 @@ kb verify
 候选内容、文档状态、许可或快照水位有变化时，重新预览。每次更新都需要准备新的固定提交。未变化页面沿用首次发布的精确提交、内容和许可。预览后重复发布相同快照时应看到 `published=0`、`withdrawn=0`、`snapshot_changed=false`。该命令组仅执行一次，没有启动自动轮询。
 
 检验时用实际读者权限经 HTTP 和 MCP 各查一次 API，核对文档 ID、引用行、固定提交和文件摘要。另取一组 Python 与积木示例，验证 Python 正文可读及两份原件逐字节匹配。`tests/test_uiflow_sync.py` 包含可离线重放的 Git、筛查、读写和撤回测试。
+
+## 全量声明回放
+
+`benchmarks.check_uiflow_sync` 先从已审核候选包独立提取英文 API 的点式标题，再通过默认搜索入口逐一查询。首条结果须为同一声明，匹配大小写、文件 SHA-256 和起始行。脚本只验证文档检索。输出包含逐条预期、实际摘要和耗时，保存在私有目录。它不会取回或运行示例程序。
+
+设置 `BASE_URL`、`KB_TOKEN_FILE` 及必要的 `KB_CA_FILE`。在允许免登录的 HTTPS 局域网内也可使用 `--lan-readonly`。`BUNDLE_SHA` 取自受信准备报告的 `bundle_sha256`。
+
+```sh
+python -m benchmarks.check_uiflow_sync "$BUNDLE" --expect "$BUNDLE_SHA" > "$HTTP_REPORT"
+python -m benchmarks.check_uiflow_sync "$BUNDLE" --expect "$BUNDLE_SHA" --mcp > "$MCP_REPORT"
+```
+
+默认限制为 `uiflow2-docs`，加 `--mixed` 可检查帐号能见的全部集合是否影响排名。`--limit 10` 只检查前十条，报告中的 `available` 和 `total` 分别是候选总数和实际执行数。

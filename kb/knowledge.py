@@ -15,7 +15,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter
 
-from . import lexical, literal, packaging, prose, technical, titles, variants
+from . import lexical, literal, packaging, prose, technical, titles, uiflow, variants
 from .catalog import (
     _BRAND,
     _skus,
@@ -69,7 +69,9 @@ _QUANTITY = re.compile(
     rf"(?<![a-z0-9_.+-])([+-]?\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z0-9_+-]|\.[a-z0-9])",
     re.ASCII,
 )
-_API_IDENTIFIER = re.compile(r"(?<![\w.])[a-z_]\w*(?:\.[a-z_]\w*)+(?!\w|\.\w)", re.ASCII)
+_API_IDENTIFIER = re.compile(
+    r"(?<![\w.])[a-z_]\w*(?:\.[a-z_]\w*)+(?!\w|\.\w)", re.ASCII | re.IGNORECASE
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -391,6 +393,10 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
 # permissions filter. Recompute statistics on the visible snapshot to avoid
 # changing ranking when invisible or superseded documents are added.
 def _passages(db, assets, q, limit, *, only_first=False, required=(), support=None, method=None):
+    guide = None if only_first or support or method else uiflow.focus(assets, q, required)
+    if guide:
+        assets = guide.pages
+        q += " " + guide.method
     ids = _ids(assets)
     bindings = [ids, PARSER_VERSION]
     if only_first:
@@ -423,7 +429,13 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
             for n, u in quantities
         ]
         for identifier in required:
-            expr += f' AND {{heading body}} : "{_tokens(identifier)[0]}"'
+            tokens = _tokens(identifier)
+            if not tokens:
+                return [], 0
+            token = f'{{heading body}} : "{tokens[0]}"'
+            # A complete method token already satisfies the OR expression.
+            # Avoid scanning every page with "read" or "value" in its title.
+            expr = token if method and tuple(required) == (fold(method),) else expr + " AND " + token
             identifiers.append(
                 re.compile(
                     r"(?<![a-z0-9_.+-])" + re.escape(fold(identifier)) + r"(?![a-z0-9_+-]|\.[a-z0-9_])"
@@ -505,12 +517,33 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
         # For a bare API identifier the declaration owns the reference. An
         # example nested under it may repeat the method many times. Keep the
         # actual BM25 components and distinguish the two before limiting.
-        declaration = re.compile(r"^#{1,6}\s+" + re.escape(method) + r"\s*\(") if method else None
+        declaration = (
+            re.compile(
+                r"^#{1,6}\s+(" + re.escape(method) + r")[\t ]*(?:\(|\n|$)", re.IGNORECASE | re.ASCII
+            )
+            if method
+            else None
+        )
 
         def ordering(entry):
             score, row, _ = entry
-            direct = declaration and declaration.match(fold(row["snippet"]))
-            return not direct, -score, row["asset_id"], row["id"]
+            priority = ()
+            if declaration:
+                asset = assets[row["asset_id"]]
+                example = asset.get("role") == "example"
+                direct = declaration.match(row["snippet"]) if not example else None
+                # Some firmware classes export aliases that differ only in
+                # case. Prefer the spelling supplied by the caller, then the
+                # original declaration over a translated excerpt.
+                priority = (
+                    not direct,
+                    example,
+                    bool(direct and direct[1] != method),
+                    bool(direct and asset.get("locale") == "zh_CN"),
+                )
+            elif guide:
+                priority = guide.priority(row)
+            return priority, -score, row["asset_id"], row["id"]
 
         total = len(stats)
         ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
@@ -626,6 +659,13 @@ def unbound_codes(rest, *, named):
 
 
 def _scope(assets, q, resolved, members):
+    q = re.sub(
+        r"^uiflow\s*2(?:\.0)?\s+(?=[a-z_]\w*\.[a-z_])",
+        "UIFlow2 ",
+        q,
+        count=1,
+        flags=re.IGNORECASE | re.ASCII,
+    )
     # Only visible identifiers participate. A new lookup must never widen a
     # caller-supplied scope, even when that scope produced zero candidates.
     catalog = [
@@ -696,12 +736,16 @@ def _scope(assets, q, resolved, members):
     rest = _without_models(q, (a for a in catalog if _owner(a) in names)) if names else q
     if names:
         rest = _BRAND.sub(" ", rest)
-    unknown = unbound_codes(rest, named=names)
+    # A qualified method already requires an exact, whole-token match. Asking
+    # for the CamelCase class separately would forbid its following dot and
+    # reject the very declaration being sought. Keep independent constraints.
+    independent = _API_IDENTIFIER.sub(" ", rest) if methods else rest
+    unknown = unbound_codes(independent, named=names)
     # Do not drop an unknown product simply because its name has no digits.
     for name in re.findall(
         r"(?<![a-zA-Z0-9])([A-Z][a-z]+[A-Z][a-zA-Z-]*(?![a-zA-Z0-9])|"
         r"[A-Z]{2,}-[A-Z]+(?![a-zA-Z0-9])|[A-Z][a-zA-Z]+(?=\s*的))",
-        rest,
+        independent,
     ):
         if not requested_keys(name, ""):
             unknown.append(name)
@@ -1110,7 +1154,16 @@ def query(
         response["outcome"] = "insufficient_evidence"
     else:
         if scope and not raw_count:
-            terms = _terms(rest)
+            # Keep the user's capitalization and abbreviations such as CAN.
+            # Stop-word stripping applies to prose, never a complete method.
+            spelling = unicodedata.normalize("NFKC", rest).strip().rstrip("?。").strip()
+            spelling = spelling.removesuffix("()").strip()
+            method = (
+                spelling
+                if api_scope and unknown == [fold(spelling)] and _API_IDENTIFIER.fullmatch(spelling)
+                else None
+            )
+            terms = method or _terms(rest)
             # A product-free Chinese question often names an application or
             # service in Latin letters. An incidental match on "配置" alone
             # is not evidence about a tool absent from the visible sources.
@@ -1125,14 +1178,7 @@ def query(
                 limit,
                 only_first=not q.strip() or (not terms and names),
                 required=required,
-                method=(
-                    unknown[0]
-                    if api_scope
-                    and len(unknown) == 1
-                    and _API_IDENTIFIER.fullmatch(unknown[0])
-                    and fold(rest).strip().removesuffix("()") == unknown[0]
-                    else None
-                ),
+                method=method,
             )
         if wants_fact or raw_count:
             # Lexical mentions are useful leads but not proof of a specification.
