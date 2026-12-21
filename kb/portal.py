@@ -56,6 +56,15 @@ _GROUPS = (
     "向量 嵌入 embedding embeddings",
     "分数 评分 得分 打分",
     "原理图",
+    "核验 校验 验证",
+    "查不到 找不到 搜不到 目录为空",
+    "告警 警告",
+    "单独 独立",
+    "分享 交接 发给 转交",
+    "用户 使用者",
+    "创建 签发",
+    "写入 写权限",
+    "保存 保管",
     "代理 proxy",
     "代码 code",
     "插件 extension extensions plugin plugins",
@@ -198,7 +207,7 @@ _CONTEXT = re.compile(
 )
 _CHECKS = re.compile(r"(?:需|该|如何|怎样|怎么|要).{0,4}?(检查|核对|确认|验证|验收|复测|排查)")
 _LIST_ITEM = re.compile(r"除了([^,。?;]{2,16}?)(?:以外|之外|,?\s*还)")
-_FAULT = {"超时", "启动失败", "报错", "失败", "异常", "冲突", "无效", "失效"}
+_FAULT = {"超时", "启动失败", "报错", "失败", "异常", "冲突", "无效", "失效", "不符", "查不到"}
 # Use a four-character CJK phrase or a complete identifier next to a bigram.
 # Match within a single visible label, never across multiple aliases.
 _TOPIC = re.compile(
@@ -355,6 +364,21 @@ _ACCESS_ACTIONS = frozenset({"创建", "轮换", "撤销", "申请", "保存", "
 _VISITOR = re.compile(r"访客|游客|内网只读|(?:无需|不|没|未|免)登录|\bguest\b", re.ASCII)
 _PROVIDER = re.compile(r"(?:公司|内部|企业)\s*(?:的\s*)?api\b", re.ASCII)
 _SCORING = re.compile(r"(?:标题|正文|检索|向量).{0,4}(?:评分|分数|得分|打分)")
+_REFERENCE_FIELDS = re.compile(
+    r"\b(?:agent|mcp|search)\b.{0,20}(?:读取|回读|翻页).{0,30}(?:字段|参数|偏移)",
+    re.ASCII,
+)
+_CATALOG_TASK = re.compile(
+    r"历史版本|版本历史|旧版|[搜找查]不到|核验|校验|摘要|"
+    r"\b(?:versions?|checksum|sha[ -]?256)\b",
+    re.ASCII,
+)
+_CATALOG_TERMS = frozenset({"历史", "核验", "查不到", "摘要", "旧版", "旧版本", "versions", "checksum"})
+_VISITOR_LIMIT = re.compile(r"(?:不能|不可|无法|禁止|无权|不得).{0,20}(?:密钥|授权)")
+_CONTACT = re.compile(r"找谁|问谁|谁来|向谁|联系谁")
+_GRANT = re.compile(r"哪些权限|什么权限|哪种权限|哪些授权|需要.{0,4}权限|权限要求")
+_COMMAND = re.compile(r"(?m)^(?:python3?|node|uv|npm|curl|git|kb|sha(?:256)?sum)\s+[\w./$-]+")
+_LINKS = re.compile(r"^[^\n。!?？！]{1,48}(?: [·|] [^\n。!?？！]{1,48})+$")
 _INTRO = re.compile(
     r"(?:公司|内网|局域网|企业|内部|在|里|的|请问|\s)*"
     r"(?:怎么|如何|怎样)?(?:打开|访问|进入|使用|用|找|找到)?\s*(?:企业)?"
@@ -364,13 +388,17 @@ _INTRO = re.compile(
 
 
 def library_help(text):
-    return (
-        _LIBRARY.search(text)
-        and not _DELIVERY.search(text)
-        and re.search(
-            r"怎样|怎么|如何|步骤|操作|教程|打不开|搜不到|\b(?:how|steps?|tutorial)\b",
-            text,
-            re.ASCII,
+    text = fold(text)
+    return bool(
+        not _DELIVERY.search(text)
+        and (
+            _REFERENCE_FIELDS.search(text)
+            or _LIBRARY.search(text)
+            and re.search(
+                r"怎样|怎么|如何|步骤|操作|教程|是否|允许|能否|打不开|搜不到|\b(?:how|steps?|tutorial)\b",
+                text,
+                re.ASCII,
+            )
         )
     )
 
@@ -554,7 +582,23 @@ class _Query:
             self.words.discard("api")
         if self.library:
             self.words.discard("企业")
-        self.details = self.words - _COMMON - {"知识库", "企业", "密钥"}
+        # Stray bigrams around 的 (such as 务的 and 的步) do not identify
+        # the requested task. They still participate in ordinary recall.
+        self.details = {w for w in self.words - _COMMON - {"知识库", "企业", "密钥"} if "的" not in w}
+        self.client = self.library and bool(re.search(r"\b(?:search|mcp|skill)\b", self.raw, re.ASCII))
+        # Keep natural section phrases such as "公司服务" even though the
+        # local qualifier and common nouns carry little weight on their own.
+        self.topics = (
+            {
+                m[1]
+                for m in _TOPIC.finditer(self.phrase)
+                if not m[1].isascii() and not _NOISE.search(m[1])
+            }
+            if self.library
+            else set()
+        )
+        self.contact = self.library and bool(_CONTACT.search(self.raw))
+        self.grant = self.library and bool(_GRANT.search(self.raw))
         self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
         if self.measurement:
             unit = self.measurement[0]
@@ -678,9 +722,16 @@ class _Query:
         if self.library:
             specificity += 1.5 * len(self.details & heading)
             specificity += len(self.details & body)
+            if section and any(w in section for w in self.topics):
+                specificity += 4
             if "密钥" in direct:
                 specificity += 3 * bool(not self.visitor and direct & _ACCESS_ACTIONS)
                 specificity += bool(direct & heading & _ACCESS_ACTIONS)
+            if self.client and ("智能体" in page.title or "mcp" in page.title):
+                specificity += 3 + 2 * ("搜索" in heading and "搜索" in self.words)
+        # A sample prompt often repeats the product name. Prefer a documented
+        # task or error over another mention of the same application.
+        specificity += 2 * bool(direct & {"历史", "分享", "告警"})
         return (
             self.exact(page),
             len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic) + specificity,
@@ -751,7 +802,18 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         return True
     if _SCORING.search(query.raw) and any("知识库" in p.title for p in query.pages):
         return True
-    if query.library and passages and library_help(query.raw) and passages(query):
+    if (
+        (query.library or _REFERENCE_FIELDS.search(query.raw))
+        and passages
+        and library_help(query.raw)
+        and passages(query)
+    ):
+        return True
+    if (
+        "离线" in query.words
+        and "说明" in query.words
+        and any({"离线", "说明"} <= p.title and query.names <= p.labels for p in query.pages)
+    ):
         return True
     if (
         "预约" in query.words
@@ -764,6 +826,15 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     hardware = _HARDWARE.search(query.raw)
     public = {w for w in query.names if center_search._PLATFORM.fullmatch(w) or center_search.intent(w)}
     boards = {w for w in query.names - public if center_search._BOARD.fullmatch(w)}
+    if (
+        public
+        and not boards
+        and passages
+        and _CATALOG_TASK.search(query.raw)
+        and any(query.names <= p.names and (query.words & p.labels) - query.names for p in query.pages)
+    ):
+        # A visible title is not enough if its body is absent or disabled.
+        return passages(query)
     named_limit = query.measurement and any(
         query.names & page.names and len(query.words & page.labels) >= 3 for page in query.pages
     )
@@ -899,7 +970,22 @@ def joint_evidence(db, query, ready, *, examined=None):
         # A public service plus "flash firmware" describes many guides.
         # Require actual task words, not the service or a hardware example.
         terms = {w for w in query.words - query.names if not _HARDWARE.fullmatch(w)}
-        return any(row and len(terms & _terms(row["snippet"])) >= 2 for _, row in ranked)
+        for asset, row in ranked:
+            if not row or _HEADING.fullmatch(row["snippet"]):
+                continue
+            body = _terms(row["snippet"])
+            if len(terms & body) >= 2:
+                return True
+            # A shell command can carry the action in its heading only. It
+            # still needs a named guide and a matching task in that section.
+            if (
+                terms & _CATALOG_TERMS
+                and _CATALOG_TASK.search(query.raw)
+                and query.names <= _names(_terms(asset["title"]))
+                and terms & _CATALOG_TERMS & (body | _terms(row["heading"]))
+            ):
+                return True
+        return False
     return bool(ranked)
 
 
@@ -961,6 +1047,41 @@ def _tool_passages(db, query):
     return [value for _, value in sorted(hits.values())]
 
 
+@dataclass(frozen=True, slots=True)
+class _Hints:
+    guest: int
+    contact: bool
+    command: bool
+    links: bool
+
+
+def _section_excerpt(db, asset, row, paragraphs):
+    """Resolve a matching heading to its first independently ranked paragraph."""
+    if isinstance(row, Hit):
+        row = row.read(db, asset)
+    if not row or not _HEADING.fullmatch(row["snippet"]):
+        return row
+    sid = asset["asset_id"]
+    depth = len(row["snippet"]) - len(row["snippet"].lstrip("#"))
+    # A parent heading can be followed immediately by a more specific
+    # subheading. Stop at any sibling, or at the first paragraph even if it
+    # is missing from the authorized, matching candidate set.
+    for start, snippet in db.execute(
+        """SELECT line_start,snippet FROM chunks WHERE asset_id=? AND line_start>?
+           ORDER BY line_start LIMIT 6""",
+        (sid, row["citation"]["line_end"]),
+    ):
+        if _HEADING.fullmatch(snippet):
+            if len(snippet) - len(snippet.lstrip("#")) <= depth:
+                break
+            continue
+        candidate = paragraphs.get((sid, start))
+        if candidate:
+            return candidate.read(db, asset) if isinstance(candidate, Hit) else candidate
+        break
+    return row
+
+
 def _rank(db, query):
     if query.tool:
         return _tool_passages(db, query)
@@ -973,6 +1094,7 @@ def _rank(db, query):
     scope = {p.asset["asset_id"]: p for p in query.pages}
     best = {}
     excerpts = {}
+    paragraphs = {}
     introductions = {}
     sections = {}
     for sid, page in scope.items():
@@ -990,6 +1112,11 @@ def _rank(db, query):
         bare = bool(_HEADING.fullmatch(row["snippet"]))
         body = frozenset() if bare else query.source_terms(sid, row["snippet"])
         fields = frozenset(_FIELD.findall(fold(row["snippet"])))
+        # A guest restriction is stronger than a login path for requesting
+        # an administrator. Derive it before compacting a passage to a Hit.
+        visitor = 0
+        if _VISITOR.search(fold(row["snippet"])):
+            visitor = 9 if _VISITOR_LIMIT.search(row["snippet"]) else 4
         return (
             heading,
             phrase,
@@ -997,7 +1124,12 @@ def _rank(db, query):
             body,
             row["snippet"].startswith("# "),
             fields,
-            bool(_VISITOR.search(fold(row["snippet"]))),
+            _Hints(
+                visitor,
+                bool(re.search("负责人|联系管理员|联系维护者", row["snippet"])),
+                bool(_COMMAND.search(row["snippet"])),
+                bool(_LINKS.fullmatch(row["snippet"])),
+            ),
         )
 
     assets = {sid: p.asset for sid, p in scope.items()}
@@ -1011,14 +1143,14 @@ def _rank(db, query):
         if isinstance(row, Hit):
             sid = row.point.sid
             start = row.point.line
-            heading, phrase, bare, body, root, fields, visitor = row.point.terms
+            heading, phrase, bare, body, root, fields, hints = row.point.terms
             weight = round(row.score, 6)
         else:
             if not _value_supported(query.measurement, row["snippet"], row["heading"]):
                 continue
             sid = row["citation"]["asset_id"]
             start = row["citation"]["line_start"]
-            heading, phrase, bare, body, root, fields, visitor = features(sid, row)
+            heading, phrase, bare, body, root, fields, hints = features(sid, row)
             weight = row["score"]
         page = scope[sid]
         if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
@@ -1042,8 +1174,8 @@ def _rank(db, query):
         score = query.score(page, heading, body, phrase, passage=True, introduced=introduced)
         if not score or (bare and root and sid in best):
             continue
-        if query.visitor and visitor and "密钥" in body and "密钥" in query.words:
-            score = (*score[:1], score[1] + 4, *score[2:])
+        if query.visitor and hints.guest and "密钥" in body and "密钥" in query.words:
+            score = (*score[:1], score[1] + hints.guest, *score[2:])
         # Select an excerpt independently from the document score. Prefer
         # the named field, the circumstance under which a fault occurred, or
         # the requested verification step over an introductory overview.
@@ -1051,6 +1183,18 @@ def _rank(db, query):
         best[sid] = max(best.get(sid, ()), (*score, *tail))
         literal = query.fields and query.fields.intersection(fields)
         focus = bool(literal or query.context & body)
+        # Prefer the actual command, contact or scope over a paragraph which
+        # merely repeats the section heading, and avoid a footer of links.
+        action = bool(
+            query.grant
+            and any(f.startswith("admin.") for f in fields)
+            or query.contact
+            and hints.contact
+            or hints.command
+            and not query.words & _FAULT
+            and (query.words & _SYSTEMS or "离线" in query.words)
+            and len(query.words & heading) >= 2
+        )
         check = bool(
             query.checks & heading & body and (query.words & body) - heading - page.labels - _COMMON
         )
@@ -1074,13 +1218,17 @@ def _rank(db, query):
         rank = (
             check,
             bool(item),
-            score[1] + 2 * focus + instruction,
+            score[1] + 2 * focus + instruction + 6 * action - 4 * hints.links,
             *score[2:],
             len(query.names) > 1 and query.names <= body,
+            not bare,
+            -start if query.library else 0,
             *tail,
         )
         if sid not in excerpts or rank > excerpts[sid][0]:
             excerpts[sid] = (rank, row)
+        if not bare and not hints.links and len(query.words & body) >= 2:
+            paragraphs[sid, start] = row
     ranked = _strongest(
         [
             (best[sid], (page.asset, excerpts[sid][1] if sid in excerpts else None))
@@ -1088,7 +1236,7 @@ def _rank(db, query):
             if sid in best
         ]
     )
-    return [(a, row.read(db, a) if isinstance(row, Hit) else row) for a, row in ranked]
+    return [(a, _section_excerpt(db, a, row, paragraphs)) for a, row in ranked]
 
 
 def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached, examined=None) -> dict:

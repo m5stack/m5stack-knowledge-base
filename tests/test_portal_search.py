@@ -91,6 +91,118 @@ def test_service_access_tasks_are_specific_to_the_requested_authority(db):
     assert portal.local_request("想借用一台测试设备")
 
 
+def _paired_excerpt(db, docs, question, expected, line, last=None):
+    """The compact index and ordinary FTS must cite the very same verified text."""
+    results = portal.search(db, docs, question, 5)
+    cached = portal.search(db, docs, question, 5, index=portal.DocumentIndex())
+    assert results == cached
+    row = results["results"][0]
+    assert row["citation"] == knowledge._citation(expected, line, last or line), question
+    assert not row.get("review_required")
+    return row
+
+
+def test_reader_limits_are_distinct_from_access_requests_and_authority(db):
+    public = add(
+        db,
+        "read.md",
+        "企业知识库入门",
+        "内网只读无需登录，不能修改资料或创建访问密钥。",
+    )
+    admin = add(
+        db,
+        "manage.md",
+        "知识库身份和权限",
+        "## 登录知识库\n\n访客可登录并向负责人申请创建密钥。普通读者需要写入权限时请联系管理员。"
+        "\n\n### 创建密钥需要哪些权限\n\n操作需要 admin.write 权限。"
+        "\n\n### 为 Agent 创建密钥\n\n选创建密钥，核对普通读者的写入权限。",
+    )
+    docs = [public, admin]
+    _paired_excerpt(db, docs, "访客没登录能创建知识库密钥吗", public, 3)
+    _paired_excerpt(db, docs, "知识库普通读者需要写入权限找谁", admin, 5)
+    _paired_excerpt(db, docs, "签发知识库密钥需要哪些权限", admin, 9)
+
+
+def test_use_a_real_section_instead_of_footers_or_incidental_mentions(db):
+    guide = add(
+        db,
+        "general.md",
+        "企业知识库导航",
+        "## 在哪里找公司服务\n\n打开内部文档，按工具查步骤。"
+        "\n\n## 下载 PDF 原件并核验摘要\n\n确认下载来源，将摘要与文件逐项比较。"
+        "\n\n查阅原文和下载文件 · 管理权限",
+    )
+    other = add(db, "api.md", "知识库接入", "查看知识库服务的步骤，请点击配置。")
+    _paired_excerpt(db, [guide, other], "知识库哪里能看公司服务的步骤", guide, 5)
+    _paired_excerpt(db, [guide, other], "如何核验下载的知识库 PDF 原件", guide, 9)
+
+
+def test_nested_guide_uses_the_first_matching_body_below_a_parent(db):
+    topic = add(
+        db,
+        "topic.md",
+        "知识库排障",
+        "## 能找到文件，为什么搜不到正文\n\n### 附件权限\n\n"
+        "先核对文件类型和正文访问范围。扫描件需核对原件。",
+    )
+    row = _paired_excerpt(db, [topic], "为什么在知识库能找到文件却搜不到正文", topic, 7)
+    assert row["heading"] == "附件权限"
+    assert row["snippet"].startswith("先核对文件")
+
+
+@pytest.mark.parametrize("separator", ["## 无关话题", "### 操作\n\n请联系负责人。", "# 下一章"])
+def test_nested_excerpt_does_not_cross_a_sibling_or_skip_unrelated_text(db, separator):
+    topic = add(
+        db,
+        "topic.md",
+        "知识库排障",
+        f"## 能找到文件，为什么搜不到正文\n\n{separator}\n\n文件和正文可用。",
+    )
+    other = add(db, "other.md", "知识库授权", "文件和正文应分别授权。")
+    index = portal.DocumentIndex()
+    portal.search(db, [other], "文件和正文", 1, index=index)
+    rows = portal.search(db, [topic], "为什么在知识库能找到文件却搜不到正文", 1, index=index)
+    row = rows["results"][0]
+    assert row["review_required"]
+    assert row["citation"] == knowledge._citation(topic, 3, 3)
+
+
+def test_catalog_task_needs_a_matching_visible_and_indexed_service_guide(db):
+    article = add(
+        db,
+        "version.md",
+        "M5Burner 固件与历史版本",
+        "## 查历史版本\n\n请用 versions 检查历史构建。\n\n"
+        "## 在 macOS 核对固件摘要\n\n~~~sh\nshasum -a 256 firmware.bin\n~~~\n\n"
+        "## 找不到固件\n\n目录为空时检查机型和筛选项。",
+    )
+    incidental = add(db, "other.md", "示例教程", "使用 M5Burner 查固件。", aliases=["M5Burner"])
+    docs = [article, incidental]
+    for q, line in [
+        ("M5Burner 怎么查历史版本", 5),
+        ("M5Burner 固件如何在 macOS 核验摘要", 10),
+        ("M5Burner 搜不到固件", 15),
+    ]:
+
+        def authorized(query):
+            return portal.joint_evidence(db, query, lambda page: page is article)
+
+        assert portal.preferred(docs, q, passages=authorized)
+        assert not portal.preferred([incidental], q, passages=authorized)
+        assert not portal.preferred(
+            docs, q, passages=lambda query: portal.joint_evidence(db, query, lambda _: False)
+        )
+        _paired_excerpt(db, docs, q, article, line)
+    assert not portal.preferred(docs, "CoreS3 用 M5Burner 烧录固件", passages=authorized)
+
+
+def test_reference_questions_dont_replace_file_delivery():
+    assert portal.library_help("Agent 如何回读 PDF 页，用什么字段和偏移")
+    assert portal.library_help("知识库是否允许读正文")
+    assert not portal.library_help("发我知识库 PDF 原件")
+    assert not portal.library_help("MCP 读取参数，并下载原件")
+
+
 def test_mixed_script_alias_boundaries_and_longest_match():
     # Keep the simple longest-first implementation as the reference for
     # each alias and its boundaries. The lookup uses separate automata.
