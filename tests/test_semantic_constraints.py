@@ -137,3 +137,100 @@ def test_component_names_and_other_topics_do_not_require_a_reading():
         "What is the current firmware version?",
     ):
         assert guard(query) is None
+
+
+def test_table_headings_and_standalone_condition_columns():
+    pair = {
+        "heading": "工作和待机功耗",
+        "table_header": "| 工作电流 (mA) | 待机电流 (μA) |",
+        "snippet": "| 12.6 | 725 |",
+    }
+    assert guard("工作电流是多少毫安")(pair)
+    assert not guard("工作电流是多少微安")(pair)
+    assert not guard("待机电流是多少毫安")(pair)
+    row = {
+        "heading": "工作和待机功耗",
+        "table_header": "| 状态 | 供电电压 (V) | 电流 (mA) |",
+        "snippet": "| 工作 | 5 | 12.6 |",
+    }
+    assert guard("5V 供电时工作电流是多少毫安")(row)
+    assert not guard("5V 供电时待机电流是多少毫安")(row)
+    assert not guard("12V 供电时工作电流是多少毫安")(row)
+    row = {"table_header": "| 项目 | 读数 |", "snippet": "| 功耗 | 工作：5V@19mA、待机：12V@70µA |"}
+    assert not guard("5V 待机电流是多少微安")(row)
+    assert guard("12V 待机电流是多少微安")(row)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "工作电流是多少（微安）？",
+        "工作电流有多大？请用微安表示。",
+        "What is the operating current in microamps?",
+        "工作时要多少毫瓦？",
+        "在 65℃ 下工作电流是多少？",
+        "最大工作电流是多少毫安？",
+    ],
+)
+def test_unrelated_maximum_and_explicit_unit_or_temperature(question):
+    row = {"snippet": "工作功耗 5V@32mA（最大亮度）"}
+    assert not guard(question)(row)
+    assert guard("How many milliamps does it draw while operating?")(row)
+
+
+def test_component_and_switch_polarity():
+    row = {"snippet": "待机电流 5V@29mA（整机，不包括 DSI 接口屏幕）"}
+    assert not guard("仅屏幕待机电流多少毫安")(row)
+    assert not guard("算上屏幕整机待机电流多少毫安")(row)
+    assert guard("不含屏幕的整机待机电流是多少毫安")(row)
+    row = {"snippet": "待机电流 USB 5V 供电（不带电池）5V@41.7mA"}
+    assert not guard("USB 供电并且装了电池时待机电流多少毫安")(row)
+    row = {"snippet": "待机电流（开关打开）4.2V@30微安"}
+    assert guard("开关打开时待机电流多少微安")(row)
+    assert not guard("开关关闭时待机电流多少微安")(row)
+
+
+def test_partial_counts_need_their_own_explicit_subtotal():
+    sides = guard("想做跑马灯，每边能用几颗灯珠？")
+    row = {"table_header": "| 参数 | 读数 |", "snippet": "| RGB LED | 8 x A123 |"}
+    assert not sides(row)
+    row["snippet"] = "| RGB LED | 8 x A123（两侧各 4 颗） |"
+    assert sides(row)
+    pair = guard("GPIO 输入和输出各有几路？")
+    assert pair({"snippet": "预留 GPIO 扩展能力（2 路输入、4 路输出）"})
+    assert not pair({"snippet": "预留 GPIO 扩展能力（2 路输入、输出可配置）"})
+    assert not pair({"snippet": "音频有 2 路输入和 4 路输出。"})
+    buttons = guard("How many buttons are there?")
+    assert buttons({"snippet": "There are 4 buttons on the top panel."})
+    assert not buttons({"snippet": "There are 4 pins behind the buttons."})
+
+
+def test_each_measurement_needs_its_own_support_at_the_same_level():
+    ctx = {"keys": ["current"], "scoped": True, "rest": "PWM 40% 下噪声和工作电流各是多少"}
+    current, noise = constraints.requirements(ctx)
+    reading = {"table_header": "| 指标 | 测量 |", "snippet": "| 工作功耗 | PWM40%:5V@28mA |"}
+    assert current(reading) and not noise(reading)
+    decibels = {**reading, "snippet": "| 噪音测试 | PWM40%:54dB |"}
+    assert not current(decibels) and noise(decibels)
+    assert not noise({**reading, "snippet": "| 噪音测试 | PWM80%:74dB |"})
+    checks = constraints.requirements({**ctx, "rest": "工作和待机电流分别是多少"})
+    assert len(checks) == 2
+    assert sum(bool(test(reading)) for test in checks) == 1
+
+
+@pytest.mark.parametrize(
+    ("title", "value"),
+    [
+        ("硬件 Socket 数量", "8 路独立硬件 Socket"),
+        ("灯珠数量", "64 颗 (8x8 矩阵)"),
+        ("按键数量", "8 路独立按键输入"),
+        ("通道数", "72 搜索通道"),
+        ("驱动通道数", "4"),
+        ("继电器通道数", "4x (COM, NO 接口)"),
+    ],
+)
+def test_labeled_counts_allow_a_breakdown_but_not_an_unrelated_dimension(title, value):
+    row = {"table_header": "| 规格 | 参数 |", "snippet": f"| {title} | {value} |"}
+    check = guard(title + "是多少？")
+    assert check(row)
+    assert not check({**row, "snippet": f"| {title} | 16 位并口 |"})

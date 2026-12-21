@@ -152,9 +152,13 @@ def _change(result, body, ctx, choices, decision):
         return "structured"
     selected = []
     requires = _requires(ctx)
-    supports = constraints.validator(ctx)
+    checks = constraints.requirements(ctx)
+    supported = {}
     for c, value in zip(choices, decision.scores, strict=True):
-        if value < SUPPORT or (supports and not supports(c.row)):
+        if value < SUPPORT:
+            continue
+        matches = [check for check in checks if check(c.row)]
+        if checks and not matches:
             continue
         if requires:
             source = " ".join(c.row.get(k) or "" for k in ("heading", "table_header", "snippet"))
@@ -162,6 +166,7 @@ def _change(result, body, ctx, choices, decision):
                 continue
         row = dict(c.row, review_required=True)
         c.annotate(row, value)
+        supported[ranking.point(row)] = matches
         selected.append(row)
 
     # In a close cluster prefer the printed specification over prose repeating
@@ -182,6 +187,27 @@ def _change(result, body, ctx, choices, decision):
 
     selected.sort(key=order)
     products = result["resolved_filters"].get("products")
+    if len(checks) > 1:
+        # Require coverage per product. A strong vote for a current reading
+        # cannot replace the requested noise level at the same duty cycle.
+        first = []
+        for product in products or {r["product"] for r in selected}:
+            for check in checks:
+                match = next(
+                    (
+                        r
+                        for r in selected
+                        if r["product"] == product and check in supported[ranking.point(r)]
+                    ),
+                    None,
+                )
+                if not match:
+                    selected = []
+                    break
+                if match not in first:
+                    first.append(match)
+        if selected:
+            selected = first + [r for r in selected if r not in first]
     if products:
         if decision.enough < COVERAGE or any(
             not any(r["product"] == p for r in selected) for p in products

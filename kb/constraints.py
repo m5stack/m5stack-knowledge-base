@@ -14,7 +14,7 @@ from .parsers_facts import _BUTTON_COUNT, _KEY_COUNT, _MIC_COUNT, QUESTIONS
 
 CURRENT_KEYS = {"current", "standby_current", "sleep_current", "mode_current", "read_current"}
 _COUNT_KEYS = {"key_count", "microphone_count", "command_count"}
-_COUNT_ASK = re.compile(r"几[条枚颗只组根]|(?:how many|number of)\b", re.ASCII)
+_COUNT_ASK = re.compile(r"几[条枚颗只组根]|通道数(?!据|字)|(?:how many|number of)\b", re.ASCII)
 _CURRENT_ASK = re.compile(
     r"电流(?!传感器|检测器|芯片|模块)|\bcurrent(?: draw|\s*(?:[?!.]|$)|\s+(?:in|at|of|under)\b)"
     r"|(?:多少|几)\s*(?:[微毫]?安(?!时)|[mμn]?a\b)",
@@ -34,58 +34,191 @@ _STATES = (
     r"平均|\baverage\b",
     r"典型|\btypical\b",
     r"额定|\brated\b",
-    r"最大|上限|\bmax(?:imum)?\b|[≤<]",
+    r"最大(?!亮度|温度|电压|转速|速度)|上限|\bmax(?:imum)?\b(?! (?:brightness|voltage|speed))|[≤<]",
     r"最小|下限|\bmin(?:imum)?\b|[≥>]",
 )
 _COMPONENTS = {"display", "speaker", "microphone", "camera", "wifi", "bluetooth", "mcu", "soc"}
 
 
+_CONDITION = re.compile(
+    r"供电电压|输入电压|电源电压|工作电压|供电方式|测试条件|工况|档位|模式|状态|占空比|"
+    r"\b(?:supply|input voltage|mode|state|setting|duty|pwm|vin|vcc)\b",
+    re.ASCII,
+)
+_MEASUREMENT = re.compile(r"电流|功耗|功率|数量|个数|\b(?:current|power|count)\b", re.ASCII)
+_SECTION_STATE = re.compile("|".join(_STATES), re.ASCII)
+_SIDE = re.compile(
+    r"(?:左右|两|双)(?:两)?[侧边](?:分别|各自|各)|每一?[侧边]|单[侧边]|\b(?:per|each) side\b",
+    re.ASCII,
+)
+
+
+def _parts(value, count):
+    # "、" can join two readings as well as two names.
+    for part in lexical._measurements(value):
+        if not count and len(_READING.findall(lexical._reading(part))) > 1:
+            yield from re.split(r"[、，,]|(?<=\d)[ ]+and[ ]+", part)
+        else:
+            yield part
+
+
+def _column(label, cell):
+    """Only a single scalar inherits the printed unit of its own column."""
+    unit = _UNIT_HEADER.search(label)
+    if unit and re.fullmatch(lexical._NUMBER, cell):
+        return cell + " " + unit[1]
+    if re.fullmatch(lexical._NUMBER, cell) and (match := re.search(r"[( /](mv|v|%|db|rpm)\)?$", label)):
+        return cell + " " + match[1]
+    return cell
+
+
 def _observations(row, *, count):
-    """Pair a value with its own column heading and row label only."""
+    """Pair a reading with its field and unambiguous row conditions only."""
     heading = row.get("heading") or ""
+    # A shared title such as "工作和待机功耗" establishes neither state.
+    if len(set(_SECTION_STATE.findall(lexical._reading(heading)))) > 1:
+        heading = ""
     snippet = row["snippet"]
     if not row.get("table_header"):
         for sentence in lexical._statements(snippet, quantitative=True):
-            # A total on an adjacent device must not inherit a scope
-            # from an earlier clause describing the user's task.
-            for part in re.split("[,，]", sentence) if count else [sentence]:
+            for part in re.split("[,，]", sentence) if count else _parts(sentence, count):
                 yield heading, part
         return
-    labels = _cells(row["table_header"])
+    labels = [lexical._reading(x) for x in _cells(row["table_header"])]
     cells = _cells(snippet)
-    if len(cells) != len(labels) or len(cells) < 2:
+    if len(cells) != len(labels) or not cells:
         return
-    for column, cell in enumerate(cells[1:], 1):
-        context = " ".join((heading, labels[0], cells[0], labels[column]))
-        unit = _UNIT_HEADER.search(lexical._reading(labels[column]))
-        for part in lexical._measurements(cell):
-            if unit and re.fullmatch(lexical._NUMBER, part.strip()):
-                part += " " + unit[1]
-            yield context, part
+    # The first column can itself be a measured value. Never propagate
+    # "工作电流 (mA) | 待机电流 (μA)" from one measurement to the other.
+    shared = []
+    for i, (label, cell) in enumerate(zip(labels, cells, strict=True)):
+        value = _column(label, lexical._reading(cell))
+        if _MEASUREMENT.search(label) or _READING.search(value) or _UNIT_HEADER.search(label):
+            continue
+        if i != 0 and not _CONDITION.search(label):
+            continue
+        if re.search(r"[,、;]|\s/\s", value) or len(technical.points(value)) > 1:
+            continue
+        shared.append((i, label + " " + value))
+    for column, cell in enumerate(cells):
+        context = " ".join([*(s for i, s in shared if i != column), labels[column]])
+        if not _SECTION_STATE.search(context):
+            context = heading + " " + context
+        for part in _parts(cell, count):
+            yield context, _column(labels[column], part.strip())
 
 
 def _unit(name):
     return lexical._SPOKEN_UNITS.get(name.removesuffix("培").removesuffix("特"), name)
 
 
-def _electric(query, current):
+_UNIT_NAMES = {
+    "microamp": "μa",
+    "milliamp": "ma",
+    "amp": "a",
+    "microwatt": "μw",
+    "milliwatt": "mw",
+    "watt": "w",
+}
+_DIMENSION = re.compile(
+    r"\b(" + "|".join(_UNIT_NAMES) + r")(?:ere)?s?\b|"
+    r"([微毫]安|[微毫千]瓦)(?!时)|(?<![a-z0-9_])([mμn]a|[mkμ]w)\b",
+    re.ASCII,
+)
+_TEMPERATURE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*°\s*c\b", re.ASCII)
+_EQUIPMENT = {
+    "battery": r"电池|\bbattery\b",
+    "host": r"主机|\bhost\b",
+    "display": r"(?:dsi\s*接口)?\s*(?:屏幕|显示屏|屏|display|screen)",
+}
+_WITHOUT = re.compile(r"不包括|不包含|不含|不带|未装|不装|未安装|未接入|不接|无|\bwithout")
+_WITH = re.compile(r"包括|包含|算上|含|带|装了|装上|装有|安装|接入|接$|\bwith\b")
+_SWITCH = re.compile(r"开关\s*(?:处于|为)?\s*(打开|开启|接通|关掉|关闭|断开)")
+
+
+def _units(query):
     units = {_unit(s) for s in lexical._SPOKEN.findall(query)}
-    units.update(
-        m[0]
-        for m in lexical._LITERAL.finditer(query)
-        if (len(m[0]) > 1 or re.search(r"(?:多少|几|单位[是为]?|in)\s*$", query[: m.start()]))
-        and not re.search(r"\d\s*$", query[: m.start()])
-    )
+    for name, word, unit in _DIMENSION.findall(query):
+        units.add(_UNIT_NAMES[name] if name else _unit(word or unit))
+    for match in lexical._LITERAL.finditer(query):
+        if re.search(r"(?:多少|几|单位[是为]?|in|\()\s*$", query[: match.start()]):
+            units.add(match[0])
+    return units
+
+
+def _configuration(text):
+    """Distinguish the measured assembly from excluded parts and attachments."""
+    result = set()
+    for name, part in _EQUIPMENT.items():
+        for m in re.finditer(part, text, re.ASCII):
+            prefix = text[max(0, m.start() - 12) : m.start()].rstrip()
+            # Keep each qualifier local to the named part.
+            prefix = re.split(r"[,。;()、]", prefix)[-1]
+            if _WITHOUT.search(prefix):
+                result.add((name, False))
+            elif _WITH.search(prefix):
+                result.add((name, True))
+    for m in _SWITCH.finditer(text):
+        result.add(("switch", m[1] in ("打开", "开启", "接通")))
+    return result
+
+
+def _electric(query, current, units):
     if re.search(r"(?:多少|几|单位[是为]?)\s*(?:毫?安时|m?ah)", query):
         return lambda *_: False
+    configuration = _configuration(query)
+    only = re.search(r"仅|单独|只测|only|alone", query)
+    temperatures = set(_TEMPERATURE.findall(query))
 
-    def matches(_context, value):
+    def matches(context, value):
         found = {_unit(unit) for unit in _READING.findall(value)}
         if current:
             found = {u for u in found if u.endswith("a")}
-        return bool(found) and units <= found
+        if not found or not units <= found:
+            return False
+        evidence = context + " " + value
+        measured = _configuration(evidence)
+        if only and (
+            re.search(r"整机|全机|whole device", evidence)
+            or (measured - {("switch", True), ("switch", False)})
+        ):
+            return False
+        return (
+            configuration <= measured
+            and temperatures <= set(_TEMPERATURE.findall(evidence))
+            and technical.operating_matches(query, evidence)
+        )
 
     return matches
+
+
+_COUNTED = (
+    re.compile(r"灯珠|发光二极管|\bleds?\b", re.ASCII),
+    re.compile(r"按键|按钮|键位|\b(?:keys?|buttons?)\b", re.ASCII),
+    re.compile(r"通道|\bchannels?\b", re.ASCII),
+    re.compile(r"引脚|针脚|\bpins?\b", re.ASCII),
+    re.compile(r"继电器|\brelays?\b", re.ASCII),
+)
+_NUMBERED = r"(?:\d+|一|二|两|三|四|五|六|七|八|九|十|双|单|one|two|three|four|dual|single)"
+_PIECE = r"[个组路条台档级件枚只颗种根]"
+_TOTAL = re.compile(r"数量|个数|键数|接口数|通道数|\b(?:count|quantity)\b", re.ASCII)
+
+
+def _subject(query):
+    noun = lexical._PER.sub("", query)
+    noun = re.split(r"[,;]", noun)[-1]
+    noun = re.sub(r"(?:多少|几)\s*[个条种路台组根颗枚只档级]|数量|个数|how many|number of", "", noun)
+    noun = re.sub(r"一共|总共|总计|带有|配备|有|是什么|是多少|支持|的|请问", "", noun)
+    noun = re.sub(r"\s+(?:are|is|do|does|can|on|in|for)\b.*", "", noun).strip()
+    noun = lexical._MODE.sub("", lexical._COUNT_MODE.sub("", noun)).strip(" ?。!")
+    if not noun:
+        return None
+    for pattern in _COUNTED:
+        if pattern.fullmatch(noun) or pattern.search(noun) and not lexical._CONNECTOR.search(query):
+            return pattern
+    if re.fullmatch("[a-z]+s?", noun):
+        return re.compile(r"\b" + re.escape(noun.removesuffix("s")) + r"s?\b", re.ASCII)
+    return re.compile(re.escape(noun))
 
 
 def _quantity(query, keys):
@@ -98,15 +231,19 @@ def _quantity(query, keys):
     elif "command_count" in keys:
         subject = re.compile("命令|指令|词库")
     else:
-        noun = lexical._PER.sub("", query)
-        noun = re.sub(
-            r"(?:多少|几)\s*[个条种路台组根颗枚只档级]|数量|个数|how many|number of", "", noun
-        )
-        noun = re.sub(r"一共|总共|总计|带有|配备|有|是什么|是多少|支持|的|请问", "", noun)
-        noun = lexical._MODE.sub("", lexical._COUNT_MODE.sub("", noun)).strip(" ?。!")
-        subject = re.compile(re.escape(noun)) if noun else None
+        subject = _subject(query)
 
-    connector = lexical._CONNECTOR.search(query)
+    # A paired request needs a printed count at *each* named direction.
+    if re.search(r"输入(?:与|和|、|及)输出|输出(?:与|和|、|及)输入", query):
+
+        def both(context, value):
+            return ("gpio" not in query or "gpio" in context + value) and all(
+                re.search(lexical._INTEGER + r"\s*[个路]\s*" + side, value)
+                or re.search(side + r"\s*\d+\s*[个路]", value)
+                for side in ("输入", "输出")
+            )
+
+        return both
 
     def matches(context, value):
         if "microphone_count" in keys and _MIC_COUNT.search(value):
@@ -115,21 +252,31 @@ def _quantity(query, keys):
             return True
         if not subject or not subject.search(context + " " + value):
             return False
-        # Digits in a field name (a bus standard, for example) cannot
-        # also be its multiplicity. Preserve the noun for classifiers.
-        if subject.search(value):
-            amount = subject.sub("接口" if connector else "项目", value)
-            if lexical._printed_total(amount, connector):
+        if "gpio" in query and "gpio" not in context + value:
+            return False
+        # Bind an explicit count to the noun, not just anywhere in the
+        # same sentence (e.g. one connector with four pins).
+        for hit in subject.finditer(value):
+            if re.search(
+                r"(?<![a-z0-9_./+-])" + _NUMBERED + r"\s*(?:" + _PIECE + r"|[x×])?\s*$",
+                value[: hit.start()],
+            ):
                 return True
-        elif (
-            lexical._MULTIPLE.search(value)
-            or lexical._POSTFIX.search(value)
-            or re.fullmatch(r"\s*\d+\s*[个组路条台档级件枚只颗]\s*", value)
+            if re.match(r"\s*(?:[x×]|\\?\*)\s*\d+\b", value[hit.end() :], re.ASCII):
+                return True
+        if not subject.search(context):
+            return False
+        # A labelled total may be followed by a dimension or a breakdown,
+        # e.g. "64 颗 (8x8 矩阵)". The first number must itself be a count.
+        if _TOTAL.search(context) and re.match(
+            r"^\s*\d+\s*(?:" + _PIECE + r"|键|通道|搜索通道|$)", value
         ):
             return True
         return bool(
-            re.search(r"数量|个数|键数|接口数|通道数|\b(?:count|quantity)\b", context, re.ASCII)
-            and re.fullmatch(r"\s*\d+\s*", value)
+            lexical._MULTIPLE.search(value)
+            or lexical._POSTFIX.search(value)
+            or re.fullmatch(r"\s*\d+\s*" + _PIECE + r"\s*", value)
+            or re.search(r"每侧\s*(?:配备|带有|有)?\s*" + _NUMBERED + r"\s*" + _PIECE, value)
         )
 
     return matches
@@ -140,23 +287,28 @@ def validator(ctx):
     if ctx.get("procedure"):
         return None
     keys = set(ctx["keys"])
-    query = lexical._reading(ctx["rest"].strip())
+    query = _SIDE.sub("每侧", lexical._reading(ctx["rest"].strip()))
     if "runtime" in keys:
         return None
-    count = bool(keys & _COUNT_KEYS or lexical.asks_count(query) or _COUNT_ASK.search(query))
+    units = _units(query)
+    electric = any(u.endswith(("a", "w")) for u in units)
+    count = not electric and bool(
+        keys & _COUNT_KEYS or lexical.asks_count(query) or _COUNT_ASK.search(query)
+    )
     if count:
         matches = _quantity(query, keys)
     else:
         # "电流传感器" may activate a prefix-based current key while the
         # request is for the sensor model, not for a measured current.
         current = bool(
-            _CURRENT_ASK.search(query)
+            any(u.endswith("a") for u in units)
+            or _CURRENT_ASK.search(query)
             or keys & CURRENT_KEYS
             and not re.search(r"电流(?:传感器|检测器|芯片|模块)", query)
         )
-        if not current and not re.search(r"(?<![低高])功耗|power consumption", query):
+        if not current and not electric and not re.search(r"(?<![低高])功耗|power consumption", query):
             return None
-        matches = _electric(query, current)
+        matches = _electric(query, current, units)
     conditions = [re.compile(s, re.ASCII) for s in _STATES if re.search(s, query, re.ASCII)]
     # A component used to identify a product can be on a separately
     # verified first-hop description. A named part on a scoped request
@@ -174,7 +326,8 @@ def validator(ctx):
 
     def supports(row):
         for label, part in _observations(row, count=count):
-            context, value = lexical._reading(label), lexical._reading(part)
+            context = _SIDE.sub("每侧", lexical._reading(label))
+            value = _SIDE.sub("每侧", lexical._reading(part))
             if not matches(context, value):
                 continue
             evidence = context + " " + value
@@ -190,3 +343,58 @@ def validator(ctx):
         return False
 
     return supports
+
+
+_JOIN = re.compile(r"各|分别|以及|[与和、]|\band\b", re.ASCII)
+_EXTRA = (
+    (r"噪[音声]|\bnoise\b", r"db(?:a|\(a\))?|分贝"),
+    (r"转速|\brpm\b", r"rpm|转/分"),
+)
+
+
+def _companion(query, subject, unit):
+    quantity = re.compile(lexical._NUMBER + r"\s*(?:" + unit + r")(?![a-z])")
+    levels = technical._percentages(query)
+    identifiers = {p for p in lexical._parts(query) if any(c.isdigit() for c in p)}
+
+    def supports(row):
+        for label, part in _observations(row, count=False):
+            if not quantity.search(lexical._reading(part)):
+                continue
+            evidence = lexical._reading(label + " " + part)
+            if (
+                re.search(subject, evidence, re.ASCII)
+                and levels <= technical._percentages(evidence)
+                and identifiers <= lexical._parts(evidence)
+            ):
+                return True
+        return False
+
+    return supports
+
+
+def requirements(ctx):
+    """Separate coordinated readings: each needs its own corroborating observation."""
+    primary = validator(ctx)
+    if not primary:
+        return []
+    query = lexical._reading(ctx["rest"])
+    if not _JOIN.search(query) or not _CURRENT_ASK.search(query):
+        return [primary]
+    checks = [primary]
+    modes = [s for s in _STATES[:3] if re.search(s, query, re.ASCII)]
+    if len(modes) > 1:
+        checks = []
+        for mode in modes:
+            single = query
+            for other in modes:
+                if other != mode:
+                    single = re.sub(other, "", single, flags=re.ASCII)
+            check = validator({**ctx, "rest": single})
+            if not check:
+                return [primary]
+            checks.append(check)
+    for subject, unit in _EXTRA:
+        if re.search(subject, query, re.ASCII):
+            checks.append(_companion(query, subject, unit))
+    return checks
