@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS extracted(
     asset_id TEXT PRIMARY KEY, parser TEXT NOT NULL, text TEXT NOT NULL,
     page_starts TEXT NOT NULL, num_chunks INTEGER NOT NULL, token_count INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS extracted_stats ON extracted(asset_id,parser,num_chunks,token_count);
 CREATE TABLE IF NOT EXISTS chunks(
     id INTEGER PRIMARY KEY, asset_id TEXT NOT NULL, line_start INTEGER NOT NULL,
     line_end INTEGER NOT NULL, page INTEGER, heading TEXT NOT NULL, snippet TEXT NOT NULL
