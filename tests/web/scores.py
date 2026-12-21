@@ -336,6 +336,12 @@ def journey(page, base, auth, provider, output):
     expect(local).to_be_checked()
     response = submit(SEARCH, "Board Seven prose details")
     assert sent[-1]["retrieval"] == "local" and response["retrieval"]["reason"] == "requested"
+    # The Markdown heading and first sentence share a chunk. Only "prose"
+    # belongs to the body, while Board, Seven and Details belong to the title.
+    scores = response["results"][0]["scores"]
+    assert scores["title"] == 0.75 and scores["content"] == 0.25
+    expect(first.locator(".score-details summary")).to_contain_text("标题覆盖 75%")
+    expect(first.locator(".score-details summary")).to_contain_text("正文覆盖 25%")
     first.locator(".score-details summary").press("Enter")
     displayed = first.element_handle()
     refresh = btn(results, "刷新结果")
@@ -394,7 +400,8 @@ def run(browser, width, output):
         auth = seed(store)
         test_models.seed(
             store,
-            text=test_models.DOC + "\n## 产品简介\n\nBoard Seven 配有彩色墨水屏和可更换键盘。\n",
+            # No blank line between the heading and the identifying passage.
+            text=test_models.DOC + "\n## 产品简介\nBoard Seven 配有彩色墨水屏和可更换键盘。\n",
         )
         provider = Provider()
         with (
