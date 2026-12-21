@@ -111,7 +111,7 @@ def ready(asset):
     )
 
 
-def _guides(store, db, user, body, snapshot, collection, examined):
+def _guides(store, db, user, body, snapshot, collection, examined, *, instruction=None):
     filters = body.filters
     if collection == center.INTERNAL:
         from . import portal as engine
@@ -131,6 +131,8 @@ def _guides(store, db, user, body, snapshot, collection, examined):
                 if collection == center.INTERNAL
                 else {}
             )
+            if instruction:
+                options["instruction"] = instruction
             result = engine.search(
                 idx, list(candidates.values()), body.q.strip(), body.limit, **options
             )
@@ -240,26 +242,33 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         # Example pages frequently mention the same class name. A declared
         # API or built-in operation requires evidence from the API manual.
         allowed = ["uiflow2-docs"]
+    lookup = mode == "search" and not (physical or related or body.attribute.strip())
     notes = None
-    if component_notes.COLLECTION in allowed:
+    collection = component_notes.COLLECTION
+    if lookup and collection in allowed:
         # These derived notes are useful for looking up printed register
         # definitions. They must not supply product facts or model inputs.
-        collection = component_notes.COLLECTION
-        if mode == "search" and not (physical or related or body.attribute.strip()):
-            if set(allowed) == {collection}:
-                notes = "explicit"
-            elif component_notes.relevant(body.q):
-                members = by_collection(store, db, [collection], indexed=True)
-                scoped = filter_assets(members, body.filters, body.include_history)
-                notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
+        if set(allowed) == {collection}:
+            notes = "explicit"
+        elif component_notes.relevant(body.q):
+            members = by_collection(store, db, [collection], indexed=True)
+            scoped = filter_assets(members, body.filters, body.include_history)
+            notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
+    # A lookup guide can use a chip as its example. Keep an actual register
+    # match ahead of a bare, identically spelled response field.
+    if (
+        lookup
+        and center.INTERNAL in allowed
+        and not (body.collections or body.filters or body.include_history)
+        and (instruction := portal.guide_request(body.q))
+        and (not notes or instruction == "citation")
+    ):
+        guide = _guides(store, db, user, body, snapshot, center.INTERNAL, None, instruction=instruction)
+        if guide["results"]:
+            return guide
+    if collection in allowed:
         allowed = [collection] if notes else [k for k in allowed if k != collection]
-    protocol_eligible = (
-        mode == "search"
-        and not physical
-        and not related
-        and not body.attribute.strip()
-        and media.PROTOCOLS in allowed
-    )
+    protocol_eligible = lookup and media.PROTOCOLS in allowed
     protocol = protocol_eligible and protocols.explicit(body.q)
     if protocol_eligible and not protocol and protocols.possible_column(body.q):
         # An implicit table question must name a product in an authorized,

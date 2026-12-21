@@ -384,6 +384,70 @@ _INTRO = re.compile(
 )
 
 
+# A chip or file can be the example in a request for lookup instructions.
+# A service name, a component or a generic "how" alone is not enough.
+_METHOD = re.compile(
+    r"(?:怎样|怎么|如何)\s*(?:(?:用|在|通过|让|从|使用|借助)[^,。?;]{0,32}?)?"
+    r"(?:查[找看询]?|搜索?|检索|回读|核对|比对|区分|筛选?|选[择取]?|定位)"
+)
+_READER = re.compile(r"智能体|\b(?:agents?|mcp|search)\b", re.ASCII)
+_EVIDENCE = re.compile(
+    r"(原表|表头|数据列|(?<!序)列号|行号|引用行|证据行|原文行)(?:的?(?:行号?|位置|地址))?"
+)
+_MULTIPLE = re.compile(r"共用|共享|多款|同页|(?:不同|多个)(?:修订|版本|型号)|同一份?文件")
+_DOCUMENT = re.compile(r"结构(?:件|文件)|图纸|选图|同一份?文件")
+_FIELD_HELP = re.compile(
+    r"(?:请问\s*)?(?:(?:返回的?\s*)?(?:字段\s*)?@\s*(?:的\s*)?"
+    r"(?:是什么意思|什么意思|表示什么|含义(?:是什么)?|怎么用|如何用)|什么是\s*@|what does @ mean)[?。]?"
+)
+
+
+def guide_request(q):
+    """Return the evidence to require before preferring an authorized guide."""
+    # Keep the spelling and case of response fields. Do not promote arbitrary
+    # register constants, API calls or a partial identifier to a service name.
+    if field := _FIELD.search(q):
+        prompt = q[: field.start()] + "@" + q[field.end() :]
+        if _FIELD_HELP.fullmatch(fold(prompt).replace("`", "")):
+            return field[0]
+    text = fold(q).rstrip(" ?。!呢")
+    method = _METHOD.search(text)
+    if not method or _DELIVERY.search(text):
+        return None
+    # The object of the question must be an evidence locator or a file
+    # selection. A technical question following a reference stays technical.
+    target = text if method.end() < len(text) else text[: method.start()].rstrip()
+    locations = list(_EVIDENCE.finditer(target))
+    if (
+        locations
+        and locations[-1].end() == len(target)
+        and (_LIBRARY.search(text) or _READER.search(text) or len({m[1] for m in locations}) > 1)
+    ):
+        return "citation"
+    if (
+        _MULTIPLE.search(text)
+        and _DOCUMENT.search(text)
+        and target.endswith(("结构件", "图纸", "选图", "文件"))
+    ):
+        return "selection"
+    return None
+
+
+def _guide_matches(request, asset, row, text):
+    """Require the relevant passage from a visible, indexed library guide."""
+    if not row or not any(_LIBRARY.search(fold(asset.get(key))) for key in ("title", "family")):
+        return False
+    passage = row["heading"] + " " + row["snippet"]
+    if request == "citation":
+        return set(_EVIDENCE.findall(text)) <= set(_EVIDENCE.findall(passage))
+    if request == "selection":
+        # A general note on shared pages cannot stand in for instructions
+        # about the requested kind of original.
+        kinds = set(_DOCUMENT.findall(text))
+        return bool(_MULTIPLE.search(passage) and all(kind in passage for kind in kinds))
+    return request in _FIELD.findall(row["snippet"])
+
+
 def library_help(text):
     text = fold(text)
     return bool(
@@ -406,13 +470,15 @@ def tool_name(q):
     return match[2] if match else None
 
 
-def local_request(q: str) -> bool:
+def local_request(q: str, *, include_lookup=True) -> bool:
     text = fold(q)
     return bool(
         _LOCAL.search(text)
         or _workspace_privacy(text)
         or _TOOL_PAIR.fullmatch(text)
         or library_help(text)
+        or include_lookup
+        and guide_request(q)
         or _SCORING.search(text)
         or (_RESERVATION.search(text) and _DEVICE.search(text))
     )
@@ -1268,11 +1334,19 @@ def _rank(db, query):
     return [(a, row.read(db, a) if isinstance(row, Hit) else row) for a, row in ranked]
 
 
-def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached, examined=None) -> dict:
+def search(
+    db, assets: list[dict], q: str, limit: int, *, index=_uncached, examined=None, instruction=None
+) -> dict:
     """One original, revision-bound excerpt per page, with no path or URL enrichment."""
     if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(q, str) or len(q) > 2048:
         raise ValueError("Invalid question or limit")
-    query = _Query(assets, q, index)
+    if instruction and _FIELD.fullmatch(instruction):
+        # A literal field can also look like a tool name. It need not be a
+        # standalone code span: the guide may show it with an example value.
+        query = _Query(assets, instruction, index)
+        query.tool = None
+    else:
+        query = _Query(assets, q, index)
     if query.directory:
         ranked = [(page.asset, None) for page in query.directory_pages()]
     elif not q.strip() or query.local and not query.words:
@@ -1283,6 +1357,8 @@ def search(db, assets: list[dict], q: str, limit: int, *, index=_uncached, exami
             ranked = examined.pop((query.raw, tuple(p.asset["asset_id"] for p in query.pages)), None)
         if ranked is None:
             ranked = _rank(db, query) if query.pages and query.words else []
+    if instruction:
+        ranked = [(a, row) for a, row in ranked if _guide_matches(instruction, a, row, query.raw)]
     results = []
     for asset, row in ranked:
         row = row or center_search._introduction(db, asset)

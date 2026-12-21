@@ -90,7 +90,7 @@ def _file_request(q):
     # Dotted API names and version numbers also look like filenames.
     if named_file(q, hints) or design_delivery(q):
         return True
-    if center_search.intent(q) or portal.local_request(q):
+    if center_search.intent(q) or portal.local_request(q, include_lookup=False):
         return False
     if hints.get("kind") == "document" and not re.search(r"下载|文件|原件", q):
         return False
@@ -122,6 +122,8 @@ def _implicit_file(store, db, user, scope, body):
     # A download guide describes how to obtain something. Returning its
     # Markdown file as the requested deliverable would be misleading.
     if not scope and center.INTERNAL in user.allowed("search"):
+        if not (body.filters or body.include_history) and portal.guide_request(q) == "selection":
+            return False
         if portal.tool_name(q):
             # A real tool can have "firmware" or "pdf" in its name. Check
             # only guides searchable by this caller, with all filters intact.
