@@ -12,7 +12,7 @@ import json
 import os
 import re
 import subprocess
-from collections import Counter, defaultdict
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Literal
@@ -214,7 +214,9 @@ def _changes(store, bundle, heads, current, dependencies, approval):
     for name, row in heads.items():
         if row["source_rev"] not in [bundle.target, *bundle.parents]:
             blocked.append({"reason": "unexpected_snapshot", "source": name})
-    ownership = defaultdict(list)
+    # A complete, non-empty catalog may put all products under one owner.
+    # The other still needs a checkpoint, including after an approved removal.
+    ownership = {name: [] for name in SOURCES}
     changes = []
     writes = {}
     for page in bundle.pages:
@@ -283,6 +285,7 @@ def _changes(store, bundle, heads, current, dependencies, approval):
         "target": bundle.target,
         "previous": {s: r["source_rev"] for s, r in heads.items()},
         "selected": len(paths),
+        "source_counts": {name: len(owned) for name, owned in ownership.items()},
         "unchanged": sum(map(len, ownership.values())) - len(changes),
         "skipped": bundle.skipped,
         "counts": dict(Counter(c["action"] for c in changes)),
