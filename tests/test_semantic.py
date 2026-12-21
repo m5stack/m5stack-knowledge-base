@@ -127,6 +127,16 @@ def test_same_search_over_http_and_mcp_with_header_and_scoped_egress(live):
     assert len(probe.requests) == 2 and not rt.usage.today()["failed"]
 
 
+def test_missing_document_title_is_a_damaged_index_not_a_bad_query(live, store):
+    client, probe, _ = live
+    with store.connect(index=True) as db:
+        db.execute("DELETE FROM titles WHERE kind='document'")
+    result = ask(client, "Board Seven 的产品重量")
+    assert result["degraded"] == "index_unavailable"
+    assert result["outcome"] == "insufficient_evidence" and result["results"] == []
+    assert not probe.requests
+
+
 def test_auto_does_not_spend_on_exact_facts_and_semantic_preserves_them(live):
     client, probe, _ = live
     q = "Board Seven 的产品重量"

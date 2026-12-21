@@ -127,7 +127,6 @@ def _allowed(row, denied, required):
         or len(snippet) > MAX_EVIDENCE
         or _HEADER.fullmatch(snippet)
         or not _BODY.search(snippet)
-        or not titles.public_text(snippet)
     ):
         return False
     if required:
@@ -168,11 +167,13 @@ def _anchors(nodes, similarities):
 
 def _contexts(idx, rows):
     """Expose an exact, complete Markdown table header together with its data row."""
+    # Read the header map first. Starting from every chunk and joining only
+    # on asset_id turns each table into a quadratic scan on some SQLite builds.
     keys = {key[0] for key in rows}
     matches = idx.execute(
         """
         SELECT t.asset_id,t.line,t.header_line,c.snippet
-        FROM table_headers t JOIN chunks c
+        FROM table_headers t CROSS JOIN chunks c
         ON t.asset_id=c.asset_id AND t.header_line=c.line_start
         WHERE t.asset_id IN (SELECT value FROM json_each(?))
         AND c.line_start=c.line_end
@@ -195,7 +196,7 @@ def printed_modes(idx, scope):
     """Recognize a literal first cell only within an identified product's own table."""
     rows = idx.execute(
         """
-        SELECT c.snippet FROM table_headers t JOIN chunks c
+        SELECT c.snippet FROM table_headers t CROSS JOIN chunks c
         ON t.asset_id=c.asset_id AND t.line=c.line_start
         WHERE t.asset_id IN (SELECT value FROM json_each(?)) AND c.line_start=c.line_end
         LIMIT ?
@@ -238,6 +239,7 @@ def pool(idx, scope, rest, required, results, nodes, similarities):
             row["table_header"] = text
         c = Candidate(row)
         bind(c)
+        # Check the exact serialized evidence, including the snippet, once.
         if not titles.public_text(c.text):
             continue
         options[key] = c
