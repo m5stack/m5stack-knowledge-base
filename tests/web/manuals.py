@@ -82,6 +82,22 @@ def button(scope, label):
     return scope.get_by_role("button", name=label, exact=True)
 
 
+def discard_session(page, origin):
+    # Use the same pinned TLS transport as the page. Playwright's separate
+    # APIRequestContext does not use Chromium's public-key trust list and
+    # could hide the original test failure behind a certificate error.
+    if not page.url.startswith(origin + "/") or not any(
+        c["name"] == "kb_session" for c in page.context.cookies(origin)
+    ):
+        return
+    status = page.evaluate("""async () => (await fetch('/api/v1/session', {
+        method: 'DELETE', credentials: 'same-origin', redirect: 'error',
+        headers: {'X-KB-Request': 'web'}
+    })).status""")
+    assert status in (200, 401)
+    assert not any(c["name"] == "kb_session" for c in page.context.cookies(origin))
+
+
 def verify_source(citation, model, line):
     assert citation["collection"] == "products-docs"
     assert citation["source_rev"] == DOCS and citation["sha256"] == model.sha256
@@ -226,9 +242,14 @@ def exercise(page, stage, shots):
             assert source == verify_source(selected[chosen], chosen, chosen.link)
             evidence = results.locator(".cross-evidence .evidence")
             expect(evidence).to_have_count(1)
-            expect(evidence.locator("h3")).to_contain_text(chosen.name + " · ")
+            assert fact["title_source"]["document"] == chosen.name
+            assert fact["title_source"]["field"] == "图像传感器"
+            assert fact["title"] == f"{chosen.name} › 规格参数 › 图像传感器"
+            expect(evidence.locator("h3")).to_have_text(fact["title"])
             expect(evidence.locator(".fact-value")).to_have_text(PART)
-            expect(evidence.locator("summary")).to_contain_text(f"第 {chosen.spec} 行")
+            expect(evidence.locator(".score-details summary")).to_contain_text("标题覆盖")
+            expect(evidence.locator(".score-details summary")).to_contain_text("正文覆盖")
+            expect(evidence.locator(".citation summary")).to_contain_text(f"第 {chosen.spec} 行")
             if number == 1:
                 shot("evidence")
             stage[0] = case + "-spec-line"
@@ -332,10 +353,7 @@ def probe(browser, width, origin, stage, shots):
         return report
     finally:
         try:
-            if page.url.startswith(origin + "/") and page.locator("#account:not(.guest)").is_visible():
-                context.request.delete(
-                    origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
-                )
+            discard_session(page, origin)
         finally:
             context.close()
 

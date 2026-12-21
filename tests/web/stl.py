@@ -23,10 +23,10 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 if __package__:
-    from .manuals import launch_args
+    from .manuals import discard_session, launch_args
     from .usability import ORIGIN, STATIC, Fixture, button
 else:
-    from manuals import launch_args
+    from manuals import discard_session, launch_args
     from usability import ORIGIN, STATIC, Fixture, button
 
 CORES3 = "e113f76db8d829b8737cfcc79c1835fa98274a9fc828ef5df5173b1c9c58e585"
@@ -458,14 +458,8 @@ def run(browser, args, width, stage):
         }
     finally:
         try:
-            if (
-                args.live
-                and page.url.startswith(origin + "/")
-                and page.locator("#account:not(.guest)").is_visible()
-            ):
-                context.request.delete(
-                    origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
-                )
+            if args.live:
+                discard_session(page, origin)
         finally:
             context.close()
 

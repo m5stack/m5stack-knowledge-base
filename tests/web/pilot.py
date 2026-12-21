@@ -20,6 +20,11 @@ from playwright.sync_api import expect, sync_playwright
 
 from ops.prepare_pilot import COMMITS, DOCS, MECH
 
+if __package__:
+    from .manuals import discard_session
+else:
+    from manuals import discard_session
+
 
 def chromium_args():
     """Trust just the known site public key for a private self-signed deployment."""
@@ -443,12 +448,11 @@ def main(args, stage):
             expect(page.locator("#login:visible, #guest-login:visible")).to_have_count(1)
             print(json.dumps(report, ensure_ascii=False, indent=2))
         finally:
-            if page.url.startswith(origin + "/") and page.locator("#account:not(.guest)").is_visible():
-                context.request.delete(
-                    origin + "/api/v1/session", headers={"X-KB-Request": "web"}, max_redirects=0
-                )
-            context.close()
-            browser.close()
+            try:
+                discard_session(page, origin)
+            finally:
+                context.close()
+                browser.close()
 
 
 if __name__ == "__main__":
