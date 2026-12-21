@@ -1313,7 +1313,17 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             return False
     if intent.terms:
         grouped = row.get("media", {}).get("grouped")
-        targeted = intent.purpose == "template" or filters.get("role") == "gallery"
+        attachment = filters.get("role") in {"dimension", "pinout", "gallery", "manual"}
+        # A missing primary device may still be a word in its accessory's
+        # name. Do not establish ownership from that word or a file path.
+        if (
+            attachment
+            and row.get("media")
+            and not intent.products
+            and not filters.keys() & {"product", "sku", "subject", "path", "filename", "asset_id"}
+        ):
+            return False
+        targeted = intent.purpose == "template" or attachment
         if targeted:
             # A caption can repeat a shorter model name or contain words
             # like "product". Neither establishes a missing edition.

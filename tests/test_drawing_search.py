@@ -133,6 +133,27 @@ def test_shared_caption_cannot_be_turned_into_a_single_sku_by_substring():
     assert catalog.select_files([drawing], {"q": "PanelX 主板原理图"})["results"] == [drawing]
 
 
+def test_an_accessory_name_cannot_establish_ownership_of_the_device_manual():
+    for role in ("dimension", "pinout", "manual", "gallery"):
+        row = record(
+            "accessory",
+            collection=media.PDFS,
+            kind="document",
+            product="PanelX Keyboard",
+            subject="PanelX Keyboard",
+            path="X005/PanelX Keyboard.pdf",
+            sku="X005",
+            role=role,
+            media={"grouped": False},
+        )
+        for assets in ([row], catalog.CatalogView([row])):
+            for q in ("PanelX", "Panel", "X00"):
+                assert not catalog.select_files(assets, {"q": q, "filters": {"role": role}})["results"]
+            assert catalog.select_files(assets, {"q": "PanelX Keyboard", "filters": {"role": role}})[
+                "results"
+            ] == [row]
+
+
 def test_whole_member_is_a_constraint_even_when_no_specific_edition_is_indexed():
     def drawing(code, name, *, grouped=False):
         return record(
