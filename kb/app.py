@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import time
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -73,10 +74,17 @@ def create_app(store: Store | None = None):
 
     @asynccontextmanager
     async def lifespan(app):
-        try:
+        with closing(store.models), ExitStack() as idle:
+            # Avoid a last-close WAL checkpoint between auth, lookup and audit.
+            # Finish the read immediately. No request ever uses this connection.
+            try:
+                manifest = idle.enter_context(store.connect())
+                manifest.execute("PRAGMA busy_timeout=0")
+                manifest.execute("PRAGMA user_version").fetchall()
+            except sqlite3.Error:
+                # Optional optimization only. Leave health checks on the live path.
+                idle.close()
             yield
-        finally:
-            store.models.close()
 
     app = FastAPI(
         title="M5Stack Knowledge Base",
