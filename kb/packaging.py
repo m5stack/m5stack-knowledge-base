@@ -22,7 +22,7 @@ _BOX_HEADING = re.compile(
 
 def asks_contents(text):
     return bool(_INCLUDED.search(text)) and not re.search(
-        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|\b(?:weight|dimensions|capacity|size|voltage)\b",
+        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|量程|范围|温度|几度|精度|分辨率|\b(?:weight|dimensions|capacity|size|voltage|range|temperature|accuracy)\b",
         text,
         _FLAGS,
     )

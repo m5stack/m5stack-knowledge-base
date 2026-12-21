@@ -164,8 +164,19 @@ def media_terms(q):
             text,
             True,
         )
-    if _PROTOCOL.search(q) and _ASK.search(q) and not _PDF.search(q):
-        return {PROTOCOLS}, {}, re.sub("协议|文档|文件", " ", q), True
+    if (
+        _PROTOCOL.search(q)
+        and _ASK.search(q)
+        and not _PDF.search(q)
+        and not re.search(
+            r"是多少|是什么|哪(?:个|种)|几位|波特率|地址|0x[0-9a-f]+|\b(?:what|which|address|baud)\b",
+            q,
+            _FLAGS,
+        )
+    ):
+        from .protocols import file_terms
+
+        return {PROTOCOLS}, {}, file_terms(q), True
     return None
 
 
@@ -340,7 +351,7 @@ def pdf_candidates(assets, q):
     if _HANDBOOK.search(text):
         selected["role"] = "manual"
         text = _HANDBOOK.sub(" ", text)
-    elif _BLOCK_DIAGRAM.search(text):
+    elif _BLOCK_DIAGRAM.search(text) and not (exact and _LOCATION.search(text)):
         selected["role"] = "block_diagram"
         text = _BLOCK_DIAGRAM.sub(" ", text)
     elif _SCHEMATIC.search(text):
@@ -350,12 +361,13 @@ def pdf_candidates(assets, q):
     rows = catalog.filter_assets(rows, selected, True)
     if not rows:
         return [], text, selected
-    products, _, rest = catalog.shared_target(rows, text)
+    products, target, rest = catalog.shared_target(rows, text)
     if products:
-        if len(products) != 1:
-            return [], text, selected
         hints = catalog.resolve_query(rows, text)
-        selected["product"] = products[0]
+        if len(products) == 1:
+            selected["product"] = products[0]
+        elif not hints.get("sku") or target.casefold() != hints["sku"].casefold():
+            return [], text, selected
         for field in ("sku", "version", "hardware_version"):
             if field in hints:
                 selected[field] = hints[field]
@@ -460,7 +472,7 @@ def page_hits(db, assets, request, limit):
                     }
                 )
     elif n is None and rows:
-        text = re.sub("提到|可以找到|哪一页写了|有关于|写着", " ", text)
+        text = re.sub("提到|可以找到|(?:能|可)?找到|哪一页写了|有关于|写着", " ", text)
         hits, count = knowledge._page_evidence(
             db, {a["asset_id"]: a for a in rows}, text, limit, bound=True
         )

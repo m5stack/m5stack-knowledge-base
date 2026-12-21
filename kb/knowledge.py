@@ -423,7 +423,7 @@ def _passages(
     support=None,
     method=None,
     pages=False,
-    example_literal=None,
+    preferred_literal=None,
 ):
     guide = None if only_first or support or method else uiflow.focus(assets, q, required)
     if guide:
@@ -593,8 +593,8 @@ def _passages(
                     bool(direct and direct[1] != method),
                     bool(direct and asset.get("locale") == "zh_CN"),
                 )
-            elif example_literal:
-                priority = (not bool(example_literal.search(row["snippet"])),)
+            elif preferred_literal:
+                priority = (not bool(preferred_literal.search(row["snippet"])),)
             elif guide:
                 priority = guide.priority(row)
             return priority, -score, row["asset_id"], row["id"]
@@ -1260,7 +1260,9 @@ def query(
                 only_first=not q.strip() or (not terms and names),
                 required=required,
                 method=method,
-                example_literal=uiflow.numeric_example(spelling) if api_scope and not method else None,
+                preferred_literal=uiflow.numeric_example(spelling)
+                if api_scope and not method
+                else None,
             )
         if wants_fact or raw_count:
             # Lexical mentions are useful leads but not proof of a specification.

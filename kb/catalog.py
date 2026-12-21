@@ -72,8 +72,13 @@ def _value(asset: dict, key: str) -> str:
     return asset.get(key) or ""
 
 
+def _shared(asset):
+    """An explicitly shared document only binds the declared product and SKU pairs."""
+    return asset.get("product_sources") or asset.get("protocol_sources")
+
+
 def _skus(asset: dict) -> list[str]:
-    if sources := asset.get("product_sources"):
+    if sources := _shared(asset):
         # Only for recognizing whole labels. Filtering uses each original pair.
         return [source["sku"] for source in sources]
     # A catalog entry may list multiple accepted SKUs, e.g. C145/K145.
@@ -136,7 +141,7 @@ class CatalogView(tuple):
                 self.subject_rows[subject].add(i)
                 self.subjects.append((_fold(subject), subject, row.get("kind") == "firmware"))
             owners = {p for p in (row.get("product"), *(row.get("related_products") or ())) if p}
-            owners.update(s["product"] for s in row.get("product_sources") or ())
+            owners.update(s["product"] for s in _shared(row) or ())
             for owner in owners:
                 name = _fold(owner)
                 self.owners[name].add(i)
@@ -166,7 +171,7 @@ class CatalogView(tuple):
         names = {product, *self.aliases.get(product, ())} if product else set()
         positions = set(self.codes.get(sku, ())) if sku else set()
         for i in positions:
-            for source in self[i].get("product_sources") or (self[i],):
+            for source in _shared(self[i]) or (self[i],):
                 if source.get("product"):
                     names.add(_fold(source["product"]))
         for name in names:
@@ -272,7 +277,7 @@ def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[
                 bind(canonical, _fold(related), related)
                 if not related.isascii():
                     bind(names, _spelling(related), related)
-            for source in asset.get("product_sources") or ():
+            for source in _shared(asset) or ():
                 model = source["product"]
                 bind(canonical, _fold(model), model)
                 bind(names, _fold(source["sku"]), model)
@@ -467,8 +472,8 @@ def _versions(
             # sharing the same subject and family.
             row.get("product") if separate_products else None,
             # A release for another SKU cannot supersede this shared manual.
-            frozenset((_fold(s["product"]), _fold(s["sku"])) for s in row["product_sources"])
-            if row.get("product_sources")
+            frozenset((_fold(s["product"]), _fold(s["sku"])) for s in _shared(row))
+            if _shared(row)
             else None,
             row.get("role"),
             row.get("locale"),
@@ -498,8 +503,8 @@ def _filter(
         for row in assets:
             canonical = _fold(row.get("product"))
             direct |= canonical == product
-            if product and row.get("product_sources"):
-                direct |= any(_fold(s["product"]) == product for s in row["product_sources"])
+            if product and _shared(row):
+                direct |= any(_fold(s["product"]) == product for s in _shared(row))
             if canonical and product and not canonical.isascii() and _spelling(canonical) == product:
                 names.add(canonical)
             if product and (
@@ -511,7 +516,7 @@ def _filter(
             if canonical and product and any(_fold(a) == product for a in row.get("aliases") or []):
                 names.add(canonical)
             if sku:
-                for source in row.get("product_sources") or (row,):
+                for source in _shared(row) or (row,):
                     owner = _fold(source.get("product"))
                     if not owner:
                         continue
@@ -537,7 +542,7 @@ def _filter(
     for row in assets:
         if path and path not in {_fold(row.get("path")), _fold(row.get("path_in_repo"))}:
             continue
-        if (product or sku) and (sources := row.get("product_sources")):
+        if (product or sku) and (sources := _shared(row)):
             # Keep identity, explicit filters and query aliases on the same relationship.
             # A SKU known from a different document never grants a new binding here.
             matches = {
@@ -1189,7 +1194,7 @@ def select_files(assets: list[dict], request: dict) -> dict:
         # One common manual may cover all named products. A drawing for
         # just one of the requested products cannot stand for both.
         row = rows[0]
-        covered = {row.get("product"), *(r["product"] for r in row.get("product_sources") or [])}
+        covered = {row.get("product"), *(r["product"] for r in _shared(row) or [])}
         if related or row.get("kind") == "datasheet":
             covered.update(row.get("related_products") or [])
         if any(not covered.intersection(t) for t in intent.joint_targets):

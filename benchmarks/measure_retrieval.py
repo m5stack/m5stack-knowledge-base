@@ -42,6 +42,8 @@ REASONS = frozenset(
         "files",
         "internal_docs",
         "docs_center",
+        "product_protocol",
+        "pdf_pages",
         "disabled",
         "scope",
         "clarification",

@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import center, knowledge, literal, media, semantic, titles, uiflow, variants
+from . import center, knowledge, literal, media, protocols, semantic, titles, uiflow, variants
 from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
@@ -186,6 +186,16 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         # Example pages frequently mention the same class name. A declared
         # API or built-in operation requires evidence from the API manual.
         allowed = ["uiflow2-docs"]
+    protocol = (
+        mode == "search"
+        and not physical
+        and not related
+        and not body.attribute.strip()
+        and media.PROTOCOLS in allowed
+        and protocols.explicit(body.q)
+    )
+    if protocol:
+        allowed = [media.PROTOCOLS]
     if center.GUIDES.intersection(allowed):
         # Tutorials are evidence for instructions. Code examples, sample
         # credentials and threshold values cannot establish a hardware fact.
@@ -207,11 +217,11 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     physical = physical and any(
         a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
     )
-    series = None if physical else knowledge.series_in_query(rows, body.q)
+    series = None if physical or protocol else knowledge.series_in_query(rows, body.q)
     # Do not discard suffix variants before the model clarification step.
     partial = (
         None
-        if physical
+        if physical or protocol
         else variants.partial_family(
             rows,
             body.q,
@@ -225,7 +235,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         rows = [a for a in rows if knowledge._owner(a) in partial[0]]
     elif series:
         rows = filter_assets(rows, {"series": series}, body.include_history)
-    else:
+    elif not protocol:
         names = names_in_query(rows, body.q)
         if rows and body.q and (body.filters.get("product") or body.filters.get("sku")):
             # Resolving only within a filter can hide a different named model.
@@ -259,6 +269,9 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             if physical:
                 result = media.page_hits(idx, list(candidates.values()), body.model_dump(), body.limit)
                 result["retrieval"] = semantic.local(body.retrieval, "pdf_pages")
+            elif protocol:
+                result = protocols.search(idx, list(candidates.values()), body)
+                result["retrieval"] = semantic.local(body.retrieval, "product_protocol")
             else:
                 result = knowledge.query(
                     idx,

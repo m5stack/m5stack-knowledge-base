@@ -111,6 +111,13 @@ def _implicit_file(store, db, user, scope, q):
 def _pair(q):
     """One question plus one independent deliverable, in either order."""
     q = q.strip("，,；;。?？ \t\r\n")
+    if (
+        re.search("旧版|历史版", q)
+        and re.search(r"\.pdf\b", q, re.ASCII | re.IGNORECASE)
+        and not _QUESTION.search(q)
+        and not requested_keys(q, "")
+    ):
+        return None
     if not (
         _FILE.search(q)
         or _FILE_TARGET.search(q)
