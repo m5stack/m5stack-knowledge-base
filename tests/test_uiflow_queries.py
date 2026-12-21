@@ -304,3 +304,308 @@ def test_no_implicit_hardware_scope_for_explicit_units_or_other_collections(libr
     )
     assert not find("UIFlow2 MissingSensor77 读取加速度")["results"]
     assert not find("ESP32-S3 支持 Wi-Fi 6 吗", allowed=[built_in, external])["results"]
+
+
+# Exercise the same text layouts as the public API guide. Controller labels
+# and capabilities are fixture data and must be taken from the current table.
+MATRIX = """# Button
+
+    | Controller | BtnA | BtnB | BtnC | BtnPWR |
+    | Orchid7    | |S|  |      | |S|  | |S|    |
+    | Orchid7 XS |      | |S|  |      |        |
+    | Unit Iris2 | |S|  |      |      |        |
+
+"""
+BUTTONS = (
+    "isPressed",
+    "wasPressed",
+    "isReleased",
+    "wasReleased",
+    "isHolding",
+    "wasHold",
+    "wasClicked",
+    "wasSingleClicked",
+    "wasDoubleClicked",
+    "setCallback",
+    "removeCallback",
+)
+
+
+def button_manual(zh=False):
+    intro = "说明 · " if zh else ""
+    return ("# Button\n\n" if zh else MATRIX) + "\n\n".join(
+        f"### {intro}Button.{name}()\n\nExplanation {i}." for i, name in enumerate(BUTTONS)
+    )
+
+
+@pytest.mark.parametrize(
+    "q,method,locale",
+    [
+        ("UIFlow2 怎么知道 BtnA 现在被按下了？", "isPressed", "zh_CN"),
+        ("Which method tells me whether button C is pressed in UIFlow 2.0?", "isPressed", "en"),
+        ("UIFlow2 检测按键 A 从松开变成按下的事件", "wasPressed", "zh_CN"),
+        ("UIFlow2 how to check if BtnB was just pressed?", "wasPressed", "en"),
+        ("UIFlow2 读取 B 键的当前松开状态", "isReleased", "zh_CN"),
+        ("How do I detect when BtnA was released in UIFlow2?", "wasReleased", "en"),
+        ("UIFlow2 如何检测 BtnA 正在长按？", "isHolding", "zh_CN"),
+        ("UIFlow2 检测按键长按事件", "wasHold", "zh_CN"),
+        ("UIFlow2 判断 BtnA 还在长按", "isHolding", "zh_CN"),
+        ("How do I determine whether button A is pressed in UIFlow2?", "isPressed", "en"),
+        ("How do I detach a callback from BtnB in UIFlow2?", "removeCallback", "en"),
+        ("UIFlow2 detect each short click on button A", "wasClicked", "en"),
+        ("UIFlow2 确认一次单击按钮的方法", "wasSingleClicked", "zh_CN"),
+        ("UIFlow2 double click on BtnB", "wasDoubleClicked", "en"),
+        ("UIFlow2 为 BtnC 注册长按回调", "setCallback", "zh_CN"),
+        ("UIFlow2 how to remove the callback for button B?", "removeCallback", "en"),
+    ],
+)
+def test_button_state_event_and_callback_are_distinct(library, q, method, locale):
+    add, find = library
+    add("### Button.isPressed()\n\nWrong class", subject="Button", family="unit")
+    add("### Button.wasPressed()\n\nMisleading sample", subject="Button", role="example")
+    guides = {
+        lang: add(button_manual(lang == "zh_CN"), subject="Button", locale=lang)
+        for lang in ("en", "zh_CN")
+    }
+    assert uiflow.explicit(q)
+    hit = find(q)["results"][0]
+    assert hit["citation"]["asset_id"] == guides[locale]["asset_id"]
+    assert hit["heading"].endswith(f"Button.{method}()")
+    assert hit["snippet"] == f"Explanation {BUTTONS.index(method)}."
+
+
+def test_button_qualified_calls_and_supported_board_must_share_authorized_revision(library):
+    add, find = library
+    matrix = add(button_manual(), subject="Button")
+    other = add(button_manual(True), subject="Button", locale="zh_CN")
+    q = "UIFlow2 中用哪个方法判断 Orchid7 XS 的 BtnB 是否按下？"
+    hit = find(q, limit=2)
+    first, proof = hit["results"]
+    assert first["citation"]["asset_id"] == other["asset_id"] and "Button.isPressed" in first["heading"]
+    assert proof["citation"]["asset_id"] == matrix["asset_id"] and "Orchid7 XS" in proof["snippet"]
+    assert find(q, limit=1)["results"] == [first]
+    assert not find(q, allowed=[other])["results"]
+    assert not find(q, allowed=[matrix | {"indexed_revision": 0}, other])["results"]
+    other["source_rev"] = "a" * 40
+    matrix["source_rev"] = "b" * 40
+    assert find(q)["results"][0]["citation"]["asset_id"] == matrix["asset_id"]
+    direct = find("UIFlow2 M5.BtnC.wasPressed() 的返回值")["results"][0]
+    assert direct["snippet"] == "### Button.wasPressed()"
+    for named in (
+        "UIFlow2 在 Orchid7 上用 BtnA 的 isPressed() 怎么判断？",
+        "How do I check Button.isPressed() on Unit Iris2 using UIFlow2?",
+    ):
+        call, table = find(named, limit=2)["results"]
+        assert call["snippet"] == "### Button.isPressed()" and "Controller" in table["snippet"]
+    assert (
+        "Button.isPressed"
+        in find("UIFlow2 在 Unit Iris2 上如何判断 BtnA 按下？")["results"][0]["heading"]
+    )
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "UIFlow2 在 Orchid7 上怎么判断 BtnB 被按下？",
+        "UIFlow2 在 Orchid7 XS 上怎么判断 BtnA 被按下？",
+        "UIFlow2 在 Orchid7 X 上怎么判断 BtnB 被按下？",
+        "UIFlow2 在 Orchid7 X 上怎么判断 BtnA 被按下？",
+        "UIFlow2 在 Orchid7 Y 上怎么判断 BtnA 被按下？",
+        "UIFlow2 在 Orchid7 A 上怎么判断 BtnA 被按下？",
+        "UIFlow2 在 Orchid7 增强版上怎么判断 BtnA 被按下？",
+        "UIFlow2 检测 BtnA 按下的时长要用什么？",
+        "UIFlow2 按钮电压是几伏？",
+        "UIFlow2 怎么检测 Orchid7 v99 的 BtnA 双击？",
+        "UIFlow2 如何判断 BtnQ 被按下？",
+        "UIFlow2 Orchid7 BtnA.isPressedExtended()",
+        "UIFlow2 M5.BtnX.wasReleased()",
+        "UIFlow2.1 如何判断 BtnA 按下？",
+        "UIFlow 1.0 Button.wasPressed()",
+        "UIFlow 2.0.1 Button.isPressed",
+        "UIFlow2 的 Button.isPressed() 和 Button.wasPressedPlus() 有什么不同？",
+    ],
+)
+def test_unknown_releases_models_slots_or_methods_are_not_other_apis(library, q):
+    add, find = library
+    add(button_manual() + "\n\nRead isPressed() and wasPressed() separately.", subject="Button")
+    assert not find(q)["results"]
+
+
+def test_comparison_requires_one_passage_explaining_both_methods(library):
+    add, find = library
+    add(button_manual(), subject="Button")
+    q = "UIFlow2 Button.isPressed() 和 Button.wasPressed() 有什么区别？"
+    assert not find(q)["results"]
+    explanation = "isPressed() reports a state, wasPressed() detects a transition."
+    add("## Button events\n\n" + explanation, subject="Button")
+    assert find(q)["results"][0]["snippet"] == explanation
+    same = find("UIFlow2 怎么区分 BtnA.wasPressed() 与 BtnA.isPressed()？")["results"]
+    assert same[0]["snippet"] == explanation
+    state = "How to distinguish a button press event from a pressed state in UIFlow2?"
+    assert find(state)["results"][0]["snippet"] == explanation
+
+
+def test_compare_method_description_with_the_declaration_it_belongs_to(library):
+    add, find = library
+    add(
+        MATRIX + "* BtnPWR reports wasHold() but not isHolding().\n\n"
+        "if BtnA.wasHold():\nprint(BtnA.isHolding())",
+        subject="Button",
+    )
+    q = "UIFlow2 怎么区分 BtnA 长按事件和当前按住状态？"
+    assert not find(q)["results"]
+    detail = "This is an event. For the ongoing state, use isHolding()."
+    add("### Button.wasHold()\n\n" + detail, subject="Button")
+    assert find(q)["results"][0]["snippet"] == detail
+    assert not find("UIFlow2 如何区分 BtnB 的 wasHoldPlus 和 isHolding？")["results"]
+
+
+def test_no_sample_rate_accessor_is_not_a_setter(library):
+    add, find = library
+    add("### Mic.setSampleRate(rate)\n\nSet the rate.", subject="Mic")
+    assert not find("UIFlow2 获取麦克风的当前采样率用哪个方法？")["results"]
+    add("### Mic.getSampleRate()\n\nRead the rate.", subject="Mic")
+    assert (
+        find("UIFlow2 获取麦克风的当前采样率用哪个方法？")["results"][0]["snippet"] == "Read the rate."
+    )
+
+
+def test_key_specific_limits_precede_generic_state_description(library):
+    add, find = library
+    warning = "* BtnPWR 无法通过 isPressed() 判断是否按住。"
+    add(MATRIX + warning + "\n\n### Button.isPressed()\n\nGeneric state.", subject="Button")
+    assert find("UIFlow2 如何判断 BtnPWR 当前被按下？")["results"][0]["snippet"] == warning
+    assert find("UIFlow2 如何判断 BtnA 当前被按下？")["results"][0]["snippet"] == "Generic state."
+
+
+@pytest.mark.parametrize(
+    "topic,methods,q,index",
+    [
+        (
+            "Speaker",
+            ["setVolume", "getVolume", "getVolumePercentage"],
+            "How do I read the speaker volume percentage in UIFlow2?",
+            2,
+        ),
+        ("Mic", ["record", "isRecording", "setSampleRate"], "UIFlow2 set microphone sample rate", 2),
+        ("RTC", ["datetime", "local_datetime", "timezone"], "UIFlow2 读取 RTC 本地时间", 1),
+        ("Display", ["width", "height", "textWidth"], "UIFlow2 读取屏幕垂直分辨率的方法", 1),
+        ("Display", ["width", "height", "textWidth"], "Which UIFlow2 API gets screen width?", 0),
+        ("Display", ["fillScreen", "clear"], "How can I clear the display in UIFlow2?", 1),
+        ("Display", ["drawRect", "fillRect", "drawRoundRect"], "UIFlow2 在屏幕上绘制实心矩形", 1),
+        ("Touch", ["getX", "getY", "getCount"], "UIFlow2 how to read the Y coordinate of a touch?", 1),
+        ("I2C", ["scan", "readfrom_mem", "writeto_mem"], "UIFlow2 如何向 I2C 寄存器写数据？", 2),
+    ],
+)
+def test_semantically_close_operations_do_not_share_an_answer(library, topic, methods, q, index):
+    add, find = library
+    add("\n\n".join(f"### {topic}.{m}()\n\nDetail {i}" for i, m in enumerate(methods)), subject=topic)
+    assert uiflow.explicit(q)
+    hit = find(q)["results"][0]
+    assert hit["heading"] == f"{topic}.{methods[index]}()" and hit["snippet"] == f"Detail {index}"
+
+
+def test_imu_sensor_column_can_vary_independently_by_board(library):
+    add, find = library
+    add(
+        "# IMU\n\n| Controller | Accelerometer + Gyro | Magnetometer |\n"
+        "| Orchid7 | Sensor | None |\n| Orchid7 XS | Other | Compass |\n\n"
+        "### IMU.getMag()\n\nRead field\n\n### IMU.getAccel()\n\nRead acceleration",
+        subject="IMU",
+    )
+    assert not find("UIFlow2 读取 Orchid7 的 IMU 磁场")["results"]
+    assert find("UIFlow2 读取 Orchid7 XS 的 IMU 磁场")["results"][0]["snippet"] == "Read field"
+    assert find("UIFlow2 读取 Orchid7 的 IMU 加速度")["results"][0]["snippet"] == "Read acceleration"
+
+
+def test_mixed_http_mcp_operation_preserves_scope_and_exact_readback(store, admin, monkeypatch):
+    from kb.app import create_app
+    from kb.center import CENTER
+    from kb.db import transaction
+    from kb.worker import run
+    from tests.test_center_api import item, tool
+    from tests.test_lan import HOST, session
+    from tests.test_models import seed
+
+    api = "uiflow2-docs"
+    seed(
+        store,
+        button_manual(),
+        collection=api,
+        product="UIFlow2",
+        family="hardware",
+        role="api_reference",
+        locale="en",
+        subject="Button",
+    )
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (CENTER,))
+    item(store, "zh_CN/uiflow2/overview.md", "# UIFlow2 设备配置\n\n按钮教程和按下示例。")
+    assert run(store, once=True) == {"ready": 1}
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{CENTER},{api}")
+    question = "UIFlow2 中通过什么方法判断 BtnA 被按下？"
+    with session(create_app(store)) as h:
+        args = {"q": question, "limit": 1}
+        result = h.post("/api/v1/search", json=args).raise_for_status().json()
+        assert result == tool(h, "search", **args)
+        row = result["results"][0]
+        assert row["heading"] == "Button.isPressed()" and row["snippet"] == "Explanation 0."
+        assert {"title", "content"} <= row["scores"].keys()
+        cite = row["citation"]
+        assert cite["collection"] == api
+        pin = {k: cite[k] for k in ("asset_id", "doc_id", "revision")}
+        read = tool(
+            h, "search", read={**pin, "line": cite["line_start"], "limit": len(row["snippet"])}
+        )["read"]
+        assert read["text"] == row["snippet"]
+        assert not tool(h, "search", q=question, filters={"locale": "zh_CN"})["results"]
+        for it in tool(h, "search", q=question, collections=[CENTER])["results"]:
+            assert it["citation"]["collection"] == CENTER
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", CENTER)
+    with session(create_app(store)) as h:
+        assert h.post("/api/v1/search", json={"q": question, "collections": [api]}).status_code == 403
+        assert all(
+            r["citation"]["collection"] == CENTER for r in tool(h, "search", q=question)["results"]
+        )
+
+
+def test_press_and_release_and_the_main_loop_are_distinct(library):
+    add, find = library
+    sequence = "Call M5.update() at the start of each iteration."
+    pair = "Then read wasPressed() and wasReleased() before the next update."
+    add(MATRIX + sequence + "\n\n" + pair, subject="Button")
+    assert find("UIFlow2 主循环如何更新按键状态？")["results"][0]["snippet"] == sequence
+    assert find("UIFlow2 如何检测 BtnB 按下和松开事件？")["results"][0]["snippet"] == pair
+
+
+def test_files_product_specs_and_tutorials_keep_their_own_routes():
+    for q in (
+        "UIFlow2 I2C end device connection tutorial",
+        "UIFlow2 按钮电压及主板原理图",
+        "UIFlow2 读取 IMU 加速度的积木示例",
+        "How do I download a button example for UIFlow2?",
+        "UIFlow2 扬声器功率是多少？",
+        "UIFlow2 相册中的麦克风照片",
+        "UIFlow2 屏幕的物理宽度是多少？",
+        "UIFlow2 麦克风录音示例源码下载",
+        "UIFlow2 document center installation tutorial",
+        "UIFlow2 how to read an external IMU module?",
+    ):
+        assert not uiflow.explicit(q)
+
+
+def test_another_api_release_cannot_fall_back_to_an_unrelated_product_page(library):
+    add, find = library
+    add(button_manual(), subject="Button")
+    add(
+        "# Button peripheral\n\nSupports UiFlow and a long press on BtnB.",
+        product="Peripheral",
+        collection="products-docs",
+        family="product",
+    )
+    for q in ("UIFlow 2.5 Button.isPressed()", "Which UIFlow 1.0 API detects a long press on BtnB?"):
+        assert uiflow.unsupported_api(q) and not uiflow.explicit(q)
+        assert find(q)["outcome"] == "insufficient_evidence"
+    assert not uiflow.unsupported_api("UIFlow 1.0 固件烧录教程")

@@ -478,8 +478,10 @@ def _passages(
     method=None,
     pages=False,
     preferred_literal=None,
+    guide=None,
 ):
-    guide = None if only_first or support or method else uiflow.focus(assets, q, required)
+    if not guide and not (only_first or support or method):
+        guide = uiflow.focus(assets, q, required)
     if guide:
         assets = guide.pages
         q += " " + guide.method
@@ -634,7 +636,17 @@ def _passages(
                 priority = guide.priority(row)
             return priority, -score, row["asset_id"], row["id"]
 
-        if pages:
+        if isinstance(guide, uiflow.OperationFocus) and guide.evidence:
+            # The supporting controller row must not stand in for a missing
+            # operation. Keep it adjacent to the best actual API explanation.
+            proof = next((r for r in stats if guide.support(r[-1])), None)
+            if not proof or len(stats) == 1:
+                return [], 0
+            total = len(stats)
+            stats.remove(proof)
+            ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
+            ranked.insert(1, rank_candidate(proof))
+        elif pages:
             # One physical page can span several matching chunks. Keep the
             # best supporting passage and count each page only once.
             best = {}
@@ -1194,6 +1206,17 @@ def query(
         raise ValueError("limit must be between 1 and 100")
     attribute = attribute.strip()
     resolved = dict(request.get("filters") or {})
+    if mode == "search" and uiflow.unsupported_release(q):
+        if not attribute and not request.get("related") and uiflow.unsupported_api(q):
+            return {
+                "outcome": "insufficient_evidence",
+                "total": 0,
+                "results": [],
+                "resolved_filters": resolved,
+            }
+        assets = [a for a in assets if a["collection"] != "uiflow2-docs"]
+        if members is not None:
+            members = [a for a in members if a["collection"] != "uiflow2-docs"]
     scope, names, q, unknown, api_scope, rest, family = _scope(
         assets,
         q.strip(),
@@ -1230,6 +1253,26 @@ def query(
         return _related(
             db, scope, assets if members is None else members, resolved, rest, unknown, limit
         )
+    if (
+        mode == "search"
+        and scope
+        and not (attribute or request.get("include_history"))
+        and request.get("q")
+        and (guide := uiflow.operation_focus(db, scope, request["q"]))
+    ):
+        # Bind the unmodified action and controller before general prose
+        # tokenization drops words like "is" (current state) and "was" (event).
+        matches, total = (
+            _passages(db, scope, rest, limit, guide=guide, support=guide.matches)
+            if guide.pages
+            else ([], 0)
+        )
+        return {
+            "resolved_filters": resolved,
+            "outcome": "found" if matches else "insufficient_evidence",
+            "total": total,
+            "results": matches,
+        }
     # A product called "Battery Base" can have dimensions, weight and
     # current. Its name does not request an extra battery fact.
     keys = requested_keys(rest, attribute)

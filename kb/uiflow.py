@@ -1,4 +1,4 @@
-"""Interpret common Chinese UIFlow hardware questions within authorized API pages."""
+"""Interpret natural-language UIFlow hardware questions within authorized API pages."""
 
 from __future__ import annotations
 
@@ -7,46 +7,67 @@ import unicodedata
 from dataclasses import dataclass
 
 from .originals import BINARY_TYPES, TEXT_TYPES
+from .parsers import PARSER_VERSION
 from .parsers_facts import fold
 
-# These are names from the programming guide, never answers. Use them only
-# when a published page identifies the corresponding built-in peripheral.
+# Match the words in the request and in the visible method declarations with
+# the same grammar. The published heading supplies the class and full spelling.
 _TOPICS = {
-    "imu": (
-        r"\bimu\b|加速度|陀螺仪|磁力计",
-        (
-            ("初始化|启动|启用", "M5.begin"),
-            ("检测|是否可用", "IMU.isEnabled"),
-            ("型号|类型", "IMU.getType"),
-            ("陀螺仪|角速度", "IMU.getGyro"),
-            ("磁力计|磁场", "IMU.getMag"),
-            ("加速度", "IMU.getAccel"),
-        ),
-    ),
-    "button": (
-        r"\bbutton\b|按钮|按键",
-        (
-            ("移除回调|取消回调|删除回调", "Button.removeCallback"),
-            ("回调", "Button.setCallback"),
-            ("双击|连按两次", "Button.wasDoubleClicked"),
-            ("单击|点击一次", "Button.wasSingleClicked"),
-            ("按住|正在长按", "Button.isHolding"),
-            ("长按", "Button.wasHold"),
-            ("松开|释放", "Button.wasReleased"),
-            ("按下", "Button.isPressed"),
-        ),
-    ),
-    "speaker": (
-        r"\bspeaker\b|扬声器|喇叭",
-        (("(?:读取|获取|查询).*音量", "Speaker.getVolume"), ("音量", "Speaker.setVolume")),
-    ),
-    "mic": (r"\bmic\b|麦克风", (("录音|录制", "Mic.record"),)),
-    "rtc": (r"\brtc\b|实时时钟", (("时区", "RTC.timezone"), ("时间|日期", "RTC.datetime"))),
-    "display": (r"\bdisplay\b|屏幕|显示屏", (("文字|字符串|文本", "M5.Display.drawString"),)),
-    "i2c": (r"\bi2c\b", (("扫描|搜索地址", "I2C.scan"),)),
+    "imu": r"\b(?:imu|accelerometer|acceleration|gyro(?:scope)?|magnetometer)\b|加速度|陀螺仪|磁力计",
+    "button": r"\bbuttons?\b|按钮|按键",
+    "speaker": r"\bspeaker\b|扬声器|喇叭",
+    "mic": r"\bmic(?:rophone)?\b|麦克风",
+    "rtc": r"\brtc\b|实时时钟",
+    "display": r"\b(?:display|screen)\b|屏幕|显示屏",
+    "touch": r"\btouch\b|触摸|触点",
+    "i2c": r"\bi2c\b",
 }
-_WORDS = set(_TOPICS) | {"acceleration", "accelerometer", "getaccel", "api"}
-_VERSION = re.compile(r"(?<![a-z0-9_.])uiflow\s*2(?:\.0)?(?![a-z0-9_.])", re.ASCII | re.IGNORECASE)
+_KEY = re.compile(
+    r"(?<![\w.])(?:m5\.)?btn\s*([a-z0-9_]+)\b"
+    r"|(?:\bbutton|按键|按钮)\s*([abc])\b|\b([abc])\s*(?:键|按键|按钮)",
+    re.ASCII | re.IGNORECASE,
+)
+_LEAF = re.compile(r"\b[a-z]+[A-Z][a-zA-Z0-9_]*\b", re.ASCII)
+_QUALIFIED = re.compile(r"(?<![\w.])([a-z_]\w*(?:\.[a-z_]\w*)+)(?!\w|\.\w)", re.ASCII | re.IGNORECASE)
+# Unit is usually an external peripheral, but a numbered controller can
+# include that word. Keep the *entire* label as a mandatory matrix lookup.
+_NUMBERED_UNIT = re.compile(r"\bunit\s+(?=[a-z0-9_-]*[0-9])[a-z][a-z0-9_-]*\b", re.ASCII)
+_RATING = re.compile(
+    r"功耗|重量|电流|供电|电压|规格|精度|量程|灵敏度|\b(?:voltage|wattage|accuracy|dimensions?|range|sensitivity)\b",
+    re.ASCII,
+)
+_OTHER = re.compile(
+    r"外接|扩展|模块|单元|示例|例程|积木|文件|下载|教程|文档中心|固件|安装|服务|原件|原理图|接线|"
+    r"图片|相册|图纸|尺寸|功率|引脚|板卡|烧录|上传|兼容|端口|手册|"
+    r"\b(?:units?|external|modules?|hats?|examples?|samples?(?!\s+rate)|blocks?|files?|download|tutorials?|"
+    r"firmware|installation|install|services?|support(?:ed|s)?|photos?|pictures?|gallery|schematics?|"
+    r"datasheets?|specs?|specifications?|power|voltage|dimensions?|pinout|pins?|gpio|ports?|arduino)\b",
+    re.ASCII,
+)
+# Any other ASCII words, including unknown controller suffixes, remain a
+# constraint. A product-free match must never drop an unrecognized model.
+_PROSE = frozenset(
+    """a an the and or of in on for from as at by with to into using use built internal m5stack
+    i we me my how do does can may you it please if whether which what when that tell tells get gives
+    returns return check test detect read set change adjust find call method methods api
+    determine let know indicate should see rising falling attach detach
+    function functions code micropython board controller different difference distinguish between
+    vs compare than state is was has been just now currently current still being already event
+    events edge transition changes changed each single double twice click clicks clicked clicking press presses pressing pressed
+    short long held hold holding down release released up callback callbacks register remove not
+    cancel add confirmed confirm confirming unregister data type enabled detected present available
+    acceleration accelerometer gyro gyroscope angular velocity magnetometer magnetic field
+    volume level percentage master sound playing playback stop audio record recording sampling
+    sample rate utc time date local zone timezone string text draw rectangle filled fill outline
+    rotation rotate clear width height horizontal vertical resolution count number points point touch coordinate coordinates scan
+    addresses address devices device bus write initialize initialization main loop update poll refresh""".split()  # noqa: SIM905
+)
+_VERSION = re.compile(
+    r"(?<![a-z0-9_.])uiflow\s*2(?:\.0)?(?![a-z0-9_]|\.[a-z0-9_])", re.ASCII | re.IGNORECASE
+)
+_RELEASE = re.compile(
+    r"(?<![a-z0-9_.])uiflow\s*v?(\d+(?:\.\d+)*)(?![a-z0-9_]|\.[a-z0-9_])", re.ASCII | re.IGNORECASE
+)
 _CALL = re.compile(
     r"(?:(?:中|的)?\s*(?:api|方法|(?:如何|怎么|怎样)?(?:调用|使用)|查询)\s*"
     r"|how\s+(?:to|do\s+i)\s+(?:call|use)\s+)?"
@@ -109,10 +130,23 @@ def explicit(q: str) -> bool:
     """
     text = unicodedata.normalize("NFKC", q).strip().rstrip("?。!").strip()
     marker = _VERSION.search(text)
-    if not marker:
+    if not marker or unsupported_release(text):
         return False
-    query = (text[: marker.start()] + " " + text[marker.end() :]).strip()
-    if call := _CALL.fullmatch(query):
+    return _api_intent(_VERSION.sub(" ", text).strip())
+
+
+def unsupported_release(q):
+    return any(v not in ("2", "2.0") for v in _RELEASE.findall(unicodedata.normalize("NFKC", q)))
+
+
+def unsupported_api(q):
+    """A request for another API release cannot use v2 or incidental product mentions."""
+    text = unicodedata.normalize("NFKC", q).strip().rstrip("?。!").strip()
+    return unsupported_release(text) and _api_intent(_RELEASE.sub(" ", text).strip())
+
+
+def _api_intent(query):
+    if call := _CALL.fullmatch(_wrapper(query)):
         name = call[1].casefold()
         suffix = name.rsplit(".", 1)[-1]
         return name in _FILE_LIKE_APIS or suffix not in TEXT_TYPES | BINARY_TYPES | {
@@ -147,9 +181,13 @@ def numeric_example(text):
     )
 
 
+def _wrapper(text):
+    return re.sub(r"\s+(?:in|with|on)$", "", text.strip(), flags=re.ASCII | re.IGNORECASE)
+
+
 def declaration(text, required):
     """Retain spelling through polite wrappers, without dropping model constraints."""
-    call = _CALL.fullmatch(text)
+    call = _CALL.fullmatch(_wrapper(text))
     if not call or fold(call[1]) not in required:
         return None
     if required == [fold(call[1])]:
@@ -245,41 +283,436 @@ def _board_focus(assets, text, target):
     return Focus(pages, phrase) if pages else None
 
 
+def _words(name):
+    """Split an API leaf at word boundaries without broadening class-name matches."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z])|[_-]", " ", name).casefold()
+
+
+def _action(subject, phrase):
+    """Identify a requested operation or the meaning of a declared method name."""
+
+    def has(pattern):
+        return bool(re.search(pattern, phrase, re.ASCII))
+
+    if subject == "button":
+        if has(r"时长|多久|几秒|多长时间|三次|三击|\b(?:duration|triple)\b"):
+            return None
+        if has(r"更新|刷新|轮询|\b(?:update|refresh|poll)\b"):
+            return "update"
+        if has(r"回调|\bcallbacks?\b"):
+            return (
+                "remove callback"
+                if has(r"移除|取消|删除|注销|\b(?:remove|cancel|unregister|detach)\b")
+                else "callback"
+            )
+        if has(r"双击|连按两次|\b(?:double|twice)\b"):
+            return "double"
+        if has(r"单击|点击一次|单次点击|\bsingle\b"):
+            return "single"
+        if has(r"短按|点击|\bclick"):
+            return "click"
+        if has(r"长按|按住|\b(?:long|held|hold|holding)\b"):
+            return (
+                "holding" if has(r"按住|正在|还在|仍|处于|状态|\b(?:holding|still|being)\b") else "hold"
+            )
+        event = has(r"刚|事件|瞬间|变成|变为|转为|按下时|释放时|\b(?:was|just|event|edge|transition)\b")
+        if has(r"松开|释放|\b(?:release[ds]?|up)\b") and not has(r"(?:变成|变为|转为)按下|to pressed"):
+            state = has(r"当前|现在|处于|状态|\b(?:is|currently|state)\b")
+            return "released" if state and not event else "release event"
+        if has(r"未按下|(?<!有)没(?:有)?(?:被)?按下|\bnot pressed\b"):
+            return "released"
+        if has(r"按下|按着|\b(?:press(?:es|ed|ing)?|down)\b"):
+            return "press event" if event else "pressed"
+    if subject == "imu":
+        if has(r"陀螺仪|角速度|\b(?:gyro\w*|angular velocity)\b"):
+            return "gyro"
+        if has(r"磁力计|磁场|\bmag\w*\b"):
+            return "magnetic"
+        if has(r"加速度|\baccel\w*\b"):
+            return "acceleration"
+        if has(r"检测|可用|启用|\b(?:enabled|detected|present|available)\b"):
+            return "enabled"
+        if has(r"型号|类型|\btype\b"):
+            return "type"
+    read = not has(r"设置|调整|调节|\b(?:set|adjust|change)\b") and has(
+        r"读取|获取|查询|查看|读出|当前|\b(?:get|read|returns?|current|check)\b"
+    )
+    if subject == "speaker":
+        if has(r"通道|\bchannel"):
+            return None
+        if has(r"音量|\bvolume\b"):
+            scale = " percentage" if has(r"百分比|百分之|比例|percentage") else ""
+            return ("volume" if read else "set volume") + scale
+        if has(r"停止|\bstop\b"):
+            return "stop"
+        if has(r"正在播放|\bis playing\b"):
+            return "playing"
+    if subject == "mic" and not has(r"\b(?:wav|file)\b"):
+        if has(r"采样率|\bsampl(?:e|ing) rate\b"):
+            return "read rate" if read else "set rate"
+        if has(r"正在录音|录音状态|在录音吗|\bis recording\b"):
+            return "recording"
+        if has(r"录音|录制|\brecord\b"):
+            return "record"
+    if subject == "rtc":
+        if has(r"时区|\btime ?zone\b"):
+            return "zone"
+        if has(r"时间|日期|\b(?:time|date|datetime)\b"):
+            return "local" if has(r"本地|当地|\blocal\b") else "utc"
+    if subject == "display":
+        if has(r"清空|清除|清屏|\bclear\b"):
+            return "clear"
+        # Physical display size and pixel resolution are separate questions.
+        # Only bind explicit accessors or a request to obtain the value in code.
+        if has(
+            r"^(?:width|height)$|方法|函数|获取|读取|查询|\b(?:api|method|function|get|read|returns?)\b"
+        ) and not has(r"文字|文本|字体|字符串|\b(?:font|text|string)\b"):
+            width = has(r"水平分辨率|宽度|\b(?:width|horizontal resolution)\b")
+            height = has(r"垂直分辨率|高度|\b(?:height|vertical resolution)\b")
+            if width != height:
+                return "width" if width else "height"
+        if has(r"旋转|\brotat"):
+            return "rotation" if read else "set rotation"
+        if has(r"矩形|\brect(?:angle)?\b") and not has(r"圆角|\bround"):
+            return "fill" if has(r"填充|实心|\bfill") else "outline"
+        if has(r"文字|字符串|文本|\b(?:string|draw text)\b") and not has(
+            r"宽度|颜色|大小|\b(?:width|color|size)\b"
+        ):
+            return "string"
+    if subject == "touch":
+        if has(r"数量|总数|几个|多少|\b(?:count|number)\b"):
+            return "count"
+        axes = set(re.findall(r"\b[xy]\b", phrase, re.ASCII))
+        if len(axes) == 1:
+            return next(iter(axes))
+    if subject == "i2c":
+        if has(r"扫描|搜索地址|\bscan\b"):
+            return "scan"
+        if has(r"寄存器|\b(?:mem|register)\b"):
+            if has(r"读|\bread"):
+                return "read register"
+            if has(r"写|\bwrite"):
+                return "write register"
+    return None
+
+
+@dataclass(frozen=True)
+class Operation:
+    subject: str
+    actions: frozenset[str] = frozenset()
+    chinese: bool = False
+    key: str = ""
+    board: str = ""
+    literal: str = ""
+
+
+def _controller(text, topic):
+    """Keep all non-prose words, including one-letter suffixes after a model.
+
+    The result can only match against a full first cell in the requested
+    class's own controller matrix. X and Y are axes only for touch queries.
+    """
+    text = re.sub(_TOPICS[topic], " ", text.casefold(), flags=re.ASCII)
+    if topic == "touch":
+        text = re.sub(_TOPICS["display"] + r"|\b[xy]\b", " ", text, flags=re.ASCII)
+    words = re.findall(r"[a-z0-9]+", text)
+    model = []
+    previous = -2
+    for i, word in enumerate(words):
+        prose = word in _PROSE or (word.endswith("s") and word[:-1] in _PROSE)
+        if prose and not (word == "a" and previous == i - 1):
+            continue
+        model.append(word)
+        previous = i
+    return "".join(model)
+
+
+def _comparison(raw, phrase):
+    identifiers = re.findall(r"\b(?:is|was)[A-Z]\w*\b", raw, re.ASCII)
+    if identifiers:
+        # Explicit identifiers must occur verbatim in one explanatory passage.
+        return frozenset(identifiers) if len(set(identifiers)) >= 2 else frozenset()
+    features = {
+        label
+        for regex, label in (
+            (r"单击|single", "single"),
+            (r"双击|double", "double"),
+            (r"短按|short", "click"),
+        )
+        if re.search(regex, phrase, re.ASCII)
+    }
+    # A named transition and the ongoing state may refer to the same key.
+    # Keep both meanings, then require one passage to explain them together.
+    state = re.search(r"状态|当前|持续|正在|\b(?:state|currently|still)\b", phrase, re.ASCII)
+    for pattern, event, ongoing in (
+        (r"按下|(?<!long )(?<!short )\bpress(?:ed)?\b", "press event", "pressed"),
+        (r"松开|释放|\brelease[ds]?\b", "release event", "released"),
+        (r"长按|按住|\b(?:long press|hold|held|holding)\b", "hold", "holding"),
+    ):
+        if re.search(pattern, phrase, re.ASCII):
+            features.add(event)
+            if state:
+                features.add(ongoing)
+    return frozenset(features) if len(features) >= 2 else frozenset()
+
+
 def _operation(text):
-    if not re.search(r"[\u3400-\u9fff]", text):
+    raw = unicodedata.normalize("NFKC", text)
+    phrase = fold(raw)
+    keys = {"btn" + (m[1] or m[2] or m[3]) for m in _KEY.finditer(phrase)}
+    if _OTHER.search(_NUMBERED_UNIT.sub(" ", phrase)) or _RATING.search(phrase):
         return None
-    if re.search(r"外接|扩展|模块|单元|示例|例程|积木|文件|下载|教程|文档中心|固件|安装|服务", text):
+    topics = {topic for topic, pattern in _TOPICS.items() if re.search(pattern, phrase, re.ASCII)}
+    if keys:
+        topics.add("button")
+    if topics == {"touch", "display"} and re.search(
+        r"触点|坐标|\btouch (?:points?|coordinates?)\b", phrase, re.ASCII
+    ):
+        topics.remove("display")
+    if len(topics) != 1:
         return None
-    if set(re.findall(r"[a-z][\w.]*", text.casefold(), re.ASCII)) - _WORDS:
-        return None
-    matches = [
-        (subject, actions)
-        for subject, (pattern, actions) in _TOPICS.items()
-        if re.search(pattern, text, re.ASCII | re.IGNORECASE)
-    ]
-    if len(matches) != 1:
-        return None
-    subject, actions = matches[0]
-    method = next((identifier for cue, identifier in actions if re.search(cue, text)), None)
-    return (subject, method) if method else None
+    topic = topics.pop()
+    compare = topic == "button" and re.search(
+        r"区别|不同|区分|比较|按下\s*(?:与|和|或|、)\s*(?:松开|释放)"
+        r"|(?:单击|双击|短按|长按)\s*(?:和|或|与|、)\s*(?:单击|双击|短按|长按)"
+        r"|\b(?:compare|different|difference|distinguish|vs|press and release)\b"
+        r"|\b(?:single|double|long|short)(?:[ -](?:click|press))? (?:and|or) (?:single|double|long|short)\b",
+        phrase,
+        re.ASCII,
+    )
+    calls = [name for name in _QUALIFIED.findall(raw) if not _KEY.fullmatch(name)]
+    rest = _KEY.sub(" ", _QUALIFIED.sub(" ", raw))
+    leaves = _LEAF.findall(rest)
+    board = _controller(_LEAF.sub(" ", rest), topic)
+    literal = ""
+    # Bare class calls have a strict, independent identifier retrieval path.
+    # Resolve an instance alias or a board qualifier only inside this topic.
+    if calls:
+        owners = [name.rsplit(".", 1)[0] for name in calls]
+        if any(not _KEY.fullmatch(o) and fold(o).removeprefix("m5.") != topic for o in owners):
+            return None
+        if not compare:
+            if len(calls) != 1 or not (keys or board) or (not keys and re.search(r"\(\s*[^)\s]", raw)):
+                return None
+            literal = calls[0].rsplit(".", 1)[1]
+    elif leaves and not compare:
+        if len(leaves) != 1:
+            return None
+        literal = leaves[0]
+    if compare:
+        actions = _comparison(raw, phrase)
+    else:
+        action = _action(topic, _words(raw))
+        if topic in {"imu", "button"} and re.search(r"初始化|启动|\binitializ", phrase, re.ASCII):
+            action = "initialize"
+        if not (
+            action
+            or keys
+            or literal
+            or re.search(r"方法|函数|\b(?:api|method|function)\b", phrase, re.ASCII)
+        ):
+            return None
+        actions = frozenset([action]) if action else frozenset()
+    if (
+        len(keys) > 1
+        or (board and "版" in phrase)
+        or re.search(r"未知(?:型号|主机|机型|开发板)", phrase)
+    ):
+        return Operation(topic)
+    return Operation(
+        topic,
+        actions,
+        bool(re.search(r"[\u3400-\u9fff]", phrase)),
+        next(iter(keys), ""),
+        board,
+        literal,
+    )
 
 
-def focus(assets, text, required):
-    """Never convert an explicit peripheral, distinct model or file request to built-in hardware."""
-    target = _operation(text)
-    board = None if target else _board_reference(text)
-    if not (target or board) or any(a["collection"] != "uiflow2-docs" for a in assets.values()):
+def _matrix(lines):
+    """Read the controller matrix in the RST grid retained by the API importer."""
+    header = None
+    for i, line in enumerate(lines, 1):
+        if header and line.startswith("#"):
+            break
+        note = re.match(r"^- Controller: ([^|]+)\| [^|]*? path: .*?\x60M5\.(\w+)\x60", line)
+        if note:
+            yield i, fold(note[1]), {"peripheral": fold(note[2])}
+        if not (line.strip().startswith("|") and line.strip().endswith("|")):
+            continue
+        cells = [fold(c) for c in line.strip()[1:-1].replace("|S|", "yes").split("|")]
+        if cells[0] == "controller":
+            header = cells
+        elif header and len(cells) == len(header):
+            yield i, cells[0], dict(zip(header[1:], cells[1:], strict=True))
+
+
+def _supported(op, cells):
+    if "peripheral" in cells:
+        return cells["peripheral"] == op.subject
+    if op.subject == "button":
+        if op.key:
+            return cells.get(op.key) == "yes"
+        return any(v == "yes" for k, v in cells.items() if k.startswith("btn"))
+    if op.subject == "imu":
+        sensor = "magnetometer" if "magnetic" in op.actions else "accelerometer"
+        return any(
+            sensor in k and v not in ("", "none", "-", "n/a", "?", "unknown", "not supported")
+            for k, v in cells.items()
+        )
+    return "yes" in cells.values()
+
+
+def _supporting_row(db, pages, op):
+    """Resolve qualifiers from visible pages only. A blank cell never proves support."""
+    if not (op.board or op.key):
+        return pages, None
+    evidence = []
+    seen = set()
+    for sid in pages:
+        source = db.execute(
+            "SELECT substr(text,1,16384) FROM extracted WHERE asset_id=? AND parser=?",
+            (sid, PARSER_VERSION),
+        ).fetchone()
+        if not source:
+            continue
+        text = source[0]
+        if op.key and re.search(rf"\b{re.escape(op.key)}\b", text.casefold(), re.ASCII):
+            seen.add(pages[sid].get("source_rev"))
+        if not op.board:
+            continue
+        for i, name, cells in _matrix(text.splitlines()):
+            if op.board in {re.sub(r"[ -]", "", part) for part in re.split("[/,]", name)}:
+                if not _supported(op, cells):
+                    return {}, None
+                evidence.append((sid, i))
+    if op.board:
+        if len(evidence) != 1:
+            return {}, None
+        seen = {pages[evidence[0][0]].get("source_rev")}
+    # A localized explanation may accompany the original support table
+    # only when they belong to the same published revision.
+    eligible = {sid: page for sid, page in pages.items() if page.get("source_rev") in seen}
+    return eligible, evidence[0] if evidence else None
+
+
+_DECL = re.compile(
+    r"^(?:说明\s*·\s*)?(?:M5\.)?([a-z_]\w*)\.([a-z_]\w*)\s*(?=\(|$)", re.ASCII | re.IGNORECASE
+)
+
+
+@dataclass(frozen=True)
+class OperationFocus:
+    pages: dict
+    op: Operation
+    evidence: tuple | None
+
+    @property
+    def method(self):
+        # Include table labels so that the support row can be returned alongside
+        # the actual method. The row check below is mandatory, not a ranking hint.
+        return f"{self.op.subject} {self.op.key} {self.op.board} controller"
+
+    def support(self, row):
+        return bool(
+            self.evidence
+            and row["asset_id"] == self.evidence[0]
+            and row["line_start"] <= self.evidence[1] <= row["line_end"]
+        )
+
+    def limitation(self, row):
+        # Some keys report only click events through a power controller.
+        # Never bury their published limitations beneath the generic class API.
+        return bool(
+            self.op.key
+            and not self.op.literal
+            and self.op.actions & {"pressed", "released", "press event", "release event", "holding"}
+            and any(
+                re.search(rf"\b{re.escape(self.op.key)}\b", part, re.ASCII)
+                and re.search(r"无法通过|reports only|cannot tell", part)
+                for part in fold(row["snippet"]).split("* ")
+            )
+        )
+
+    def matches(self, row, owner=None):
+        op = self.op
+        if self.limitation(row):
+            return True
+        if self.support(row):
+            return True
+        if len(op.actions) > 1:
+            snippet = row["snippet"]
+            # A different key's restrictions or an if-statement mentioning
+            # both calls do not explain a difference in meaning.
+            keys = re.findall(r"\bbtn\w+\b", snippet.casefold(), re.ASCII)
+            if (keys and op.key not in keys) or re.search(
+                r"(?m)^(?:if |elif |while |print\()", snippet
+            ):
+                return False
+            words = re.findall(r"\b([a-zA-Z_]\w*)\s*\(", snippet, re.ASCII)
+            # A method description sometimes refers to the other operation
+            # in its body and names its own operation only in the heading.
+            decl = _DECL.match(row["heading"])
+            if decl and fold(decl[1]) == op.subject:
+                words.append(decl[2])
+            return op.actions <= set(words) or op.actions <= {
+                _action(op.subject, _words(w)) for w in words
+            }
+        if op.actions == {"initialize"}:
+            return "m5.begin(" in fold(row["heading"] + " " + row["snippet"])
+        if op.actions == {"update"}:
+            return "m5.update(" in fold(row["snippet"])
+        decl = _DECL.match(row["heading"])
+        if not decl or fold(decl[1]) != op.subject:
+            return False
+        if op.literal:
+            return decl[2] == op.literal
+        return _action(op.subject, _words(decl[2])) in op.actions
+
+    def priority(self, row):
+        declaration = row["snippet"].startswith("#")
+        chinese = self.pages[row["asset_id"]].get("locale") == "zh_CN"
+        preferred = not self.op.literal and self.op.chinese
+        return (
+            not self.limitation(row),
+            declaration != bool(self.op.literal),
+            chinese != preferred,
+            row["line_start"],
+        )
+
+
+def operation_focus(db, assets, q):
+    """Bind explicit actions to published hardware references after authorization."""
+    q = unicodedata.normalize("NFKC", q)
+    if not all(
+        a["collection"] == "uiflow2-docs" or a.get("role") == "license" for a in assets.values()
+    ):
         return None
-    if not target:
-        return _board_focus(assets, text, board)
-    if set(required) - {"i2c"}:
+    if not _VERSION.search(q) and not re.search(r"[\u3400-\u9fff]", q):
         return None
-    subject, method = target
+    if (_KEY.search(q) or re.search(_TOPICS["button"], fold(q), re.ASCII)) and _RATING.search(fold(q)):
+        return OperationFocus({}, Operation("button"), None)
+    op = _operation(_VERSION.sub(" ", q))
+    if not op:
+        return None
     pages = {
         sid: a
         for sid, a in assets.items()
-        if a.get("family") == "hardware"
+        if a["collection"] == "uiflow2-docs"
+        and a.get("family") == "hardware"
         and a.get("role") == "api_reference"
-        and fold(a.get("subject")) == subject
+        and fold(a.get("subject")) == op.subject
     }
-    return Focus(pages, method) if pages else None
+    if not pages and not (op.key or op.board):
+        return None
+    if not op.actions and not op.literal:
+        return OperationFocus({}, op, None)
+    pages, evidence = _supporting_row(db, pages, op)
+    return OperationFocus(pages, op, evidence)
+
+
+def focus(assets, text, required):
+    if any(a["collection"] != "uiflow2-docs" for a in assets.values()):
+        return None
+    board = _board_reference(text)
+    return _board_focus(assets, text, board) if board else None
