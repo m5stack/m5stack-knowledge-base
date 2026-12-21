@@ -8,6 +8,37 @@ import pytest
 from kb import knowledge, portal, titles
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["orbit-tool", "ORBIT-Tool 怎么用？", "如何使用 `orbit-tool`？", "How do I use orbit-tool?"],
+)
+def test_tool_name_needs_an_exact_authorized_declaration(db, name):
+    intro = add(db, "intro.md", "资料说明", "选择 `orbit-tool-local`。\n\n参见 `orbit-tool`。")
+    guide = add(db, "guide.md", "专用说明", "选择 `orbit-tool`。\n\n再次查看 `orbit-tool`。")
+    other = add(db, "links.md", "工具", "可执行文件 `/bin/orbit-tool` 和 `orbit_tool`。")
+    docs = [intro, other, guide]
+    query = portal._Query(docs, name)
+    assert query.tool == "orbit-tool"
+    assert not portal.joint_evidence(db, query, lambda asset: asset is other)
+    assert portal.joint_evidence(db, query, lambda asset: asset is intro)
+    assert not portal.rank_files(docs, name)
+    citations = [r["citation"] for r in portal.search(db, docs, name, 10)["results"]]
+    assert citations == [knowledge._citation(guide, 3, 3), knowledge._citation(intro, 5, 5)]
+    assert not portal.search(db, [other], name, 1)["results"]
+    for missing in ("orbit-tool-42", "orbit_tool_local", "orbit-tools"):
+        assert not portal.search(db, docs, missing, 1)["results"]
+    db.execute("UPDATE extracted SET parser='old'")
+    assert not portal.search(db, docs, name, 1)["results"]
+
+
+def test_guide_title_can_declare_a_tool_without_markdown_code(db):
+    older = add(db, "legacy.md", "客户端更新", "在菜单中点击更新。", aliases=["Orbit-Cli"])
+    assert portal.search(db, [older], "orbit-cli", 1)["results"]
+    assert not portal.search(db, [older], "orbit_cli", 1)["results"]
+    assert portal.tool_name("下载 orbit-cli.pdf") is None
+    assert portal.tool_name("orbit-cli 配置失败") is None
+
+
 def test_mixed_script_alias_boundaries_and_longest_match():
     # Keep the simple longest-first implementation as the reference for
     # each alias and its boundaries. The lookup uses separate automata.

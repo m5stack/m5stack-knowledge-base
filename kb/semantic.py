@@ -107,6 +107,7 @@ def _policy(rt, ctx, result, body, mode):
         not rest
         or not body.q
         or portal.local_request(body.q)
+        or portal.tool_name(body.q)
         or len(body.q) > MAX_QUERY
         or not titles.public_text(body.q)
         or not titles.public_text(rest)

@@ -96,12 +96,19 @@ def _file_request(q):
     }
 
 
-def _implicit_file(store, db, user, scope, q):
+def _implicit_file(store, db, user, scope, body):
+    q = body.q
     if not q.strip() or scope.intersection(center.GUIDES) or not _file_request(q):
         return False
     # A download guide describes how to obtain something. Returning its
     # Markdown file as the requested deliverable would be misleading.
     if not scope and center.INTERNAL in user.allowed("search"):
+        if portal.tool_name(q):
+            # A real tool can have "firmware" or "pdf" in its name. Check
+            # only guides searchable by this caller, with all filters intact.
+            allowed = user.restrict("search", body.collections, body.filters)
+            if center.manual(store, db, allowed, body, search_text=True) == center.INTERNAL:
+                return False
         pages = by_collection(store, db, [center.INTERNAL])
         title = fold(q)
         if any(fold(p.get("title")) == title for p in pages):
@@ -253,7 +260,7 @@ def _plan(store, db, user, body):
                 or body.cursor
                 or body.evidence_collections
                 or body.filters.keys() & {"filename", "ext"}
-                or _implicit_file(store, db, user, scope, q)
+                or _implicit_file(store, db, user, scope, body)
             ):
                 mode = "files"
     if mode == "files" or separate:

@@ -14,7 +14,7 @@ from .portal_index import Hit, Postings
 COLLECTION = "internal-docs"
 
 # Generic actions and interface names. Tool and service names always come
-# from the caller's visible file metadata, never a process-wide dictionary.
+# from the caller's visible file metadata or a verified guide passage.
 _GROUPS = (
     "安装 部署 install installation setup",
     "配置 设置 接入 config configure configuration",
@@ -330,6 +330,22 @@ def _workspace_privacy(text):
     return _PRIVACY.search(text) and _CODE_WORKSPACE.search(text)
 
 
+_TOOL = re.compile(
+    r"(?:请|帮我)?\s*(?:介绍一下|如何使用|怎么使用|怎么用|查找|查一下|"
+    r"how (?:do i |to )use\s+|what is\s+)?\s*(?:(?:mcp|skill)\s+|工具\s*)?"
+    r"(`?)([a-z][a-z0-9]{1,30}(?:[-_][a-z0-9]{1,31}){1,6})\1"
+    r"\s*(?:的\s*)?(?:(?:mcp|skill|工具)\s*)?"
+    r"(?:怎么用|怎么接入|是什么|在哪(?:里)?|说明|教程|接入指南|文档|用法|"
+    r"guide|documentation|tutorial)?[?。!]?"
+)
+
+
+def tool_name(q):
+    """A possible complete tool name. This is not evidence that the tool exists."""
+    match = _TOOL.fullmatch(fold(q))
+    return match[2] if match else None
+
+
 def local_request(q: str) -> bool:
     text = fold(q)
     return bool(_LOCAL.search(text) or _workspace_privacy(text))
@@ -442,6 +458,7 @@ class _Query:
         self.source_terms = index
         self.pages = [_page(a, index) for a in _visible(assets)]
         self.raw = fold(q)
+        self.tool = tool_name(self.raw)
         self.measurement = _measurement(self.raw)
         self.phrase = _phrase(q)
         text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
@@ -642,6 +659,8 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     query = _Query(assets, q, index)
     if not query.pages:
         return False
+    if query.tool and passages:
+        return passages(query)
     if any(query.exact(p) for p in query.pages):
         return True
     labels = query.labels
@@ -778,6 +797,8 @@ def joint_evidence(db, query, ready, *, examined=None):
     ranked = _rank(db, prepared)
     if examined is not None:
         examined[(prepared.raw, tuple(a["asset_id"] for a in usable))] = ranked
+    if query.tool:
+        return bool(ranked)
     if query.names and all(center_search.intent(w) for w in query.names):
         # A public service plus "flash firmware" describes many guides.
         # Require actual task words, not the service or a hardware example.
@@ -799,7 +820,52 @@ def rank_files(assets: list[dict], q: str) -> list[dict]:
     return _strongest(hits)
 
 
+def _tool_passages(db, query):
+    """Verify literal Markdown code spans before splitting a name into search terms."""
+    assets = {p.asset["asset_id"]: p.asset for p in query.pages}
+    name = query.tool
+    if not assets or not name:
+        return []
+    rows = db.execute(
+        """
+        SELECT c.*, e.text FROM chunks c JOIN extracted e USING(asset_id)
+        WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
+          AND instr(lower(c.snippet), ?) > 0
+        ORDER BY c.line_start, c.id
+        """,
+        (knowledge._ids(assets), knowledge.PARSER_VERSION, name),
+    )
+    hits = {}
+    for row in rows:
+        sid = row["asset_id"]
+        if sid in hits:
+            continue
+        # Snippets omit Markdown delimiters. A longer command, a code path or a
+        # similarly named tool must not stand in for a declaration in this span.
+        lines = row["text"].splitlines()[row["line_start"] - 1 : row["line_end"]]
+        if not any(f"`{name}`" in line.casefold() for line in lines):
+            continue
+        asset = assets[sid]
+        declared = any(fold(alias) == name for alias in asset.get("aliases") or [])
+        hits[sid] = (
+            (not declared, row["line_start"], asset["path"], sid),
+            (asset, knowledge._passage(asset, row, 1.0, {})),
+        )
+    if not hits:
+        # Some older guides name the client only in the title or the catalog.
+        # Do not conflate dashes and underscores, prefixes, or numeric releases.
+        spelling = re.compile(rf"(?<![a-z0-9_-]){re.escape(name)}(?![a-z0-9_-])")
+        return [
+            (a, None)
+            for a in assets.values()
+            if any(spelling.search(fold(v)) for v in (a.get("title"), *(a.get("aliases") or [])))
+        ]
+    return [value for _, value in sorted(hits.values())]
+
+
 def _rank(db, query):
+    if query.tool:
+        return _tool_passages(db, query)
     if exact := [(p.asset, None) for p in query.pages if query.exact(p)]:
         return exact
     scope = {p.asset["asset_id"]: p for p in query.pages}

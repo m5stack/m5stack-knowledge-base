@@ -90,6 +90,36 @@ def ask(http, **args):
     return data
 
 
+def test_full_tool_names_route_using_only_readable_current_guides(site, store):
+    name = "orbit-firmware-search"
+    body = f"# 使用指南\n\n选择 `{name}` 查看设备版本。"
+    path = "Orbit/tool.md"
+    meta = {
+        "source": INTERNAL,
+        "repo": INTERNAL,
+        "path_in_repo": "doc/" + path,
+        "family": "Orbit",
+        "source_rev": "d" * 40,
+        "path": path,
+        "role": "guide",
+        "title": "使用指南",
+        "locale": "zh_CN",
+    }
+    with store.connect() as db, transaction(db):
+        publish(db, INTERNAL, "staff-tool", meta, stage(store, path, body.encode()))
+    assert ask(site, q=name)["retrieval"]["reason"] != "internal_docs"
+    assert worker.run(store, once=True) == {"ready": 1}
+    for q in [name, "如何使用 " + name, "MCP " + name]:
+        hit = ask(site, q=q)
+        assert hit["retrieval"]["reason"] == "internal_docs"
+        row = hit["results"][0]
+        assert row["citation"]["line_start"] == 3 and name in row["snippet"]
+    for options in ({"collections": ["products-docs"]}, {"filters": {"locale": "en"}}):
+        assert ask(site, q=name, **options)["retrieval"]["reason"] != "internal_docs"
+    assert "files" in ask(site, q="下载 " + name + ".bin")
+    assert not ask(site, q=name, mode="files", collections=[INTERNAL])["files"]["results"]
+
+
 def test_editor_steps_and_privacy_never_turn_into_a_download_or_a_hardware_api(site, monkeypatch):
     def external(*args, **kwargs):
         pytest.fail("An editing workflow reached the fallback model route")
