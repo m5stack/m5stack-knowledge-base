@@ -1422,6 +1422,8 @@ def search(db, assets: list[dict], q: str, limit: int) -> dict:
 
 
 def _search(db, assets, q, limit):
+    from . import operating
+
     best = {}
     query = None
     symbols = set()
@@ -1440,6 +1442,15 @@ def _search(db, assets, q, limit):
             if rows or center_downloads.constrained(query.words):
                 return _result(rows[:limit], len(rows))
         pages, best = _search_pages(db, assets, query, symbols)
+        # Code comments about switching off a peripheral do not establish
+        # how to power off the whole device in a guides-only search.
+        actions = operating.named(assets, q, guides=True)
+        if actions is not None:
+            pages = [
+                a
+                for a in pages
+                if (row := best.get(a["asset_id"])) and operating.supports(db, a, row, actions)
+            ]
     results = []
     for a in pages:
         row = best.get(a["asset_id"])

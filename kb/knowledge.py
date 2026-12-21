@@ -1367,6 +1367,34 @@ def query(
             "results": [],
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
+    from . import operating
+
+    if (
+        mode == "search"
+        and not (attribute or api_scope or request.get("include_history"))
+        and (actions := operating.request(rest, unknown, unbound=None if scoped else scope.values()))
+        is not None
+        and any(
+            a["collection"] == media.PRODUCTS or a["collection"] in media.PDF_COLLECTIONS
+            for a in scope.values()
+        )
+    ):
+        page = None
+        if actions and not (family or unknown or resolved.keys() & {"series", "products"}):
+            page = _single_product_page(scope, assets if members is None else members, resolved)
+            if (
+                page
+                and operating.request(_BRAND.sub(" ", _without_models(request["q"], [page]))) != actions
+            ):
+                # A partial family or another file's alias cannot bind the device.
+                page = None
+        items = operating.evidence(db, page, actions)
+        return {
+            "results": items,
+            "total": len(items),
+            "outcome": "found" if items else "insufficient_evidence",
+            "resolved_filters": resolved,
+        }
     if scoped and not (attribute or api_scope or family) and packaging.asks_contents(rest):
         # A battery specification describes capacity. It cannot establish
         # whether every edition actually ships with that battery.

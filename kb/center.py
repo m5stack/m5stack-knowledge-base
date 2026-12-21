@@ -74,9 +74,24 @@ def public_details(asset, *, show_path):
 
 def manual(store, db, allowed, body, *, search_text=False, examined=None):
     """Return a single authorized manual source, respecting explicit locators first."""
+    from . import operating
+    from .files import by_collection
+
+    # A product name can also appear in employee guides. An unqualified
+    # device action belongs to the product page even if the guides match.
+    if (
+        search_text
+        and "products-docs" in allowed
+        and not body.include_history
+        and body.filters.get("kind", "document") == "document"
+        and body.filters.keys() <= {"product", "sku", "hardware_version", "version", "locale", "kind"}
+        and operating.possible(body.q)
+        and operating.named(by_collection(store, db, ["products-docs"], indexed=True), body.q)
+        is not None
+    ):
+        return None
     if INTERNAL in allowed:
         from . import catalog, portal
-        from .files import by_collection
 
         filters = body.filters
         if len(allowed) == 1 or filters.get("source") == INTERNAL or filters.get("repo") == INTERNAL:
