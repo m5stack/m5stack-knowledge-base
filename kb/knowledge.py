@@ -630,28 +630,29 @@ def _passages(
         stats = []
         wanted = set(terms)
         # Titles, headings and even example bodies recur across many passages.
-        # Share only unweighted counts within this call, after all row filters.
-        # A hit still contributes separately to its own passage and document
-        # frequency. Keep the first occurrence order for floating-point BM25.
-        field_stats = {}
+        # Share counts only within this call, after filtering and at the same
+        # weight. Each row still contributes separately to document frequency.
+        # Keep the first occurrence order for floating-point BM25.
+        field_stats = {1: {}, 2: {}}
         single = terms[0] if len(terms) == 1 else None
 
-        def counts(text):
-            hit = field_stats.get(text)
+        def counts(text, weight):
+            table = field_stats[weight]
+            hit = table.get(text)
             if hit is not None:
                 return hit
             words = text.split()
             matches = {}
             if single:
                 if count := words.count(single):
-                    matches[single] = count
+                    matches[single] = count * weight
             else:
                 for word in words:
                     if word in wanted:
-                        matches[word] = matches.get(word, 0) + 1
+                        matches[word] = matches.get(word, 0) + weight
             result = len(words), matches
-            if len(field_stats) < 4096:
-                field_stats[text] = result
+            if len(field_stats[1]) + len(field_stats[2]) < 4096:
+                table[text] = result
             return result
 
         for row in rows:
@@ -663,16 +664,20 @@ def _passages(
                 content = fold(row["heading"] + " " + row["snippet"])
                 if not all(pattern.search(content) for pattern in identifiers):
                     continue
-            title_len, title = counts(row["title"])
-            heading_len, heading = counts(row["h_tokens"])
-            body_len, body = counts(row["body"])
-            tf = title.copy()
-            for word, count in heading.items():
-                tf[word] = tf.get(word, 0) + 2 * count
-            body_tf = dict.fromkeys(tf, 0)
-            for word, count in body.items():
-                tf[word] = tf.get(word, 0) + 2 * count
-                body_tf[word] = 2 * count
+            title_len, title = counts(row["title"], 1)
+            heading_len, heading = counts(row["h_tokens"], 2)
+            body_len, body = counts(row["body"], 2)
+            if not title and not heading:
+                # The two read-only inputs to BM25 are identical for body-only hits.
+                tf = body_tf = body
+            else:
+                tf = title.copy()
+                for word, count in heading.items():
+                    tf[word] = tf.get(word, 0) + count
+                body_tf = dict.fromkeys(tf, 0)
+                for word, count in body.items():
+                    tf[word] = tf.get(word, 0) + count
+                    body_tf[word] = count
             if tf:
                 df.update(tf.keys())
                 stats.append((tf, body_tf, title_len + heading_len + body_len, row))

@@ -21,6 +21,7 @@ def test_visible_counts_across_repeated_fields(monkeypatch, copies, query):
         ("alpha", repeated, "beta alpha", [("alpha", 7, 2), ("beta", 4, 2)]),
         (repeated, "", "alphabet", [("beta", 1, 0), ("alpha", 2, 0)]),
         ("", "", "alphabet", []),
+        ("", "", repeated, [("beta", 2, 2), ("alpha", 4, 4)]),
     ]
     terms = set(query.split())
     expected = {}
@@ -30,7 +31,7 @@ def test_visible_counts_across_repeated_fields(monkeypatch, copies, query):
         knowledge.init_index(db)
         for i, (title, heading, body, counts) in enumerate(cases * copies + cases[:2]):
             sid = str(i)
-            hidden, stale = i == copies * 4, i == copies * 4 + 1
+            hidden, stale = i == copies * len(cases), i == copies * len(cases) + 1
             parser = "stale" if stale else knowledge.PARSER_VERSION
             asset = doc(sid, media=bool(i % 2))
             if not hidden:
@@ -48,9 +49,9 @@ def test_visible_counts_across_repeated_fields(monkeypatch, copies, query):
         bm25 = knowledge._bm25
 
         def check_statistics(n, average, df):
-            assert n == copies * 4
-            assert average == (8 + 6 + 4 + 1) / 4
-            assert df == dict.fromkeys(terms, copies * 3)
+            assert n == copies * len(cases)
+            assert average == (8 + 6 + 4 + 1 + 3) / len(cases)
+            assert df == dict.fromkeys(terms, copies * 4)
             score = bm25(n, average, df)
 
             def check_candidate(entry):
@@ -65,5 +66,5 @@ def test_visible_counts_across_repeated_fields(monkeypatch, copies, query):
         monkeypatch.setattr(knowledge, "_bm25", check_statistics)
         results, total = knowledge._passages(db, assets, query, 2)
         assert len(results) == 2
-        assert total == copies * 3
+        assert total == copies * 4
         assert not expected
