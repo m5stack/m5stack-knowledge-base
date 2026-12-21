@@ -9,10 +9,10 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from .packaging import ACCESSORY
 from .parsers_facts import fold
 
 FLAGS = re.IGNORECASE | re.ASCII
-_ACCESSORY = r"贴纸|标签|螺丝|螺钉|开孔|安装孔|贴膜|垫片|磁铁|镜头|卡槽|纸卷|热敏纸|相纸"
 
 # Short labels on product sheets often mean more than their literal wording.
 # Each cue must be substantiated by the corresponding type of original cell.
@@ -29,6 +29,8 @@ _TERMS = {
         (
             r"(?:能夹|夹起|抓取|抓起|举起|提起|吊起|抬起|负重|承重|负载质量|有效载荷).{0,20}(?:多重|重量|多少|几克|几公斤|上限|最大)"
             r"|(?:多重|多少克|几公斤|多大).{0,12}(?:能夹|抓取|负重|承重|载荷)|(?:最大|额定)(?:负重|承重|载荷)"
+            r"|(?:最大|额定)?负载(?:重量|能力|多重|多少克)|最大负载(?:$|[?。])"
+            r"|\bpayload\b|\b(?:load|weight) capacity\b|\b(?:weight|heavy).{0,32}\b(?:lift|carry|support)\b"
         ),
         r"(?:额定|允许|最大|实际|有效)?(?:承重|负重|负载质量|负载能力|载重|抓取重量|夹持重量|载荷|负载|payload)(?:范围|上限)?",
     ),
@@ -121,7 +123,7 @@ _TERMS = {
         r"(?:电池|电芯)(?:能量|容量|电量)|battery energy",
     ),
     "accessory_size": (
-        rf"(?:{_ACCESSORY}).{{0,22}}(?:尺寸|大小|多大|直径|宽度|长度|公差)",
+        rf"(?:{ACCESSORY}).{{0,22}}(?:尺寸|大小|多大|直径|宽度|长度|公差)",
         r".{1,18}(?:规格|尺寸|大小|直径|宽度|长度)",
     ),
     "radio_distance": (
@@ -169,7 +171,7 @@ _TERMS = {
         r"通[讯信](?:接口|总线|协议|方式)|总线类型|communication interface",
     ),
     "package_contents": (
-        r"(?:[每一]个?[包盒套袋箱]|包装内).{0,15}(?:数量|多少|几个|几只|几件)|(?:几个|多少)(?:装|个一包)",
+        r"(?:[每一]个?[包盒套袋箱]|包装内).{0,15}(?:数量|多少(?!\s*(?:千?克|公斤|k?g\b|毫米|mm\b))|几个|几只|几件)|(?:几个|多少)(?:装|个一包)",
         r"(?:每包|包装|套装|装箱)数量",
     ),
 }
@@ -350,8 +352,6 @@ def properties(q, keys):
         for topic, cue in (("keyboard", "键盘"), ("display", "显示器"), ("camera", "摄像头")):
             if topic in keys and cue in setup[0] and cue not in text[setup.end() :]:
                 keys.remove(topic)
-    if re.search(r"长\s*[、，,和x× ]*\s*宽\s*[、，,和x× ]*\s*高|三围|本体尺寸", text):
-        keys.append("package_size" if "包装" in text else "dimensions")
     if re.search(
         r"(?:带载|装上|换上|装了|带着|挂上|负载|占空比).{0,35}(?:转速|转每分|每分钟多少转|rpm)", text
     ):
@@ -397,7 +397,6 @@ def properties(q, keys):
         "sleep_current": {"current"},
         "read_current": {"current"},
         "mode_current": {"current"},
-        "accessory_size": {"dimensions"},
     }
     remove = set()
     for code in keys:
@@ -413,8 +412,11 @@ def properties(q, keys):
         remove.update({"product_weight", "gross_weight"})
     if "snr" in keys and re.search(r"(?:几|多少)[个颗只路]|数量|how many", text):
         remove.discard("microphone_count")
-    if "payload" in keys and re.search("自重|自身重量|产品重量|整机重量|机身重量", text):
-        remove.discard("product_weight")
+    if "payload" in keys:
+        if re.search("自重|自身|自己|产品重量|整机重量|机身重量|净重|net weight", text):
+            remove.discard("product_weight")
+        if re.search("毛重|包装重量|gross weight|shipping weight", text):
+            remove.discard("gross_weight")
     if "radio_distance" in keys and not re.search(r"wi-?fi|无线网络", text):
         # The word 无线通信 in 无线通信距离 does not require a second
         # specification about the Wi-Fi standard.
@@ -445,7 +447,7 @@ def label_key(item, keys, q):
             if (subject := re.match(quantities, label)) and subject[0] not in q:
                 continue
         if key == "accessory_size" and not any(
-            subject in label for subject in re.findall(_ACCESSORY, q)
+            subject in label for subject in re.findall(ACCESSORY, q)
         ):
             continue
         if key in {"mode_current", "sleep_current", "read_current"}:
@@ -474,6 +476,12 @@ def label_key(item, keys, q):
 
 
 def tare(text):
+    # A request for the weight remaining after unpacking is distinct
+    # from instructions to tare a container on a scale.
+    if re.search(r"扣(?:掉|除)(?:外?包装|纸盒|盒子?)(?:之|以)?后", text) and not re.search(
+        r"去皮|清零|称重|按钮|按键", text
+    ):
+        return False
     return re.search(
         r"去皮|清零|(?:盒子|容器|盘子|袋子|包装|重量).{0,6}(?:扣掉|扣除)|(?:扣掉|扣除).{0,10}(?:重量|皮重)",
         text,

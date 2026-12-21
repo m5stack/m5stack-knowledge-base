@@ -7,6 +7,8 @@ import unicodedata
 from collections import defaultdict
 from decimal import Decimal
 
+from . import packaging
+
 
 def fold(s: str | None) -> str:
     return unicodedata.normalize("NFKC", s or "").casefold().strip()
@@ -50,10 +52,7 @@ _LABELS = {
 }
 LABELS = {key: re.compile(rule, re.IGNORECASE) for key, rule in _LABELS.items()}
 _QUESTIONS = {
-    "gross_weight": r"毛重|(?:带|连|含|加|算上|包装).{0,4}(?:包装|多重|多沉|重量)|gross weight|packag(?:e|ing) weight",
-    "product_weight": r"多重|多沉|重多少|重不重|重量|净重|几克|多少克|weigh(?:s|t)?\b|how heavy",
-    "package_size": r"包装尺寸|package (?:size|dimensions?)",
-    "dimensions": r"整机尺寸|产品尺寸|单品尺寸|外形尺寸|机身尺寸|product (?:size|dimensions?)|(?:^\s*的?|[、，,和及与])\s*尺寸",
+    **packaging.CUES,
     "runtime": r"续航|(?:用|顶|撑|坚持|工作|运行|待机)(?:多久|多长时间|(?:多少|几)个?小时|(?:多少|几)分钟)|使用时长|battery life|run ?time|how long.*(?:battery|charge)",
     "battery_capacity": r"电池(?:容量|多大|有多大)?|多少毫安时|battery(?: capacity)?",
     "pmic": r"电源管理|管供电|负责供电|供电管理|电源芯片|\bpmic\b|\bpmu\b|power management",
@@ -95,9 +94,9 @@ def key_for(label: str) -> str:
 def requested_keys(q: str, attribute: str) -> list[str]:
     if attribute:
         return [key_for(attribute)]
-    keys = [key for key, regex in QUESTIONS.items() if regex.search(q)]
+    keys = packaging.requested(fold(q))
+    keys.extend(k for k, rx in QUESTIONS.items() if k not in packaging.CUES and rx.search(q))
     for specific, generic in [
-        ("gross_weight", "product_weight"),
         ("runtime", "battery_capacity"),
         ("key_count", "keyboard"),
         ("standby_current", "current"),
@@ -191,6 +190,10 @@ def choose_facts(items: list[dict], keys: list[str], q: str) -> tuple[list[dict]
     for item in items:
         key = item.get("matched_key", item["key"])
         value = item["value"]
+        # The raw-label fallback can find 重量 inside an accessory question.
+        # Do not let it bypass the subject selected above.
+        if q and not keys and key in packaging.CUES:
+            continue
         if item["origin"] == "comparison" and value in {"✅", "❌", "✓", "✗"} and keys:
             continue
         if (
