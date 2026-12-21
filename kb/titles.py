@@ -104,6 +104,13 @@ def derive(asset: dict, parsed: Parsed):
             yield Title("field", f.line, label, "attribute")
 
 
+def body(snippet, starts_with_heading):
+    """Strip only a recognized heading for scoring. The cited snippet stays intact."""
+    if starts_with_heading:
+        return re.sub(r"^#{1,6}[ \t]+[^\n]*(?:\n|$)", "", snippet, count=1)
+    return snippet
+
+
 def split_field(snippet, label):
     """Only split an exact printed first cell. Never split arbitrary prose or conditions."""
     if label:
@@ -194,8 +201,10 @@ def at(db, row):
     info = {"document": doc[0], "source": doc[1]}
     if doc[2]:
         info["document_line"] = doc[2]
-    if section and section[1]:
-        info.update(section=section[1], section_line=section[2])
+    if section:
+        info["section_line"] = section[2]
+        if section[1]:
+            info.update(section=section[1])
     field = row.get("attribute") or row.get("field_title")
     if not field and cite["line_end"] == line:
         anchor = db.execute(
@@ -231,7 +240,10 @@ def score(db, query, results, tokenize):
         if row["type"] == "fact":
             content = " ".join(row.get(k) or "" for k in ("value", "unit", "condition"))
         else:
-            _, content = split_field(row.get("snippet") or "", info.get("field"))
+            text = body(
+                row.get("snippet") or "", info.get("section_line") == row["citation"]["line_start"]
+            )
+            _, content = split_field(text, info.get("field"))
         scores = row.setdefault("scores", {})
         scores.update(title=fraction(title), content=fraction(content))
 
@@ -239,11 +251,17 @@ def score(db, query, results, tokenize):
 # Reject data that must not be used as public model input. The primary boundary
 # remains the explicit collection allowlist and source/ACL checks at each request.
 _PRIVATE = re.compile(
-    r"(?i)(?:\b(?:https?://|www\.|sk-[\w-]{12}|kb_[a-z0-9_-]{20}|bearer\s+\S+)"
-    r"|-----BEGIN|(?:passw(?:or)?d|api[_ -]?key|token|secret)\s*[:=]|(?:密码|密钥)\s*[:：=]"
-    r"|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:^|\D)(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01])|127\.0)\.\d+\.\d+\b)"
+    r"(?i)(?:https?://|www\.|sk-[a-z0-9_-]{12}|kb_[a-z0-9_-]{20}|bearer\s+\S+"
+    r"|-----BEGIN|(?:passw(?:or)?d|api[_ -]?key|token|secret|authorization|cookie)\s*[:=]"
+    r"|(?:密码|密钥|令牌)\s*(?:[:=]|是|为)|[\w.+-]+@[\w.-]+\.[a-z]{2,}"
+    r"|(?<!\d)(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01])|127\.\d+|169\.254)\.\d+\.\d+(?!\d)"
+    r"|(?:/Users/|/home/|[a-z]:\\Users\\|(?:ssh|file)://))"
 )
 
 
 def public_text(text: str) -> bool:
-    return not _PRIVATE.search(text) and all(ch in "\t\n\r" or ord(ch) >= 32 for ch in text)
+    # Unicode word boundaries do not separate Latin credential prefixes from CJK.
+    normalized = unicodedata.normalize("NFKC", text)
+    return not _PRIVATE.search(normalized) and all(
+        ch in "\t\n\r" or unicodedata.category(ch) not in {"Cc", "Cf", "Cs"} for ch in normalized
+    )

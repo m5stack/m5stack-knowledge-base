@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS chunks(
     id INTEGER PRIMARY KEY, asset_id TEXT NOT NULL, line_start INTEGER NOT NULL,
     line_end INTEGER NOT NULL, page INTEGER, heading TEXT NOT NULL, snippet TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id);
+CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id,line_start);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
 CREATE TABLE IF NOT EXISTS facts(
     asset_id TEXT NOT NULL, product TEXT NOT NULL, key TEXT NOT NULL,
@@ -99,6 +99,7 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
         identity.append(document.label)
     title = _tokens(" ".join(identity))
     fields = {f.line: f.attribute for f in parsed.facts if f.origin == "spec"}
+    heading_lines = {n for n, _, _ in parsed.headings}
     length = 0
     for passage in parsed.passages:
         cursor = db.execute(
@@ -108,7 +109,8 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
         # Moving a printed label between equal-weight FTS columns preserves TF,
         # IDF and document length. The same label must not score as body as well.
         label = fields.get(passage.line_start)
-        field_title, value = titles.split_field(passage.snippet, label)
+        text = titles.body(passage.snippet, passage.line_start in heading_lines)
+        field_title, value = titles.split_field(text, label)
         heading, body = _tokens(passage.heading) + _tokens(field_title), _tokens(value)
         length += len(title) + len(heading) + len(body)
         db.execute(

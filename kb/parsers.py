@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-PARSER_VERSION = "local-5"
+PARSER_VERSION = "local-6"
 # A fact must fit in a search snippet. Longer cells remain searchable as passages.
 MAX_SNIPPET = 400
 MAX_TEXT = 16 * 1024 * 1024
@@ -295,7 +295,7 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
                 fence = None if fence else marker[1]
                 continue
             if not fence:
-                h = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+                h = None if raw.startswith(("    ", "\t")) else re.match(r"^(#{1,6})\s+(.+)$", stripped)
                 if h:
                     flush()
                     header = None
@@ -319,7 +319,7 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
                             _table(parsed, asset, heading, header, header_line, n, _cells(raw))
                 else:
                     header = None
-        s = _plain(raw) if markdown and not fence and len(raw) < 8192 else stripped
+        s = _plain(stripped) if markdown and not fence and len(raw) < 8192 else stripped
         if not s:
             continue
         if header or len(s) + sum(map(len, buf)) + len(buf) > MAX_SNIPPET:

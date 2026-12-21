@@ -144,3 +144,37 @@ def test_table_fields_count_only_in_title_bm25_and_coverage():
             assert hit["scores"][channel] == 1 and hit["scores"][unused] == 0
             assert hit["scores"]["bm25_" + channel] == hit["score"] > 0
             assert hit["scores"]["bm25_" + unused] == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "请求参数为" + "kb_" + "A" * 48,
+        "使用" + "sk-" + "B" * 24,
+        "请读https://example.invalid",
+        "Authorization：mock",
+        "令牌为测试",
+        "ｓｋ－" + "D" * 21,
+        "a\u200bb",
+        "\x80",
+    ],
+)
+def test_sensitive_text_adjacent_to_cjk_is_kept_local(text):
+    assert not titles.public_text(text)
+
+
+def test_heading_and_paragraph_share_one_citation_but_no_heading_body_terms():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        asset = page()
+        knowledge.init_index(db)
+        knowledge.publish(db, asset, knowledge.parse(asset, DOC.encode()))
+        rows, _ = knowledge._passages(db, {"s1": asset}, "Details", 8)
+        titles.score(db, "Details", rows, knowledge._tokens)
+        both = rows[0]
+        assert both["snippet"].startswith("## Details\nThis")
+        assert both["scores"]["title"] == 1
+        assert both["scores"]["content"] == both["scores"]["bm25_content"] == 0
+        assert both["scores"]["bm25_title"] == both["score"] > 0
+        assert titles.body("# in code\nexample", False) == "# in code\nexample"
+        assert titles.body("#{x}", True) == "#{x}"
