@@ -10,7 +10,13 @@ function indexState(data) {
     (titles?.pending > 0 || titles?.embedded < titles?.unique))) {
     return ['索引不完整', '部分标题仍待处理，可使用本地检索。'];
   }
-  if (state === 'ready') return ['已就绪', '已启用的检索组件可用。'];
+  if (state === 'ready') {
+    const recent = data.gateway?.recent;
+    if ([recent?.embeddings, recent?.systemone].some(x => x && x.status !== 'ok')) {
+      return ['最近调用失败', '本地检索仍可用。请查看下方各模型的最近调用时间和结果。'];
+    }
+    return ['已就绪', '配置与索引检查通过。刷新此页不会调用外部模型。'];
+  }
   return ['无法确认', '服务暂未提供检索状态。'];
 }
 
@@ -20,10 +26,21 @@ function model(configuration) {
   return configuration.dimensions ? name + ' · ' + number(configuration.dimensions) + ' 维' : name;
 }
 
+function lastAttempt(attempt) {
+  const time = new Date(attempt?.at);
+  if (!Number.isFinite(time.valueOf())) return '本进程尚无记录';
+  const result = { ok: '成功', provider: '连接或请求失败', timeout: '超时', invalid_response: '响应异常' };
+  const label = Object.hasOwn(result, attempt.status) ? result[attempt.status] : '未知';
+  return label + ' · ' + time.toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+}
+
 // The report is intentionally read-only. Render only the fields needed by operators.
 export function retrievalOverview(report) {
   const data = report ?? {};
   const titles = data.titles ?? {}, usage = data.usage ?? {}, collections = data.collections ?? [];
+  const gateway = data.gateway;
+  const domain = gateway?.endpoint === 'inferera' ? 'api.inferera.com' :
+    gateway?.endpoint === 'aihubmix' ? 'aihubmix.com' : '';
   const [state, note] = indexState(data);
   const counts = el('dl', 'metrics');
   for (const [label, value] of [
@@ -43,8 +60,14 @@ export function retrievalOverview(report) {
   const coverage = el('section', '', el('h3', '', '标题向量'), info([
     ['索引进度', number(titles.embedded) + ' 条已嵌入 · ' + number(titles.pending) + ' 条待处理'],
     ['向量模型', model(data.embedding)], ['判断模型', model(data.judge)],
+    ...(domain && data.enabled ? [
+      ['模型连接', domain + (gateway.proxy ? ' · 本机代理' : ' · 直连')],
+      ...(data.embedding?.enabled ? [['最近向量调用', lastAttempt(gateway.recent?.embeddings)]] : []),
+      ...(data.judge?.enabled ? [['最近 JEV 调用', lastAttempt(gateway.recent?.systemone)]] : []),
+    ] : []),
     ['获准集合', collections.map(collectionName).join('、') || '—'],
-  ]), el('p', 'sub', '向量索引只嵌入标题，检索时另行编码查询文本。正文用于本地检索，JEV 仅核对获准的候选证据。'));
+  ]), el('p', 'sub', '向量索引只嵌入标题，检索时另行编码查询文本。正文用于本地检索，JEV 仅核对获准的候选证据。'),
+  domain && data.enabled ? el('p', 'sub', '最近调用只统计当前 API 进程的模型请求，重启后清空。缓存命中和后台索引任务不更新此记录。') : null);
   const traffic = el('section', '',
     el('div', 'actions', el('h3', '', '模型用量'), el('span', 'sub', (usage.day || '今日') + ' · UTC')),
     info([

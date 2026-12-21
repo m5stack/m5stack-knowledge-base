@@ -34,8 +34,8 @@ def settings(root, **options):
     return Settings(frozenset([PRODUCTS]), f, True, True, **options)
 
 
-def simulate(req):
-    assert req.url.host == "aihubmix.com" and req.url.scheme == "https"
+def simulate(req, *, host="aihubmix.com"):
+    assert req.url.host == host and req.url.scheme == "https"
     assert req.headers["authorization"] == "Bearer not-a-live-credential"
     data = json.loads(req.content)
     if req.url.path == "/v1/embeddings":
@@ -282,6 +282,7 @@ def test_admin_scope_and_protocol_guards(client, admin, key):
 
 def test_proxy_opt_in_is_loopback_only(monkeypatch, tmp_path):
     monkeypatch.setenv("KB_MODEL_COLLECTIONS", PRODUCTS)
+    monkeypatch.delenv("KB_MODEL_ENDPOINT", raising=False)
     monkeypatch.delenv("KB_MODEL_PROXY_PORT", raising=False)
     assert Settings.from_env().proxy_port == 0
     for value in ["-1", "65536", "http://example.invalid", "5@host"]:
@@ -301,6 +302,61 @@ def test_proxy_opt_in_is_loopback_only(monkeypatch, tmp_path):
             "proxy": "http://127.0.0.1:9876",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["", "https://example.org", "inferera.example.org", "inferera/", "inferera@host", "INFERERA"],
+)
+def test_provider_destination_is_an_operator_choice_from_two_names(monkeypatch, endpoint):
+    monkeypatch.setenv("KB_MODEL_COLLECTIONS", PRODUCTS)
+    monkeypatch.setenv("KB_MODEL_ENDPOINT", endpoint)
+    with pytest.raises(ValueError, match="Unsupported model endpoint"):
+        Settings.from_env()
+    with pytest.raises(ValueError, match="Unsupported model endpoint"):
+        Settings(endpoint=endpoint)
+
+
+def test_backup_domain_uses_both_apis_without_redirects_or_credentials_in_status(
+    store, admin, monkeypatch, tmp_path
+):
+    key = settings(tmp_path).key_file
+    monkeypatch.setenv("KB_MODEL_COLLECTIONS", PRODUCTS)
+    monkeypatch.setenv("KB_MODEL_KEY_FILE", str(key))
+    monkeypatch.setenv("KB_MODEL_ENDPOINT", "inferera")
+    monkeypatch.setenv("KB_MODEL_PROXY_PORT", "0")
+    monkeypatch.setenv("HTTPS_PROXY", "https://untrusted.invalid")
+    calls = []
+
+    def post(req):
+        assert req.url.host == "api.inferera.com" and req.url.scheme == "https"
+        assert req.headers["authorization"] == "Bearer not-a-live-credential"
+        calls.append(req.url.path)
+        if len(calls) == 1:
+            return httpx.Response(307, headers={"Location": "https://example.invalid"})
+        return simulate(req, host="api.inferera.com")
+
+    rt = Runtime(store.root, Settings.from_env(), transport=httpx.MockTransport(post))
+    try:
+        start = vectors.status(store, rt)["gateway"]
+        assert start == {"endpoint": "inferera", "proxy": False, "recent": {}}
+        assert not rt.http.trust_env and not rt.http.follow_redirects
+        with pytest.raises(Unavailable, match="provider"):
+            rt.encode(["public title"])
+        failed = vectors.status(store, rt)["gateway"]
+        assert failed["recent"]["embeddings"]["status"] == "provider"
+        assert len(rt.encode(["public title"], deadline=deadline())) == 768
+        assert rt.choose("question", ["public evidence"], deadline()).enough == 0.97
+        info = vectors.status(store, rt)["gateway"]
+        assert calls == ["/v1/embeddings", "/v1/embeddings", "/v1/systemone"]
+        assert set(info["recent"]) == {"systemone", "embeddings"}
+        for item in info["recent"].values():
+            assert set(item) == {"at", "status"} and item["status"] == "ok" and item["at"]
+        assert failed["recent"]["embeddings"]["status"] == "provider"
+        for word in ["credential", str(key), "question", "title", "example.invalid"]:
+            assert word not in str(info)
+    finally:
+        rt.close()
 
 
 def test_pending_requests_are_not_failed_calls(adapter):

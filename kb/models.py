@@ -23,6 +23,9 @@ from .db import canonical
 from .titles import public_text
 
 PROVIDER = "https://aihubmix.com/v1/"
+# Operator-selected AIHubMix domains. Never accept a URL from the request,
+# the model, a stored document or a redirect, and never retry across hosts.
+ENDPOINTS = {"aihubmix": PROVIDER, "inferera": "https://api.inferera.com/v1/"}
 EMBEDDING = "gemini-embedding-2"
 JUDGE = "jev-latest"
 DIMENSIONS = 768
@@ -84,6 +87,11 @@ class Settings:
     per_day: int = 12_000
     concurrency: int = 4
     proxy_port: int = 0
+    endpoint: str = "aihubmix"
+
+    def __post_init__(self):
+        if not isinstance(self.endpoint, str) or self.endpoint not in ENDPOINTS:
+            raise ValueError("Unsupported model endpoint")
 
     @property
     def enabled(self):
@@ -115,6 +123,7 @@ class Settings:
             integer("KB_MODEL_DAILY_LIMIT", 12000, 1, 200000),
             integer("KB_MODEL_CONCURRENCY", 4, 1, 16),
             integer("KB_MODEL_PROXY_PORT", 0, 0, 65535),
+            os.getenv("KB_MODEL_ENDPOINT", "aihubmix"),
         )
 
     def authorization(self):
@@ -331,9 +340,10 @@ class Runtime:
         self.cache = OrderedDict()
         self.pending = {}
         self.errors = {}
+        self.recent = {}
         self.http = (
             httpx.Client(
-                base_url=PROVIDER,
+                base_url=ENDPOINTS[settings.endpoint],
                 trust_env=False,
                 follow_redirects=False,
                 transport=transport,
@@ -352,6 +362,17 @@ class Runtime:
     def close(self):
         if self.http is not None:
             self.http.close()
+
+    def gateway(self):
+        """Process-local observations only. Reporting never probes the provider."""
+        with self.lock:
+            return {
+                "endpoint": self.settings.endpoint,
+                "proxy": bool(self.settings.proxy_port),
+                "recent": {
+                    route: {"at": at, "status": status} for route, (at, status) in self.recent.items()
+                },
+            }
 
     def cached(self, payload, deadline, operation):
         # The key covers the entire ordered evidence list, user question and strategy.
@@ -398,6 +419,7 @@ class Runtime:
         except Unavailable as exc:
             if str(exc) in {"timeout", "provider", "invalid_response"}:
                 with self.lock:
+                    self.recent[route] = (datetime.now(UTC).isoformat(timespec="seconds"), str(exc))
                     count = self.errors.get(route, (0, 0))[0] + 1
                     self.errors[route] = (count, time.monotonic() + 30 if count >= 3 else 0)
             raise
@@ -442,6 +464,7 @@ class Runtime:
             minute = None
             with self.lock:
                 self.errors.pop(route, None)
+                self.recent[route] = (datetime.now(UTC).isoformat(timespec="seconds"), "ok")
             return value
         except httpx.TimeoutException:
             raise Unavailable("timeout") from None

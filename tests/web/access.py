@@ -357,6 +357,33 @@ def model_states(page, capture):
     btn(page, "刷新").press("Enter")
     expect(page.locator(".model-state")).to_have_text("未启用")
     expect(page.locator(".retrieval-summary")).not_to_contain_text("gemini-embedding-2")
+    page.route(
+        url,
+        lambda route: route.fulfill(
+            json={
+                "enabled": True,
+                "state": "ready",
+                "embedding": {"enabled": True},
+                "judge": {"enabled": True},
+                "gateway": {
+                    "endpoint": "inferera",
+                    "proxy": False,
+                    "recent": {
+                        "embeddings": {"at": "2026-12-21T09:45:00Z", "status": "ok"},
+                        "systemone": {"at": "2026-12-21T09:45:04Z", "status": "timeout"},
+                    },
+                },
+            }
+        ),
+        times=1,
+    )
+    btn(page, "刷新").click()
+    expect(page.locator(".model-state")).to_have_text("最近调用失败")
+    expect(page.locator(".retrieval-summary")).to_contain_text("api.inferera.com · 直连")
+    expect(page.locator(".retrieval-summary")).to_contain_text("超时 · 2026-12-21 09:45:04 UTC")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    btn(page, "刷新").click()
+    expect(page.locator(".model-state")).to_have_text("未启用")
 
 
 def live_index(browser, store, auth, width, output):
@@ -381,6 +408,8 @@ def live_index(browser, store, auth, width, output):
         report = page.locator(".retrieval-summary")
         status = report.locator(".model-state")
         expect(status).to_have_text("索引不完整")
+        expect(report).to_contain_text("aihubmix.com · 直连")
+        expect(report).to_contain_text("本进程尚无记录")
         expect(report.locator(".metrics dd")).to_have_text(["1", "4", "2", "6"])
         for expected in ("6 条待处理", "gemini-embedding-2", "jev-latest", "UTC"):
             expect(report).to_contain_text(expected)
@@ -391,6 +420,7 @@ def live_index(browser, store, auth, width, output):
         expect(status).to_have_text("已就绪")
         expect(report).to_contain_text("6 条已嵌入")
         expect(report).to_contain_text("标题嵌入 1 次")
+        expect(report).to_contain_text("成功 · ")
         expect(report.locator("progress")).to_have_js_property("position", 1)
         page.get_by_text("标题如何生成？", exact=True).click()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

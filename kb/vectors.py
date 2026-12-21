@@ -239,6 +239,7 @@ def status(store, runtime):
     settings = runtime.settings
     output = {
         "enabled": settings.enabled,
+        "gateway": runtime.gateway() if settings.enabled else None,
         "collections": sorted(settings.collections),
         "embedding": {"model": EMBEDDING, "enabled": settings.embedding, "dimensions": DIMENSIONS},
         "judge": {"model": JUDGE, "enabled": settings.judge},
