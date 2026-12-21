@@ -46,7 +46,7 @@ _TOPICS = {
     "i2c": (r"\bi2c\b", (("扫描|搜索地址", "I2C.scan"),)),
 }
 _WORDS = set(_TOPICS) | {"acceleration", "accelerometer", "getaccel", "api"}
-_PREFIX = re.compile(r"^uiflow\s*2(?:\.0)?(?![a-z0-9_.])\s*", re.ASCII | re.IGNORECASE)
+_VERSION = re.compile(r"(?<![a-z0-9_.])uiflow\s*2(?:\.0)?(?![a-z0-9_.])", re.ASCII | re.IGNORECASE)
 _CALL = re.compile(
     r"(?:(?:中|的)?\s*(?:api|方法|如何调用|如何使用|怎么调用|调用|使用|查询)\s*)?"
     r"([a-z_]\w*(?:\.[a-z_]\w*)+)(?:\s*\([^()\n]*\))?"
@@ -58,17 +58,45 @@ _FILE_LIKE_APIS = frozenset(
 )
 
 
+def _board_reference(text: str) -> bool:
+    """Match the board port pin and firmware package tables, leaving other domains alone."""
+    text = text.casefold()
+    if re.search(
+        r"文档中心|服务|网络|端口(?:号|\s*\d+)|教程|示例|例程|接线|文件|下载|安装|烧录|升级|原理图|规格|供电|电压|电流|功率"
+        r"|\b(?:services?|network|tcp|udp|https?|tutorials?|examples?|wiring|download|install|"
+        r"flash|schematics?|power|voltage|current|port\s*(?:\d+|number))\b",
+        text,
+        re.ASCII,
+    ) or set(re.findall(r"\.(\w+)\b", text, re.ASCII)) & (BINARY_TYPES | TEXT_TYPES):
+        return False
+    if re.search(
+        r"引脚|引腳|管脚|脚位|端口|接口\s*[abc]\b|板卡能力|固件包"
+        r"|\b(?:pins?|pinouts?|gpio\d*|sda|scl|ports?(?:[\s_-]*[abc])?|board capabilities|firmware packages?)\b",
+        text,
+        re.ASCII,
+    ):
+        return True
+    return bool(
+        re.search(r"支持|兼容|内置|预装|\b(?:supports?|supported|compatible)\b", text, re.ASCII)
+        and re.search(
+            r"开发板|板卡|主机|控制器|板型|\b(?:boards?|controllers?|m5ui|lvgl|usb\.device)\b",
+            text,
+            re.ASCII,
+        )
+    )
+
+
 def explicit(q: str) -> bool:
-    """Recognize an explicit UIFlow2 API or built-in operation before tutorial routing.
+    """Recognize an explicit UIFlow2 API, board table or operation before tutorial routing.
 
     This is only an intent signal. Callers must independently restrict the
     caller's collections, filters and visible revisions.
     """
     text = unicodedata.normalize("NFKC", q).strip().rstrip("?。!").strip()
-    prefix = _PREFIX.match(text)
-    if not prefix:
+    marker = _VERSION.search(text)
+    if not marker:
         return False
-    query = text[prefix.end() :]
+    query = (text[: marker.start()] + " " + text[marker.end() :]).strip()
     if call := _CALL.fullmatch(query):
         name = call[1].casefold()
         suffix = name.rsplit(".", 1)[-1]
@@ -78,7 +106,7 @@ def explicit(q: str) -> bool:
             "net",
             "cn",
         }
-    return _operation(query) is not None
+    return _operation(query) is not None or _board_reference(query)
 
 
 @dataclass(frozen=True)
