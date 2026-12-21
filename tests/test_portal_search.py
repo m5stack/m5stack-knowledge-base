@@ -567,6 +567,43 @@ def test_editor_privacy_settings_do_not_fall_through_to_incidental_api_words(db,
         assert not portal.preferred(manuals, q)
 
 
+def test_incidental_aspect_and_subject_do_not_dominate_an_instruction(db):
+    filler = add(db, "home.md", "Maple 工作区", "Maple 已经把图标导入。")
+    steps = add(db, "actions.md", "Maple 工作区", "撤销上次操作。")
+    out = portal.search(db, [filler, steps], "Maple 已经把东西导入，怎么撤销上次操作？", 2)
+    assert out["results"][0]["citation"]["asset_id"] == steps["asset_id"]
+    assert not {"已经", "经把"} & portal._Query([filler], "Maple 已经把文件导入").words
+
+
+def test_incidental_generic_term_cannot_displace_a_section_instruction(db):
+    guide = add(db, "study.md", "课件下载", "单击链接下载课件。\n\n- AI\n- IoT")
+    out = portal.search(db, [guide], "AI 课件在哪下载？", 2)
+    assert out["results"][0]["snippet"] == "单击链接下载课件。"
+
+
+def test_platform_and_diagnostic_aliases_require_same_passage(db):
+    one = add(db, "one.md", "安装包", "打开苹果菜单，查看处理器系列。")
+    two = add(db, "two.md", "安装包", "在其他设备上查看处理器系列。")
+    data = portal.search(db, [one, two], "Mac 怎么查看处理器系列？", 2)
+    assert [r["citation"]["asset_id"] for r in data["results"]] == [one["asset_id"]]
+    guide = add(db, "upload.md", "上传", "请把错误信息交给管理员。")
+    data = portal.search(db, [guide], "上传报错时找维护人员", 2)
+    assert data["results"][0]["snippet"] == "请把错误信息交给管理员。"
+
+
+def test_existing_item_guides_excerpt_selection_without_adding_unrelated_tools(db):
+    doc = add(
+        db,
+        "stage.md",
+        "StagePad 资源",
+        "长期同步素材时，照片可以放入项目。\n\n## 内容\n\n- 实景照片\n- 三维场景",
+    )
+    q = "用 StagePad 长期同步素材时，项目里除了实景照片还可以放什么？"
+    row = portal.search(db, [doc], q, 3)["results"][0]
+    assert "实景照片" in row["snippet"] and "三维场景" in row["snippet"]
+    assert not portal.search(db, [doc], q.replace("StagePad", "BirchPad"), 3)["results"]
+
+
 def test_reusable_workflow_ends_with_its_verification_section(db):
     app = add(
         db,

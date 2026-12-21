@@ -23,6 +23,7 @@ _GROUPS = (
     "维护者 维护人员 管理员 administrator maintainer",
     "启动失败 无法启动 不能启动 启动不了 起不来 打不开",
     "超时 timeout",
+    "报错 出错 错误 error errors",
     "左侧 左边 左方",
     "右侧 右边 右方",
     "演示 展示 示例 案例 demo example",
@@ -41,7 +42,7 @@ _GROUPS = (
     "ai 人工智能",
     "api 接口",
     "客户端 client",
-    "macos mac 苹果电脑",
+    "macos mac 苹果电脑 苹果菜单",
     "windows win",
     "android 安卓",
     "图像 图片 配图 image images",
@@ -128,7 +129,7 @@ _HARDWARE = re.compile(
 _NOISE = re.compile(
     r"(?:哪些|什么)信息|"
     r"请问|如何|怎么|什么|有哪些|哪里|在哪|一下|查找|帮我|使用|我们|需不需要|需要|"
-    r"为什么|有没有|没有|能不能|可不可以|可以|我想|给我|一个|支持|直接|应该|"
+    r"为什么|有没有|没有|能不能|可不可以|可以|我想|给我|一个|支持|直接|应该|已经|"
     r"\b(?:how|to|do|does|i|can|the|a|an|for|on|in|is|with|of|and|use|using|where|please|set up|get|"
     r"my|your|what|are|which|work|from|find|make|add|enable|into|via|as|am|should|must|"
     r"setting up|include|need|be|we|our)\b",
@@ -189,6 +190,7 @@ _CONTEXT = re.compile(
     r"|([\u3400-\u9fff]{2})(?:之前|之后|以后|的时候)"
 )
 _CHECKS = re.compile(r"(?:需|该|如何|怎样|怎么|要).{0,4}?(检查|核对|确认|验证|验收|复测|排查)")
+_LIST_ITEM = re.compile(r"除了([^,。?;]{2,16}?)(?:以外|之外|,?\s*还)")
 _FAULT = {"超时", "启动失败", "报错", "失败", "异常", "冲突", "无效", "失效"}
 # Use a four-character CJK phrase or a complete identifier next to a bigram.
 # Match within a single visible label, never across multiple aliases.
@@ -423,6 +425,7 @@ class _Query:
         self.context = {part for group in _CONTEXT.findall(self.raw) for part in group if part}
         clauses = re.split(r"[,。;?]\s*", self.raw.rstrip("。?"))
         self.checks = set(_CHECKS.findall(clauses[-1]))
+        self.list_item = m[1].strip() if (m := _LIST_ITEM.search(self.raw)) else ""
         self.names = _names(self.words)
         self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
         if self.measurement:
@@ -793,9 +796,25 @@ def _rank(db, query):
         check = bool(
             query.checks & heading & body and (query.words & body) - heading - page.labels - _COMMON
         )
+        # In "what else besides X?", a list containing the literal example
+        # is stronger than a paragraph introducing the overall task. Keep
+        # page ranking, product constraints and other names unchanged.
+        item = (
+            query.list_item
+            and query.list_item in fold(row["snippet"])
+            and re.search(r"(?m)^\s*(?:[-*+]|\d+[.)])\s+", row["snippet"])
+        )
+        # Reinforce a title echoed in the instructions, excluding app names
+        # and never overriding a qualified field or a configuration step.
+        instruction = (
+            not query.fields
+            and not query.context
+            and len((query.words & page.title & body) - query.names) >= 2
+        )
         rank = (
             check,
-            score[1] + 2 * focus,
+            bool(item),
+            score[1] + 2 * focus + instruction,
             *score[2:],
             len(query.names) > 1 and query.names <= body,
             *tail,
