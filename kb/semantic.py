@@ -307,6 +307,13 @@ def _change(result, body, ctx, choices, decision):
 def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
     rt = store.models
     reason = _policy(rt, ctx, result, body, mode)
+    if not reason and portal.COLLECTION in user.allowed("search"):
+        from .files import by_collection
+
+        # An explicit product filter restricts results, not the input text.
+        # Only this reader's own approved labels can influence the decision.
+        if portal.mentions_service(by_collection(store, db, [portal.COLLECTION]), body.q):
+            reason = "input_policy"
     meta = result["retrieval"] = local(body.retrieval, reason or "scope")
     if reason:
         return

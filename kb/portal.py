@@ -53,6 +53,7 @@ _GROUPS = (
     "联网 上网 online",
     "切换 换成 改成",
     "写作 文案 写文档",
+    "翻译 translate translation",
     "编程 编码 写代码",
     "注册 开通 申请",
     "网址 url",
@@ -66,6 +67,9 @@ _ALIAS = re.compile(
 _LOCAL = re.compile(
     r"内网|内部|公司|局域网|同事|员工|文档中心|企业内|团队私有|\b(?:intranet|internal|staff)\b",
     re.ASCII,
+)
+_DIRECTORY = re.compile(
+    r"(?:文档|服务|教程|列表|清单|目录|全部|所有|总览|浏览|列出|查看|显示|一览|和|与|的|[\s、，,?？。])+"
 )
 _HARDWARE = re.compile(
     r"原理图|引脚|针脚|芯片|电压|尺寸|固件|烧录|开发板|数据手册|"
@@ -81,7 +85,13 @@ _NOISE = re.compile(
 )
 _GENERIC = re.compile(
     r"ai|api|ide|mcp|sdk|https?|url|app|pc|os|ios|android|mac|macos|linux|windows|python|npm|pip|git|"
-    r"json|code|server|local|proxy|model|base|provider|service|github|v[0-9]+"
+    r"json|code|server|local|proxy|model|base|provider|service|github|vs|v[0-9]+"
+)
+# Tokens in application names can also be hardware names, components and
+# model suffixes. Alone they identify neither an internal tool nor a user.
+_SHARED = frozenset(
+    "base core unit board module box lite mini plus max pro ultra kit power "
+    "button switch sensor hub bridge adapter flash ram rom lcd touch".split()
 )
 _IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII)
 _CLIENTS = {"桌面", "网页", "手机", "命令行"}
@@ -142,6 +152,11 @@ class _Query:
         self.raw = fold(q)
         self.phrase = _phrase(q)
         text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
+        self.directory = self.raw == "文档中心" or bool(
+            _LOCAL.search(self.raw)
+            and _DIRECTORY.fullmatch(text)
+            and re.search("服务|列表|清单|目录|总览|一览", text)
+        )
         # Accept a space in a compound application name only when an authorized
         # source actually spells it as one word. Keep two named apps independent.
         self.labels = set().union(*(p.labels for p in self.pages))
@@ -176,6 +191,18 @@ class _Query:
     def exact(self, page):
         return fold(page.asset.get("title")) == self.raw
 
+    def directory_pages(self):
+        # Lead with the orientation guide and service pages. Never match
+        # incidental prose such as "delete an item from the service list".
+        return sorted(
+            self.pages,
+            key=lambda page: (
+                "工具" in page.title and page.asset.get("role") == "guide",
+                page.asset.get("role") == "service",
+            ),
+            reverse=True,
+        )
+
     def score(self, page, heading=frozenset(), body=frozenset(), section="", *, passage=False):
         # Every explicitly named application must occur in the same file or
         # cited section. A shared action like "install" cannot replace a name.
@@ -208,21 +235,33 @@ class _Query:
             and page.asset.get("role") == "service"
         )
         section_match = len(section) if len(section) >= 3 and section in self.phrase else 0
+        primary = self.names & page.names
+        specific = section_match and (not self.names or primary or section == self.phrase)
+        manual = "教程" in self.words and page.asset.get("role") == "guide"
         return (
             self.exact(page),
-            len(matched) + bool(named) + bool(clients) + bool(section_match) + bool(topic),
+            len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic),
             bool(section and section == self.phrase),
-            len(self.names & page.names) if topic else 0,
+            len(primary) if topic else 0,
+            bool(primary and self.words - self.names == {"教程"} and manual),
+            -len(page.names - self.names) if primary and "api" in self.words else 0,
             len(matched & page.title),
             section_match,
             service,
             len(named),
             len(clients),
             -len(page.names - self.names) if named else 0,
-            "教程" in self.words and page.asset.get("role") == "guide",
+            manual,
             len(matched & page.title) * 2 + len(matched & heading) * 2 + len(matched & page.labels),
             len(matched & body),
         )
+
+
+def mentions_service(assets, q):
+    """Apply local-only handling to mixed product questions, even with a product filter."""
+    query = _Query(assets, q)
+    names = (query.names & query.labels) - _SHARED
+    return any(not knowledge._BRAND.fullmatch(w) for w in names)
 
 
 def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
@@ -260,7 +299,7 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
     if query.names:
         # Public company names and service protocols also occur in staff
         # manuals. They need a second, staff-specific cue to claim the query.
-        names = {w for w in query.names if not knowledge._BRAND.fullmatch(w)}
+        names = {w for w in query.names - _SHARED if not knowledge._BRAND.fullmatch(w)}
         if any(not center_search.intent(name) for name in names):
             return True
         cues = {
@@ -278,6 +317,8 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
         return bool(names and query.words & labels & cues)
     # A generic API, guide or installation query alone is ambiguous.
     hits = query.words & labels
+    if "翻译" in hits and "文档" in query.words and any("翻译" in p.title for p in query.pages):
+        return True
     if hits & {"技能", "配音", "生图", "抓取", "培训", "课件", "知识库"}:
         return True
     if "密钥" in query.words and query.words & {"复制", "注册", "分发", "切换", "api"}:
@@ -330,6 +371,8 @@ def rank_files(assets: list[dict], q: str) -> list[dict]:
     if not q.strip():
         return _visible(assets)
     query = _Query(assets, q)
+    if query.directory:
+        return [p.asset for p in query.directory_pages()]
     if query.local and not query.words:
         return [p.asset for p in query.pages]
     hits = [(rank, p.asset) for p in query.pages if (rank := query.score(p))]
@@ -372,7 +415,9 @@ def search(db, assets: list[dict], q: str, limit: int) -> dict:
     if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(q, str) or len(q) > 2048:
         raise ValueError("Invalid question or limit")
     query = _Query(assets, q)
-    if not q.strip() or query.local and not query.words:
+    if query.directory:
+        ranked = [(page.asset, None) for page in query.directory_pages()]
+    elif not q.strip() or query.local and not query.words:
         ranked = [(page.asset, None) for page in query.pages]
     else:
         ranked = _rank(db, query) if query.pages and query.words else []
@@ -381,7 +426,7 @@ def search(db, assets: list[dict], q: str, limit: int) -> dict:
         row = row or center_search._introduction(db, asset)
         if row:
             # Ambiguous one-word tasks are useful navigation, weak evidence.
-            broad = len(ranked) > 1 and len(query.words) == 1 and not query.names
+            broad = query.directory or len(ranked) > 1 and len(query.words) == 1 and not query.names
             terms = query.words - query.names
             supported = _page(asset).labels | _terms(row["heading"]) | _terms(row["snippet"])
             if broad or _HEADING.fullmatch(row["snippet"]) or terms and terms.isdisjoint(supported):

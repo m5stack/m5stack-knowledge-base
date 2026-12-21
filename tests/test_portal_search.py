@@ -270,3 +270,57 @@ def test_shared_terminology_or_a_single_action_does_not_establish_a_topic(db):
     assert not portal.preferred([page], "模型性能测试")
     assert not portal.preferred([page], "M5Stack 文档中心快速入口与开发工具")
     assert not portal.search(db, [page], "公司如何申请轨道升降机驾驶许可证", 2)["total"]
+
+
+def test_local_directory_prompts_list_guides_instead_of_matching_incidental_prose(db):
+    misc = add(db, "a.md", "编辑器插件", "修改服务列表。")
+    hub = add(db, "b.md", "工具选择指南", "按任务选择。")
+    api = add(db, "c.md", "接入平台", "登录获取访问权限。", role="service")
+    for q in ("内部文档中心有哪些服务和教程", "内网服务列表", "全部内部服务"):
+        rows = portal.search(db, [misc, api, hub], q, 2)
+        assert rows["total"] == 3
+        assert [row["citation"]["asset_id"] for row in rows["results"]] == [
+            hub["asset_id"],
+            api["asset_id"],
+        ]
+        assert all(row["review_required"] for row in rows["results"])
+        assert portal.rank_files([misc, api, hub], q) == [hub, api, misc]
+    assert not portal.search(db, [misc, api, hub], "内部 QuillCube 服务列表", 3)["results"]
+
+
+def test_instructions_with_primary_service_and_task_outrank_a_client_integration(db):
+    client = add(
+        db,
+        "a.md",
+        "SketchFox 安装配置",
+        "## 联网搜索\n\n配置 DawnPad 搜索。",
+        aliases=["DawnPad"],
+    )
+    service = add(
+        db,
+        "b.md",
+        "DawnPad 搜索指南",
+        "## 配置教程\n\n配置 DawnPad 搜索。",
+        aliases=["联网"],
+    )
+    row = portal.search(db, [client, service], "DawnPad 联网搜索接入方法", 1)["results"][0]
+    assert row["citation"]["asset_id"] == service["asset_id"]
+
+
+def test_translation_of_documents_needs_a_matching_approved_title(db):
+    editor = add(db, "a.md", "DawnPad 翻译实战", "在工作区中选择文档。")
+    other = add(db, "b.md", "文档配置", "替换翻译。")
+    assert portal.preferred([editor], "我要翻译文档")
+    assert not portal.preferred([other], "我要翻译文档")
+    assert not portal.preferred([editor], "产品电压说明文档")
+    assert not portal.preferred([editor], "翻译固件文档")
+
+
+def test_client_and_product_sharing_an_ordinary_component_name(db):
+    tool = add(db, "a.md", "DawnPad 配置", "安装软件。", aliases=["Nimbus Hub", "Hub", "Mini"])
+    for q in ("Hub", "Mini 配置", "Hub 安装指南"):
+        assert not portal.preferred([tool], q)
+        assert not portal.mentions_service([tool], q)
+    assert portal.mentions_service([tool], "Magnolia 和 Nimbus Hub 配置")
+    assert portal.preferred([tool], "Nimbus Hub 配置")
+    assert not portal.mentions_service([], "Nimbus Hub 配置")

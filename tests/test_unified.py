@@ -2,13 +2,15 @@
 
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 from types import SimpleNamespace
 from urllib.parse import quote
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
-from kb import indexes, knowledge, recovery, semantic, vectors, worker
+from kb import indexes, knowledge, models, recovery, semantic, vectors, worker
 from kb.app import create_app
 from kb.center import CENTER, INTERNAL, portal_url
 from kb.client import center as directory_client
@@ -17,7 +19,8 @@ from kb.db import transaction
 from kb.originals import publish, stage
 from tests.test_center_api import BODY, GUIDE, item, tool
 from tests.test_lan import HOST, session
-from tests.test_models import seed
+from tests.test_models import seed, settings
+from tests.test_semantic import Probe
 
 URL = "/api/v1/search"
 ORIGIN = "http://manuals.example.test:9000"
@@ -131,6 +134,23 @@ def test_question_only_and_scoped_context(site, store, monkeypatch):
 )
 def test_text_prompts_are_not_filenames(site, q):
     assert "files" not in ask(site, q=q)
+
+
+def test_product_question_with_a_staff_tool_name_stays_local(site, store, tmp_path):
+    probe = Probe()
+    runtime = models.Runtime(store.root, settings(tmp_path), transport=httpx.MockTransport(probe))
+    assert vectors.refresh(store, runtime)["embedded"]
+    probe.requests.clear()
+    scope = {"collections": ["products-docs"], "retrieval": "semantic"}
+    with session(create_app(replace(store, models=runtime))) as h:
+        question = "Magnolia 在 Orbit 中显示的重量是多少"
+        mixed = ask(h, q=question, **scope)
+        local = ask(h, q=question, collections=scope["collections"], retrieval="local")
+        assert not probe.requests
+        assert mixed["retrieval"]["reason"] == "input_policy"
+        assert (mixed["outcome"], mixed["results"]) == (local["outcome"], local["results"])
+        ask(h, q="Magnolia 含包装的重量是多少", **scope)
+        assert probe.requests
 
 
 @pytest.mark.parametrize(
