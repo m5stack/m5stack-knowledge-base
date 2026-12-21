@@ -75,10 +75,13 @@ class Catalog(Fixture):
             or request.headers.get("x-kb-request") != "web"
         ):
             return super().route(route)
-        if path in ("/files", "/files/search"):
-            if path == "/files/search":
+        if path in ("/files", "/search"):
+            data = {"outcome": "found", "results": [self.row], "total": 1}
+            if path == "/search":
+                assert request.post_data_json["mode"] == "files"
                 self.searches.append(request.post_data_json)
-            return route.fulfill(json={"outcome": "found", "results": [self.row], "total": 1})
+                data = {"outcome": "found", "results": [], "files": data}
+            return route.fulfill(json=data)
         if path == "/files/manual":
             return route.fulfill(json=self.detail)
         if path.endswith("/text"):
@@ -177,7 +180,7 @@ def check(browser, width, reader, shots):
         drawer.click()
         q = page.get_by_role("searchbox", name="查找文件")
         q.fill("PX100 数据手册")
-        with page.expect_response("**/api/v1/files/search"):
+        with page.expect_response("**/api/v1/search"):
             q.press("Enter")
         expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
         expect(row).to_have_count(1)
@@ -263,7 +266,7 @@ def check(browser, width, reader, shots):
     # The selected source was already stale at search time. Even if the
     # asset itself is unchanged, a valid sibling must not replace it.
     server.row = {**MANUAL, "source_unavailable": True}
-    with page.expect_response("**/api/v1/files/search"):
+    with page.expect_response("**/api/v1/search"):
         button(page, "刷新结果").press("Enter")
     expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
     open_detail()
@@ -271,7 +274,7 @@ def check(browser, width, reader, shots):
     expect(locators).to_have_count(0)
     close()
     server.row = {**selected(FIRST), "source_citation": SECOND["citation"]}
-    with page.expect_response("**/api/v1/files/search"):
+    with page.expect_response("**/api/v1/search"):
         button(page, "刷新结果").press("Enter")
     expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
     open_detail()
@@ -280,7 +283,7 @@ def check(browser, width, reader, shots):
     close()
     server.row = selected(UPDATED)
     server.detail = updated
-    with page.expect_response("**/api/v1/files/search"):
+    with page.expect_response("**/api/v1/search"):
         button(page, "刷新结果").press("Enter")
     expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
     open_detail()

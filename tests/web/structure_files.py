@@ -161,11 +161,12 @@ def journey(page, case, allowed, stage, shots):
     stage[0] = "search"
     query = page.get_by_role("searchbox", name="查找文件")
     query.fill(case.question)
-    with page.expect_response("**/api/v1/files/search") as event:
+    with page.expect_response("**/api/v1/search") as event:
         query.press("Enter")
     response = event.value
     assert response.status == 200 and response.request.post_data_json["q"] == case.question
-    result = response.json()
+    assert response.request.post_data_json["mode"] == "files"
+    result = response.json()["files"]
     assert result["outcome"] == "found" and not result.get("degraded")
     (item,) = result["results"]
     verify(item, case)

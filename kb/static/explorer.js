@@ -1,15 +1,14 @@
-import { api, button, bytes, canReadFile, collectionName, compact, el, empty, heading, icon, kindName,
-  notify, person, select, setBusy, status } from './core.js';
+import { api, button, bytes, canReadFile, collectionName, compact, el, empty, has, heading, icon, kindName,
+  notify, person, select, setBusy, status, unique } from './core.js';
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
 import { evidence, relatedPassage } from './evidence.js';
 import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
-import { centerLabel, centerQuery, isCopy } from './center.js';
+import { centerLabel, centerQuery, isCopy, isPage } from './center.js';
 
-const titles = { files: '文件库', search: '内容检索', facts: '规格查询', center: '服务与教程' };
-const paths = { files: '/files/search', search: '/search', facts: '/facts', center: '/search' };
+const titles = { files: '文件库', search: '搜索知识库', facts: '规格查询', center: '公开产品教程与服务' };
 const attributes = new Map(Object.entries({
   gross_weight: '毛重', product_weight: '产品重量', package_size: '包装尺寸', dimensions: '产品尺寸',
   runtime: '续航时间', battery_capacity: '电池容量', pmic: '电源管理芯片', camera: '摄像头',
@@ -31,11 +30,33 @@ const attributes = new Map(Object.entries({
 }));
 const instructions = {
   files: '按产品和版本查找原件，或从集合目录逐级浏览。',
-  search: '查找原文片段，按修订和行号回查出处。',
+  search: '直接提问，或按集合、型号和版本筛选资料。',
   facts: '核对产品参数与适用条件。输入多个型号可以对比同一项规格。',
   center: '在本地检索服务说明、开发步骤与示例代码，或选择分类后直接查询。',
 };
 const narrow = window.matchMedia('(max-width: 860px)');
+
+function suggestions(form) {
+  const examples = [];
+  const collections = person.search_collections;
+  if (collections.includes('internal-docs')) examples.push(['book', '内部文档', '新同事入职需要准备什么？']);
+  if (collections.includes('products-docs')) examples.push(['chip', '产品规格', 'CoreS3 的 Flash 有多大？']);
+  if (collections.includes('docs-center')) examples.push(['code', '公开教程', '如何用 M5Burner 烧录固件？']);
+  if (canReadFile('schematics')) examples.push(['file', '查找文件', '找一下 CoreS3 的原理图']);
+  else if (canReadFile('products-docs')) examples.push(['file', '查找文件', '下载 CoreS3 产品文档']);
+  if (!examples.length) return empty('搜索授权资料', '输入问题或选择筛选条件后查询。');
+  const list = el('div', 'suggestions', el('h2', '', '试试这样问'));
+  for (const [glyph, label, question] of examples) {
+    const ask = button(question, () => {
+      form.q.value = question;
+      form.form.requestSubmit();
+    }, 'quiet');
+    ask.prepend(icon(glyph), el('span', 'sub', label));
+    ask.append(icon('right'));
+    list.append(ask);
+  }
+  return list;
+}
 
 function directoryTree(collections, browse) {
   const items = el('nav', 'tree-items');
@@ -45,7 +66,7 @@ function directoryTree(collections, browse) {
   const links = new Map();
   for (const id of collections) {
     const glyph = id.startsWith('code:') ? 'code' : ['schematics', 'firmware', 'design-sources'].includes(id)
-      ? 'chip' : ['products-docs', 'datasheets', 'uiflow2-docs', 'docs-center'].includes(id) ? 'book' : 'file';
+      ? 'chip' : ['products-docs', 'datasheets', 'uiflow2-docs', 'docs-center', 'internal-docs'].includes(id) ? 'book' : 'file';
     const entry = button(collectionName(id), () => {
       if (narrow.matches) {
         tree.open = false;
@@ -116,7 +137,7 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const name = button(el('span', '', asset.filename), inspect, 'filename', iconFor(asset));
   const path = asset.path_in_repo || asset.path;
   const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
-  const center = asset.collection === 'docs-center';
+  const center = isPage(asset);
   const subject = center ? asset.title : compact([asset.subject || asset.product, asset.sku]);
   const target = centerLabel(asset) || compact([kindName(asset.kind), roleName(asset.role)]);
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
@@ -185,6 +206,102 @@ function keepEvidence(previous, next) {
   return next;
 }
 
+// Keep focus, disclosure state and source bindings for unchanged results.
+function syncRows(body, children, rows) {
+  const old = [...body.children];
+  const previous = new Map(old.filter(node => node.dataset.assetId).map(node => [node.dataset.assetId, node]));
+  children.forEach((node, index) => {
+    node = keepEvidence(old[index], node);
+    const existing = previous.get(node.dataset.assetId);
+    if (existing?.isEqualNode(node)) {
+      sourceSelections.set(existing, sourceSelections.get(node));
+      node = existing;
+      rows.set('file:' + node.dataset.assetId, node);
+    }
+    if (body.children[index] !== node) body.insertBefore(node, body.children[index] || null);
+  });
+  while (body.childElementCount > children.length) body.lastElementChild.remove();
+}
+
+function fileColumns(copy) {
+  const label = copy ? '文件' : '原件';
+  return el('div', 'file-row columns', ...['名称与位置', '对象与用途', '版本', label, '操作'].map(s => el('span', '', s)));
+}
+
+function fileEvidence(data, showDetail) {
+  if (data.evidence?.length) return el('div', 'cross-evidence', el('h3', '', '查找依据'),
+    ...data.evidence.map(result => evidence(result, showDetail)));
+}
+
+function clarifyFiles(data, notice, list) {
+  const prompt = data.clarification || '有多份匹配。请核对对象和版次，选定其中一份。';
+  notify(notice, prompt, 'warn', button('列出全部', list, 'text'));
+}
+
+// Automatic search may include an independently paged file list. Its cursor
+// belongs to the original request, even after expanding the text results.
+function attachedFiles(showDetail, message, load, search) {
+  const rows = new Map();
+  const title = el('h2', '', '文件');
+  title.tabIndex = -1;
+  const count = el('span', 'sub');
+  const note = status();
+  const body = el('div', 'file-matches');
+  let initial, next, basis, copy;
+  const more = button('加载更多文件', () => load(initial, { fileCursor: next }));
+  const pager = el('div', 'pager', more);
+  const section = el('section', 'attached-files', el('div', 'attached-title', title, count), note, body, pager);
+  section.setAttribute('aria-label', '匹配文件');
+  const jump = button('查看文件', () => {
+    title.focus({ preventScroll: true });
+    section.scrollIntoView({ block: 'start' });
+  }, 'text', 'file');
+  function clear() {
+    section.hidden = jump.hidden = true;
+    body.replaceChildren();
+    rows.clear();
+    notify(note);
+    initial = next = basis = null;
+    copy = false;
+  }
+  function render(target, data, standalone, append) {
+    if (!data) return clear();
+    if (!Array.isArray(data.results) || data.results.some(asset => !canReadFile(asset.collection))) {
+      clear();
+      throw new Error('无法核对文件集合，请重新查询。');
+    }
+    if (!append) {
+      initial = target;
+      rows.clear();
+      basis = fileEvidence(data, showDetail);
+      copy = false;
+      jump.hidden = standalone;
+    }
+    const ambiguous = data.outcome === 'ambiguous';
+    for (const asset of data.results) {
+      rows.set('file:' + asset.asset_id, fileRow(asset, ambiguous, showDetail, message));
+      copy ||= isCopy(asset);
+    }
+    notify(note);
+    if (ambiguous) clarifyFiles(data, note, () => search({ ...initial.request, selection: 'list' }));
+    else if (data.degraded || data.outcome === 'degraded') notify(note, '文件检索暂不完整，请稍后重试。', 'warn');
+    else if (!rows.size) notify(note, '没有符合条件的文件。请核对型号、资料版本与查询范围。');
+    const total = data.total == null || data.total === rows.size ? '' : ' / ' + data.total;
+    count.textContent = rows.size + total + ' 项';
+    section.hidden = false;
+    next = data.next_cursor;
+    const moveFocus = append && !next && document.activeElement === more;
+    pager.hidden = !next;
+    const children = basis ? [basis] : [];
+    if (rows.size) children.push(fileColumns(copy));
+    children.push(...rows.values());
+    syncRows(body, children, rows);
+    if (moveFocus) title.focus({ preventScroll: true });
+  }
+  clear();
+  return { clear, render, section, jump, more };
+}
+
 function refineQuery(form, data) {
   const edit = button('补充问题', () => {
     form.q.focus();
@@ -210,12 +327,16 @@ function refineQuery(form, data) {
 
 export function explorer(mode, navigate) {
   const files = mode === 'files';
-  const allowed = [...(files ? person.files_collections : person.search_collections)];
+  const unified = mode === 'search';
+  const withFiles = unified && has('files.read') && person.files_collections.length > 0;
+  let allowed = files ? person.files_collections : person.search_collections;
+  if (withFiles) allowed = unique([...allowed, ...person.files_collections]);
+  if (mode === 'facts') allowed = allowed.filter(id => !['docs-center', 'internal-docs', 'rules'].includes(id));
   const upload = files && writable().length > 0
     && button('上传原件', () => navigate('write', { tab: 'upload' }), 'outline', 'upload');
   const center = mode === 'center';
   const title = heading(titles[mode], instructions[mode], upload);
-  const root = el('section', center ? 'explorer center' : 'explorer', title);
+  const root = el('section', 'explorer ' + mode, title);
   if (!allowed.length) {
     root.append(el('div', 'panel', empty('暂无获准集合', '请联系管理员核对当前账户的授权。')));
     return { root };
@@ -232,20 +353,22 @@ export function explorer(mode, navigate) {
   const directory = files && directoryTree(allowed, browse);
   const form = center ? centerQuery(search, start) : makeQuery(mode, allowed, search, start);
   if (center) title.append(form.catalog);
-  const toolbar = el('div', 'toolbar', breadcrumb, resultCount, refresh);
+  const showDetail = (id, selection) => openAsset(id, navigate, selection);
+  const attachment = withFiles ? attachedFiles(showDetail, message, load, search) : null;
+  const toolbar = el('div', 'toolbar', breadcrumb, resultCount, attachment?.jump, refresh);
   const body = el('div', 'matches');
   const batch = files ? batchActions(body) : null;
   const more = button('加载更多', () => load(current, { cursor: next }));
   const pager = el('div', 'pager', more);
-  const review = mode === 'search' && el('section', 'related-review');
+  const review = unified && el('section', 'related-review');
   const report = !files && el('div', 'route-report');
   if (report) report.setAttribute('role', 'status');
-  const results = el('section', 'results', toolbar, message, outcome, report, review, body, pager, batch?.bar);
+  const results = el('section', 'results', toolbar, message, outcome, report, review, body, pager, attachment?.section, batch?.bar);
+  const busyButtons = [refresh, form.submit, more, attachment?.more].filter(Boolean);
   const pane = el('div', files ? 'split' : '', files && directory.tree, results);
   root.append(el('div', 'panel', form.form, pane));
   let current, lastDirectory, next, loading, inFlight;
   const rows = new Map();
-  const showDetail = (id, selection) => openAsset(id, navigate, selection);
   let clearReview;
   if (review) {
     review.id = 'related-passages';
@@ -292,7 +415,7 @@ export function explorer(mode, navigate) {
         // the related flag before any model call, regardless of the first route.
         const lookup = { ...request, related: true };
         delete lookup.retrieval;
-        const data = await api(paths.search, { method: 'POST', body: lookup, signal });
+        const data = await api('/search', { method: 'POST', body: lookup, signal });
         if (signal.aborted || !review.isConnected) return;
         if (review.closest('[hidden]')) return close();
         if (data.degraded || data.outcome === 'degraded') {
@@ -332,10 +455,11 @@ export function explorer(mode, navigate) {
     clearReview?.();
     inFlight?.abort();
     batch?.reset();
+    attachment?.clear();
     loading = null;
     current = null;
     results.setAttribute('aria-busy', 'false');
-    for (const btn of [refresh, form.submit, more]) setBusy(btn, false);
+    for (const btn of busyButtons) setBusy(btn, false);
   }
 
   function start() {
@@ -346,6 +470,10 @@ export function explorer(mode, navigate) {
     notify(message);
     notify(outcome);
     pager.hidden = toolbar.hidden = true;
+    if (unified) {
+      body.replaceChildren(suggestions(form));
+      return;
+    }
     if (center) {
       const examples = ['EzData2 快速上手', 'M5Burner 串口助手', 'CoreS3 Arduino 摄像头'];
       body.replaceChildren(empty('试试这些查询', '',
@@ -355,12 +483,10 @@ export function explorer(mode, navigate) {
         }))));
       return;
     }
-    const examples = mode === 'facts'
-      ? ['CoreS3 有多沉', 'CoreS3 和 Core2 的屏幕有什么不同']
-      : ['CoreS3 的电源管理芯片是什么', 'CoreS3 的 Flash 有多大'];
+    const examples = ['CoreS3 有多沉', 'CoreS3 和 Core2 的屏幕有什么不同'];
     const queries = allowed.includes('products-docs') ? examples.map(example =>
       button(example, () => { form.q.value = example; form.form.requestSubmit(); }, 'outline')) : [];
-    body.replaceChildren(empty(mode === 'facts' ? '查询产品规格' : '搜索文档内容',
+    body.replaceChildren(empty('查询产品规格',
       queries.length ? '试试以下问题，或在上方输入要查的内容。' : '输入问题或选择筛选条件后查询。', ...queries));
   }
 
@@ -394,8 +520,8 @@ export function explorer(mode, navigate) {
     load({ request }, { submitted: true });
   }
 
-  function showHeader(target, data, count) {
-    const clarify = !files && data.outcome === 'ambiguous';
+  function showHeader(target, data, count, filesOnly) {
+    const clarify = !files && !filesOnly && data.outcome === 'ambiguous';
     const browsing = center && !target.request.q;
     if (report) report.replaceChildren(...(browsing ? [] : retrievalReport(data.retrieval, target.request.retrieval)));
     toolbar.hidden = false;
@@ -411,12 +537,12 @@ export function explorer(mode, navigate) {
       }
     }
     const total = data.total == null || count === data.total ? '' : ` / ${data.total}`;
-    resultCount.textContent = clarify && !count ? '' : `${count}${total} ${clarify ? '条候选证据' : '项'}`;
+    resultCount.textContent = filesOnly || (clarify && !count) ? '' : `${count}${total} ${clarify ? '条候选证据' : '项'}`;
     const note = [];
-    if (files && data.outcome === 'ambiguous') {
-      const prompt = data.clarification || '有多份匹配。请核对对象和版次，选定其中一份。';
-      const all = button('列出全部', () => search({ ...target.request, selection: 'list' }), 'text');
-      notify(outcome, prompt, 'warn', all);
+    if (filesOnly) {
+      notify(outcome);
+    } else if (files && data.outcome === 'ambiguous') {
+      clarifyFiles(data, outcome, () => search({ ...target.request, selection: 'list' }));
     } else {
       if (clarify) note.push(data.clarification || '请说明要查询的型号或使用条件。');
       const facts = data.trace?.find(hop => hop.step === 'facts')?.outcome;
@@ -455,12 +581,12 @@ export function explorer(mode, navigate) {
     }
   }
 
-  async function load(target, { cursor, submitted = false } = {}) {
+  async function load(target, { cursor, fileCursor, submitted = false } = {}) {
     if (!target) return;
     // Refresh, retries and pagination retain their original body. Never replay
     // a previous mode after the user has opted into local-only matching.
     if (!files && !center && (target.request.retrieval || 'auto') !== retrievalMode()) return;
-    const signature = JSON.stringify([target, cursor]);
+    const signature = JSON.stringify([target, cursor, fileCursor]);
     if (loading === signature) return;
     clearReview?.();
     loading = signature;
@@ -469,12 +595,13 @@ export function explorer(mode, navigate) {
     const signal = inFlight.signal;
     const changed = JSON.stringify(current) !== JSON.stringify(target);
     current = target;
-    for (const btn of [refresh, form.submit, more]) setBusy(btn, true);
+    for (const btn of busyButtons) setBusy(btn, true);
     results.setAttribute('aria-busy', 'true');
     if (changed) batch?.reset();
     if (batch) batch.review.disabled = true;
     if (changed) {
       body.replaceChildren();
+      attachment?.clear();
       if (report) report.replaceChildren();
       notify(outcome);
       pager.hidden = toolbar.hidden = true;
@@ -486,7 +613,7 @@ export function explorer(mode, navigate) {
     const question = form.q.value;
     try {
       const options = { signal };
-      let path = paths[mode];
+      let path = '/search';
       if (target.collection) {
         const params = new URLSearchParams({ ...target, limit: 20 });
         if (cursor) params.set('cursor', cursor);
@@ -494,11 +621,20 @@ export function explorer(mode, navigate) {
       } else {
         options.method = 'POST';
         options.body = { ...target.request };
-        if (files) options.body.cursor = cursor;
+        if (files || mode === 'facts') options.body.mode = mode;
+        if (files || fileCursor) options.body.cursor = fileCursor || cursor;
         else if (cursor) options.body.limit = cursor;
       }
-      const data = await api(path, options);
+      const reply = await api(path, options);
       if (signal.aborted) return;
+      if (fileCursor) {
+        if (!reply.files) throw new Error('未收到下一页文件，请重新查询。');
+        attachment.render(target, reply.files, false, true);
+        notify(message);
+        return;
+      }
+      const data = files && !target.collection ? reply.files : reply;
+      if (!data) throw new Error('未收到文件查询结果，请重新查询。');
       if (!cursor || !files) {
         rows.clear();
         batch?.reset();
@@ -515,15 +651,16 @@ export function explorer(mode, navigate) {
           rows.set('file:' + item.asset_id, fileRow(item, ambiguous, showDetail, message, checkbox));
         } else rows.set(rows.size, evidence(item, showDetail, { browse: center && !target.request.q }));
       }
-      showHeader(target, data, rows.size);
-      if (review && canReview(options.body, data) && JSON.stringify(form.request()) === JSON.stringify(target.request)) {
+      const filesOnly = attachment && data.files && !rows.size && data.outcome === data.files.outcome;
+      if (!cursor) attachment?.render(target, data.files, filesOnly, false);
+      showHeader(target, data, rows.size, filesOnly);
+      if (review && !data.files && canReview(options.body, data) && JSON.stringify(form.request()) === JSON.stringify(target.request)) {
         offerReview(options.body, data.resolved_filters);
       }
       notify(message);
       next = !files && rows.size && rows.size < data.total && rows.size < 100
         ? Math.min(100, rows.size + target.request.limit) : data.next_cursor;
       pager.hidden = !next;
-      const old = [...body.children];
       const children = [];
       // A model suggestion is an independent citation, outside the answer count.
       const identification = data.identification;
@@ -536,38 +673,22 @@ export function explorer(mode, navigate) {
         section.setAttribute('aria-label', '型号识别依据');
         children.push(section);
       }
-      if (files && data.evidence?.length) {
-        children.push(el('div', 'cross-evidence', el('h3', '', '查找依据'),
-          ...data.evidence.map(result => evidence(result, showDetail))));
-      }
-      if (!rows.size && (files || !['ambiguous', 'insufficient_evidence'].includes(data.outcome))) {
+      if (files && data.evidence?.length) children.push(fileEvidence(data, showDetail));
+      if (!rows.size && !filesOnly && (files || !['ambiguous', 'insufficient_evidence'].includes(data.outcome))) {
         children.push(target.collection ? empty('此目录为空', '可以切换其他集合，或使用上方的查找。')
           : empty('没有符合条件的结果', center ? '试试更短的关键词，或放宽语言和栏目筛选。' : '请核对型号、资料版本与查询范围。'));
       } else if (files && data.results.length) {
-        const label = data.results.some(isCopy) ? '文件' : '原件';
-        children.push(el('div', 'file-row columns', ...['名称与位置', '对象与用途', '版本', label, '操作'].map(label => el('span', '', label))));
+        children.push(fileColumns(data.results.some(isCopy)));
       }
       children.push(...rows.values());
-      // Keep an existing row if the service returned the same immutable asset and view.
-      const previous = new Map(old.filter(node => node.dataset.assetId).map(node => [node.dataset.assetId, node]));
-      children.forEach((node, index) => {
-        if (!files) node = keepEvidence(old[index], node);
-        const existing = previous.get(node.dataset.assetId);
-        if (existing?.isEqualNode(node)) {
-          sourceSelections.set(existing, sourceSelections.get(node));
-          node = existing;
-          rows.set('file:' + node.dataset.assetId, node);
-        }
-        if (body.children[index] !== node) body.insertBefore(node, body.children[index] || null);
-      });
-      while (body.childElementCount > children.length) body.lastElementChild.remove();
+      syncRows(body, children, rows);
       batch?.sync();
       if (submitted && !root.hidden && document.activeElement === focus && form.q.value === question) {
         const choices = outcome.querySelector('select');
         const title = breadcrumb.firstElementChild;
         title.tabIndex = -1;
         (choices || title).focus({ preventScroll: true });
-        const first = choices ? outcome : body.querySelector('article') || body;
+        const first = choices ? outcome : results.querySelector('article') || body;
         if (toolbar.getBoundingClientRect().top < 0 || first.getBoundingClientRect().bottom > window.innerHeight) {
           toolbar.scrollIntoView({ block: 'start' });
         }
@@ -578,21 +699,22 @@ export function explorer(mode, navigate) {
       if (error.status === 403 || error.status === 409) {
         batch?.reset();
         body.replaceChildren();
+        attachment?.clear();
         if (report) report.replaceChildren();
         rows.clear();
         notify(outcome);
         pager.hidden = toolbar.hidden = true;
       }
-      const retryCursor = error.status === 409 ? null : cursor;
+      const retry = [403, 409].includes(error.status) ? {} : { cursor, fileCursor };
       const detail = !files && error.status >= 500 ? '查询服务暂不可用，请稍后重试。' : error.message;
       notify(message, detail, 'error', button(error.status === 409 ? '重新查询' : '重试',
-        () => load(target, { cursor: retryCursor, submitted })));
+        () => load(target, { ...retry, submitted })));
     } finally {
       if (!signal.aborted) {
         results.setAttribute('aria-busy', 'false');
         if (batch) batch.review.disabled = false;
         loading = null;
-        for (const btn of [refresh, form.submit, more]) setBusy(btn, false);
+        for (const btn of busyButtons) setBusy(btn, false);
       }
     }
   }

@@ -1,6 +1,6 @@
 /* Keep the current identity visible even when its full name won't fit. */
 #role-name { font-size: 13px; font-weight: 600; color: var(--m5-blue-deep); white-space: nowrap; }
-.identity { display: flex; gap: 12px; align-items: center; margin-left: auto; }
+.mast .identity { display: flex; gap: 12px; align-items: center; margin-left: auto; }
 #account.guest #username { display: none; }
 #guest-login { flex: none; }
 #return-guest { width: 100%; }
@@ -63,6 +63,15 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
 .agent-guide > .panel { display: grid; gap: 14px; }
 .agent-guide > .panel + .panel { margin-top: var(--pad); }
 .agent-guide p { max-width: 62em; }
+.agent-search {
+  display: grid; gap: 8px; min-width: 0; padding-top: 16px; border-top: 1px solid var(--m5-line);
+}
+.agent-search pre {
+  margin: 0; padding: 10px 14px; white-space: pre-wrap; background: var(--m5-surface-subtle);
+  border-radius: var(--m5-radius-sm);
+}
+.agent-search summary { color: var(--m5-blue-deep); }
+.agent-search details p + p { margin-top: 6px; }
 .agent-guide .endpoint, .skill-title { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .agent-guide .endpoint code {
   display: block; background: var(--m5-surface-subtle); border-radius: var(--m5-radius-sm);
@@ -133,7 +142,7 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
 @media (max-width: 500px) {
   .center-filters { margin-top: 0; }
   .mast-inner:has(#guest-login:not([hidden])) .brand span { display: none; }
-  .identity { gap: 8px; }
+  .mast .identity { gap: 8px; }
   #guest-login { padding-inline: 12px; }
   .management .heading .actions { width: 100%; }
   .management .heading .actions button { flex: 1; }

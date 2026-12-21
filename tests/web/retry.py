@@ -61,7 +61,7 @@ def journey(page, store, client):
         return row
 
     def read(text):
-        btn(page, "内容").click()
+        btn(page, "搜索").click()
         query = page.get_by_role("searchbox")
         query.fill(text.split()[0])
         query.press("Enter")

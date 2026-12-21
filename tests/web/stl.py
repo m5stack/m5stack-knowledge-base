@@ -93,8 +93,15 @@ class Catalog(Fixture):
         req = route.request
         url = urlsplit(req.url)
         if req.url.startswith(ORIGIN + "/") and req.headers.get("x-kb-request") == "web":
-            if url.path == "/api/v1/files/search":
-                return route.fulfill(json={"outcome": "found", "results": [self.detail]})
+            if url.path == "/api/v1/search":
+                assert req.post_data_json["mode"] == "files"
+                return route.fulfill(
+                    json={
+                        "outcome": "found",
+                        "results": [],
+                        "files": {"outcome": "found", "results": [self.detail]},
+                    }
+                )
             if url.path == "/api/v1/files/design":
                 return route.fulfill(json=self.detail)
             if url.path == "/api/v1/files/design/original":
@@ -138,7 +145,10 @@ def guard(route, origin, local_ui, blocked):
                 or re.fullmatch(r"/api/v1/files/[\w-]+(?:/original)?", path)
             ):
                 return route.continue_()
-        if req.method == "POST" and path in ("/api/v1/session", "/api/v1/files/search"):
+        if req.method == "POST" and (
+            path == "/api/v1/session"
+            or (path == "/api/v1/search" and req.post_data_json.get("mode") == "files")
+        ):
             return route.continue_()
         if req.method == "DELETE" and path == "/api/v1/session":
             return route.continue_()
@@ -420,9 +430,10 @@ def run(browser, args, width, stage):
         if args.live:
             name = "Cardputer-Adv.stl" if args.cardputer else "CoreS3.stl"
         query.fill(name)
-        with page.expect_response("**/api/v1/files/search") as event:
+        with page.expect_response("**/api/v1/search") as event:
             query.press("Enter")
-        result = event.value.json()
+        assert event.value.request.post_data_json["mode"] == "files"
+        result = event.value.json()["files"]
         assert result["outcome"] == "found"
         (item,) = result["results"]
         assert item["filename"] == name

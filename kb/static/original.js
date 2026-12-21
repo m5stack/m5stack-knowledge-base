@@ -2,7 +2,7 @@ import { api, button, bytes, canReadFile, canReadText, collectionName, compact, 
   dialog, el, icon, idPart, info, kindName, notify, run, sha256, status } from './core.js';
 import { canEdit } from './access.js';
 import { readText } from './evidence.js';
-import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
+import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, isPage, onlinePage } from './center.js';
 
 export const availability = {
   available: '可下载', reference_only: '尚未归档', unavailable: '暂不可用',
@@ -21,7 +21,7 @@ export const parseStates = {
 };
 export function iconFor(asset) {
   if (asset.kind === 'source_code') return 'code';
-  if (asset.kind === 'datasheet' || asset.collection === 'docs-center') return 'book';
+  if (asset.kind === 'datasheet' || isPage(asset)) return 'book';
   if (['design_source', 'firmware', 'schematic_pdf'].includes(asset.kind)) return 'chip';
   return 'file';
 }
@@ -209,7 +209,7 @@ export function openAsset(id, navigate, selection, expected) {
       }
       notify(message);
       const redacted = isCopy(asset);
-      const center = asset.collection === 'docs-center';
+      const center = isPage(asset);
       if (redacted) panel.querySelector('h2').textContent = '脱敏副本详情';
       const shared = Boolean(selection) || Array.isArray(asset.source_citations);
       const meta = info([

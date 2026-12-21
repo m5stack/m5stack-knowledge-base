@@ -24,8 +24,9 @@ from tests.web.browser import WIDTHS, btn, login, logout
 
 PRODUCT = "Board Seven"
 TITLE = "Board Seven › Device › 规格参数 › 产品重量"
-FACTS = "/api/v1/facts"
-SEARCH = "/api/v1/search"
+FACTS = "facts"
+SEARCH = None
+ENDPOINT = "/api/v1/search"
 RELATED = "查看同型号相关原文"
 MISSING = {
     "outcome": "insufficient_evidence",
@@ -211,7 +212,7 @@ def mode_changes(page, base, sent, submit, results):
     local = page.get_by_role("radio", name="仅本地")
     semantic = page.get_by_role("radio", name="语义")
     box = page.get_by_role("searchbox")
-    url = base + SEARCH
+    url = base + ENDPOINT
     reply = {"outcome": "found", "results": [ROW], "total": 2, "retrieval": ROUTE}
     more = btn(results, "加载更多")
     submit(SEARCH, "分页", mock=reply)
@@ -256,7 +257,7 @@ def journey(page, base, auth, provider, output):
     page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base + "/") else r.abort())
 
     def record(request):
-        if urlsplit(request.url).path in (SEARCH, FACTS, "/api/v1/files/search"):
+        if urlsplit(request.url).path == ENDPOINT:
             sent.append(request.post_data_json)
 
     page.on("request", record)
@@ -284,18 +285,20 @@ def journey(page, base, auth, provider, output):
             )
             page.evaluate("offset => window.scrollTo(0, offset)", offset)
 
-    def submit(path, q, *, mock=None):
+    def submit(mode, q, *, mock=None):
         if mock is not None:
-            page.route(base + path, lambda r: r.fulfill(json=mock), times=1)
+            page.route(base + ENDPOINT, lambda r: r.fulfill(json=mock), times=1)
         box.fill(q)
-        with page.expect_response(base + path) as reply:
+        with page.expect_response(base + ENDPOINT) as reply:
             box.press("Enter")
         assert reply.value.status == 200
         expect(results).to_have_attribute("aria-busy", "false")
+        assert sent[-1].get("mode") == mode
         return reply.value.json()
 
+    btn(page, "文件").click()
     expect(query.locator("[name=retrieval]")).to_have_count(0)
-    submit("/api/v1/files/search", PRODUCT)
+    submit("files", PRODUCT)
     assert "retrieval" not in sent[-1]
     btn(page, "规格").press("Enter")
     expect(auto).to_be_checked()
@@ -313,7 +316,7 @@ def journey(page, base, auth, provider, output):
     expect(results.locator(".score-details summary")).to_contain_text("正文覆盖 0%")
     expect(results.locator(".score-details")).not_to_contain_text("BM25")
     capture("facts")
-    btn(page, "内容").click()
+    btn(page, "搜索").click()
     question = "Board Seven 文档细节说明"
     found = submit(SEARCH, question)
     assert "retrieval" not in sent[-1] and provider.calls == ["embeddings", "systemone"]
@@ -345,7 +348,7 @@ def journey(page, base, auth, provider, output):
     first.locator(".score-details summary").press("Enter")
     displayed = first.element_handle()
     refresh = btn(results, "刷新结果")
-    with page.expect_response(base + SEARCH):
+    with page.expect_response(base + ENDPOINT):
         refresh.press("Enter")
     expect(results).to_have_attribute("aria-busy", "false")
     expect(refresh).to_be_focused()
@@ -361,7 +364,7 @@ def journey(page, base, auth, provider, output):
     semantic.check()
     submit(FACTS, "Board Seven 产品重量多少")
     assert sent[-1]["retrieval"] == "semantic"
-    btn(page, "内容").click()
+    btn(page, "搜索").click()
     expect(semantic).to_be_checked()
     provider.calls.clear()
     discovery = submit(SEARCH, "带彩色墨水屏的产品重量是多少")
@@ -384,7 +387,7 @@ def journey(page, base, auth, provider, output):
         selector.check()
         submit(SEARCH, "Board Seven 续航", mock=MISSING)
         expect(btn(results, RELATED)).to_be_visible()
-        with page.expect_response(base + SEARCH):
+        with page.expect_response(base + ENDPOINT):
             btn(results, RELATED).click()
         assert sent[-1]["related"] is True and "retrieval" not in sent[-1]
         assert not provider.calls

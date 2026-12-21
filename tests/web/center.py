@@ -156,6 +156,7 @@ def journey(browser, origin, auth, width, output):
         assert page.locator(".brand img").evaluate("image => image.naturalWidth > 0")
         assert page.locator('link[rel="icon"]').get_attribute("href") == "/static/favicon.ico"
         expect(page).to_have_title("服务与教程 · M5Stack 企业知识库")
+        expect(center.get_by_role("heading", level=1)).to_have_text("公开产品教程与服务")
         capture("start")
         version.press("Enter")
         panel = page.get_by_role("dialog")
@@ -350,7 +351,7 @@ def journey(browser, origin, auth, width, output):
         start = len(calls)
         switch(auth["outside"])
         page.goto(origin + "/#center")
-        expect(btn(page, "内容")).to_have_attribute("aria-current", "page")
+        expect(btn(page, "搜索")).to_have_attribute("aria-current", "page")
         expect(entry).to_have_count(0)
         assert "/api/v1/center" not in calls[start:]
         btn(page, "账户和退出登录").click()

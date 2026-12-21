@@ -1,0 +1,261 @@
+"""Offline browser journeys for the single search endpoint. All traffic is intercepted."""
+
+import argparse
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+from tests.web.usability import FACT, FILES, ORIGIN, Fixture, button
+
+SEARCH = ORIGIN + "/api/v1/search"
+INTERNAL = "internal-docs"
+SOURCE = "https://handbook.invalid/intro"
+CITATION = {
+    "collection": INTERNAL,
+    "doc_id": "intro",
+    "asset_id": "guide",
+    "revision": 3,
+    "path": "demo/intro.md",
+    "title": "演示指南",
+    "source_url": SOURCE,
+    "line_start": 2,
+    "line_end": 2,
+    "sha256": "a" * 64,
+    "links": {"original": "/api/v1/files/guide/original"},
+}
+PAGE = {"type": "passage", "citation": CITATION, "snippet": "演示步骤 <b>仅为文本</b>"}
+LOCAL = {"route": "local", "reason": "internal_docs"}
+MIXED = "DemoBoard 的输入电压是多少，能一起找原理图吗？"
+FIRST = {"outcome": "found", "results": FILES[:1], "total": 2, "next_cursor": "second"}
+LAST = {"outcome": "found", "results": FILES[1:], "total": 2}
+
+
+def answer(*rows, files=None):
+    result = {"outcome": "found", "total": len(rows), "results": list(rows)}
+    if files is not None:
+        result["files"] = files
+        if not rows:
+            result["outcome"] = files["outcome"]
+    return result
+
+
+class Portal(Fixture):
+    def __init__(self, page, limited=False):
+        super().__init__(page, limited=limited)
+        self.logged_in = True
+        self.account["search_collections"] = [INTERNAL]
+        if not limited:
+            self.account["search_collections"] += ["products-docs", "docs-center"]
+            self.account["files_collections"].append(INTERNAL)
+            self.account["text_collections"].append(INTERNAL)
+        self.sent = []
+        self.reply = answer(FACT, files=FIRST)
+
+    def route(self, route):
+        r = route.request
+        url = urlsplit(r.url)
+        if r.url == SEARCH:
+            assert r.method == "POST" and r.headers.get("x-kb-request") == "web"
+            self.sent.append(r.post_data_json)
+            if isinstance(self.reply, int):
+                return route.fulfill(status=self.reply, json={"detail": "synthetic"})
+            return route.fulfill(json=self.reply)
+        if r.url.startswith(ORIGIN + "/api/v1/docs/intro/revisions/3/text?"):
+            assert parse_qs(url.query) == {
+                "asset_id": ["guide"],
+                "line": ["2"],
+                "before": ["4"],
+                "limit": ["8000"],
+            }
+            text = "# 演示指南\n演示步骤 [已脱敏]\n下一步"
+            return route.fulfill(
+                json={
+                    "text": text,
+                    "offset": 0,
+                    "total": len(text),
+                    "citation": {**CITATION, "line_start": 1, "line_end": 3, "redacted": True},
+                }
+            )
+        if r.url == ORIGIN + "/api/v1/center":
+            return route.fulfill(
+                json={
+                    "collection": "docs-center",
+                    "total": 1,
+                    "indexed": 1,
+                    "facets": {"family": {"guide": 1}, "role": {"tutorial": 1}, "locale": {"en": 1}},
+                }
+            )
+        return super().route(route)
+
+
+def journey(browser, width, shots, limited=False):
+    page = browser.new_page(
+        viewport={"width": width, "height": 844 if width < 700 else 900},
+        reduced_motion="reduce",
+        service_workers="block",
+    )
+    page.set_default_timeout(4000)
+    mock = Portal(page, limited)
+    page.goto(ORIGIN)
+    expect(button(page, "搜索")).to_have_attribute("aria-current", "page")
+    form = page.locator(".query:visible")
+    scope = form.get_by_label("查询集合")
+    q = form.get_by_role("searchbox")
+    results = page.locator(".results:visible")
+    files = page.get_by_role("region", name="匹配文件")
+    expect(q).to_be_in_viewport()
+    assert mock.calls == ["/me"] and not mock.sent
+
+    def capture(label):
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), label
+        if shots and not limited:
+            page.screenshot(path=shots / f"{browser.browser_type.name}-{width}-{label}.png")
+
+    def send(control, reply):
+        mock.reply = reply
+        count = len(mock.sent)
+        with page.expect_response(SEARCH):
+            control.press("Enter")
+        expect(results).to_have_attribute("aria-busy", "false")
+        assert len(mock.sent) == count + 1
+        return mock.sent[-1]
+
+    def ask(question, reply):
+        q.fill(question)
+        return send(q, reply)
+
+    capture("home")
+    expect(form.locator(".filter-drawer")).to_be_hidden()
+    if limited:
+        for tab in ("文件", "服务与教程", "规格"):
+            expect(button(page, tab)).to_have_count(0)
+        expect(scope.locator("option")).to_have_count(2)
+        expect(page.locator(".suggestions button")).to_have_count(1)
+        ask("演示指南", answer(PAGE, files=FIRST))
+        expect(files).to_have_count(0)
+        for action in ("读正文", "查看原件", "下载"):
+            expect(button(results, action)).to_have_count(0)
+        assert not mock.errors, mock.errors
+        page.close()
+        return
+
+    expect(scope.locator("option[value=schematics]")).to_contain_text("仅文件")
+    expect(page.locator(".suggestions button")).to_have_count(4)
+    original = ask(MIXED, answer(FACT, files=FIRST))
+    assert original == {"q": MIXED, "limit": 20, "filters": {}, "include_history": False}
+    expect(results.locator(".fact-value")).to_have_text("5 V")
+    expect(files.locator("article")).to_have_count(1)
+    results.locator(".citation summary").click()
+    button(results, "查看文件").press("Enter")
+    expect(files.locator("h2")).to_be_focused()
+    capture("mixed")
+    q.fill("还未提交的新问题")
+    page_two = send(button(files, "加载更多文件"), answer(files=LAST))
+    assert page_two == {**original, "cursor": "second"}
+    expect(files.locator("article")).to_have_count(2)
+    expect(results.locator(".citation[open]")).to_have_count(1)
+    expect(results.locator(".fact-value")).to_have_text("5 V")
+    expect(q).to_have_value("还未提交的新问题")
+    expect(button(files, "加载更多文件")).to_have_count(0)
+    # An expired cursor must remove stale results and retry from the first page.
+    assert send(button(results, "刷新结果"), answer(FACT, files=FIRST)) == original
+    assert send(button(files, "加载更多文件"), 503) == page_two
+    assert send(button(results, "重试"), 409) == page_two
+    expect(results.locator("article")).to_have_count(0)
+    assert send(button(results, "重新查询"), answer(FACT, files=FIRST)) == original
+
+    scope.select_option("schematics")
+    versions = {"outcome": "ambiguous", "results": FILES, "total": 2}
+    request = ask("找原理图", answer(files=versions))
+    assert request["collections"] == ["schematics"] and "mode" not in request
+    expect(results).not_to_contain_text("没有符合条件的结果")
+    expect(button(results, "补充问题")).to_have_count(0)
+    expect(button(files, "选定")).to_have_count(2)
+    expect(button(files, "下载")).to_have_count(0)
+    listed = send(button(files, "列出全部"), answer(files={**versions, "outcome": "found"}))
+    assert listed == {**request, "selection": "list"}
+    expect(button(files, "下载")).to_have_count(2)
+
+    scope.select_option(INTERNAL)
+    request = ask("演示指南", {**answer(PAGE), "retrieval": LOCAL})
+    assert request["collections"] == [INTERNAL] and "mode" not in request
+    expect(files).to_have_count(0)
+    expect(results.locator(".route-report")).to_contain_text("检索内部文档")
+    expect(results.locator(".evidence h3")).to_have_text("演示指南")
+    expect(results.locator("blockquote")).to_have_text(PAGE["snippet"])
+    expect(results.locator("blockquote b")).to_have_count(0)
+    link = results.get_by_role("link", name="查看内部来源")
+    for name, value in {
+        "href": SOURCE,
+        "target": "_blank",
+        "rel": "noopener noreferrer",
+        "referrerpolicy": "no-referrer",
+    }.items():
+        expect(link).to_have_attribute(name, value)
+    capture("internal")
+    addresses = [
+        "javascript:alert(1)",
+        "//handbook.invalid",
+        "https:///handbook.invalid",
+        "https://user:pass@handbook.invalid/",
+        "https://handbook.invalid\\@example.invalid/",
+        "https://handbook.invalid/%0d%0a",
+        "https://handbook.invalid/\npage",
+        "https://[broken/",
+        "file:///demo.md",
+        "http://handbook.invalid/intro",
+    ]
+    variants = [{**PAGE, "citation": {**CITATION, "source_url": url}} for url in addresses]
+    ask("来源", answer(*variants))
+    expect(link).to_have_count(1)
+    expect(link).to_have_attribute("href", addresses[-1])
+    redacted = {**PAGE, "citation": {**CITATION, "redacted": True}}
+    ask("副本", answer(redacted))
+    expect(link).to_have_count(0)
+    expect(results.locator(".copy-note")).to_contain_text("保留原行号")
+    expect(button(results, "查看副本")).to_be_visible()
+    button(results, "读正文").press("Enter")
+    expect(page.locator(".marked")).to_contain_text("2演示步骤 [已脱敏]")
+    expect(page.get_by_role("dialog").locator(".copy-note")).to_have_count(1)
+    page.keyboard.press("Escape")
+
+    # Deep links on an already-open session must still work without a login or reload.
+    page.goto(ORIGIN + "/#center")
+    expect(page.locator(".center h1")).to_have_text("公开产品教程与服务")
+    expect(button(page, "查看版本")).to_be_visible()
+    center = ask("教程", answer(PAGE))
+    assert center["collections"] == ["docs-center"] and "mode" not in center
+    page.goto(ORIGIN + "/#files")
+    expect(button(page, "文件")).to_have_attribute("aria-current", "page")
+    assert ask("原理图", answer(files=FIRST))["mode"] == "files"
+    page.goto(ORIGIN + "/#facts")
+    expect(button(page, "规格")).to_have_attribute("aria-current", "page")
+    assert ask("供电", answer(FACT))["mode"] == "facts"
+    page.goto(ORIGIN + "/#agents")
+    expect(page.locator(".agent-search")).to_contain_text("先用 search 提问")
+    capture("agents")
+    assert not mock.errors, mock.errors
+    page.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=["chromium", "firefox", "webkit"], action="append")
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        for engine in args.browser or ("chromium", "firefox", "webkit"):
+            browser = getattr(pw, engine).launch()
+            for width in (320, 390, 768, 1024, 1440):
+                journey(browser, width, args.screenshots)
+                print(engine, width, "passed")
+            journey(browser, 320, args.screenshots, limited=True)
+            print(engine, "internal search only passed")
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -107,7 +107,7 @@ class Fixture:
                 return route.fulfill(
                     json={"directories": [{"name": "开发板", "path": "开发板"}], "results": []}
                 )
-            if path == "/facts":
+            if path == "/search" and r.post_data_json.get("mode") == "facts":
                 product = r.post_data_json["filters"].get("product")
                 if not product:
                     return route.fulfill(
@@ -148,13 +148,17 @@ class Fixture:
                         "citation": {**CITATION, "line_start": 13, "line_end": 49},
                     }
                 )
-            if path == "/files/search":
+            if path == "/search" and r.post_data_json.get("mode") == "files":
                 return route.fulfill(
                     json={
                         "outcome": "ambiguous",
-                        "clarification": "请核对硬件版本后选定原件。",
-                        "results": FILES,
-                        "total": 2,
+                        "results": [],
+                        "files": {
+                            "outcome": "ambiguous",
+                            "clarification": "请核对硬件版本后选定原件。",
+                            "results": FILES,
+                            "total": 2,
+                        },
                     }
                 )
             if path == "/files/V2":
@@ -223,7 +227,8 @@ def journey(browser, width, height, shots=None, limited=False):
             page.screenshot(path=shots / f"{browser.browser_type.name}-{width}-{step}.png")
 
     login(page)
-    expect(button(page, "内容" if limited else "文件")).to_be_focused()
+    expect(button(page, "搜索")).to_be_focused()
+    capture("home")
     button(page, "账户和退出登录").press("Enter")
     expect(page.get_by_role("dialog")).to_contain_text("产品文档")
     capture("account")
@@ -244,7 +249,7 @@ def journey(browser, width, height, shots=None, limited=False):
     if limited:
         for control in (read, original, button(page, "文件")):
             expect(control).to_have_count(0)
-        assert fixture.calls == ["/me", "/me", "/facts", "/facts"]
+        assert fixture.calls == ["/me", "/me", "/search", "/search"]
         assert not fixture.errors, fixture.errors
         page.close()
         return
@@ -323,9 +328,9 @@ def interruptions(browser):
     button(page, "规格").press("Enter")
     q = page.get_by_role("searchbox", name="查询规格")
     pending = []
-    page.route("**/api/v1/facts", lambda route: pending.append(route), times=1)
+    page.route("**/api/v1/search", lambda route: pending.append(route), times=1)
     q.fill(QUESTION)
-    with page.expect_request("**/api/v1/facts"):
+    with page.expect_request("**/api/v1/search"):
         q.press("Enter")
     q.fill(QUESTION + " 安全范围呢？")
     pending[0].fulfill(json={"outcome": "found", "results": [FACT], "total": 1})
@@ -345,7 +350,7 @@ def interruptions(browser):
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
         assert page.evaluate("history.state") == {"page": "facts"}
     page.go_back()
-    expect(page.get_by_role("searchbox", name="查找文件")).to_be_visible()
+    expect(page.get_by_role("searchbox", name="搜索内容")).to_be_visible()
     # Activate another tab after close requests history.go() but before its
     # popstate arrives. A prompt keyboard action must win that race.
     button(page, "账户和退出登录").press("Enter")
@@ -359,7 +364,7 @@ def interruptions(browser):
     expect(q).to_be_visible()
     assert page.evaluate("history.state") == {"page": "facts"}
     page.go_back()
-    expect(page.get_by_role("searchbox", name="查找文件")).to_be_visible()
+    expect(page.get_by_role("searchbox", name="搜索内容")).to_be_visible()
     assert not fixture.errors, fixture.errors
     page.close()
 

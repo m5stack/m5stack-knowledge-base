@@ -177,7 +177,9 @@ function shortcut(hash = location.hash) {
     return ['admin', { keys: hash === '#keys', retrieval: hash === '#retrieval' }];
   }
   if (hash === '#agents') return ['agents'];
-  if (hash === '#center' && pages.has('center')) return ['center'];
+  for (const id of ['search', 'files', 'facts', 'center']) {
+    if (hash === '#' + id && pages.has(id)) return [id];
+  }
 }
 
 const needsLogin = hash => hash === '#login' || shortcut(hash)?.[0] === 'admin';
@@ -223,16 +225,17 @@ function start(me) {
   $('#username').textContent = me.name;
   $('#role-name').textContent = roleName();
 
+  const searchable = has('search') && person.search_collections.some(id => id !== 'rules');
+  if (searchable) addPage('search', '搜索', () => explorer('search', navigate));
   if (has('files.read')) addPage('files', '文件', () => explorer('files', navigate));
-  if (has('search') && person.search_collections.some(id => id !== 'rules')) {
+  if (searchable) {
     if (person.search_collections.includes('docs-center')) {
       const center = addPage('center', '服务与教程', () => explorer('center', navigate));
       center.classList.add('center-tab');
       center.replaceChildren(el('span', 'full-text', '服务与教程'), el('span', 'short-text', '教程'));
       center.setAttribute('aria-label', '服务与教程');
     }
-    addPage('search', '内容', () => explorer('search', navigate));
-    if (person.search_collections.some(id => !['rules', 'docs-center'].includes(id))) {
+    if (person.search_collections.some(id => !['rules', 'docs-center', 'internal-docs'].includes(id))) {
       addPage('facts', '规格', () => explorer('facts', navigate));
     }
   }

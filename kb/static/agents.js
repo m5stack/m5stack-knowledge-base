@@ -3,8 +3,8 @@ import { requestDownload } from './original.js';
 
 const labels = {
   find_files: '查找原件', list_files: '浏览目录', get_original_file: '确认原件版本',
-  search: '检索内容', facts: '查询规格', read: '阅读正文', applicable_rules: '查询规则',
-  docs_center: '查看服务与教程目录、语言和版本',
+  search: '统一搜索', facts: '只查规格', read: '阅读正文', applicable_rules: '查询规则',
+  docs_center: '查看公开产品教程与服务的目录、语言和版本',
   write_document: '写入文档', get_write_job: '查询写入任务',
 };
 
@@ -130,7 +130,7 @@ export function agentGuide(navigate) {
   }, 'text');
   const skill = externalLink('获取 Skill', 'https://github.com/m5stack/m5stack-knowledge-base/tree/main/skills/m5stack-knowledge-base');
   const root = el('section', 'agent-guide',
-    heading('MCP 与 Skill 接入', 'MCP 连接知识库，Skill 指导 Agent 找文件、核对版本和引用原文。', guide),
+    heading('MCP 与 Skill 接入', '连接后，让 Agent 用 search 搜索授权资料，按引用核对原文。', guide),
     el('div', 'panel pad',
       el('h2', '', '连接 MCP 服务'),
       el('div', 'endpoint', el('code', '', address.href),
@@ -146,8 +146,22 @@ export function agentGuide(navigate) {
           : manager ? '给每个 Agent 创建独立身份，仅授予所需集合。请勿共用管理员密钥。'
           : '请向管理员申请 Agent 专用密钥。不要把密钥放进地址、项目文件或对话。'), keys),
       checkTools(),
-      has('search') && person.search_collections.includes('docs-center') &&
-        el('p', 'sub', '查服务与教程时，让 Agent 先用 docs_center 查看可用栏目，再用 search 指定集合 docs-center。有正文权限时，可用 read 按修订和行号核对步骤。')),
+      (has('search') || has('files.read')) && el('section', 'agent-search',
+        el('h3', '', '先用 search 提问'),
+        el('p', '', '调用 MCP 工具 ', el('code', '', 'search'), '，只需把问题放入 ', el('code', '', 'q'),
+          '。服务会在授权范围内查找资料。'),
+        el('pre', '', el('code', '', has('search') ? '{"q":"CoreS3 如何连接电脑？"}' : '{"q":"查找 CoreS3 原理图"}')),
+        el('p', 'sub', '正文和规格在 results 中，文件在 files.results 中。两者可能同时返回。请核对各自的 outcome，有多个候选时先确认型号与版本。'),
+        el('details', '', el('summary', '', '进阶用法'),
+          has('search') && person.search_collections.includes('internal-docs') &&
+            el('p', '', '只查内部文档时传入 ', el('code', '', '{"collections":["internal-docs"]}'),
+              '。敏感问题请同时指定 ', el('code', '', '"retrieval":"local"'),
+              '。只看目录信息可用 ', el('code', '', '{"mode":"catalog","collections":["internal-docs"]}'), '。'),
+          has('search') && person.search_collections.includes('docs-center') &&
+            el('p', '', '用 docs_center 浏览公开教程与服务的栏目，或在 search 中限定 docs-center。'),
+          has('search') && el('p', '', '只查规格可用 facts。'),
+          has('text.read') && el('p', '', '用 read 按引用中的文档标识、修订、文件标识和行号核对原文。'),
+          has('files.read') && el('p', '', '用 list_files 浏览目录，find_files 筛选文件，get_original_file 核对下载信息。')))),
     el('div', 'panel pad',
       el('div', 'skill-title', el('h2', '', '安装 Codex Skill'), skill),
       skillPackage(),

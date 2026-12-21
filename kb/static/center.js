@@ -15,13 +15,15 @@ const display = (labels, value) => Object.hasOwn(labels, value) ? labels[value] 
 const number = count => count.toLocaleString('zh-CN');
 
 export function centerLabel(asset) {
+  if (asset.collection === 'internal-docs') return compact(['内部文档', display(locales, asset.locale)]);
   if (asset.collection !== 'docs-center') return '';
   return compact(Object.entries(groups).map(([key, [, labels]]) => display(labels, asset[key])));
 }
 
-export const isCopy = asset => asset.collection === 'docs-center' && asset.redacted === true;
+export const isPage = asset => ['docs-center', 'internal-docs'].includes(asset.collection);
+export const isCopy = asset => isPage(asset) && asset.redacted === true;
 export function copyNotice() {
-  return el('p', 'copy-note', el('strong', '', '脱敏副本'), '疑似密钥已替换，大小与 SHA-256 均以副本为准。');
+  return el('p', 'copy-note', el('strong', '', '脱敏副本'), '疑似密钥已替换，保留原行号。大小与 SHA-256 均以副本为准。');
 }
 
 const catalogs = new Map([
@@ -39,10 +41,26 @@ export function catalogNotice(asset) {
     : '本条收录文档中心的服务入口。目录中的链接指向其他页面，取件只包含 JSON 目录。');
 }
 
-// The link opens today's public page. Never interpret page content as HTML or a URL,
-// or use it as a replacement for the cited revision.
+// Only the server's source metadata can supply a live link. Never interpret the
+// snippet as HTML or a URL, or use a live page in place of a cited revision.
 export function onlinePage(asset) {
-  if (asset.collection !== 'docs-center' || isCopy(asset) || typeof asset.source_url !== 'string') return;
+  if (!isPage(asset) || isCopy(asset) || typeof asset.source_url !== 'string') return;
+  if (asset.collection === 'internal-docs') {
+    const raw = asset.source_url;
+    // Require an explicit authority. URL() alone repairs malformed slashes,
+    // strips control characters and accepts credentials in HTTP(S) links.
+    if (!/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(raw) || /[\s\\\x00-\x1f\x7f]|%0[ad]/i.test(raw)) return;
+    try {
+      const url = new URL(raw);
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return;
+      return Object.assign(el('a', 'guide-link', '查看内部来源'), {
+        href: url.href, target: '_blank', rel: 'noopener noreferrer', referrerPolicy: 'no-referrer',
+        title: '在新标签页打开 ' + url.host + '，内容可能已更新',
+      });
+    } catch {
+      return;
+    }
+  }
   const path = sourcePath(asset);
   const route = catalogs.get(path) || (path.endsWith('.md') ? path.slice(0, -3) : '');
   if (!/^(zh_CN|en|ja)\//.test(route) || route.split('/').some(part => !part || part === '.' || part === '..')) return;

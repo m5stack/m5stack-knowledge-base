@@ -141,7 +141,7 @@ def journey(browser, base, auth, asset, width, output):
             profile["guest"] is True and profile["id"] == "lan-reader" and profile["name"] == "公司内网"
         )
         guest_view(page)
-        expect(btn(page, "文件")).to_have_attribute("aria-current", "page")
+        expect(btn(page, "搜索")).to_have_attribute("aria-current", "page")
         expect(page.locator(".results:visible")).to_have_attribute("aria-busy", "false")
         expect(btn(page, "登录")).to_be_in_viewport()
         expect(page.locator("#role-name")).to_be_in_viewport()

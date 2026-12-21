@@ -118,11 +118,12 @@ def logout(page):
 def search(page, text):
     q = page.get_by_role("searchbox")
     q.fill(text)
-    with page.expect_response(lambda r: r.url.endswith("/files/search")) as response:
+    with page.expect_response(lambda r: r.url.endswith("/api/v1/search")) as response:
         q.press("Enter")
     assert response.value.status == 200
     expect(page.locator(".results:visible")).to_have_attribute("aria-busy", "false")
-    return response.value.json()
+    assert response.value.request.post_data_json["mode"] == "files"
+    return response.value.json()["files"]
 
 
 def screenshot(page, output, tag):
@@ -140,6 +141,7 @@ def layout(page, client, auth, output):
         page.set_viewport_size({"width": width, "height": 900 if width > 700 else 844})
         screenshot(page, output, "login")
     login(page, auth["editor"])
+    btn(page, "文件").click()
     expect(page.locator(".folder-entry")).to_be_visible()
     for width in WIDTHS:
         page.set_viewport_size({"width": width, "height": 900 if width > 700 else 844})
@@ -150,7 +152,7 @@ def layout(page, client, auth, output):
     refresh.focus()
     with page.expect_response(lambda r: "/files?" in r.url):
         refresh.press("Enter")
-    expect(page.locator(".results")).to_have_attribute("aria-busy", "false")
+    expect(page.locator(".results:visible")).to_have_attribute("aria-busy", "false")
     expect(refresh).to_be_focused()
     assert page.evaluate("window.savedRow.isConnected")
     page.get_by_label("选择 spec-01.md").check()
@@ -180,10 +182,10 @@ def layout(page, client, auth, output):
     expect(page.locator(".filename")).to_have_text("guide.pdf")
     page.locator(".crumbs button").first.click()
     expect(page.locator(".folder-entry")).to_be_visible()
-    page.route("**/api/v1/files/search", lambda route: route.abort(), times=1)
+    page.route("**/api/v1/search", lambda route: route.abort(), times=1)
     page.get_by_role("searchbox").fill("spec-01.md")
     page.get_by_role("searchbox").press("Enter")
-    expect(page.locator(".results")).to_contain_text("无法连接服务")
+    expect(page.locator(".results:visible")).to_contain_text("无法连接服务")
     btn(page, "重试").click()
     expect(page.locator(".filename")).to_have_text("spec-01.md")
     btn(page, "详情").click()
@@ -207,6 +209,8 @@ def matrix(page, client, auth, expected):
     passed = denied = downloads = 0
     for principal in fixture["principals"]:
         login(page, auth[principal])
+        if "files.read" in auth[principal]["scopes"]:
+            btn(page, "文件").click()
         for case in fixture["cases"]:
             if case["principal"] != principal:
                 continue
@@ -222,8 +226,8 @@ def matrix(page, client, auth, expected):
                         page.locator('[name=collection] option[value="design-sources"]')
                     ).to_have_count(0)
                 response = page.context.request.post(
-                    str(client.base_url).rstrip("/") + "/api/v1/files/search",
-                    data=request,
+                    str(client.base_url).rstrip("/") + "/api/v1/search",
+                    data={**request, "mode": "files"},
                     headers={"X-KB-Request": "web"},
                 )
                 assert response.status == 403 and set(response.json()) == {"detail"}, case["id"]
@@ -243,9 +247,10 @@ def matrix(page, client, auth, expected):
                     field.select_option(value)
                 else:
                     field.fill(value)
-            with page.expect_request(lambda r: r.url.endswith("/files/search")) as sent:
+            with page.expect_request(lambda r: r.url.endswith("/api/v1/search")) as sent:
                 data = search(page, request["q"])
             assert sent.value.post_data_json == {
+                "mode": "files",
                 "filters": {},
                 "limit": 20,
                 "include_history": False,
@@ -288,6 +293,7 @@ def preview(page, client, auth, expected, sample, output):
     logout(page)
 
     login(page, auth["librarian"])
+    btn(page, "文件").click()
     calls = []
 
     def record(request):
@@ -384,14 +390,14 @@ def files(page, expected, output):
     assert file.suggested_filename == "schematic.pdf" and file.path().read_bytes() == expected["a01"][2]
     page.keyboard.press("Escape")
     expect(chosen).to_be_focused()
-    page.locator('input[name="hardware_version"]').fill("v1.0")
+    page.locator('.query:visible input[name="hardware_version"]').fill("v1.0")
     assert search(page, question)["outcome"] == "found"
     with page.expect_download() as event:
         btn(page, "下载").click()
     assert event.value.path().read_bytes() == expected["a01"][2]
-    page.locator('input[name="hardware_version"]').clear()
+    page.locator('.query:visible input[name="hardware_version"]').clear()
     assert search(page, "DemoBoard-Lite 原理图")["outcome"] == "not_found"
-    expect(page.locator(".matches")).to_contain_text("没有符合条件的结果")
+    expect(page.locator(".matches:visible")).to_contain_text("没有符合条件的结果")
     for question, label in [("DemoSensor 数据手册", "尚未归档"), ("DemoBoard 固件", "暂不可用")]:
         assert search(page, question)["outcome"] == "found"
         expect(page.locator(".state")).to_have_text(label)
@@ -566,7 +572,11 @@ def batch(page, output):
     listed = [asset for asset in data["results"] if asset.get("links")]
     listed[0]["size_bytes"] = 64 * 1024 * 1024
     listed[2]["sha256"] = None
-    page.route("**/api/v1/files/search", lambda route: route.fulfill(json=data), times=1)
+    page.route(
+        "**/api/v1/search",
+        lambda route: route.fulfill(json={"outcome": data["outcome"], "results": [], "files": data}),
+        times=1,
+    )
     search(page, "列出 DemoBoard 的所有资料")
     available = page.locator(".batch-check input")
     expect(available).to_have_count(5)
@@ -584,6 +594,7 @@ def batch(page, output):
 def revoke_batch(page, client, auth):
     reader = auth["batch_reader"]
     login(page, reader)
+    btn(page, "文件").click()
     checks = page.locator(".batch-check input")
     ids = []
     for index in range(3):
@@ -637,7 +648,7 @@ def knowledge(page, output, limited=False):
     q.fill("DemoChip 一次充电能撑多久")
     q.press("Enter")
     expect(page.locator(".results:visible .notice.warn")).to_have_text("DemoChip 缺少续航时间的证据。")
-    btn(page, "内容").click()
+    btn(page, "搜索").click()
     page.get_by_role("searchbox").fill("DemoChip 接线端子之间的间距是多少毫米")
     page.get_by_role("searchbox").press("Enter")
     expect(row).to_contain_text("相关规格原文，请核对字段和适用条件。")
@@ -670,7 +681,7 @@ def clarifications(page, output, limited=False):
     choices = results.get_by_label("候选型号")
 
     def submit(endpoint, items, *, outcome="ambiguous", via_button=False, **fields):
-        suffix = "/api/v1/" + endpoint
+        suffix = "/api/v1/search"
         body = {"outcome": outcome, "results": items, "total": len(items), **fields}
         page.route("**" + suffix, lambda route: route.fulfill(json=body), times=1)
         with page.expect_response(lambda r: r.url.endswith(suffix)) as response:
@@ -679,6 +690,7 @@ def clarifications(page, output, limited=False):
             else:
                 q.press("Enter")
         request = response.value.request.post_data_json
+        assert request.get("mode") == ("facts" if endpoint == "facts" else None)
         assert "selection" not in request
         expect(results).to_have_attribute("aria-busy", "false")
         expect(rows).to_have_count(len(items))
@@ -711,9 +723,10 @@ def clarifications(page, output, limited=False):
             "line_start": 3,
         },
     }
-    btn(page, "内容").click()
+    btn(page, "搜索").click()
     btn(form, "重置").click()
     form.locator("[name=collection]").select_option("products-docs")
+    form.locator("button[aria-controls=search-filters]").click()
     form.locator("[name=hardware_version]").fill("v1.0")
     q.fill("工作电流是多少")
     question = "请确认型号 <b>DemoBoard</b> 或 DemoModule。"
@@ -879,7 +892,7 @@ def edit(page, client, auth, output):
     btn(page.locator(".tree"), "产品文档").click()
     expect(query.locator("[name=collection]")).to_have_value("")
     expect(query.locator("[name=author]")).to_have_value("")
-    btn(page, "内容").click()
+    btn(page, "搜索").click()
     btn(query, "重置").click()
     query.locator("[name=collection]").select_option("progress")
     query.get_by_role("searchbox").fill("Other editor")
@@ -1014,6 +1027,7 @@ def mobile(browser, url, auth, expected, output):
     page.set_default_timeout(5000)
     page.goto(url)
     login(page, auth["editor"])
+    btn(page, "文件").click()
     page.locator(".tree summary").tap()
     page.keyboard.press("Escape")
     expect(page.locator(".tree summary")).to_be_focused()

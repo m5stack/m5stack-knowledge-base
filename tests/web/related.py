@@ -71,7 +71,7 @@ def check(browser, width, shots, limited=False):
     page.set_default_timeout(4000)
     server = Catalog(page, limited)
     login(page)
-    button(page, "内容").press("Enter")
+    button(page, "搜索").press("Enter")
     q = page.get_by_role("searchbox", name="搜索内容")
     form = page.locator(".query:visible")
     results = page.locator(".results:visible")
@@ -272,6 +272,7 @@ def check(browser, width, shots, limited=False):
     expect(show).to_be_visible()
     assert server.sent[-1] == ordinary
     open_review(None)
+    drawer.click()
     form.locator("[name=hardware_version]").fill("v3")
     expect(review).to_have_count(0)
     expect(show).to_have_count(0)
@@ -283,16 +284,18 @@ def check(browser, width, shots, limited=False):
     expect(results.locator(".fact-value")).to_have_text("5 V")
     expect(review).to_have_count(0)
 
-    for section, path, title in (("规格", "facts", "查询规格"), ("文件", "files/search", "查找文件")):
-        page.route("**/api/v1/" + path, lambda route: route.fulfill(json=MISSING), times=1)
+    for section, mode, title in (("规格", "facts", "查询规格"), ("文件", "files", "查找文件")):
+        reply = {**MISSING, "files": MISSING} if mode == "files" else MISSING
+        page.route("**/api/v1/search", lambda route, body=reply: route.fulfill(json=body), times=1)
         button(page, section).click()
         query = page.get_by_role("searchbox", name=title)
         query.fill(PRODUCT)
-        with page.expect_response("**/api/v1/" + path):
+        with page.expect_response("**/api/v1/search") as response:
             query.press("Enter")
+        assert response.value.request.post_data_json["mode"] == mode
         expect(results).to_have_attribute("aria-busy", "false")
         expect(show).to_have_count(0)
-    button(page, "内容").click()
+    button(page, "搜索").click()
     submit(MISSING)
     open_review(401)
     expect(page.locator("body")).not_to_contain_text(PRODUCT)

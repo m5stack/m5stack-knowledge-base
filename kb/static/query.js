@@ -10,27 +10,32 @@ export const labels = {
 export function makeQuery(mode, collections, search, reset) {
   const files = mode === 'files';
   const facts = mode === 'facts';
-  const range = select('collection', collections.map(id => [id, collectionName(id)]), '全部集合');
+  const unified = mode === 'search';
+  const range = select('collection', collections.map(id => {
+    const name = unified && id === 'docs-center' ? '公开教程与服务' : collectionName(id);
+    return [id, unified && !person.search_collections.includes(id) ? name + '（仅文件）' : name];
+  }), '全部集合');
   range.setAttribute('aria-label', '查询集合');
   const q = input('q', files ? '型号、文件名或一句话'
-    : facts ? '产品型号和规格问题' : '输入关键词或问题', 'search');
+    : facts ? '产品型号和规格问题' : '输入问题或关键词', 'search');
   q.maxLength = 2048;
   q.setAttribute('aria-label', files ? '查找文件' : facts ? '查询规格' : '搜索内容');
   const submit = button(files ? '查找' : '查询', null, 'primary');
-  const form = el('form', 'query', el('div', 'search-box', el('div', 'query-line', range, icon('search'), q), submit));
-  if (!files) form.append(retrievalControl(mode, reset));
+  const form = el('form', 'query', el('div', 'search-box',
+    el('div', 'query-line', !unified && range, icon('search'), q), submit));
+  if (facts) form.append(retrievalControl(mode, reset));
   const controls = {};
   const compact = window.matchMedia('(max-width: 700px)');
-  const filters = el('div', 'filters');
   const drawer = el('div', 'filter-drawer');
   const advanced = el('div', 'form-grid');
+  const filters = unified ? advanced : el('div', 'filters');
   const more = button('更多筛选', () => toggle(drawer.hidden), 'text', 'filter');
   drawer.id = mode + '-filters';
   more.setAttribute('aria-controls', drawer.id);
   function toggle(open) {
     drawer.hidden = !open;
     more.setAttribute('aria-expanded', String(open));
-    filters.classList.toggle('folded', !open);
+    if (!unified) filters.classList.toggle('folded', !open);
   }
   function countExtra() {
     const area = compact.matches ? form : drawer;
@@ -82,8 +87,14 @@ export function makeQuery(mode, collections, search, reset) {
     countExtra();
     reset();
   }, 'quiet');
-  filters.append(el('div', 'actions', more, clear));
-  form.append(filters, drawer);
+  if (unified) {
+    form.append(el('div', 'search-tools',
+      el('div', 'actions', range, more, clear), retrievalControl(mode, reset)));
+  } else {
+    filters.append(el('div', 'actions', more, clear));
+    form.append(filters);
+  }
+  form.append(drawer);
   toggle(false);
   countExtra();
 

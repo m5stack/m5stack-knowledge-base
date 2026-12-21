@@ -61,7 +61,7 @@ def sample(page, args, stage):
             )
 
     def ask(mode, q, extra=None):
-        endpoint = {"文件": "files/search", "内容": "search", "规格": "facts"}[mode]
+        expected = {"文件": "files", "搜索": None, "规格": "facts"}[mode]
         button(page.locator("#sections"), mode).click()
         query = page.locator(".query:visible")
         drawer = query.locator(".filter-drawer")
@@ -75,12 +75,13 @@ def sample(page, args, stage):
         if drawer.is_visible():
             query.locator("button[aria-controls]").click()
         query.get_by_role("searchbox").fill(q)
-        with page.expect_response(lambda r: r.url.endswith("/api/v1/" + endpoint)) as observed:
+        with page.expect_response("**/api/v1/search") as observed:
             query.get_by_role("searchbox").press("Enter")
         response = observed.value
         assert response.status == 200
         expect(page.locator(".results:visible")).to_have_attribute("aria-busy", "false")
-        return response.json()
+        assert response.request.post_data_json.get("mode") == expected
+        return response.json()["files"] if expected == "files" else response.json()
 
     report = {"browser": page.context.browser.version, "originals": []}
     approved = {}
@@ -176,7 +177,7 @@ def sample(page, args, stage):
             }
         )
     stage[0] = "content"
-    answer = ask("内容", "CoreS3 的电源管理芯片是什么")
+    answer = ask("搜索", "CoreS3 的电源管理芯片是什么")
     assert answer["outcome"] == "found" and "AXP2101" in answer["results"][0]["value"]
     expect(page.locator(".results:visible")).to_contain_text("AXP2101")
     shot("content")
@@ -322,7 +323,7 @@ def sample(page, args, stage):
         report["condition_line"] = 75
         shot("condition")
         stage[0] = "missing"
-        unsupported = ask("内容", "U104 读到 6500ppm 时的精度")
+        unsupported = ask("搜索", "U104 读到 6500ppm 时的精度")
         assert unsupported["outcome"] == "insufficient_evidence" and not unsupported["results"]
         expect(page.locator("#work")).to_contain_text("适用量程内的测量精度")
         stage[0] = "measurement"
@@ -335,7 +336,7 @@ def sample(page, args, stage):
         report["unsubstantiated_refresh_rate"] = missing_rate["outcome"]
         stage[0] = "related-passages"
         page.set_viewport_size({"width": 390, "height": 844})
-        unsupported = ask("内容", "CoreS3 的麦克风灵敏度是多少")
+        unsupported = ask("搜索", "CoreS3 的麦克风灵敏度是多少")
         assert unsupported["outcome"] == "insufficient_evidence" and not unsupported["results"]
         with page.expect_response(lambda r: r.url.endswith("/api/v1/search")) as extra:
             button(page, "查看同型号相关原文").click()
@@ -387,7 +388,7 @@ def sample(page, args, stage):
                 page.keyboard.press("Escape")
                 expect(page.locator("dialog[open]")).to_have_count(0)
         stage[0] = "clarify"
-        family = ask("内容", "Unit INA226 能测到几安的电流")
+        family = ask("搜索", "Unit INA226 能测到几安的电流")
         assert family["outcome"] == "ambiguous" and family["total"] == 2
         expect(page.locator("#work")).to_contain_text(family["clarification"])
         shot("variants")

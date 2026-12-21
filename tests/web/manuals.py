@@ -216,11 +216,12 @@ def exercise(page, stage, shots):
             question = FILENAME
         query.fill(question)
         n = len(reads)
-        with page.expect_response("**/api/v1/files/search") as event:
+        with page.expect_response("**/api/v1/search") as event:
             query.press("Enter")
         response = event.value
         assert response.status == 200 and response.request.post_data_json["q"] == question
-        data = response.json()
+        assert response.request.post_data_json["mode"] == "files"
+        data = response.json()["files"]
         assert data["outcome"] == "found" and not data.get("degraded")
         (asset,) = data["results"]
         stage[0] = case + "-binding"
@@ -327,7 +328,10 @@ def probe(browser, width, origin, stage, shots):
                 or re.fullmatch(r"/api/v1/(files/[\w-]+|docs/[\w-]+/revisions/\d+/text)", path)
             )
             or req.method == "POST"
-            and path in ("/api/v1/session", "/api/v1/files/search")
+            and (
+                path == "/api/v1/session"
+                or (path == "/api/v1/search" and req.post_data_json.get("mode") == "files")
+            )
             or req.method == "DELETE"
             and path == "/api/v1/session"
         )

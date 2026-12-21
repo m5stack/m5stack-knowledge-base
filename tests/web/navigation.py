@@ -93,8 +93,9 @@ class Network:
             return data["method"] in {"initialize", "notifications/initialized", "tools/list"}
         if data.get("q") != QUESTION or data.get("collections") != [DOCS]:
             return False
-        return (path == "/api/v1/facts" and data.get("retrieval") == "local") or (
-            self.models and path == "/api/v1/search" and data.get("retrieval") == "semantic"
+        return path == "/api/v1/search" and (
+            (data.get("mode") == "facts" and data.get("retrieval") == "local")
+            or (self.models and "mode" not in data and data.get("retrieval") == "semantic")
         )
 
     def forward(self, route):
@@ -254,7 +255,7 @@ def percent(value):
 
 
 def search(page, origin, profile, semantic=False):
-    button(page.locator("#sections"), "内容" if semantic else "规格").click()
+    button(page.locator("#sections"), "搜索" if semantic else "规格").click()
     form = page.locator(".query:visible")
     expect(form.get_by_role("radio", name="仅本地" if semantic else "自动")).to_be_checked()
     expect(form.get_by_role("radio", name="语义")).to_be_enabled()
@@ -268,10 +269,10 @@ def search(page, origin, profile, semantic=False):
     form.get_by_label("查询集合").select_option(DOCS)
     box = form.get_by_role("searchbox")
     box.fill(QUESTION)
-    endpoint = "/api/v1/search" if semantic else "/api/v1/facts"
-    with page.expect_response(origin + endpoint, timeout=45000) as reply:
+    with page.expect_response(origin + "/api/v1/search", timeout=45000) as reply:
         box.press("Enter")
     assert reply.value.status == 200
+    assert reply.value.request.post_data_json.get("mode") == (None if semantic else "facts")
     data = reply.value.json()
     meta = data["retrieval"]
     assert meta["requested"] == ("semantic" if semantic else "local")

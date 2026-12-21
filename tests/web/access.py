@@ -27,8 +27,8 @@ from tests.web.browser import WIDTHS, btn, login, logout
 
 AGENT_TAB = "MCP 与 Skill 接入"
 READ = ["files.read", "search", "text.read"]
-FILES = ["find_files", "list_files", "get_original_file"]
-TOOLS = FILES + ["search", "facts", "read"]
+FILES = ["find_files", "list_files", "get_original_file", "search"]
+TOOLS = FILES + ["facts", "read"]
 PACKAGE = "/api/v1/integrations/skill.zip"
 
 

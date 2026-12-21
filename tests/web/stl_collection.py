@@ -48,9 +48,10 @@ def preview(page, target, stage, allowed):
     stage[0] = "search"
     query = page.get_by_role("searchbox", name="查找文件")
     query.fill(name)
-    with page.expect_response("**/api/v1/files/search") as event:
+    with page.expect_response("**/api/v1/search") as event:
         query.press("Enter")
-    result = event.value.json()
+    assert event.value.request.post_data_json["mode"] == "files"
+    result = event.value.json()["files"]
     if result.get("outcome") in ("not_found", "ambiguous", "degraded", "conflict"):
         stage[0] = "search-" + result["outcome"]
     assert result["outcome"] == "found" and not result.get("degraded")
