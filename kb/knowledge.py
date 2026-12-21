@@ -32,13 +32,17 @@ from . import (
 from .catalog import (
     _BRAND,
     _skus,
+    _visible,
     filter_assets,
     has_spoken_label,
     names_in_query,
     resolve_query,
     shared_target,
     spoken_labels,
+    text_records,
 )
+from .catalog import text_owner as _owner
+from .catalog import text_record as _owner_record
 from .parsers import PARSER_VERSION, Parsed, parse
 from .parsers_facts import choose_facts, fold, key_for, requested_keys
 
@@ -709,22 +713,6 @@ def _passages(
     return results, total
 
 
-def _owner(asset):
-    if asset["collection"] == "datasheets" and asset.get("subject"):
-        return asset["subject"]
-    return asset.get("product") or asset.get("subject")
-
-
-def _owner_record(asset):
-    """A board SKU is not an alias of every component on the board."""
-    owner = _owner(asset)
-    if owner == asset.get("product"):
-        return asset
-    if asset["collection"] == "datasheets":
-        return {**asset, "product": owner, "sku": None, "aliases": [], "product_sources": None}
-    return {**asset, "product": owner}
-
-
 def _labels(asset):
     asset = _owner_record(asset)
     return [_owner(asset), *(asset.get("aliases") or []), *_skus(asset)]
@@ -833,11 +821,7 @@ def _scope(assets, q, resolved, members, *, field_db=None):
     )
     # Only visible identifiers participate. A new lookup must never widen a
     # caller-supplied scope, even when that scope produced zero candidates.
-    catalog = [
-        a
-        for a in (assets if members is None else members)
-        if a.get("lifecycle") != "deleted" and not a.get("deleted_at") and not a.get("deleted")
-    ]
+    catalog = _visible(assets if members is None else members)
     visible = {a["asset_id"] for a in catalog}
     assets = [
         a
@@ -863,7 +847,7 @@ def _scope(assets, q, resolved, members, *, field_db=None):
         pattern = r"\s+".join(re.escape(word) for word in series_name.split())
         q = re.sub(pattern + r"\s*系列", " ", q, count=1, flags=re.IGNORECASE).strip()
     else:
-        names = names_in_query([_owner_record(a) for a in catalog], q)
+        names = names_in_query(text_records(catalog), q)
         if owner := _field_owner(field_db, assets, catalog, names, q):
             names = [owner]
         # A component manual can name the chip used by several differently

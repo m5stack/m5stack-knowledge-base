@@ -101,7 +101,9 @@ def _guides(store, db, user, body, snapshot, collection, examined):
     else:
         from . import center_search as engine
 
-    rows = filter_assets(by_collection(store, db, [collection]), body.filters, body.include_history)
+    rows = filter_assets(
+        by_collection(store, db, [collection], indexed=True), body.filters, body.include_history
+    )
     candidates = {r["asset_id"]: r for r in rows if ready(r)}
     try:
         with store.connect(index=True) as idx:

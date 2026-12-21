@@ -105,6 +105,29 @@ def _spelling(name: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", name).casefold().replace("‐", "-").split())
 
 
+def text_owner(asset):
+    if asset["collection"] == "datasheets" and asset.get("subject"):
+        return asset["subject"]
+    return asset.get("product") or asset.get("subject")
+
+
+def text_record(asset):
+    """A board SKU is not an alias of every component on the board."""
+    owner = text_owner(asset)
+    if owner == asset.get("product"):
+        return asset
+    if asset["collection"] == "datasheets":
+        return {**asset, "product": owner, "sku": None, "aliases": [], "product_sources": None}
+    return {**asset, "product": owner}
+
+
+def text_records(rows):
+    """Reuse the exact authorized view, never a superset of a filtered selection."""
+    if isinstance(rows, CatalogView):
+        return rows._subjects if rows._subjects is not None else rows
+    return [text_record(r) for r in rows]
+
+
 class CatalogView(tuple):
     """Read-only postings for one authorized, generation-pinned set of rows.
 
@@ -214,6 +237,20 @@ class CatalogView(tuple):
     @cached_property
     def _families(self):
         return {bool(_value(row, "family")) for row in self}
+
+    @cached_property
+    def _subjects(self):
+        # File owners and searchable subjects can differ. Share unchanged
+        # sections and avoid retaining evicted catalogs through a self-cycle.
+        if self._parts:
+            parts = [text_records(p) for p in self._parts]
+            if all(a is b for a, b in zip(parts, self._parts, strict=True)):
+                return None
+            return CatalogView.combine(parts)
+        rows = [text_record(r) for r in self]
+        if all(a is b for a, b in zip(rows, self, strict=True)):
+            return None
+        return CatalogView(rows)
 
     @property
     def default_releases(self):

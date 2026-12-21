@@ -42,6 +42,33 @@ def test_ordinary_name_scans_only_relevant_labels(monkeypatch):
     assert sizes and max(sizes) <= 2
 
 
+def test_text_owner_index_preserves_scope_and_never_aliases_the_board(monkeypatch):
+    board = asset("Violet", "K101")
+    part = asset("Violet", "K101", subject="ZX-77", collection="datasheets", aliases=["Board Kit"])
+    other = asset("Petal", "K102", subject="ZX-88", collection="datasheets", deleted=True)
+    part["asset_id"] = "sheet"
+    boards, sheets = catalog.CatalogView([board]), catalog.CatalogView([part, other])
+    joined = catalog.CatalogView.combine([boards, sheets])
+    calls = []
+    project = catalog.text_record
+
+    def record(row):
+        calls.append(row)
+        return project(row)
+
+    monkeypatch.setattr(catalog, "text_record", record)
+    assert catalog.text_records(boards) is boards
+    visible = catalog.text_records(joined)
+    assert visible is catalog.text_records(joined)
+    assert catalog.names_in_query(visible, "K101 and ZX-77") == ["Violet", "ZX-77"]
+    assert catalog.names_in_query(catalog.text_records(sheets), "K101") == []
+    assert catalog.names_in_query(visible, "Board Kit and ZX-88") == []
+    assert catalog.names_in_query(joined, "Board Kit") == ["Violet"]
+    assert calls == [board, part]
+    assert catalog.names_in_query(catalog.text_records([part]), "K101") == []
+    assert calls == [board, part, part]
+
+
 def test_mutating_and_switching_the_same_visible_rows_never_reuses_a_binding():
     first = asset("Cedar", "P700", aliases=["Amber"])
     other = asset("Amber", "P701")
