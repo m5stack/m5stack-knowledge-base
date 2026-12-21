@@ -799,9 +799,11 @@ def file_location_target(q: str) -> str:
 
 _DESIGN_FILE = re.compile(
     r"\b(?:stl|stp|iges|igs|cad|(?:step|mechanical|3[ -]?d)\s+(?:files?|models?|format)|"
-    r"pcb\s+templates?)\b",
+    r"pcb\s+templates?)\b|\bpcb\s*模板|结构文件|机械模型|封装库|"
+    r"\b(?:step|stl|stp|3[ -]?d)\s*(?:文件|模型)|(?:原理图|电路图)(?:\s*pdf)?",
     re.IGNORECASE | re.ASCII,
 )
+_DESIGN_TARGET = re.compile(r"(?:" + _DESIGN_FILE.pattern + r")\Z", _DESIGN_FILE.flags)
 _DELIVERY = re.compile(
     r"^\s*(?:please\s+)?(?:"
     r"(?:(?:(?:could|can|would|may)\s+(?:i|you)|is\s+it\s+possible\s+to|where\s+can\s+i)"
@@ -812,25 +814,70 @@ _DELIVERY = re.compile(
     r"(?=\s|$)",
     re.IGNORECASE | re.ASCII,
 )
+_ZH_DELIVERY = re.compile(
+    r"^\s*(?:请问|麻烦|请)?\s*(?:我(?:想(?:要|找|看看?|下载)|需要|要)|"
+    r"(?:能否|能不能|可否|可以)?(?:提供|发给我|给我|发我|帮我(?:找|下载)))"
+)
 
 
 def design_delivery(q: str) -> bool:
     """A delivery verb and file type together distinguish a model from a guide."""
-    return bool(
-        _DESIGN_FILE.search(q)
-        and (_DELIVERY.match(q) or _LOCATION.match(q))
-        and not re.search(
-            r"\b(?:how|tutorials?|guides?|instructions?|examples?|convert|generate|"
-            r"export|read|open|support\w*|compatible|install\w*)\b",
-            q,
-            re.IGNORECASE | re.ASCII,
-        )
+    if _ZH_DELIVERY.match(q):
+        # A request for the dimensions of a template, for example, ends
+        # with the field. Only a concrete file target may displace it.
+        target = file_location_target(q).rstrip(" ?？。！!")
+        if not _DESIGN_TARGET.search(target):
+            return False
+    elif not ((_DELIVERY.match(q) or _LOCATION.match(q)) and _DESIGN_FILE.search(q)):
+        return False
+    return not re.search(
+        r"如何|怎么|为什么|步骤|教程|转换|生成|打开|支持|兼容|"
+        r"\b(?:how|tutorials?|guides?|instructions?|examples?|convert|generate|"
+        r"export|read|open|support\w*|compatible|install\w*)\b",
+        q,
+        re.IGNORECASE | re.ASCII,
     )
 
 
 def delivery_target(text: str) -> str:
     """Strip a delivery request before 'Can you ...' can match a CAN bus."""
-    return _DELIVERY.sub(" ", text, count=1)
+    if prefix := _DELIVERY.match(text):
+        return re.sub(
+            r"^\s*(?:any|(?:a|the)\s+copy\s+of)\b",
+            " ",
+            text[prefix.end() :],
+            flags=re.IGNORECASE | re.ASCII,
+        )
+    return _ZH_DELIVERY.sub(" ", text, count=1)
+
+
+def shape_request(q: str) -> bool:
+    """A concrete 3D asset, distinct from an AI model or a service name."""
+    text = _fold(q)
+    return bool(
+        _MODEL_3D.search(text)
+        or re.search(
+            r"结构文件|机械模型|\b(?:stl|stp|iges|igs|(?:step|mechanical)\s+(?:files?|models?))\b|"
+            r"\bstep\s*(?:模型|文件)",
+            text,
+            re.ASCII,
+        )
+    )
+
+
+def available_shape(assets, q, filters, include_history):
+    """Keep the ordinary owner, format and version checks on visible files."""
+    names = names_in_query(assets, delivery_target(q) if design_delivery(q) else q)
+    if len(names) != 1:
+        return False
+    result = select_files(assets, {"q": q, "filters": filters, "include_history": include_history})
+    return any(
+        row.get("availability") == "available"
+        and row.get("product") == names[0]
+        and row.get("kind") == "design_source"
+        and _fold(_value(row, "ext")) in _SHAPE_EXT
+        for row in result["results"]
+    )
 
 
 def _design_terms(text: str) -> str:
@@ -1022,6 +1069,9 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
     text = _identify(assets, file_location_target(text), intent)
     if intent.products:
         text = _BRAND.sub(" ", text)
+        # The complete visible model was consumed above. A possessive is
+        # grammar, while an independent model suffix S remains mandatory.
+        text = re.sub(r"(?<![\w.+-])['’]s\b", " ", text, flags=re.ASCII)
     text = _FILE_WORD.sub(file_word, text)
     if intent.filters.get("filename", "").endswith(".pdf") and re.search("旧版|历史版", text):
         # A dated page citation is required, even when a different product
@@ -1200,6 +1250,16 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             return False
     if intent.terms:
         grouped = row.get("media", {}).get("grouped")
+        targeted = intent.purpose == "template" or filters.get("role") == "gallery"
+        if targeted:
+            # A caption can repeat a shorter model name or contain words
+            # like "product". Neither establishes a missing edition.
+            owner = _fold(row.get("product"))
+            loose = " ".join(intent.terms)
+            if not intent.products and loose != owner and loose in owner:
+                return False
+            if any(t == "s" or _EXTRA_VARIANT.fullmatch(" " + t) for t in intent.terms):
+                return False
         if grouped:
             # A code absent from the visible SKU dictionary remains a loose
             # term. Do not recover it from the generated joint-page path,
@@ -1212,7 +1272,11 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             if term not in haystack:
                 return False
             # With a recognized intent, an unknown model is not a filename prefix.
-            if ("kind" in filters or grouped) and term.isascii() and not _word_spans(haystack, [term]):
+            if (
+                ("kind" in filters or grouped or targeted)
+                and term.isascii()
+                and not _word_spans(haystack, [term])
+            ):
                 return False
     return True
 

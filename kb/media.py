@@ -24,6 +24,13 @@ _GALLERY = re.compile(
 # Dotted symbols such as Image.save are API names, not requests for a photo.
 # A literal Image.png is resolved by the ordinary exact filename path.
 _PHOTO = re.compile(_GALLERY.pattern + r"|\bphotos?\b(?!\.\w)", _FLAGS)
+_PICTURES = re.compile(r"(?<![\w.])(?:(product)\s+)?pictures?\b(?!\.\w)", _FLAGS)
+_PICTURE_DETAIL = re.compile(
+    r"\bpictures?\s+(?:(?:is|are|was|were)\s+)?"
+    r"(?:taken|saved|stored|captured|uploaded|generated|displayed|created|"
+    r"resolution|pixels?|quality|formats?)\b|\bhow (?:many|much)\b",
+    _FLAGS,
+)
 _PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b(?!\.\w)", _FLAGS)
 _IMAGE_SPEC = re.compile(
     r"(?:图片|图像)(?:处理|传感器|控制|大小|尺寸|像素|格式|质量|传输|输出)|"
@@ -63,7 +70,8 @@ _ROLES = (
     (
         "pinout",
         re.compile(
-            r"(?:端口|引脚|管脚|脚位)(?:定义|映射|分布|示意)?(?:图片?|图示)|\bpinout (?:images?|diagram)\b",
+            r"(?:端口|引脚|管脚|脚位)(?:定义|映射|分布|示意)?(?:图片?|图示)|"
+            r"\bpinout (?:images?|pictures?|diagram)\b",
             _FLAGS,
         ),
     ),
@@ -71,14 +79,17 @@ _ROLES = (
         "dimension",
         re.compile(
             r"(?:外形|产品|机械|结构|模型)?尺寸(?:示意图片?|图纸|图片?|(?=\s*的?\s*(?:pdf|png)\b))|"
-            r"\bdimension(?:al|s)? (?:drawings?|diagram)\b",
+            r"\bdimension(?:al|s)? (?:drawings?|pictures?|diagram)\b",
             _FLAGS,
         ),
     ),
     ("diagram", re.compile(r"接线图|连接图|\bwiring diagram\b", _FLAGS)),
     (
         "schematic",
-        re.compile(r"(?:原理图|电路图)(?:的?图片?|预览图|附图|截图|片)|\bschematic image\b", _FLAGS),
+        re.compile(
+            r"(?:原理图|电路图)(?:的?图片?|预览图|附图|截图|片)|\bschematic (?:images?|pictures?)\b",
+            _FLAGS,
+        ),
     ),
     ("gallery", _PHOTO),
 )
@@ -124,7 +135,7 @@ def page_request(q):
 
 
 def has_image(q):
-    return _PICTURE.search(q) or any(p.search(q) for _, p in _ROLES)
+    return _PICTURE.search(q) or _PICTURES.search(q) or any(p.search(q) for _, p in _ROLES)
 
 
 def _board_part(q):
@@ -150,6 +161,7 @@ def image_task(q):
 
 def _delivery(q):
     """Remove a purpose clause, never unknown identifiers or version hints."""
+    q = catalog.delivery_target(q)
     q = re.sub(
         r"[，,。]\s*(?:用于|用来|放进|插入|作为|用在|我想拿来|以便)[^，,。？?]*[。？?]*$", " ", q
     )
@@ -173,11 +185,15 @@ def _image_request(q, role=None, pattern=None):
         where = {DRAWINGS} if pdf else {IMAGES}
         if not pdf:
             terms = {}
-    if not pdf and role in {"dimension", "pinout"} and not _PICTURE.search(q) and not _FORMAT.search(q):
+    if (
+        not pdf
+        and role in {"dimension", "pinout"}
+        and not _PICTURE.search(q)
+        and not _PICTURES.search(q)
+        and not _FORMAT.search(q)
+    ):
         where.add(PDFS)
     text = _delivery(q)
-    if role == "gallery":
-        text = catalog.delivery_target(text)
     if m := _FORMAT.search(text):
         terms["ext"] = m[0].casefold().replace("jpeg", "jpg")
         text = _FORMAT.sub(" ", text)
@@ -208,12 +224,26 @@ def media_terms(q):
     ):
         return None
     if _HANDBOOK.search(q) and not re.search(
-        r"如何|怎么|什么|哪(?:个|些)|有无|多久|能否|是多少|怎么用|方法|步骤", q
+        r"如何|怎么|什么|哪(?:个|些)|有无|多久|能否|是多少|怎么用|方法|步骤",
+        catalog.delivery_target(q),
     ):
         return {PDFS}, {"role": "manual"}, _HANDBOOK.sub(" ", _delivery(q)), False
     for role, pattern in _ROLES:
         if pattern.search(q):
             return _image_request(q, role, pattern)
+    # A request to obtain pictures identifies an original gallery asset.
+    # Capability questions such as "Can it take pictures?" keep their
+    # normal evidence route.
+    if (
+        (picture := _PICTURES.search(q))
+        and not _PICTURE_DETAIL.search(q)
+        and (
+            picture[1]
+            or catalog.file_location_target(q) != q.strip()
+            or catalog.delivery_target(q) != q
+        )
+    ):
+        return _image_request(q, "gallery", _PICTURES)
     if _PICTURE.search(q):
         if _IMAGE_SPEC.search(q) or re.search(
             r"是什么|是多少|为多少|哪种|(?a:\b(?:what|which)\b)", q, _FLAGS

@@ -75,8 +75,7 @@ def public_details(asset, *, show_path):
 def manual(store, db, allowed, body, *, search_text=False, examined=None):
     """Return a single authorized manual source, respecting explicit locators first."""
     if INTERNAL in allowed:
-        from . import portal
-        from .catalog import filter_assets
+        from . import catalog, portal
         from .files import by_collection
 
         filters = body.filters
@@ -90,7 +89,7 @@ def manual(store, db, allowed, body, *, search_text=False, examined=None):
         }:
             visible = by_collection(store, db, [INTERNAL])
             if filters:
-                visible = filter_assets(visible, filters, body.include_history)
+                visible = catalog.filter_assets(visible, filters, body.include_history)
 
             def passage_match(query):
                 from .retrieval import ready
@@ -103,15 +102,21 @@ def manual(store, db, allowed, body, *, search_text=False, examined=None):
                     # index. Never fall through to a different source or model.
                     return True
 
-            if visible and (
-                filters.keys() & {"path", "path_in_repo", "asset_id", "family", "filename"}
-                or portal.preferred(
-                    visible,
-                    body.q,
-                    passages=passage_match if search_text else None,
-                    index=portal.document_index(store),
-                )
+            if visible and filters.keys() & {"path", "path_in_repo", "asset_id", "family", "filename"}:
+                return INTERNAL
+            if visible and portal.preferred(
+                visible,
+                body.q,
+                passages=passage_match if search_text else None,
+                index=portal.document_index(store),
             ):
+                # A tool guide and a hardware product may share a name.
+                # Consult physical files only on an explicit shape lookup.
+                if not search_text and catalog.shape_request(body.q):
+                    groups = [name for name in allowed if name not in GUIDES]
+                    sources = by_collection(store, db, groups, indexed=True)
+                    if catalog.available_shape(sources, body.q, filters, body.include_history):
+                        return None
                 return INTERNAL
     return CENTER if preferred(store, db, allowed, body, search_text=search_text) else None
 
