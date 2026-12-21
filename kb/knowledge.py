@@ -629,6 +629,31 @@ def _passages(
         df = Counter()
         stats = []
         wanted = set(terms)
+        # Titles, headings and even example bodies recur across many passages.
+        # Share only unweighted counts within this call, after all row filters.
+        # A hit still contributes separately to its own passage and document
+        # frequency. Keep the first occurrence order for floating-point BM25.
+        field_stats = {}
+        single = terms[0] if len(terms) == 1 else None
+
+        def counts(text):
+            hit = field_stats.get(text)
+            if hit is not None:
+                return hit
+            words = text.split()
+            matches = {}
+            if single:
+                if count := words.count(single):
+                    matches[single] = count
+            else:
+                for word in words:
+                    if word in wanted:
+                        matches[word] = matches.get(word, 0) + 1
+            result = len(words), matches
+            if len(field_stats) < 4096:
+                field_stats[text] = result
+            return result
+
         for row in rows:
             if support and not support(row, _owner(assets[row["asset_id"]])):
                 continue
@@ -638,20 +663,19 @@ def _passages(
                 content = fold(row["heading"] + " " + row["snippet"])
                 if not all(pattern.search(content) for pattern in identifiers):
                     continue
-            tf = Counter()
-            body_tf = Counter()
-            size = 0
-            for field, weight in (("title", 1), ("h_tokens", 2), ("body", 2)):
-                words = row[field].split()
-                size += len(words)
-                for word in words:
-                    if word in wanted:
-                        tf[word] += weight
-                        if field == "body":
-                            body_tf[word] += weight
+            title_len, title = counts(row["title"])
+            heading_len, heading = counts(row["h_tokens"])
+            body_len, body = counts(row["body"])
+            tf = title.copy()
+            for word, count in heading.items():
+                tf[word] = tf.get(word, 0) + 2 * count
+            body_tf = dict.fromkeys(tf, 0)
+            for word, count in body.items():
+                tf[word] = tf.get(word, 0) + 2 * count
+                body_tf[word] = 2 * count
             if tf:
                 df.update(tf.keys())
-                stats.append((tf, body_tf, size, row))
+                stats.append((tf, body_tf, title_len + heading_len + body_len, row))
         rank_candidate = _bm25(n, average, df)
 
         # For a bare API identifier the declaration owns the reference. An
