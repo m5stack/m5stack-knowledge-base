@@ -75,6 +75,23 @@ def test_title_precedence(data, options, expected):
     assert titles.document(asset, knowledge.parse(asset, data.encode())).label == expected
 
 
+def test_method_lookup_prioritizes_declaration_without_repeating_heading_in_body():
+    asset = page(collection="uiflow2-docs", product="UIFlow2", subject="Probe")
+    text = b"# Probe\n## API\n### Probe.sample()\n\nprint(Probe.sample(), Probe.sample())\n"
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        knowledge.init_index(db)
+        knowledge.publish(db, asset, knowledge.parse(asset, text))
+        for q in ("UIFlow2 Probe.sample", "Probe.sample()"):
+            result = knowledge.query(db, [asset], {"q": q, "limit": 1}, "search")
+            assert result["total"] == 2
+            (row,) = result["results"]
+            assert row["citation"]["line_start"] == 3
+            assert row["scores"]["bm25_content"] == 0
+        example = knowledge.query(db, [asset], {"q": "UIFlow2 Probe.sample print"}, "search")
+        assert example["results"][0]["citation"]["line_start"] == 5
+
+
 def test_republish_drops_old_anchors_and_fields_are_scored_separately():
     asset = page(product="Board Seven")
     with closing(sqlite3.connect(":memory:")) as db:

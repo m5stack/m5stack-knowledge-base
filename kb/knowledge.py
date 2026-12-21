@@ -330,7 +330,7 @@ def _fact_results(db, assets, keys, q):
 # SQLite's built-in bm25() uses global document frequencies, even after a SQL
 # permissions filter. Recompute statistics on the visible snapshot to avoid
 # changing ranking when invisible or superseded documents are added.
-def _passages(db, assets, q, limit, *, only_first=False, required=(), support=None):
+def _passages(db, assets, q, limit, *, only_first=False, required=(), support=None, method=None):
     ids = _ids(assets)
     bindings = [ids, PARSER_VERSION]
     if only_first:
@@ -433,10 +433,18 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
                 },
             )
 
+        # For a bare API identifier the declaration owns the reference. An
+        # example nested under it may repeat the method many times. Keep the
+        # actual BM25 components and distinguish the two before limiting.
+        declaration = re.compile(r"^#{1,6}\s+" + re.escape(method) + r"\s*\(") if method else None
+
+        def ordering(entry):
+            score, row, _ = entry
+            direct = declaration and declaration.match(fold(row["snippet"]))
+            return not direct, -score, row["asset_id"], row["id"]
+
         total = len(stats)
-        ranked = heapq.nsmallest(
-            limit, map(rank_candidate, stats), key=lambda x: (-x[0], x[1]["asset_id"], x[1]["id"])
-        )
+        ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
     results = []
     for score, row, fields in ranked[:limit]:
         asset = assets[row["asset_id"]]
@@ -773,6 +781,10 @@ def query(
             or request.get("include_history")
         ):
             raise ValueError("Expected a current search question without an attribute")
+        if context is not None:
+            # The product is fixed for related-page lookups. Use just the
+            # remaining terms whether the caller named a product or filtered by SKU.
+            context["related_terms"] = rest
         return _related(
             db, scope, assets if members is None else members, resolved, rest, unknown, limit
         )
@@ -904,6 +916,14 @@ def query(
                 limit,
                 only_first=not q.strip() or (not terms and names),
                 required=unknown,
+                method=(
+                    unknown[0]
+                    if api_scope
+                    and len(unknown) == 1
+                    and _API_IDENTIFIER.fullmatch(unknown[0])
+                    and fold(rest).strip().removesuffix("()") == unknown[0]
+                    else None
+                ),
             )
         if wants_fact or raw_count:
             # Lexical mentions are useful leads but not proof of a specification.

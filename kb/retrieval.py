@@ -129,7 +129,8 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 idx, list(candidates.values()), body.model_dump(), mode, members=rows, context=context
             )
             semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
-            titles.score(idx, body.q or body.attribute, result["results"], knowledge._tokens)
+            terms = context.get("related_terms", body.q or body.attribute)
+            titles.score(idx, terms, result["results"], knowledge._tokens)
             if result.get("identification"):
                 titles.score(idx, body.q, result["identification"], knowledge._tokens)
     except sqlite3.DatabaseError:
