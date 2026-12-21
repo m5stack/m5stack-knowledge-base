@@ -190,11 +190,27 @@ def metadata(collection, key, values):
     m.path = relative(m.path)
     if m.original_sha256:
         check(
-            collection == "docs-center" and m.source == "docs-center",
+            collection in {CENTER, "internal-docs"} and m.source == collection,
             400,
             "Only documentation copies can be redacted",
         )
-    if collection == "docs-center":
+    if collection == "internal-docs" or m.source == "internal-docs":
+        check(
+            collection == m.source == m.repo == "internal-docs"
+            and m.kind == "document"
+            and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", m.source_rev or "")
+            and m.path.lower().endswith(".md")
+            and not any(c in m.path for c in "?#%")
+            and m.path_in_repo == "doc/" + m.path
+            and m.locale == "zh_CN"
+            and m.role in {"service", "tutorial", "reference", "guide", "example"}
+            and m.title
+            and m.family == (m.path.partition("/")[0] if "/" in m.path else "综合")
+            and not (m.product or m.subject or m.sku or m.related_products),
+            400,
+            "Expected an internal documentation record",
+        )
+    if collection == CENTER:
         directory = DIRECTORIES.get(m.path)
         check(
             m.kind == "document"

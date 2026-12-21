@@ -12,6 +12,8 @@ import os
 import sqlite3
 import subprocess
 from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -28,15 +30,33 @@ from kb.originals import (
 from ops.center_source import COLLECTION, SOURCE, load_bundle, prepare, read_page
 
 
-def _state(db):
-    info = db.execute("SELECT channel,show_path FROM collections WHERE id=?", (COLLECTION,)).fetchone()
+@dataclass(frozen=True)
+class Publication:
+    """Bind each reader to one collection. Never accept routing from a bundle."""
+
+    collection: str
+    source: str
+    repo: str
+    root: str
+    name: str
+    load: Callable
+    read: Callable
+
+
+CENTER = Publication(COLLECTION, SOURCE, "nuxt-m5-docs", "static/", "center", load_bundle, read_page)
+
+
+def _state(db, channel):
+    info = db.execute(
+        "SELECT channel,show_path FROM collections WHERE id=?", (channel.collection,)
+    ).fetchone()
     check(not info or info["channel"] == "sync", 409, "Collection has a different owner")
     head = db.execute(
         """SELECT id, source, source_rev, coverage, count FROM snapshots
            WHERE collection=? ORDER BY rowid DESC LIMIT 1""",
-        (COLLECTION,),
+        (channel.collection,),
     ).fetchone()
-    check(not head or head["source"] == SOURCE, 409, "Unexpected snapshot owner")
+    check(not head or head["source"] == channel.source, 409, "Unexpected snapshot owner")
     current = {
         row["path"]: dict(row)
         for row in db.execute(
@@ -44,30 +64,30 @@ def _state(db):
                       a.metadata,a.sha256,a.size_bytes,a.availability
                FROM documents d JOIN assets a USING(doc_id)
                WHERE d.collection=? AND a.revision=d.current_revision ORDER BY d.path""",
-            (COLLECTION,),
+            (channel.collection,),
         )
     }
     return dict(info) if info else None, dict(head) if head else None, current
 
 
-def _metadata(page, target):
+def _metadata(page, target, channel):
     values = {
         "path": page.path,
-        "source": SOURCE,
+        "source": channel.source,
         "source_rev": target,
         "kind": "document",
-        "repo": "nuxt-m5-docs",
-        "path_in_repo": "static/" + page.path,
+        "repo": channel.repo,
+        "path_in_repo": channel.root + page.path,
         "title": page.title,
         "locale": page.locale,
         "family": page.family,
         "role": page.role,
         "aliases": page.aliases,
-        "related_products": page.related_products,
+        "related_products": getattr(page, "related_products", []),
     }
     if page.original_sha256 is not None:
         values["original_sha256"] = page.original_sha256
-    return metadata(COLLECTION, "check", values)
+    return metadata(channel.collection, "check", values)
 
 
 def _moves(incoming, missing):
@@ -75,9 +95,10 @@ def _moves(incoming, missing):
     old = defaultdict(list)
     new = defaultdict(list)
     for path, row in missing.items():
-        old[(path.split("/", 1)[0], row["sha256"])].append(path)
+        meta = json.loads(row["metadata"])
+        old[(meta["locale"], row["sha256"], meta.get("original_sha256"))].append(path)
     for page in incoming:
-        new[(page.locale, page.sha256)].append(page.path)
+        new[(page.locale, page.sha256, page.original_sha256)].append(page.path)
     return {
         paths[0]: old[key][0] for key, paths in new.items() if len(paths) == 1 and len(old[key]) == 1
     }
@@ -89,19 +110,24 @@ def _valid(store, row):
     )
 
 
-def _plan(store, bundle, state):
+def _plan(store, bundle, state, channel):
     _info, head, current = state
     blocked = []
     if head and head["source_rev"] not in (bundle.target, *bundle.parents):
         blocked.append({"reason": "unexpected_snapshot", "previous": head["source_rev"]})
     paths = {page.path for page in bundle.pages}
     missing = {}
+    withheld = set()
     for path, row in current.items():
         if row["deleted_at"]:
+            # Administrative holds reserve both the route and the same bytes
+            # under a new name. Upstream removals have a private retired path.
+            if not path.startswith(":withdrawn/"):
+                withheld.add(row["sha256"])
             if path in paths:
                 blocked.append({"reason": "withdrawn_by_admin", "path": path})
             continue
-        if json.loads(row["metadata"]).get("source") != SOURCE:
+        if json.loads(row["metadata"]).get("source") != channel.source:
             blocked.append({"reason": "other_owner", "path": path})
         elif row["availability"] != "available" or not _valid(store, row):
             blocked.append({"reason": "original_needs_repair", "path": path})
@@ -113,8 +139,12 @@ def _plan(store, bundle, state):
     for page in bundle.pages:
         path = page.path
         old = missing.pop(moves[path]) if path in moves else current.get(path)
+        if page.sha256 in withheld and (
+            not old or (not old["deleted_at"] and old["sha256"] != page.sha256)
+        ):
+            blocked.append({"reason": "withdrawn_by_admin", "path": path})
         prev = old["revision"] if old else 0
-        meta = _metadata(page, bundle.target)
+        meta = _metadata(page, bundle.target, channel)
         before = json.loads(old["metadata"]) if old else {}
         fields = sorted(
             k for k in before.keys() | meta.keys() if k != "source_rev" and before.get(k) != meta.get(k)
@@ -130,7 +160,7 @@ def _plan(store, bundle, state):
         else:
             continue
         # The key is independent of the path, which can be reused after a move.
-        key = old["doc_key"] if old else "center-" + digest(canonical([bundle.target, path]))
+        key = old["doc_key"] if old else channel.name + "-" + digest(canonical([bundle.target, path]))
         writes[path] = (key, meta, prev)
         changes.append(
             {
@@ -171,7 +201,7 @@ def _plan(store, bundle, state):
     return report, writes, missing
 
 
-def _withdraw(db, row):
+def _withdraw(db, row, channel):
     # Source withdrawals release the *route* for future editions but never
     # restore access to the retired doc_id or any of its earlier assets.
     # This namespace cannot be imported as a public documentation path.
@@ -188,27 +218,27 @@ def _withdraw(db, row):
     audit(
         db,
         "local",
-        "center.withdraw",
+        channel.name + ".withdraw",
         200,
-        collection=COLLECTION,
+        collection=channel.collection,
         doc_id=row["doc_id"],
         revision=row["revision"],
     )
     advance(db)
 
 
-def refresh(store, folder, *, expected=None, allow_withdrawals=False):
+def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CENTER):
     """Preview without writing. Apply only the reviewed immutable bytes and exact diff."""
-    bundle = load_bundle(folder)
+    bundle = channel.load(folder)
     seen = set()
     for page in bundle.pages:
         check(page.path not in seen, 400, "Duplicate route")
         seen.add(page.path)
-        validate_file(page.path, read_page(folder, page), store.max_bytes)
+        validate_file(page.path, channel.read(folder, page), store.max_bytes)
     with store.connect() as db:
         db.execute("BEGIN")
-        state = _state(db)
-        report, writes, missing = _plan(store, bundle, state)
+        state = _state(db, channel)
+        report, writes, missing = _plan(store, bundle, state, channel)
     if expected is None:
         return report
     check(expected == report["preview_sha256"], 409, "Preview blocked, changed, or stale")
@@ -216,11 +246,11 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False):
     blobs = {}
     for page in bundle.pages:
         if page.path in writes:
-            blob = stage(store, page.path, read_page(folder, page))
+            blob = stage(store, page.path, channel.read(folder, page))
             check(blob.sha256 == page.sha256, 409, "Staged content changed")
             blobs[page.path] = blob
     with store.connect() as db, transaction(db):
-        check(_state(db) == state, 409, "Documentation changed during staging")
+        check(_state(db, channel) == state, 409, "Documentation changed during staging")
         check(
             all(_valid(store, r) for r in state[2].values() if not r["deleted_at"])
             and all(valid_blob(blob_path(store, b.sha256), b.sha256, b.size) for b in blobs.values()),
@@ -229,20 +259,21 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False):
         )
         if not state[0]:
             db.execute(
-                "INSERT INTO collections(id,channel,show_path) VALUES(?,'sync',1)", (COLLECTION,)
+                "INSERT INTO collections(id,channel,show_path) VALUES(?,'sync',1)",
+                (channel.collection,),
             )
         for path, (key, values, revision) in writes.items():
-            publish(db, COLLECTION, key, values, blobs[path], expected=revision)
+            publish(db, channel.collection, key, values, blobs[path], expected=revision)
         for row in missing.values():
-            _withdraw(db, row)
+            _withdraw(db, row, channel)
         changed = bool(report["changes"]) or report["previous"] != bundle.target
         if changed:
             db.execute(
                 "INSERT INTO snapshots VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     uid("s"),
-                    SOURCE,
-                    COLLECTION,
+                    channel.source,
+                    channel.collection,
                     bundle.target,
                     "directory",
                     report["coverage_sha256"],
