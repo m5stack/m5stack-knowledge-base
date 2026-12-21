@@ -72,6 +72,42 @@ class Rollback(Model):
     expected_revision: int = Field(ge=1)
 
 
+def _refresh_catalog(cache, db):
+    # Read the generations and change counts from the same SQLite snapshot.
+    # A restore rotates the cursor secret. An older writer or an operation
+    # spanning collections leaves a gap. Both require a complete refresh.
+    values = dict(
+        db.execute(
+            """SELECT k,v FROM settings
+            WHERE k IN ('catalog_generation','index_generation','cursor_secret')
+               OR k GLOB 'touch:*'"""
+        )
+    )
+    version = tuple(values.pop(k) for k in ("catalog_generation", "index_generation", "cursor_secret"))
+    counts = {k[6:]: int(v) for k, v in values.items()}
+    old = cache.get("version")
+    prior = cache.get("counts", {})
+    if old and old[2] == version[2] and prior.keys() <= counts.keys():
+        steps = [int(version[i]) - int(old[i]) for i in (0, 1)]
+        changes = {key: value - prior.get(key, 0) for key, value in counts.items()}
+        if (
+            min(steps) >= 0
+            and sum(steps) == sum(changes.values())
+            and all(delta >= 0 for delta in changes.values())
+        ):
+            changed = {key for key, delta in changes.items() if delta}
+            cache.pop("pdf_proofs", None)
+            for key in changed:
+                cache["collections"].pop(key, None)
+            cache["views"] = {
+                names: view for names, view in cache["views"].items() if changed.isdisjoint(names)
+            }
+            cache.update(version=version, counts=counts)
+            return
+    cache.clear()
+    cache.update(version=version, counts=counts, collections={}, views={})
+
+
 def by_collection(store, db, allowed, *, indexed=False):
     """Decode each authorized collection once per manifest/index generation.
 
@@ -88,8 +124,7 @@ def by_collection(store, db, allowed, *, indexed=False):
           (SELECT v FROM settings WHERE k='cursor_secret')""").fetchone()
         )
         if store.catalog.get("version") != version:
-            store.catalog.clear()
-            store.catalog.update(version=version, collections={}, views={})
+            _refresh_catalog(store.catalog, db)
         if indexed:
             key = tuple(allowed)
             views = store.catalog["views"]
@@ -649,7 +684,7 @@ def register_files(app, store):
             check(row, 404, "Unknown document")
             check(row["current_revision"] == expected, 409, "Revision conflict")
             db.execute("UPDATE documents SET deleted_at=? WHERE doc_id=?", (now(), doc_id))
-            advance(db)
+            advance(db, collection=row["collection"])
             audit(
                 db,
                 user.id,

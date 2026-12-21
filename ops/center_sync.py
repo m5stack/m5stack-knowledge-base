@@ -224,7 +224,7 @@ def _withdraw(db, row, channel):
         doc_id=row["doc_id"],
         revision=row["revision"],
     )
-    advance(db)
+    advance(db, collection=channel.collection)
 
 
 def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CENTER):
@@ -283,7 +283,7 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CE
                 ),
             )
             if not report["changes"]:
-                advance(db)
+                advance(db, collection=channel.collection)
     return {
         **report,
         "published": len(writes),

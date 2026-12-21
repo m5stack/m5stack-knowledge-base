@@ -299,7 +299,7 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False):
                 ),
             )
             if not report["changes"]:
-                advance(db)
+                advance(db, collection=COLLECTION)
     return {**report, "published": len(writes), "withdrawn": len(missing), "snapshot_changed": changed}
 
 

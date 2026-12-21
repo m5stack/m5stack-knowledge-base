@@ -183,8 +183,21 @@ def setting(db, name):
     return db.execute("SELECT v FROM settings WHERE k=?", (name,)).fetchone()[0]
 
 
-def advance(db, name="catalog_generation"):
-    db.execute("UPDATE settings SET v=v+1 WHERE k=?", (name,))
+def advance(db, name="catalog_generation", *, collection=None):
+    """Optionally identify a change confined to exactly one collection.
+
+    Unscoped and older writers still invalidate the complete catalog.
+    Both counters must be written in the transaction that changed the rows.
+    """
+    if collection is not None and not db.in_transaction:
+        raise RuntimeError("Collection change outside transaction")
+    changed = db.execute("UPDATE settings SET v=v+1 WHERE k=?", (name,))
+    if collection is not None and changed.rowcount == 1:
+        db.execute(
+            """INSERT INTO settings(k,v) VALUES(?,1)
+            ON CONFLICT(k) DO UPDATE SET v=v+1""",
+            ("touch:" + collection,),
+        )
 
 
 class Generation(NamedTuple):

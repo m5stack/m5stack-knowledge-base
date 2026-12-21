@@ -114,7 +114,7 @@ def _activate(db, source, previous, reports):
         """INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v""",
         ("head:" + source.collection, source.source_rev),
     )
-    advance(db)
+    advance(db, collection=source.collection)
     audit(
         db,
         "local",

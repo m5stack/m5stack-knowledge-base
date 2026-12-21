@@ -44,7 +44,7 @@ def reindex(db, actor, collection=None, doc_id=None):
         queue(db, asset["asset_id"], actor, "pending")
         count += 1
     if count:
-        advance(db, "index_generation")
+        advance(db, "index_generation", collection=collection)
     return count
 
 
@@ -100,7 +100,7 @@ def finish(store, db, job, parsed=None, error=None):
                 "UPDATE assets SET parse_status=?,indexed_version=? WHERE asset_id=?",
                 (status, version, job["asset_id"]),
             )
-        advance(db, "index_generation")
+        advance(db, "index_generation", collection=item["collection"] if item else None)
         return status
 
 

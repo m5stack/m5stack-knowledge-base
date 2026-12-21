@@ -124,3 +124,60 @@ def test_retry_checks_revoke_even_on_empty_index(store, client, key, monkeypatch
     monkeypatch.setattr(knowledge, "query", change)
     r = client.post("/api/v1/search", headers=reader, json={"q": "Scout7 Flash"})
     assert len(attempts) == 2 and r.status_code == 401 and "results" not in r.json()
+
+
+def test_scope_hints_never_extend_the_lifetime_of_changed_rows(store, admin):
+    from kb.db import advance
+    from kb.files import by_collection
+    from kb.worker import reindex
+
+    other = Store(store.root)
+
+    def add(name, key, rev=0):
+        path = key + ".md"
+        with other.connect() as db, transaction(db):
+            publish(
+                db,
+                name,
+                key,
+                {"path": path},
+                stage(other, path, f"# {key} {rev}".encode()),
+                expected=rev,
+            )
+
+    def view(*names):
+        with store.connect() as db:
+            return by_collection(store, db, names, indexed=True)
+
+    product = "products-docs"
+    api = "uiflow2-docs"
+    add(product, "item")
+    add(api, "guide")
+    first = view(product)
+    empty = view("schematics")
+    joined = view(product, api)
+    assert [r["parse_status"] for r in joined] == ["pending", "pending"]
+    assert run(other, once=True) == {"ready": 2}
+    ready = view(product)
+    assert first is not ready and ready[0]["parse_status"] == "ready"
+    assert joined is not view(product, api) and view("schematics") is empty
+    with other.connect() as db, transaction(db):
+        assert reindex(db, "local", collection=api) == 1
+    assert view(product) is ready
+    assert view(product, api)[1]["parse_status"] == "pending"
+    assert run(other, once=True) == {"ready": 1}
+    assert view(product, api)[1]["parse_status"] == "ready"
+    assert view(product) is ready
+    add(api, "guide", 1)
+    assert view(product, api)[1]["revision"] == 2
+    assert view(product) is ready
+    add(product, "item", 1)
+    assert view(product)[0]["revision"] == 2
+    assert joined[0]["revision"] == 1
+    with other.connect() as db, transaction(db):
+        # Simulate an uninstrumented, older writer mixed with new writes.
+        db.execute("UPDATE documents SET deleted_at='now' WHERE collection=?", (product,))
+        advance(db)
+    add(api, "guide", 2)
+    assert not view(product)
+    assert view("schematics") is not empty

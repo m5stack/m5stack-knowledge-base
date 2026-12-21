@@ -892,7 +892,7 @@ def publish(
         ),
     )
     job = queue(db, asset_id, actor, status)
-    advance(db)
+    advance(db, collection=collection)
     receipt = {
         "status": "published",
         "doc_id": doc_id,
