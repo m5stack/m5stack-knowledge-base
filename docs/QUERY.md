@@ -37,6 +37,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
 5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
 
+若同步时启用了[示例导航](UIFLOW-SYNC.md#可选的同主题示例导航)，HTTP 和 MCP 的 `search` 首条 UIFlow2 API 结果可能带有 `results[0].topic_examples`。`scope=topic_only` 仅表示该主题的原始 RST 引用了这些示例，不能据此推断某个方法的用法。`source.commit`、`source.sha256` 与 `items[].rst_line` 标识 RST 依据，和 API 引用行分开核对。当前读者须有该集合的 `files.read` 权限。隐藏路径时仍提供文件名和版本，单次最多四个文件。按 `items[].asset_id` 回读文件详情，核对修订和 `sha256` 后取件。完整路径仅随允许展示路径的检索结果返回。精简客户端可以忽略此字段，缺少导航时仍可按文件名查询。
+
 ### 多款产品共用同一页
 
 输入具体 SKU 时优先查明确标注该型号的文件。目录里没有单款依据、有权读产品页且能核对原文时，检索可能返回同一页上的相册、尺寸图、引脚图或使用手册。首轮 `files.outcome="ambiguous"`，不带原件链接。`files.match_scope="product_page"` 表示只查到了关联页面，`files.requested_sku` 保留所问编码，`files.resolved_filters.sku` 是页面列出的整组编码。

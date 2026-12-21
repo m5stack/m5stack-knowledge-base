@@ -58,6 +58,12 @@ kb verify
 
 检验时用实际读者权限经 HTTP 和 MCP 各查一次 API，核对文档 ID、引用行、固定提交和文件摘要。另取一组 Python 与积木示例，验证 Python 正文可读及两份原件逐字节匹配。`tests/test_uiflow_sync.py` 包含可离线重放的 Git、筛查、读写和撤回测试。
 
+## 可选的同主题示例导航
+
+为 `prepare` 添加 `--topic-examples` 后，准备报告会列出 `example_topics`。复核 `uiflow.json` 的 `topic_examples`、整包摘要和预览的 `topic_examples_changed`。只有同一提交的 RST 明写 `literalinclude` 且路径准确指向已收录的 Python 示例，才建立关联。积木还须在 RST 明写文件名、与脚本同目录同名且文件名唯一，并通过相同的收录审核。另见[取件与证据范围](QUERY.md#回读附件和示例)。
+
+同一上游提交、页面内容和清单覆盖范围未变时，可以重新预览并批准导航变更。仅变更导航时 `published=0`、`snapshot_changed=true`，正文、行号、原件和索引任务保持不变。更新后重新备份，恢复时仍核对快照。复用旧格式候选或下次准备省略 `--topic-examples` 会在批准发布时清除导航，即使来源提交相同。需要保留时每次准备都带此选项。失效、未授权或已撤下的示例不会随检索返回。
+
 ## 全量声明回放
 
 `benchmarks.check_uiflow_sync` 先从已审核候选包独立提取英文 API 的点式标题，再通过默认搜索入口逐一查询。首条结果须为同一声明，匹配大小写、文件 SHA-256 和起始行。脚本只验证文档检索。输出包含逐条预期、实际摘要和耗时，保存在私有目录。它不会取回或运行示例程序。

@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 from kb.db import Store, advance, canonical, check, digest, now, transaction, uid
 from kb.originals import blob_path, metadata, publish, stage, valid_blob, validate_file
+from ops import uiflow_navigation as nav
 from ops.center_sync import Publication, _valid, _withdraw
 from ops.expand_uiflow import BASE, NOTICES, PAGES, REVISION
 from ops.uiflow_source import (
@@ -71,7 +72,8 @@ def _state(db):
         (COLLECTION,),
     ):
         (pages if row["collection"] == COLLECTION else notices)[row["path"]] = dict(row)
-    return info, dict(head) if head else None, pages, notices
+    links = dict(db.execute("SELECT k,v FROM settings WHERE k GLOB ?", (nav.PREFIX + "*",)))
+    return info, dict(head) if head else None, pages, notices, links
 
 
 def _meta(page, commit):
@@ -127,7 +129,7 @@ def _valid_notice(store, row, sha, values):
 
 
 def _plan(store, bundle, state):
-    _, head, current, notices = state
+    _, head, current, notices, links = state
     blocked, changes = [], []
     writes, missing, new_notices = {}, {}, {}
     coverage = digest(canonical([page.model_dump(mode="json") for page in bundle.pages]))
@@ -219,14 +221,25 @@ def _plan(store, bundle, state):
             elif not _valid_notice(store, row, sha, values):
                 blocked.append({"reason": "notice_conflict", "path": path})
 
+    # The same reviewed commit can gain or drop navigation without revising its files.
+    map_changed = bool(links or bundle.topic_examples) and (
+        bool(changes or blocked)
+        or not head
+        or previous != bundle.target
+        or not bundle.topic_examples
+        or nav.bindings(bundle, current, head["id"]) != links
+    )
     totals = summary(bundle)
-    approval = digest(canonical([totals["bundle_sha256"], state, changes, new_notices]))
+    approval = digest(
+        canonical([totals["bundle_sha256"], state if links else state[:4], changes, new_notices])
+    )
     report = {
         **totals,
         "previous": previous,
         "coverage_sha256": coverage,
         "blocked": blocked,
         "new_notices": sorted(new_notices),
+        "topic_examples_changed": map_changed,
         "unchanged": len(paths) - len(writes),
         "counts": dict(Counter(c["action"] for c in changes)),
         "changes": changes,
@@ -282,12 +295,17 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False):
                 publish(db, collection, key, values, blobs[sha], expected=prev)
         for row in missing.values():
             _withdraw(db, row, CHANNEL)
-        changed = bool(report["changes"]) or report["previous"] != bundle.target
+        changed = (
+            bool(report["changes"])
+            or report["previous"] != bundle.target
+            or report["topic_examples_changed"]
+        )
         if changed:
+            snapshot = uid("s")
             db.execute(
                 "INSERT INTO snapshots VALUES(?,?,?,?,?,?,?,?,?)",
                 (
-                    uid("s"),
+                    snapshot,
                     SOURCE,
                     COLLECTION,
                     bundle.target,
@@ -298,6 +316,11 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False):
                     now(),
                 ),
             )
+            if report["topic_examples_changed"]:
+                db.execute("DELETE FROM settings WHERE k GLOB ?", (nav.PREFIX + "*",))
+                if bundle.topic_examples:
+                    links = nav.bindings(bundle, _state(db)[2], snapshot)
+                    db.executemany("INSERT INTO settings(k,v) VALUES(?,?)", links.items())
             if not report["changes"]:
                 advance(db, collection=COLLECTION)
     return {**report, "published": len(writes), "withdrawn": len(missing), "snapshot_changed": changed}
@@ -312,6 +335,7 @@ def main():
     build.add_argument("repo", type=Path)
     build.add_argument("target")
     build.add_argument("--from-commit", action="append", dest="parents", default=[])
+    build.add_argument("--topic-examples", action="store_true", help="Pin RST-to-example navigation")
     actions.add_parser("preview").add_argument("bundle", type=Path)
     apply = actions.add_parser("apply")
     apply.add_argument("bundle", type=Path)
@@ -320,7 +344,9 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "prepare":
-            result = prepare(args.output, args.repo, args.target, args.parents)
+            result = prepare(
+                args.output, args.repo, args.target, args.parents, topic_examples=args.topic_examples
+            )
         else:
             result = refresh(
                 Store.from_env(),

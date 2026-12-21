@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from kb.access import Model, Short, relative
 from kb.db import canonical, check, digest
@@ -18,6 +18,7 @@ from kb.importer import read_local
 from kb.originals import validate_file
 from kb.parsers import MAX_TEXT
 from kb.titles import public_text
+from ops import uiflow_navigation as nav
 from ops.center_safety import MARKER
 from ops.center_source import _blobs, _git, _reason, _title
 from ops.expand_uiflow import BASE, LIMIT, NOTICES, PAGES, SKILL
@@ -157,6 +158,10 @@ class Page(Model):
         return self.redacted or bool(self.translation_sha256) or self.edition != "git"
 
     @property
+    def rst_source(self):
+        return RST + _topic(self.input_path) + ".rst"
+
+    @property
     def family(self):
         return _topic(self.input_path).split("/", 1)[0]
 
@@ -206,6 +211,15 @@ class Bundle(Model):
     duplicates: dict[Short, Short]
     pages: list[Page] = Field(min_length=1, max_length=10000)
     skipped: dict[Short, int]
+    topic_examples: dict[Short, nav.Topic] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Byte-for-byte compatibility with previously reviewed bundle digests.
+        data = handler(self)
+        if self.topic_examples is None:
+            data.pop("topic_examples", None)
+        return data
 
     @model_validator(mode="after")
     def check_bundle(self):
@@ -229,6 +243,8 @@ class Bundle(Model):
                     raise ValueError("Unmatched translation source")
             if page.edition == "supplement" and _route(page.input_path, False, "rst") not in paths:
                 raise ValueError("Missing primary rendered page")
+        if self.topic_examples is not None:
+            nav.validate(self.topic_examples, self.pages)
         for alias, target in self.duplicates.items():
             if (
                 not _approved(alias)
@@ -384,6 +400,7 @@ def _write(root, relative_path, data):
 def summary(bundle):
     return {
         "target": bundle.target,
+        **({"example_topics": len(bundle.topic_examples)} if bundle.topic_examples is not None else {}),
         "selected": len(bundle.pages),
         "skipped": bundle.skipped,
         "locales": dict(Counter(p.locale for p in bundle.pages)),
@@ -396,7 +413,7 @@ def summary(bundle):
     }
 
 
-def prepare(output: Path, repo: Path, target: str, parents=()):
+def prepare(output: Path, repo: Path, target: str, parents=(), *, topic_examples=False):
     check(
         not output.resolve().is_relative_to(repo.resolve()), 400, "Keep output outside the source tree"
     )
@@ -426,6 +443,7 @@ def prepare(output: Path, repo: Path, target: str, parents=()):
         duplicates=duplicates,
         pages=sorted(pages, key=lambda p: p.path),
         skipped=dict(skipped),
+        topic_examples=nav.collect(files, pages) if topic_examples else None,
     )
     for source, sha in NOTICES.values():
         blobs[sha] = files[source]

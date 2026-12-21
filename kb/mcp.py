@@ -158,6 +158,10 @@ def list_tools(store, user):
                 desc += ' For UIFlow2 APIs use the qualified method name in "uiflow2-docs".'
             if media.UIFLOW in files:
                 desc += " Use full paths for .py or .m5f2 examples with duplicate names."
+                if media.UIFLOW in primary:
+                    desc += (
+                        " Optional topic_examples are topic references only, never proof of method use."
+                    )
             if media.PROTOCOLS in primary:
                 desc += ' For bus protocols use "product-protocols". Check device and address width.'
             if media.IMAGES in files:

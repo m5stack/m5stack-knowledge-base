@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import re
 
-from . import center, center_search, knowledge, media, portal, semantic, technical, uiflow
+from . import (
+    center,
+    center_search,
+    knowledge,
+    media,
+    portal,
+    semantic,
+    technical,
+    uiflow,
+    uiflow_navigation,
+)
 from .catalog import design_delivery, file_location_target, names_in_query, resolve_query, shared_target
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, inventory_target, named_file
@@ -372,4 +382,6 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
         _context(store, db, user, result, body.context_chars)
     if files is not None:
         result["files"] = files
+    elif not (facts or body.related or body.include_history or body.attribute):
+        uiflow_navigation.attach(store, db, user, result)
     return result
