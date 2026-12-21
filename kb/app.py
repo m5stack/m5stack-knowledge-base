@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, lan, models, vectors
+from . import __version__, lan, models, review_policy, vectors
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
 from .db import Store, advance, audit, check, digest, setting, transaction
 
@@ -68,6 +68,7 @@ def record(store, actor, action, code, fields):
 
 def create_app(store: Store | None = None):
     store = store or Store.from_env()
+    review_policy.require(store)
     network = lan.Access.from_env(store)
     if store.models is None:
         store = replace(store, models=models.Runtime(store.root, models.Settings.from_env()))
@@ -75,6 +76,8 @@ def create_app(store: Store | None = None):
     @asynccontextmanager
     async def lifespan(app):
         with closing(store.models), ExitStack() as idle:
+            # An ASGI server can preload the factory before the final worker startup.
+            review_policy.require(store)
             # Avoid a last-close WAL checkpoint between auth, lookup and audit.
             # Finish the read immediately. No request ever uses this connection.
             try:

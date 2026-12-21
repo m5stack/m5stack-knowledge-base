@@ -37,6 +37,9 @@ def main():
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
     commands.add_parser("verify")
+    policy = commands.add_parser("review-policy", help="Inspect or bind review files offline")
+    policy.add_argument("--expect", help="Current review head from the preview, initially unbound")
+    policy.add_argument("--apply", help="Reviewed candidate digest from the same preview")
     vectors = commands.add_parser("titles", help="Build or inspect the optional title-only vectors")
     options = vectors.add_mutually_exclusive_group()
     options.add_argument("--status", action="store_true")
@@ -72,7 +75,7 @@ def main():
     serve.add_argument("--cert")
     serve.add_argument("--key")
     args = parser.parse_args()
-    store = Store.from_env()
+    store = None if args.action == "verify-backup" else Store.from_env()
     try:
         if args.action == "init":
             if args.output:
@@ -86,6 +89,11 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
+        elif args.action == "review-policy":
+            from .db import canonical
+            from .review_policy import configure
+
+            print(canonical(configure(store, args.expect, args.apply)))
         elif args.action == "titles":
             import sqlite3
 

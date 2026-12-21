@@ -16,8 +16,9 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext
 from itertools import combinations, groupby
 from pathlib import Path
 
-from . import knowledge, pdf_index
+from . import knowledge, pdf_index, review_policy
 from .db import Store, advance, audit, canonical, check, now, setting, transaction
+from .guide_review import GuideReview
 from .importer import read_local
 from .originals import (
     ASSET,
@@ -29,6 +30,7 @@ from .originals import (
     valid_blob,
     verified_bytes,
 )
+from .pdf_review import Review
 from .worker import ensure_index, parse_source, reindex
 
 
@@ -197,7 +199,7 @@ def _backup_inventory(source: Path, expected: str | None = None):
 def verify_backup(source: Path, *, expected: str | None = None):
     """Inspect a closed backup on a second machine without creating a live library."""
     report, blobs = _backup_inventory(source, expected)
-    store = Store(source)
+    store = Store(source, pdf_review=Review(), guide_review=GuideReview())
     for sha, size in blobs:
         path = blob_path(store, sha)
         check(
@@ -618,6 +620,7 @@ def reconcile(authority, db):
             409,
             "Authority belongs to a different library",
         )
+        review_policy.reconcile(live, db)
         # Withdrawn documents still reserve their keys and paths and retain every revision.
         current_assets = """SELECT d.doc_id,d.current_revision,d.deleted_at,a.asset_id
                             FROM documents d LEFT JOIN assets a
@@ -683,6 +686,7 @@ def reconcile(authority, db):
 def restore(authority: Store, source: Path, target: Path, *, expected: str | None = None):
     check((authority.root / "manifest.sqlite").is_file(), 409, "Current authority manifest required")
     check(not target.resolve().is_relative_to(source.resolve()), 409, "Restore outside the backup")
+    review_policy.require(authority)
     meta, _ = _backup_inventory(source, expected)
     with new_directory(target) as dest:
         manifest = dest.root / "manifest.sqlite"
@@ -695,6 +699,7 @@ def restore(authority: Store, source: Path, target: Path, *, expected: str | Non
         report.update(rebuild(dest))
         with dest.connect() as db:
             reconcile(authority, db)
+            review_policy.require(dest)
             inventory(db)
             report["catalog_generation"] = int(setting(db, "catalog_generation"))
     return {**report, "manifest_sha256": meta["manifest_sha256"], "pinned": expected is not None}
