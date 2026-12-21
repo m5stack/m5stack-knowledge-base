@@ -127,7 +127,7 @@ def _change(result, body, ctx, choices, decision):
             -(
                 scores["jev"]
                 + 0.065 * bool(row.get("field_title"))
-                + 0.035 * (prior.get(ranking.point(row)) == 0 and not ctx["keys"])
+                + 0.035 * (prior.get(ranking.point(row)) == 0 and ctx.get("prose", False))
             ),
             -scores["rrf"],
             ranking.point(row),
@@ -210,7 +210,13 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
                 for candidate in candidates:
                     verified_bytes(store, db, scoped[ranking.point(candidate.row)[0]])
                 check_source()
-                match = rt.choose(question, [c.text for c in candidates], deadline, identify=True)
+                match = rt.choose(
+                    question,
+                    [c.text for c in candidates],
+                    deadline,
+                    identify=True,
+                    before_send=check_source,
+                )
                 check_source()
                 meta.update(
                     judge=True,
@@ -255,12 +261,13 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
                 return
         similarities = {}
         if rt.settings.embedding:
-            check_source()
-            vector = rt.encode([rest], deadline=deadline)
-            similarities = vectors.similarity(rt.root, nodes, vector)
-            meta["embedding"] = True
-            if not similarities:
+            lookup = vectors.lookup(rt.root, nodes)
+            if not lookup:
                 raise Unavailable("warming")
+            check_source()
+            vector = rt.encode([rest], deadline=deadline, before_send=check_source)
+            similarities = vectors.similarity(rt.root, nodes, vector, lookup=lookup)
+            meta["embedding"] = True
         products = result["resolved_filters"].get("products")
         if products:
             choices = []
@@ -296,7 +303,11 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
             verified_bytes(store, db, scoped[sid])
         check_source()
         answer = rt.choose(
-            question, [c.text for c in choices], deadline, prior=identity.text if identity else ""
+            question,
+            [c.text for c in choices],
+            deadline,
+            prior=identity.text if identity else "",
+            before_send=check_source,
         )
         check_source()
         if mode == "facts":

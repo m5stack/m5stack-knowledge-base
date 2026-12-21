@@ -251,7 +251,7 @@ def score(db, query, results, tokenize):
 
 # Reject data that must not be used as public model input. The primary boundary
 # remains the explicit collection allowlist and source/ACL checks at each request.
-_EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.I)
+_EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.IGNORECASE)
 _PRIVATE = re.compile(
     r"(?i)(?:https?://|www\.|sk-[a-z0-9_-]{12}|kb_[a-z0-9_-]{20}|bearer\s+\S+"
     r"|-----BEGIN|(?:passw(?:or)?d|api[_ -]?key|token|secret|authorization|cookie)\s*[:=]"

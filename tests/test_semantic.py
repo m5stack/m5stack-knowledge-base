@@ -206,6 +206,15 @@ def test_query_cannot_escape_an_unknown_model_with_similarity(live):
     assert not probe.requests
 
 
+def test_cold_title_cache_does_not_bill_for_an_unusable_query_vector(live):
+    client, probe, rt = live
+    (rt.root / "title_vectors.sqlite").unlink()
+    result = ask(client)
+    assert result["degraded"] == "models_unavailable"
+    assert result["retrieval"]["reason"] == "warming"
+    assert not probe.requests
+
+
 def test_failure_keeps_local_result_and_redacts_private_diagnostics(live):
     client, probe, _ = live
     probe.status = 503

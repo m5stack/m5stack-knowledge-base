@@ -615,9 +615,12 @@ def _label_groups(text, labels):
                 },
             )
         )
-    if len(groups) == 2 and not any(hits for _, hits in groups):
-        if shared := _shared_pair(clauses, labels):
-            return shared
+    if (
+        len(groups) == 2
+        and not any(hits for _, hits in groups)
+        and (shared := _shared_pair(clauses, labels))
+    ):
+        return shared
     for i in range(len(groups) - 2, -1, -1):
         clause, hits = groups[i]
         next_hits = groups[i + 1][1]
