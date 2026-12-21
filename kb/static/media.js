@@ -39,7 +39,7 @@ export function sourceReview(item) {
   }
   if (item.distribution_notice === 'source_only') return '原件的使用范围待确认，目前仅展示来源。';
   if (item.source_review === 'model_conflict') return '手册中的型号与产品页标注不符。请核对原页和实际型号，勿将这条链接用作规格依据。';
-  return ['mislabeled_report', 'model_conflict', 'marked_nonpublic'].includes(item.source_review)
+  return ['mislabeled_report', 'marked_nonpublic'].includes(item.source_review)
     ? '原件待复核，仅供追溯文档出处，请勿用作规格依据。' : '';
 }
 export function guideNotice(item) {

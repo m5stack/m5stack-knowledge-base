@@ -240,22 +240,31 @@ def reject_preview(page, base, records, files):
 def reference_only(page, base, records, files):
     before = len(files)
     asset = records["pdf"]
-    warning = "原件待复核，仅供追溯文档出处，请勿用作规格依据。"
+    generic = "原件待复核，仅供追溯文档出处，请勿用作规格依据。"
+    warnings = {
+        "mislabeled_report": generic,
+        "model_conflict": "手册中的型号与产品页标注不符。请核对原页和实际型号，勿将这条链接用作规格依据。",
+        "marked_nonpublic": generic,
+    }
 
-    def unverified(route):
-        data = route.fetch().json()
-        item = data["files"]["results"][0]
-        item.update(source_review="model_conflict", availability="reference_only", media=None)
-        route.fulfill(json=data)
+    def unverified(status):
+        def handle(route):
+            data = route.fetch().json()
+            item = data["files"]["results"][0]
+            item.update(source_review=status, availability="reference_only", media=None)
+            route.fulfill(json=data)
+
+        return handle
 
     btn(page, "文件").click()
-    page.route(base + "/api/v1/search", unverified, times=1)
-    query(page, "BMP280.pdf")
-    row = page.locator("article.file-row").first
-    expect(row).to_contain_text(warning)
-    expect(btn(row, "下载")).to_have_count(0)
-    expect(row.locator(".batch-check")).to_have_count(0)
-    for reason in ("mislabeled_report", "model_conflict", "marked_nonpublic"):
+    for reason, warning in warnings.items():
+        page.route(base + "/api/v1/search", unverified(reason), times=1)
+        query(page, "BMP280.pdf")
+        row = page.locator("article.file-row").first
+        expect(row).to_contain_text(warning)
+        expect(btn(row, "下载")).to_have_count(0)
+        expect(btn(row, "读正文")).to_have_count(0)
+        expect(row.locator(".batch-check")).to_have_count(0)
         page.route(
             f"{base}/api/v1/files/{asset}",
             replace_metadata(source_review=reason, availability="reference_only", media=None),
