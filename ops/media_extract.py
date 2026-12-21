@@ -22,6 +22,7 @@ from pathlib import Path
 
 from kb import pdf_text
 from kb.parsers import MAX_TEXT, pdf_pages
+from ops.media_policy import REJECTED
 
 VERSION = "pdfium-5.15.2-pages-1"
 LIMIT = 64 * 1024**2
@@ -144,6 +145,11 @@ def process(args):
         "copyable": row.get("copyable"),
         "encrypted": row["encrypted"],
     }
+    # A later review must also override any older, successful receipt. Do
+    # not open the original, cached text, parser or OCR worker for this SHA.
+    # The publisher checks the source digest independently before exclusion.
+    if reason := REJECTED.get(digest):
+        return {**label, "method": "withheld", "reason": reason}
     path = dest / "receipts" / (digest + ".json")
     source = root / "objects" / digest[:2] / digest
     try:
