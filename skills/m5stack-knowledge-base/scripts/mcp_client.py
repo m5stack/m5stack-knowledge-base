@@ -36,6 +36,7 @@ READ_FIELDS = frozenset(
         "collection",
         "collections",
         "commit",
+        "context_chars",
         "cursor",
         "doc_date",
         "doc_id",
@@ -43,6 +44,7 @@ READ_FIELDS = frozenset(
         "ext",
         "family",
         "filename",
+        "files",
         "filters",
         "from",
         "hardware_version",
@@ -51,11 +53,13 @@ READ_FIELDS = frozenset(
         "limit",
         "line",
         "locale",
+        "mode",
         "offset",
         "path",
         "path_in_repo",
         "product",
         "q",
+        "read",
         "related",
         "repo",
         "retrieval",
@@ -138,7 +142,7 @@ def hello_params(version):
     return {
         "protocolVersion": version,
         "capabilities": {},
-        "clientInfo": {"name": "m5kb-skill", "version": "2.1"},
+        "clientInfo": {"name": "m5kb-skill", "version": "2.2"},
     }
 
 
@@ -218,7 +222,7 @@ class Client:
             conn = http.client.HTTPSConnection(self.host, self.port, timeout=45, context=self.context)
         else:
             conn = http.client.HTTPConnection(self.host, self.port, timeout=45)
-        headers = {"Accept-Encoding": "identity", "User-Agent": "m5kb-skill/2.1"}
+        headers = {"Accept-Encoding": "identity", "User-Agent": "m5kb-skill/2.2"}
         if self.auth:
             headers["Authorization"] = self.auth
         if body is not None:
