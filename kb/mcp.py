@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import HTTPException, Request, Response
 from pydantic import Field
 
-from . import __version__
+from . import __version__, media
 from .access import Collection, Model, Short
 from .center import CENTER, INTERNAL, overview
 from .db import canonical, digest
@@ -149,12 +149,28 @@ def list_tools(store, user):
                 ' For internal services or tutorials, use q alone or collections=["internal-docs"].'
                 ' Use mode="catalog" and that collection to check the latest snapshot.'
             )
+        if name == "search":
+            files = user.allowed("files.read")
+            text = user.allowed("text.read")
+            if media.UIFLOW in primary:
+                desc += ' For UIFlow2 APIs use the qualified method name in "uiflow2-docs".'
+            if media.UIFLOW in files:
+                desc += " Use full paths for .py or .m5f2 examples with duplicate names."
+            if media.PROTOCOLS in primary:
+                desc += ' For bus protocols use "product-protocols". Check device and address width.'
+            if media.IMAGES in files:
+                desc += ' For product photos use selection="list" and check the SKU on each source.'
+            if (primary & text) & media.PDF_COLLECTIONS:
+                desc += (
+                    " For PDF pages, pass citation doc_id, asset_id, revision and physical page"
+                    " in read. Keep page when passing next_offset as offset. Verify OCR on the original."
+                )
         if CENTER in primary:
             if name == "search":
                 desc += (
                     ' For public device tutorials, register manuals or downloads, set collections=["docs-center"].'
                     " Call docs_center for locale, role and family filters. For software downloads, "
-                    "use family=download with locale=multi. Use the read tool for surrounding steps."
+                    "use family=download with locale=multi. Request surrounding steps with read."
                 )
             elif name == "facts":
                 desc += " Tutorials in docs-center are passages only. Use search for instructions."

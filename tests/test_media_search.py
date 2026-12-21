@@ -3,6 +3,32 @@
 import pytest
 
 from kb import catalog, media, uiflow
+from kb.access import Identity, Policy
+from kb.mcp import list_tools
+
+
+def test_agent_search_help_tracks_operation_level_grants():
+    def help_for(search, files, text):
+        policy = Policy(
+            name="reader",
+            scopes=["search", "files.read", "text.read"],
+            search_collections=search,
+            files_collections=files,
+            text_collections=text,
+        )
+        tools = list_tools(None, Identity("reader", 1, policy))
+        return next(t["description"] for t in tools if t["name"] == "search")
+
+    assets = [media.UIFLOW, media.IMAGES, media.PROTOCOLS, media.PDFS]
+    all_help = help_for(assets, assets, assets)
+    for hint in ("uiflow2-docs", "product-protocols", "physical page", "OCR", ".m5f2", "photos"):
+        assert hint in all_help
+        assert hint not in help_for([media.PRODUCTS], [media.PRODUCTS], [media.PRODUCTS])
+    mixed = help_for([media.PDFS], [media.PROTOCOLS, media.UIFLOW], [media.MANUALS])
+    assert ".m5f2" in mixed and "photos" not in mixed
+    assert "physical page" not in mixed and "product-protocols" not in mixed
+    assert "uiflow2-docs" not in mixed
+    assert help_for(assets, assets, assets) == all_help
 
 
 def manual(product="Scout7", filename="GW2(A) Serial Reference v1.02.pdf", **kwargs):
