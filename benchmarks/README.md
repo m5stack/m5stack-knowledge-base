@@ -1,6 +1,36 @@
-# 验收用例与历史基准 v2
+# 知识库验收与历史基准
 
 [评估计划](../docs/EVALUATION.md)按 M0–M4 划分范围。运行命令见[服务回归](../docs/OPERATIONS.md)。使用独立临时服务回放文件用例，使用受控试点服务核对真实样本与证据。
+
+## v3 内容刷新
+
+跨版本验收时保留旧快照和旧评分器。准备两份封存的产品目录 `OLD`、`NEW`，一个带提取记录的附件包 `MEDIA` 和一个 UIFlow2 包 `UIFLOW`。摘要从审核记录独立取得。`REJECTIONS` 是审核后不发布的摘要及原因清单。目录、清单、题目和输出均保存在受控位置。详见[附件发布与回读](../docs/PRODUCT-MEDIA.md)。
+
+```sh
+unset KB_TOKEN_FILE
+uv run --frozen python -m benchmarks.check_revision_labels "$OLD" "$NEW" --offline
+uv run --frozen python -m benchmarks.check_revision_labels "$OLD" "$NEW" \
+  --lan-readonly --all-readable --requests-per-second 50 --output "$NEW_REPORT"
+uv run --frozen python -m benchmarks.check_media_delivery "$MEDIA" \
+  --expect "$INPUT_SHA256" --rejections "$REJECTIONS" --offline
+uv run --frozen python -m benchmarks.check_media_delivery "$MEDIA" \
+  --expect "$INPUT_SHA256" --rejections "$REJECTIONS" --lan-readonly --full --progress
+uv run --frozen python -m benchmarks.check_uiflow_sync "$UIFLOW" \
+  --expect "$UIFLOW_SHA256" --lan-readonly --mixed
+uv run --frozen python -m benchmarks.check_uiflow_sync "$UIFLOW" \
+  --expect "$UIFLOW_SHA256" --lan-readonly --mixed --mcp
+```
+
+- 规格检查从两份快照预先确定每页应有的修订和原始行号。HTTP 与 MCP 须返回一致结果，同页引用还需通过原文核对。程序为每道非首条精确匹配保留原因。条件不明确、信号冲突、仅有段落证据均不能记为首条精确匹配。`NEW_REPORT` 需指向新文件。
+- 附件全检会逐件下载并校验摘要，按每个来源绑定回读全部可检索的 PDF 页。初测可去掉 `--full`，或用 `--pdf-pages unique` 对同一摘要只做一次全页检查。单列只有原件的 PDF 以及未发布或仅有线索的记录。
+- UIFlow2 检查按声明名和出处核对两个通道。板上运行示例、核对工程下载和确认固件兼容性须分别验证。
+- 压测单独运行，分开记录日常查询、增量更新、大包复制三种负载。`--retrieval local` 要求预热和计量中均无外部模型参与。默认 `auto` 可产生费用。保留 HTTP 失败、客户端队列溢出、错版本和错误取件在内的全部计数，端到端延迟含排队时间。
+
+```sh
+uv run --frozen python -m benchmarks.service_load --profile products-v3 \
+  --lan-readonly --retrieval local --seconds 1800 --qps 50 --concurrency 8 \
+  >"$LOAD_REPORT" 2>"$PROGRESS"
+```
 
 ## v2 的三组检查
 
