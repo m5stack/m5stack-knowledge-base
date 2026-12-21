@@ -1,0 +1,56 @@
+{
+  "all": {
+    "first": 410,
+    "mrr": 0.73224,
+    "n": 656,
+    "top3": 538,
+    "top5": 559
+  },
+  "dimensions": 768,
+  "gallery_sha256": "47acee1c453b0aaab98d086ad1987855c06d7018febb204449ffe3d53bba6d58",
+  "global_by_min_gap": {
+    "0": {
+      "absent_accepted": 415,
+      "correct": 348,
+      "wrong": 151
+    },
+    "0.05": {
+      "absent_accepted": 46,
+      "correct": 91,
+      "wrong": 5
+    },
+    "0.1": {
+      "absent_accepted": 2,
+      "correct": 19,
+      "wrong": 0
+    }
+  },
+  "global_min_cosine": 0.8,
+  "known_series": {
+    "first": 457,
+    "mrr": 0.80135,
+    "n": 656,
+    "top3": 583,
+    "top5": 609
+  },
+  "model": "gemini-embedding-2",
+  "products": 661,
+  "series": 35,
+  "series_sha256": "b9747879229295dc29333bb6a23e661b1da4d8f987a363f70b02eae88ffdf136",
+  "series_with_at_least_ten_products": {
+    "filtered": {
+      "first": 417,
+      "mrr": 0.79507,
+      "n": 605,
+      "top3": 532,
+      "top5": 558
+    },
+    "unfiltered": {
+      "first": 373,
+      "mrr": 0.7263,
+      "n": 605,
+      "top3": 494,
+      "top5": 513
+    }
+  }
+}

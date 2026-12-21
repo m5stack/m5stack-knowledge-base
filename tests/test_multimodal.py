@@ -6,9 +6,34 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from benchmarks import media_candidates as shortlist
 from benchmarks import media_samples as assets
 from benchmarks import multimodal as bench
 from kb import models
+
+
+def test_shortlist_series_requires_a_correct_filter_and_holds_out_the_answer():
+    groups = {
+        "A": [(0.8, 0.6), (1.0, 0.0)],
+        "B": [(0.0, 1.0)],
+        "C": [(1.0, 0.0)],
+    }
+    report = shortlist.compare(groups, {"A": "core", "B": "core", "C": "other"})
+    assert report["all"]["n"] == 1
+    assert report["all"]["first"] == 0
+    assert report["known_series"]["first"] == 1
+    assert report["series_with_at_least_ten_products"]["filtered"]["n"] == 0
+    assert report["global_by_min_gap"]["0.1"] == {"correct": 0, "wrong": 1, "absent_accepted": 1}
+    with pytest.raises(ValueError):
+        shortlist.compare(groups, {"A": "core"})
+
+
+def test_shortlist_does_not_decide_on_a_tie_or_a_single_candidate():
+    assert not shortlist.accepts({"a": 0.9}, 0)
+    assert not shortlist.accepts({"a": 0.9, "b": 0.9}, 0)
+    assert not shortlist.accepts({"a": 0.9, "b": 0.88}, 0.05)
+    assert not shortlist.accepts({"a": 0.79, "b": 0.2}, 0.05)
+    assert shortlist.accepts({"a": 0.91, "b": 0.8}, 0.1)
 
 
 def test_locked_dataset_and_distinct_answer_sets():
