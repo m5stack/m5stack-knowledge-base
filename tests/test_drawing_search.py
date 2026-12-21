@@ -4,6 +4,7 @@ from kb import catalog, media, worker
 from ops.product_media import sha
 from tests import test_media_sync as sync
 from tests.test_catalog import record
+from tests.test_center_api import tool
 
 
 def publish(store, key, tmp_path, monkeypatch, page, files, sku="T1"):
@@ -130,3 +131,107 @@ def test_shared_caption_cannot_be_turned_into_a_single_sku_by_substring():
     for q in ("T042 主板电路图 PDF", "T043 主板原理图", "T04 原理图"):
         assert catalog.select_files([drawing], {"q": q})["outcome"] == "not_found"
     assert catalog.select_files([drawing], {"q": "PanelX 主板原理图"})["results"] == [drawing]
+
+
+def test_whole_member_is_a_constraint_even_when_no_specific_edition_is_indexed():
+    def drawing(code, name, *, grouped=False):
+        return record(
+            name,
+            collection=media.PDFS,
+            kind="document",
+            role="dimension",
+            product=name,
+            sku=code,
+            path=f"{code.replace('/', '-')}/dimension/{name}.pdf",
+            media={"grouped": grouped},
+            subject=name,
+        )
+
+    group = drawing("X128/X128-V2", "Meter", grouped=True)
+    other = drawing("X128-SE", "Compact")
+    request = {"q": "X128 PDF", "filters": {"role": "dimension"}}
+    for rows in [[other], [group, other], [group, dict(other, title="Compare with X128")]]:
+        for assets in (rows, catalog.CatalogView(rows)):
+            assert catalog.select_files(assets, request)["outcome"] == "not_found"
+            assert catalog.select_files(assets, dict(request, q="X128-SE PDF"))["results"] == [rows[-1]]
+            assert not catalog.filter_assets(assets, {"sku": "X128"})
+
+
+def test_page_only_media_requires_current_parent_and_explicit_review(
+    store, client, key, tmp_path, monkeypatch
+):
+    page = """# Point
+<PictureViewer>
+![Face](front.png)
+![Rear](rear.png)
+</PictureViewer>
+## 尺寸图
+[Point 模型尺寸PDF](shape.pdf)
+![尺寸图](view.png)
+## 原理图
+[主板原理图](board.pdf)
+"""
+    data = {
+        "shape.pdf": sync.pdf("dimensions"),
+        "view.png": sync.png(),
+        "front.png": sync.png(2),
+        "rear.png": sync.png(3),
+        "board.pdf": sync.pdf("board"),
+    }
+    auth = publish(store, key, tmp_path, monkeypatch, page, data, "X128/X128-V2")
+    q = "X128 的尺寸图 PDF"
+    for who in [
+        key(scopes=["files.read"], files_collections=[media.PDFS]),
+        key(
+            scopes=["files.read", "search"],
+            files_collections=[media.PDFS],
+            search_collections=[media.PRODUCTS],
+        ),
+    ]:
+        denied = search(client, who, q)
+        assert denied["outcome"] == "not_found" and "match_scope" not in denied
+        assert "X128-V2" not in str(denied)
+    client.headers.update(auth)
+    for phrase, files in [
+        (q, ["shape.pdf"]),
+        ("x128-v2 尺寸图", ["shape.pdf", "view.png"]),
+        ("X128 产品相册第二张", ["rear.png"]),
+        ("X128-V2 首图", ["front.png"]),
+    ]:
+        result = search(client, auth, phrase)
+        assert result == tool(client, "search", q=phrase, retrieval="local")["files"]
+        assert result["outcome"] == "ambiguous" and result["match_scope"] == "product_page", (
+            phrase,
+            result,
+        )
+        assert result["review_required"] and result["requested_sku"].casefold() in phrase.casefold()
+        assert result["resolved_filters"]["sku"] == "X128/X128-V2"
+        assert [a["filename"] for a in result["results"]] == files
+        for row in result["results"]:
+            assert "links" not in row and row["media"]["grouped"]
+            assert row["source_citation"]["sha256"] == sha(page.encode())
+        listing = search(client, auth, phrase, selection="list")
+        assert listing["review_required"] and listing["outcome"] == "found"
+        assert [a["filename"] for a in listing["results"]] == files
+        for row in listing["results"]:
+            assert client.get(row["links"]["original"]).content == data[row["filename"]]
+    for phrase in [
+        "X128-X 尺寸图",
+        "X128-V2.1 尺寸图",
+        "X128 v7 尺寸图",
+        "X128 原理图",
+        "X128 第三张产品照",
+        "X128 的尺寸图 JPEG",
+        "X128 和 X128-V2 尺寸图",
+    ]:
+        assert search(client, auth, phrase)["outcome"] == "not_found", phrase
+    for extra in [
+        {"filters": {"sku": "X128"}},
+        {"include_history": True},
+        {"evidence_collections": [media.PDFS]},
+    ]:
+        assert search(client, auth, q, **extra)["outcome"] == "not_found"
+    # Source-only leads are invalidated even when the file bytes have not changed.
+    newer = sync.bundle(tmp_path, monkeypatch, page + "\nNew note.\n", sku="X128/X128-V2", rev="2")
+    sync.sync_products(store, newer)
+    assert search(client, auth, q)["outcome"] == "not_found"

@@ -13,7 +13,15 @@ from pydantic import Field
 
 from . import center, media, uiflow_examples
 from .access import Collection, Identity, Model, Short, relative
-from .catalog import CatalogView, _skus, _spelling, filter_assets, resolve_query, select_files
+from .catalog import (
+    CatalogView,
+    _skus,
+    _spelling,
+    filter_assets,
+    resolve_query,
+    select_files,
+    single_page_code,
+)
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
 from .originals import (
     ASSET,
@@ -373,6 +381,76 @@ def named_file(q, hints=None):
     return any(extension(hints.get(k, "")) in TEXT_TYPES | BINARY_TYPES for k in ("filename", "path"))
 
 
+def _page_choices(db, user, assets, query, raw, result):
+    """An exact SKU miss may suggest its verified page, never a sibling SKU."""
+    filters = result["resolved_filters"]
+    role, code = filters.get("role"), filters.get("sku")
+    if (
+        role not in {"dimension", "gallery", "pinout", "manual"}
+        or not code
+        or query.filters
+        or query.include_history
+        or filters.keys() - {"role", "ext", "product", "sku"}
+        or media.PRODUCTS not in user.allowed("text.read")
+        or (query.evidence_collections and media.PRODUCTS not in query.evidence_collections)
+        or not single_page_code(raw["q"], code)
+    ):
+        return
+    available = [
+        a
+        for a in assets
+        if a.get("role") == role
+        and a.get("source") == "product-media"
+        and a["collection"] in {media.IMAGES, media.PDFS}
+    ]
+    # Keep the full page binding, including the exact source and digest.
+    fields = ("product", "sku", "evidence_path", "evidence_source_rev", "evidence_sha256")
+    grouped = {}
+    for asset in available:
+        label = asset.get("sku")
+        if (
+            asset.get("media", {}).get("grouped")
+            and not asset["media"].get("legacy")
+            and asset.get("evidence_collection") == media.PRODUCTS
+            and label != code
+            and code in _skus({"sku": label})
+        ):
+            grouped.setdefault(tuple(asset.get(k) for k in fields), []).append(asset)
+    if len(grouped) != 1:
+        return
+    origin, rows = grouped.popitem()
+    product, group, path, revision, sha = origin
+    if not all(origin) or filters.get("product", product) != product:
+        return
+    page = _evidence_page(db, media.PRODUCTS, path, revision, sha)
+    if not page or page["product"] != product or page["sku"] != group:
+        return
+    # Some tables assign a separate drawing to each edition. A generic
+    # picture alongside those drawings cannot fill a gap for one SKU.
+    if any(a.get("evidence_path") == path and not a.get("media", {}).get("grouped") for a in available):
+        return
+    eligible = [
+        a
+        for a in rows
+        if a.get("evidence_line")
+        and a["availability"] == "available"
+        and _citation(page, media.PRODUCTS, revision, a["evidence_line"])
+    ]
+    choices = select_files(
+        eligible, {"filters": {**filters, "sku": group, "product": product}, "selection": "list"}
+    )
+    media.order_attachments(choices, query.q)
+    if not choices["results"]:
+        return
+    choices.update(match_scope="product_page", requested_sku=code, review_required=True)
+    if query.selection != "list":
+        choices.update(
+            outcome="ambiguous",
+            clarification=f"{group} 共用 {product} 产品页。以下是页面附件，无法确认适用于 {code}。请核对型号和版次。",
+        )
+    result.update(choices)
+
+
 @consistent_read
 def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     allowed = user.restrict("files.read", query.collections, query.filters)
@@ -418,6 +496,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         result = select_files(assets, raw)
         if attachment:
             media.order_attachments(result, query.q)
+            if result["outcome"] == "not_found":
+                _page_choices(db, user, assets, query, raw, result)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result, assets, query.q)
     if result["outcome"] == "not_found" and user.allowed("search") and not (guide or example):

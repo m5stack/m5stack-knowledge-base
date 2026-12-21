@@ -37,6 +37,12 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
 5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
 
+### 多款产品共用同一页
+
+输入具体 SKU 时优先查明确标注该型号的文件。目录里没有单款依据、有权读产品页且能核对原文时，检索可能返回同一页上的相册、尺寸图、引脚图或使用手册。首轮 `files.outcome="ambiguous"`，不带原件链接。`files.match_scope="product_page"` 表示只查到了关联页面，`files.requested_sku` 保留所问编码，`files.resolved_filters.sku` 是页面列出的整组编码。
+
+例如先查 `{"q":"K128 尺寸图 PDF"}`，回读候选的 `source_citation`，检查型号、图例和版本。确认需要浏览同页资料时可用同一个问题加 `"selection":"list"`。此时仍保留 `review_required=true`。需要严格筛选单款附件时，用 `filters.sku`，不要把同页结果当作该款专属图纸。多款共用整页原理图或芯片手册时，仍须核对各自的正式绑定。
+
 ## 组合提问与限制
 
 | 一次提交的 `q` | 怎样核对 |

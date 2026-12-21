@@ -98,6 +98,13 @@ def _skus(asset: dict) -> list[str]:
     return list(dict.fromkeys([sku, bare, *(s.strip() for s in bare.split("/") if s.strip())]))
 
 
+def _requested_codes(asset):
+    """Recognize a member as a constraint, never as a binding on shared media."""
+    if asset.get("media", {}).get("grouped") and not _shared(asset):
+        return _skus({"sku": asset.get("sku")})
+    return _skus(asset)
+
+
 def _spelling(name: str) -> str:
     # Product titles may use an ASCII Roman numeral where the directory
     # uses a single glyph. This compatibility spelling is an alias only.
@@ -180,8 +187,9 @@ class CatalogView(tuple):
             for alias in row.get("aliases") or ():
                 if row.get("product"):
                     self.aliases[_fold(alias)].add(_fold(row["product"]))
-            for code in _skus(row):
+            for code in _requested_codes(row):
                 self.skus[_fold(code)] = code
+            for code in _skus(row):
                 self.codes[_fold(code)].add(i)
 
     @classmethod
@@ -965,7 +973,7 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     else:
         skus, repos, topics = {}, {}, []
         for row in assets:
-            for sku in _skus(row):
+            for sku in _requested_codes(row):
                 skus[_fold(sku)] = sku
             if row.get("repo"):
                 repos[_fold(row["repo"])] = row["repo"]
@@ -1171,6 +1179,24 @@ def resolve_query(assets: list[dict], q: str) -> dict:
     return {} if intent.inconsistent or intent.sku_conflict else intent.filters
 
 
+def single_page_code(q: str, sku: str) -> bool:
+    """After removing the requested media role, accept only a sole, whole SKU."""
+    info = _interpret([{"sku": sku}], q)
+    return (
+        not (
+            info.inconsistent
+            or info.terms
+            or info.versions
+            or info.source
+            or info.purpose
+            or info.archived_pdf
+        )
+        and info.filters.keys() <= {"sku", "ext"}
+        and info.filters.get("sku") == sku
+        and len(_word_spans(_query_text(q), [_fold(sku)])) == 1
+    )
+
+
 _AUXILIARY = {"accessory", "base", "adapter", "template", "footprint", "expansion", "block_diagram"}
 _CAD_EXT = {"dxf", "dwg"} | _SHAPE_EXT
 _PCB_EXT = {"pcb", "brd", "kicad_pcb", "kicad_pro", "pcbdoc", "prjpcb"}
@@ -1310,7 +1336,7 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
                 return False
             # With a recognized intent, an unknown model is not a filename prefix.
             if (
-                ("kind" in filters or grouped or targeted)
+                ("kind" in filters or "role" in filters or grouped or targeted)
                 and term.isascii()
                 and not _word_spans(haystack, [term])
             ):
