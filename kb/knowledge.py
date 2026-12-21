@@ -392,7 +392,9 @@ def _fact_results(db, assets, keys, q, *, assembly=None):
 # SQLite's built-in bm25() uses global document frequencies, even after a SQL
 # permissions filter. Recompute statistics on the visible snapshot to avoid
 # changing ranking when invisible or superseded documents are added.
-def _passages(db, assets, q, limit, *, only_first=False, required=(), support=None, method=None):
+def _passages(
+    db, assets, q, limit, *, only_first=False, required=(), support=None, method=None, pages=False
+):
     guide = None if only_first or support or method else uiflow.focus(assets, q, required)
     if guide:
         assets = guide.pages
@@ -454,15 +456,30 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
         # Search only the posting lists needed for the authorized assets.
         if len(scopes) > 1 and scopes != {"pdf_fts", "chunks_fts"}:
             raise ValueError("Search each documentation index separately")
-        statements = [
-            f"""
-            SELECT c.*, {fts}.title, {fts}.heading AS h_tokens, {fts}.body
-            FROM {fts} JOIN chunks c ON c.id={fts}.rowid JOIN extracted e USING(asset_id)
-            WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
-            AND {fts} MATCH ?
-            """
-            for fts in sorted(scopes or {"chunks_fts"})
-        ]
+        statements = []
+        for fts in sorted(scopes or {"chunks_fts"}):
+            columns = f"SELECT c.*, {fts}.title, {fts}.heading AS h_tokens, {fts}.body"
+            if 1 <= len(assets) <= 16:
+                # FTS5 can seek inside a document range. Only use the bounds
+                # as a hint: rowids may have gaps or belong to other readers.
+                # Keep the exact asset and parser joins for each returned row.
+                statements.append(f"""
+                    {columns}
+                    FROM (
+                        SELECT asset_id, min(id) lo, max(id) hi FROM chunks
+                        WHERE asset_id IN (SELECT value FROM json_each(?)) GROUP BY asset_id
+                    ) b CROSS JOIN {fts}
+                    JOIN chunks c ON c.id={fts}.rowid AND c.asset_id=b.asset_id
+                    JOIN extracted e ON e.asset_id=c.asset_id
+                    WHERE e.parser=? AND {fts} MATCH ? AND {fts}.rowid BETWEEN b.lo AND b.hi
+                    """)
+            else:
+                statements.append(f"""
+                    {columns}
+                    FROM {fts} JOIN chunks c ON c.id={fts}.rowid JOIN extracted e USING(asset_id)
+                    WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
+                    AND {fts} MATCH ?
+                    """)
         rows = db.execute(" UNION ALL ".join(statements), [*bindings, expr] * len(statements))
         n, length = db.execute(
             """
@@ -550,8 +567,20 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
                 priority = guide.priority(row)
             return priority, -score, row["asset_id"], row["id"]
 
-        total = len(stats)
-        ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
+        if pages:
+            # One physical page can span several matching chunks. Keep the
+            # best supporting passage and count each page only once.
+            best = {}
+            for entry in map(rank_candidate, stats):
+                row = entry[1]
+                key = (row["asset_id"], row["page"])
+                if key not in best or ordering(entry) < ordering(best[key]):
+                    best[key] = entry
+            total = len(best)
+            ranked = heapq.nsmallest(limit, best.values(), key=ordering)
+        else:
+            total = len(stats)
+            ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
     results = []
     for score, row, fields in ranked[:limit]:
         asset = assets[row["asset_id"]]
@@ -934,7 +963,7 @@ def _page_evidence(db, scope, rest, limit):
     def supports(row, _):
         return bool(row["page"]) and all(p.search(fold(row["snippet"])) for p in probes)
 
-    return _passages(db, pdfs, " ".join(terms), limit, support=supports)
+    return _passages(db, pdfs, " ".join(terms), limit, support=supports, pages=True)
 
 
 def query(
