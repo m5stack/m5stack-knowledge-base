@@ -7,8 +7,8 @@ import pytest
 from fastapi import HTTPException
 
 from kb import worker
-from kb.client.fetch_original import metadata
-from kb.client.query import evidence
+from kb.client.fetch_original import Failure, metadata
+from kb.client.query import content, evidence, parse, topic_examples
 from kb.db import advance, canonical, transaction
 from kb.recovery import backup, restore
 from ops import uiflow_navigation as nav
@@ -169,6 +169,45 @@ def test_current_authority_paths_and_originals_only(release, store, client, key)
     sha = current["items"][0]["sha256"]
     (store.root / "sources" / sha[:2] / sha).unlink()
     assert "topic_examples" not in answer(client)
+
+
+def test_query_client_passes_only_authorized_file_pins_separate_from_evidence(
+    release, store, client, key
+):
+    apply(store, release("cli"))
+    worker.run(store, once=True)
+    allow(store, client, key)
+    row = answer(client)
+    nav = row["topic_examples"]
+    for flags in ([], ["--mcp"]):
+        found = content(client, parse([*flags, "--retrieval", "local", "--limit", "1", ASK["q"]]))
+        (result,) = found["results"]
+        card = result.pop("topic_examples")
+        assert result == evidence(row)
+        assert card["scope"] == "topic_only"
+        assert card["source"] == {"commit": A, "sha256": nav["source"]["sha256"]}
+        assert card["items"] == [
+            {k: v for k, v in item.items() if k not in {"path", "links"}} for item in nav["items"]
+        ]
+    for k, v in (
+        ("collection", "products-docs"),
+        ("role", "api_reference"),
+        ("availability", "unavailable"),
+        ("filename", "../other.py"),
+        ("source_rev", "unknown"),
+        ("sha256", "xx"),
+        ("asset_id", "../"),
+        ("doc_id", ""),
+        ("rst_line", True),
+        ("revision", 0),
+        ("size_bytes", None),
+        ("distribution_notice", "source_only"),
+    ):
+        with pytest.raises(Failure):
+            topic_examples({**nav, "items": [{**nav["items"][0], k: v}]})
+    for patch in ({"items": []}, {"items": nav["items"] * 2}, {"scope": "method"}, {"source": {}}):
+        with pytest.raises(Failure):
+            topic_examples({**nav, **patch})
 
 
 def test_new_version_and_legacy_publication_drop_stale_routes(release, store, client, key):

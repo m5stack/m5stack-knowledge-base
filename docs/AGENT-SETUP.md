@@ -51,6 +51,7 @@
 ### 查 UIFlow2、协议和示例
 
 - 要 API 定义，传 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}`。要产品操作教程，可把集合改为 `docs-center` 并写明产品和操作。要通信协议正文，例如 `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？","collections":["product-protocols"]}`。
+- API 首条结果中的 `topic_examples` 可列出最多四个同主题示例。只在能读该集合文件时显示。核对 `items[].asset_id`、`revision`、`source_rev` 和 `sha256`，再打开源码确认目标设备和方法。`rst_line` 是示例在主题文档中的引用行，API 定义的引用仍取 `citation`。参见[示例和附件回读](QUERY.md#回读附件和示例)。
 - 要原始工程，传 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。要 Python 源码，传 `{"q":"下载 UIFlow2 示例 cores3_digi_clock_example.py 原件"}`。保留文件后缀，同名时补全路径。不可把示例可下载写成已经在用户的硬件上运行通过。
 - 内网文档中心的知识库说明也能用同一工具查询，例如 `{"q":"如何查知识库的资料","collections":["internal-docs"],"retrieval":"local","context_chars":1600}`。遇到未知工具或权限不足时，请在网页的接入页核对当前身份。
 

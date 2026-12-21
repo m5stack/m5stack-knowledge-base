@@ -16,6 +16,7 @@ import httpx
 
 from .fetch_original import (
     ID,
+    SHA,
     Failure,
     Parser,
     checked,
@@ -224,6 +225,45 @@ def string_list(items):
     return items
 
 
+def topic_examples(card):
+    """Keep file pins separate from the method citation. Never copy links from responses."""
+    if not isinstance(card, dict) or card.get("scope") != "topic_only":
+        raise Failure("invalid_response")
+    source, rows = card.get("source"), card.get("items")
+    if not isinstance(source, dict) or not isinstance(rows, list) or not 1 <= len(rows) <= 4:
+        raise Failure("invalid_response")
+    origin = strings(source, ("commit", "sha256"))
+    if not re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", origin.get("commit", "")) or not SHA.fullmatch(
+        origin.get("sha256", "")
+    ):
+        raise Failure("invalid_response")
+    items, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise Failure("invalid_response")
+        item = strings(row, ("asset_id", "doc_id", "source_rev", "filename", "sha256"))
+        if (
+            row.get("collection") != "uiflow2-docs"
+            or row.get("role") != "example"
+            or row.get("availability") != "available"
+            or row.get("source_review")
+            or row.get("distribution_notice")
+            or not all(ID.fullmatch(item.get(k, "")) for k in ("asset_id", "doc_id"))
+            or item["asset_id"] in seen
+            or not re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", item.get("source_rev", ""))
+            or not re.fullmatch(r"[\w.+-]+\.(?:py|m5f2)", item.get("filename", ""), re.ASCII)
+            or not SHA.fullmatch(item.get("sha256", ""))
+        ):
+            raise Failure("invalid_response")
+        seen.add(item["asset_id"])
+        for name in ("revision", "size_bytes", "rst_line"):
+            if type(row.get(name)) is not int or row[name] < 1:
+                raise Failure("invalid_response")
+            item[name] = row[name]
+        items.append(dict(item, collection="uiflow2-docs", role="example", availability="available"))
+    return {"scope": "topic_only", "source": origin, "items": items}
+
+
 def content(http, args):
     mode = "facts" if args.facts else "search"
     query = {"q": args.question, "filters": args.filters, "limit": args.limit}
@@ -253,6 +293,19 @@ def content(http, args):
         "total": body["total"],
         "results": [evidence(row) for row in body["results"]],
     }
+    for i, row in enumerate(body["results"]):
+        if "topic_examples" in row:
+            if (
+                i
+                or body["outcome"] != "found"
+                or "files" in body
+                or row["type"] != "passage"
+                or row["citation"]["collection"] != "uiflow2-docs"
+                or mode != "search"
+                or args.related
+            ):
+                raise Failure("invalid_response")
+            result["results"][i]["topic_examples"] = topic_examples(row["topic_examples"])
     if "files" in body:
         returned = file_results(body["files"])
         returned.pop("next_cursor", None)

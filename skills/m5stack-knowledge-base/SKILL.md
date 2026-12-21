@@ -39,7 +39,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 
 ## 查编程文档和产品附件
 
-- UIFlow2 先用 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` 查方法和上下文。要 Python 示例或积木工程，按完整名称查，例如 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。区分 `.py` 和 `.m5f2`，重名时补全路径。查到示例不代表已验证设备运行。
+- UIFlow2 先用 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` 查方法和上下文。首条结果若有 `topic_examples`，可用 `items[].asset_id` 和 `sha256` 核对示例。`topic_only` 只说明同一主题引用过，须读代码确认开发板和方法。要指定 Python 示例或积木工程，按完整名称查，例如 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。区分 `.py` 和 `.m5f2`，重名时补全路径。查到示例不代表已验证设备运行。
 - 产品相册可查 `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}`。按 SKU 区分单一型号和联合页面，勿从图片推断硬件兼容。协议正文可限定 `product-protocols`，寄存器、地址与生效条件一起读。
 - 核对 `media.context`。`illustrated_manual` 为图片版手册，`protocol_section` 为通信协议章节附件，`comparison` 为产品对比图，需回原表确认型号。
 - 找手册保留完整文件名和空格。`files.distinct_originals=1` 只说明同一版字节有多条出处，核实适用产品时回读相应的页面。优先报告可查的原文和行号，缺少图纸页或清晰标注时明确说明。

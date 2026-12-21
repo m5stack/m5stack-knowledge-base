@@ -25,6 +25,38 @@ CITATION = {
     "links": {"original": "/api/v1/files/guide/original"},
 }
 PAGE = {"type": "passage", "citation": CITATION, "snippet": "演示步骤 <b>仅为文本</b>"}
+FLOW = "uiflow2-docs"
+PYTHON = {
+    "collection": FLOW,
+    "asset_id": "demo_py",
+    "doc_id": "py",
+    "filename": "project_really_long_example_name_for_a_narrow_device.py",
+    "role": "example",
+    "sha256": "d" * 64,
+    "source_rev": "e" * 40,
+    "size_bytes": 233,
+    "rst_line": 22,
+    "availability": "available",
+    "revision": 1,
+    "links": {"original": "/api/v1/files/demo_py/original"},
+}
+BLOCKS = {
+    **PYTHON,
+    "filename": "demo.m5f2",
+    "asset_id": "blocks",
+    "doc_id": "blocks_doc",
+    "links": {"original": "/api/v1/files/blocks/original"},
+}
+TOPIC = {
+    "type": "passage",
+    "citation": {"collection": FLOW, "doc_id": "api", "asset_id": "api_md"},
+    "snippet": "Probe.readInt()",
+    "topic_examples": {
+        "scope": "topic_only",
+        "source": {"commit": "b" * 40, "sha256": "c" * 64},
+        "items": [PYTHON, BLOCKS],
+    },
+}
 LOCAL = {"route": "local", "reason": "internal_docs"}
 PRODUCT = {**PAGE, "citation": {"collection": "docs-center", "title": "产品使用指南"}}
 CATALOG = {
@@ -53,8 +85,8 @@ class Portal(Fixture):
         self.logged_in = True
         self.account["search_collections"] = [INTERNAL]
         if not limited:
-            self.account["search_collections"] += ["products-docs", "docs-center"]
-            self.account["files_collections"].append(INTERNAL)
+            self.account["search_collections"] += ["products-docs", "docs-center", FLOW]
+            self.account["files_collections"] += [INTERNAL, FLOW]
             self.account["text_collections"].append(INTERNAL)
         self.sent = []
         self.catalog = CATALOG
@@ -63,6 +95,10 @@ class Portal(Fixture):
     def route(self, route):
         r = route.request
         url = urlsplit(r.url)
+        if r.url == ORIGIN + "/api/v1/files/demo_py":
+            return route.fulfill(json={**PYTHON, "current_revision": 1})
+        if r.url == ORIGIN + "/api/v1/files/blocks":
+            return route.fulfill(json={**BLOCKS, "current_revision": 1, "doc_id": "different"})
         if r.url == SEARCH:
             assert r.method == "POST" and r.headers.get("x-kb-request") == "web"
             self.sent.append(r.post_data_json)
@@ -142,7 +178,7 @@ def journey(browser, width, shots, limited=False):
     capture("home")
     expect(form.locator(".filter-drawer")).to_be_hidden()
     examples = page.locator(".suggestions button")
-    expect(examples).to_have_count(1 if limited else 4)
+    expect(examples).to_have_count(1 if limited else 5)
     # A suggestion describes a complete query. Stale filters must not hide
     # the answer or redirect the example into a different collection.
     if not limited:
@@ -164,6 +200,9 @@ def journey(browser, width, shots, limited=False):
     expect(results.locator("blockquote")).to_have_text(PAGE["snippet"])
     button(form, "重置").click()
     if limited:
+        ask("无原件权限", answer(TOPIC))
+        expect(results.locator(".topic-examples")).to_have_count(0)
+        button(form, "重置").click()
         for tab in ("文件", "产品教程", "规格"):
             expect(button(page, tab)).to_have_count(0)
         expect(scope.locator("option")).to_have_count(2)
@@ -185,7 +224,24 @@ def journey(browser, width, shots, limited=False):
         return
 
     expect(scope.locator("option[value=schematics]")).to_contain_text("仅文件")
-    expect(page.locator(".suggestions button")).to_have_count(4)
+    expect(page.locator(".suggestions button")).to_have_count(5)
+    ask("UIFlow2 Probe.readInt", answer(TOPIC))
+    group = results.get_by_role("region", name="同主题示例")
+    expect(group.get_by_role("button")).to_have_count(2)
+    expect(group).to_contain_text("请核对开发板")
+    capture("topic")
+    button(group, PYTHON["filename"]).press("Enter")
+    modal = page.get_by_role("dialog")
+    expect(button(modal, "下载")).to_be_visible()
+    expect(modal).to_contain_text(PYTHON["sha256"])
+    page.keyboard.press("Escape")
+    button(group, BLOCKS["filename"]).press("Enter")
+    expect(modal).to_contain_text("示例原件已变更或不可用")
+    expect(button(modal, "下载")).to_have_count(0)
+    page.keyboard.press("Escape")
+    ask("无效范围", answer({**TOPIC, "topic_examples": {**TOPIC["topic_examples"], "scope": "bad"}}))
+    expect(group).to_have_count(0)
+    button(form, "重置").click()
     flagged = {
         **PRODUCT,
         "citation": {**PRODUCT["citation"], "guide_notice": "wrong_link"},

@@ -1,6 +1,7 @@
 import { api, button, canReadFile, canReadText, collectionName, compact, dialog, el, field,
   heading, icon, idPart, info, input, notify, setBusy, status } from './core.js';
 import { scoreDetails } from './scores.js';
+import { canDownload } from './transfer.js';
 import { distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
 import { readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
@@ -87,6 +88,30 @@ export function relatedPassage(item, openAsset) {
   return evidence({ type, product, heading, title, section, snippet, citation }, openAsset);
 }
 
+function topicExamples(result, openAsset) {
+  const card = result.topic_examples;
+  if (result.citation?.collection !== 'uiflow2-docs' || result.type !== 'passage'
+    || card?.scope !== 'topic_only' || !Array.isArray(card.items) || card.items.length > 4
+    || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(card.source?.commit)
+    || !/^[0-9a-f]{64}$/.test(card.source?.sha256)) return;
+  const links = el('ul');
+  for (const pin of card.items) {
+    if (pin?.collection !== 'uiflow2-docs' || pin.role !== 'example' || !canDownload(pin)
+      || !pin.doc_id || !pin.asset_id || !pin.source_rev || !/^[0-9a-f]{64}$/.test(pin.sha256)
+      || !['revision', 'size_bytes', 'rst_line'].every(k => Number.isSafeInteger(pin[k]) && pin[k] > 0)
+      || !/^[\w.+-]+\.(py|m5f2)$/.test(pin.filename)) continue;
+    const kind = pin.filename.endsWith('.py') ? 'Python' : '积木';
+    const inspect = () => openAsset(pin.asset_id, null, { pin, role: 'example', title: '示例原件' });
+    const file = button(el('span', '', pin.filename), inspect, 'text', 'file');
+    links.append(el('li', '', el('span', 'topic-kind', kind), file));
+  }
+  if (!links.childElementCount) return;
+  const box = el('section', 'topic-examples', el('h4', '', '同主题示例'),
+    el('p', 'sub', '示例来自同一篇文档。请核对开发板和代码中实际调用的方法。'), links);
+  box.setAttribute('aria-label', '同主题示例');
+  return box;
+}
+
 export function evidence(result, openAsset, { browse = false } = {}) {
   const c = result.citation || {};
   const path = typeof result.title === 'string' ? result.title.trim() : '';
@@ -134,6 +159,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     if (table) body.append(table, el('details', 'edition-source', el('summary', '', '查看原文节选'), original));
     else body.append(original);
   }
+  const examples = !browse && topicExamples(result, openAsset);
+  if (examples) body.append(examples);
   const scores = !browse && scoreDetails(result);
   if (scores) body.append(scores);
   if (c.doc_id) {

@@ -375,7 +375,7 @@ export function explorer(mode, navigate, source) {
   refresh.title = '刷新结果';
   const directory = files && directoryTree(allowed, browse);
   const form = center ? centerQuery(source, search, start) : makeQuery(mode, allowed, search, start);
-  const showDetail = (id, selection) => openAsset(id, navigate, selection);
+  const showDetail = (id, selection, expected) => openAsset(id, navigate, selection, expected);
   const attachment = withFiles ? attachedFiles(showDetail, message, load, search) : null;
   const toolbar = el('div', 'toolbar', breadcrumb, resultCount, attachment?.jump, refresh);
   const body = el('div', 'matches');

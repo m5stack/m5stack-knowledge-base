@@ -169,6 +169,8 @@ export function openAsset(id, navigate, selection, expected) {
       const asset = await api('/files/' + idPart(id), { signal });
       if (asset.asset_id !== id) throw new Error('返回的原件与选择不一致。');
       if (expected && (asset.role !== expected.role || !canDownload(asset)
+        || (expected.pin.doc_id && asset.doc_id !== expected.pin.doc_id)
+        || (expected.role === 'example' && asset.filename !== expected.pin.filename)
         || asset.current_revision !== asset.revision
         || !['collection', 'asset_id', 'revision', 'source_rev', 'size_bytes', 'sha256']
           .every(field => asset[field] === expected.pin[field]))) {
@@ -233,7 +235,7 @@ export function openAsset(id, navigate, selection, expected) {
       const page = onlinePage(asset);
       if (page) actions.append(page);
       const source = asset.source_citation;
-      if (!expected && canReadFile('licenses')) {
+      if ((!expected || expected.role === 'example') && canReadFile('licenses')) {
         const related = [
           [asset.license_file, 'license', '许可文件', '查看许可证', asset.source_rev],
           [asset.attribution_file, 'generated_attribution', '署名说明', '查看署名', asset.attribution_file?.sha256],
