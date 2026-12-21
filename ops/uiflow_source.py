@@ -22,6 +22,7 @@ from ops.center_safety import MARKER
 from ops.center_source import _blobs, _git, _reason, _title
 from ops.expand_uiflow import BASE, LIMIT, NOTICES, PAGES, SKILL
 from ops.product_sync import Checksum, Revision
+from ops.signed_links import checked_public_text
 from ops.uiflow_text import additional_methods, localized, qualify, render_rst, safe_example, screened
 
 COLLECTION = "uiflow2-docs"
@@ -348,13 +349,14 @@ def _documents(files, skipped, duplicates):
 def _assemble(files, skipped, duplicates):
     for path, raw, edition, tables in _documents(files, skipped, duplicates):
         if path.endswith((".py", ".m5f2", ".json")):
+            checked_public_text(raw.decode("utf-8-sig"))
             yield path, raw, None, False, edition
             continue
         text = raw.decode("utf-8-sig")
         if reason := _reason(text):
             skipped[reason] += 1
             continue
-        cleaned = screened(text)
+        cleaned = screened(checked_public_text(text))
         data = cleaned.encode() if cleaned != text else raw
         yield path, data, None, cleaned != text, edition
         if path == EXAMPLE_GUIDE:
@@ -367,7 +369,7 @@ def _assemble(files, skipped, duplicates):
         if not count or _reason(excerpt):
             skipped["no_aligned_zh"] += 1
             continue
-        cleaned = screened(excerpt)
+        cleaned = screened(checked_public_text(excerpt))
         yield path, cleaned.encode(), _sha(translation), cleaned != excerpt, edition
 
 
@@ -457,7 +459,7 @@ def read_blob(folder, sha):
 def read_page(folder, page):
     data = read_blob(folder, page.sha256)
     validate_file(page.path, data, LIMIT)
-    text = data.decode("utf-8-sig")
+    text = checked_public_text(data.decode("utf-8-sig"))
     check(
         data.strip() and page.title == _heading(page.path, data) and public_text(page.title),
         400,

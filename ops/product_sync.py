@@ -26,6 +26,7 @@ from kb.importer import read_git, read_local
 from kb.originals import blob_path, publish, stage, valid_blob, validate_file
 from ops.expand_products import CATALOG, PILOT_NAMES, SOURCE, _placeholder, _public_path, select
 from ops.prepare_pilot import LIMIT, PRODUCT_SOURCE
+from ops.signed_links import checked_public_text
 
 COLLECTION = "products-docs"
 SOURCES = (PRODUCT_SOURCE, SOURCE)
@@ -98,7 +99,7 @@ def prepare(output: Path, docs: Path, target: str, parents=()):
         for entry, data in zip(entries, pool.map(load, entries)):
             path = entry["path"]
             validate_file(path, data, LIMIT)
-            if _placeholder(data.decode("utf-8-sig")):
+            if _placeholder(checked_public_text(data.decode("utf-8-sig"))):
                 exclusions["empty_or_placeholder"] += 1
                 continue
             meta = entry["metadata"]
@@ -137,7 +138,7 @@ def _bytes(folder, page, limit):
     data = read_local(folder / "pages", page.path, limit)
     check(hashlib.sha256(data).hexdigest() == page.sha256, 409, "Page digest mismatch")
     validate_file(page.path, data, limit)
-    check(not _placeholder(data.decode("utf-8-sig")), 400, "Placeholder in bundle")
+    check(not _placeholder(checked_public_text(data.decode("utf-8-sig"))), 400, "Placeholder in bundle")
     return data
 
 

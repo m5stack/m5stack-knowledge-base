@@ -13,6 +13,7 @@ from kb.importer import read_git, read_local
 from kb.originals import validate_file
 from ops.product_media import _clean, _masked, dump, encoded, product_pages, sha
 from ops.product_sync import LIMIT, Page, _placeholder
+from ops.signed_links import checked_public_text
 
 FORMAT = "products-protocol-v1"
 _PREVIEW = re.compile(r"<MarkdownPreview(?=\s)[^<>]{1,2048}>")
@@ -58,7 +59,7 @@ def _collect(products, load):
     for path in sorted(cited_by):
         raw = load(revision, path)
         validate_file(path, raw, LIMIT)
-        text = raw.decode("utf-8-sig")
+        text = checked_public_text(raw.decode("utf-8-sig"))
         if _placeholder(text):
             raise ValueError("Placeholder protocol needs review")
         title = re.search(r"^#[ \t]+([^\r\n]+)", _masked(text), re.MULTILINE)

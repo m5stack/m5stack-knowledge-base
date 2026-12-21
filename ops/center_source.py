@@ -32,6 +32,7 @@ from ops.center_safety import MARKER, screen
 from ops.expand_products import PRODUCT_FILES, PRODUCT_ROOTS, _placeholder
 from ops.prepare_pilot import LIMIT
 from ops.product_sync import Checksum, Revision
+from ops.signed_links import checked_public_text
 
 COLLECTION = "docs-center"
 SOURCE = "docs-center"
@@ -383,7 +384,7 @@ def prepare(output: Path, docs: Path, target: str, parents=()):
         if not directory and (why := _reason(raw.decode("utf-8-sig"))):
             skipped[why] += 1
             continue
-        text = screen(raw.decode("utf-8"))
+        text = screen(checked_public_text(raw.decode("utf-8")))
         data = text.encode("utf-8")
         if directory:
             lang, family, role, title = directory
@@ -442,7 +443,7 @@ def read_page(folder: Path, page: Page) -> bytes:
     check(not data.startswith(b"version https://git-lfs.github.com/spec/"), 415, "Missing LFS")
     check(hashlib.sha256(data).hexdigest() == page.sha256, 409, "Document digest mismatch")
     validate_file(page.path, data, MAX_TEXT)
-    text = data.decode("utf-8-sig")
+    text = checked_public_text(data.decode("utf-8-sig"))
     check(screen(text) == text, 400, "Unscreened document")
     check(not page.original_sha256 or MARKER in text, 400, "Screened document missing marker")
     if page.path in DIRECTORIES:
