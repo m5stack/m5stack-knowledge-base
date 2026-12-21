@@ -281,7 +281,7 @@ uv run python -m benchmarks.service_load --seconds 1800 --qps 50 --concurrency 8
   > results.json 2> intervals.jsonl
 ```
 
-前两项使用临时库，分别测试 Git 版本切换和私有进度写入期间的并发查询。后两项访问 `BASE_URL`，默认使用独立且限时的试验身份，结束后撤销并核验身份失效。`service_load` 也可加 `--lan-readonly` 复验获准网络上的 HTTPS 免登录访问，先核实已公开的资料范围与测试相符。服务可临时设置 `KB_SERVER_TIMING=1`，在已认证的成功响应中分别报告应用与审计用时。结果文件应放在仓库外。
+前两项使用临时库，分别测试 Git 版本切换和私有进度写入期间的并发查询。后两项访问 `BASE_URL`，默认使用独立且限时的试验身份，结束后撤销并核验身份失效。`service_load` 也可加 `--lan-readonly` 复验获准网络上的 HTTPS 免登录访问，先核实已公开的资料范围与测试相符。默认 `auto` 在个别问题上可能使用模型。单测本地吞吐时加 `--retrieval local` 并检查 `local_verified`。同时检查预热和正式测量的 `retrieval` 路由汇总，模型参与次数包括缓存命中。服务可临时设置 `KB_SERVER_TIMING=1`，在已认证的成功响应中分别报告应用与审计用时。结果文件应放在仓库外。
 
 复现[完整试点](PILOT.md)的并发写入检查，先按[八批清单](../benchmarks/README.md#原件逐件核对与恢复对照)设置变量，使用已带 CoreS3 来源的新版基础清单。以下命令在本机临时库中重建目录。核对 `registered=949`、`progress_revisions=420`、`writer_readbacks=420`、`denied_unrelated=403` 以及各组错误数。此处的写入速率是设定值。
 

@@ -15,6 +15,25 @@ uv run --frozen python -m benchmarks.measure_retrieval --live --suite v2 --retri
 
 退出码 0 表示全题通过，1 表示至少一题未通过，2 表示执行或配置异常。其余题组可替换为 `semantic`、`field`、`reserve`、`transfer-a`、`transfer-b` 或 `acceptance` 并去掉 `--read-back`。对 v2、迁移 B 和验收组只读汇总，保持冻结题目和原评分器独立。
 
+### 同一产品的两项证据
+
+[独立中英文题集](evidence-pairs.json)锁定了 17 个系列、28 个不同的产品、48 行核对目标。先将 661 页产品快照目录设为 `BUNDLE`，离线核对快照、题目摘要、SKU、原行及答案。线上分别比较两个工具和两种检索方式，不查看单题结果调参。
+
+```sh
+uv run --frozen python -m benchmarks.check_pairs "$BUNDLE"
+for tool in search facts
+do
+  for mode in local auto
+  do
+    uv run --frozen python -m benchmarks.check_pairs "$BUNDLE" --live --tool "$tool" --retrieval "$mode"
+  done
+done
+```
+
+- `passed` 决定退出码。两项都有证据才可判定找到。缺一项时要返回证据不足并保留已有项。两种情况都要核对结果总数、值、出处、单行原文、字符偏移和 HTTP/MCP 一致性，出现额外行也算失败。
+- `display_passed` 是诊断指标。段落显示时允许合并 Markdown 空白、将表格中的换行标签显示为分隔符。依然要用原修订按行读回完整原文并逐字符比对。结构化值仍按原评分比较。它不改变 `passed` 和退出码。
+- `verified_lines` 和 `display_verified_lines` 按协议分别汇报两种口径的证据行数。`partial_claimed_found` 单列只提供一项证据却声称已找到的题数。
+
 ## 文件目录用例
 
 [file-queries.json](file-queries.json) 包含 3 个合成权限配置、10 个文件修订和 18 个用例，覆盖原理图、模块、设计与代码源文件、同名歧义、版本、缺失原件和权限。所有产品、路径、提交与身份均为虚构测试数据。

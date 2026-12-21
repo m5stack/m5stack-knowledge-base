@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>谁能读写，哪些信息会发给模型 · M5Stack 企业知识库</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; padding: 24px; background: #f1f5f9; color: #102942;
+      font-family: "Helvetica Neue","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif }
+    main { max-width: 1280px; margin: 0 auto; }
+    .diagram-container { width: 100%; overflow-x: auto; background: white;
+      border-radius: 12px; box-shadow: 0 4px 24px #1029420a }
+    .diagram-container:focus-visible { outline: 3px solid #006baf; outline-offset: 4px }
+    svg { display: block; width: 100%; min-width: 1280px; height: auto; }
+    .hint { display: none; font-size: 14px; color: #48647c; margin: 0 0 12px }
+    @media (max-width: 1327px) { .hint { display: block } }
+    @media (max-width: 680px) { body { padding: 12px } }
+    @media print { body { padding: 0; background: white } .hint { display: none } svg { min-width: 0 } }
+  </style>
+</head>
+<body>
+<main>
+  <p class="hint">横向滚动查看全图。键盘用户可按 Tab 选中图，再用左右方向键浏览。</p>
+  <div class="diagram-container" role="region" tabindex="0" aria-label="访问与检索路径，可横向滚动">
+    <svg xmlns="http://www.w3.org/2000/svg" id="access-and-retrieval" viewBox="0 0 1280 720" role="img" aria-labelledby="access-and-retrieval-title access-and-retrieval-desc">
+      <title id="access-and-retrieval-title">谁能读写，哪些信息会发给模型</title>
+      <desc id="access-and-retrieval-desc">公司内网读者可以免登录查阅开放的同步集合。个人密钥按授权读写，管理权限另授。服务逐次检查身份和修订并记录审计。文件和正文留在本地，公开标题和短查询可送嵌入模型，公开证据摘录和问题可送 JEV。仅本地查询不向外发送数据。</desc>
+      <defs>
+        <style>
+          #access-and-retrieval text { font-family: "Helvetica Neue","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;
+            font-size: 14px; fill: #48647c; }
+          #access-and-retrieval .heading { font-size: 28px; font-weight: 700; fill: #102942 }
+          #access-and-retrieval .tag { font-size: 13px; font-weight: 600; letter-spacing: 1px; fill: #006baf }
+          #access-and-retrieval .zone { font-size: 14px; font-weight: 600; fill: #48647c }
+          #access-and-retrieval .node { font-size: 16px; font-weight: 600; fill: #102942 }
+          #access-and-retrieval .mono { font: 600 14px "SFMono-Regular",Menlo,Consolas,monospace; fill: #006f65 }
+          #access-and-retrieval .white { fill: #fff }
+          #access-and-retrieval .pale { fill: #d1e4f4 }
+          #access-and-retrieval .blue { fill: #006baf }
+          #access-and-retrieval .green { fill: #006f65 }
+          #access-and-retrieval .card { fill: white; stroke: #bdd0df; stroke-width: 1.5 }
+          #access-and-retrieval .local, #access-and-retrieval .optional, #access-and-retrieval .deny {
+            fill: none; stroke-width: 2.5; stroke-linecap: round }
+          #access-and-retrieval .local { stroke: #006baf; marker-end: url(#access-path) }
+          #access-and-retrieval .optional { stroke: #006f65; stroke-dasharray: 6 6; marker-end: url(#access-optional) }
+          #access-and-retrieval .deny { stroke: #b74729; marker-end: url(#access-stop) }
+        </style>
+        <marker id="access-path" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+          <path d="M0 0L10 5L0 10Z" fill="#006baf"/>
+        </marker>
+        <marker id="access-optional" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+          <path d="M0 0L10 5L0 10Z" fill="#006f65"/>
+        </marker>
+        <marker id="access-stop" markerWidth="8" markerHeight="20" refX="4" refY="10" orient="auto" markerUnits="userSpaceOnUse">
+          <path d="M4 1V19" fill="none" stroke="#b74729" stroke-width="3"/>
+        </marker>
+      </defs>
+      <rect width="1280" height="720" fill="#fff"/>
+      <text class="tag" x="40" y="44">M5STACK　/　企业知识库　 2.0</text>
+      <text class="heading" x="40" y="84">谁能读写，哪些信息会发给模型</text>
+      <text x="1240" y="80" text-anchor="end">网页、命令行和 MCP 共用权限检查</text>
+
+      <rect x="40" y="120" width="236" height="492" rx="16" fill="#f3f7fa"/>
+      <rect x="308" y="120" width="624" height="492" rx="16" fill="#eef6fc"/>
+      <rect x="964" y="120" width="276" height="492" rx="16" fill="#ebf7f4"/>
+      <text class="zone" x="60" y="152">01　访问身份</text>
+      <text class="zone blue" x="332" y="152">02　知识库服务</text>
+      <text class="zone green" x="984" y="152">03　外部模型</text>
+
+      <!-- Decisions originate in the service and never in the browser. -->
+      <path class="local" d="M256 256H352"/>
+      <path class="local" d="M256 444H352"/>
+      <path class="local" d="M564 216H672"/>
+      <path class="local" d="M564 328H672"/>
+      <path class="deny" d="M564 404H636"/>
+      <path class="local" d="M564 460H608Q616 460 616 468V508Q616 516 624 516H672"/>
+      <path class="local" d="M458 496V528"/>
+      <path class="optional" d="M904 316H936Q944 316 944 308V288Q944 280 952 280H984"/>
+      <path class="deny" d="M904 356H944"/>
+      <path class="optional" d="M904 396H936Q944 396 944 404V448Q944 456 952 456H984"/>
+
+      <rect class="card" x="60" y="204" width="196" height="104" rx="12"/>
+      <text class="node" x="76" y="236">公司内网读者</text>
+      <text x="76" y="264">直连指定地址，免登录</text>
+      <text x="76" y="288">仅读取开放的同步资料</text>
+      <rect class="card" x="60" y="392" width="196" height="104" rx="12"/>
+      <text class="node" x="76" y="424">个人或 Agent</text>
+      <text x="76" y="452">使用访问密钥或会话</text>
+      <text x="76" y="476">按授权范围操作</text>
+      <text x="60" y="552">旧密钥失效时返回 401</text>
+      <text x="60" y="576">不会自动切换到免登录</text>
+
+      <rect x="352" y="176" width="212" height="320" rx="12" fill="#102942"/>
+      <text class="node white" x="372" y="220">核对原件权限</text>
+      <text class="pale" x="372" y="248">集合、版本、可取状态</text>
+      <path d="M372 272H544 M372 368H544 M372 428H544" stroke="#44617c"/>
+      <text class="node white" x="372" y="308">核对检索和正文权限</text>
+      <text class="pale" x="372" y="336">限定本次可见的修订</text>
+      <text class="white" x="372" y="408">内网读者请求写入或管理</text>
+      <text class="white" x="372" y="464">个人身份具有相应授权</text>
+      <rect class="card" x="352" y="528" width="212" height="60" rx="12"/>
+      <text class="node" x="372" y="564">记录操作与审计结果</text>
+
+      <rect class="card" x="672" y="176" width="232" height="80" rx="12"/>
+      <text class="node" x="692" y="208">浏览目录与领取原件</text>
+      <text x="692" y="236">按清单核对版本和 SHA-256</text>
+      <rect class="card" x="672" y="284" width="232" height="144" rx="12"/>
+      <text class="node" x="692" y="316">查规格和正文</text>
+      <text x="692" y="340">本地事实表与全文索引</text>
+      <text x="692" y="364">仅本地查询或不准外发</text>
+      <text class="green" x="692" y="400">公开候选可交模型复核</text>
+      <rect class="card" x="672" y="464" width="232" height="104" rx="12"/>
+      <text class="node" x="692" y="496">分别检查写入和管理权</text>
+      <text x="692" y="524">按修订更新指定文档</text>
+      <text x="692" y="548">管理员签发、轮换和撤销密钥</text>
+
+      <text x="984" y="188">仅开放产品与 UIFlow2 文档</text>
+      <rect class="card" x="984" y="232" width="236" height="96" rx="12"/>
+      <text class="mono" x="1000" y="260">gemini-embedding-2</text>
+      <text x="1000" y="288">文档、章节和字段标题建索引</text>
+      <text x="1000" y="312">检索时编码短问题</text>
+      <rect class="card" x="984" y="408" width="236" height="96" rx="12"/>
+      <text class="mono" x="1000" y="436">jev-latest</text>
+      <text x="1000" y="464">核对问题与公开原文摘录</text>
+      <text x="1000" y="488">服务再次检查条件和出处</text>
+      <text x="984" y="552">模型不可用时返回本地结果</text>
+      <text x="984" y="576">标明降级原因或缺少的证据</text>
+
+      <path d="M40 636H1240" stroke="#c3d3df"/>
+      <path class="local" d="M48 672H92"/>
+      <text x="108" y="676">本地鉴权和处理</text>
+      <path class="optional" d="M324 672H368"/>
+      <text x="384" y="676">可选模型调用</text>
+      <path class="deny" d="M588 672H632"/>
+      <text x="648" y="676">请求或外发被拦截</text>
+      <text class="node" x="1240" y="676" text-anchor="end">涉及非公开信息，提交前选择「仅本地」</text>
+    </svg>
+  </div>
+</main>
+</body>
+</html>
