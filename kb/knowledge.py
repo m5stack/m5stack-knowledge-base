@@ -552,7 +552,7 @@ def _terms(q):
     """After scoping, the product name must not make every paragraph match."""
     text = fold(q)
     text = re.sub(
-        r"请问|帮我|告诉我|查询|如何|怎么|是否|什么|有哪[些几]|的|(?a:\b(?:how|does|what|the|of|is|can|i)\b)",
+        r"请问|帮我|告诉我|查询|如何|怎么|是否|为什么|什么|有没有|没有|有哪[些几]|的|(?a:\b(?:how|does|what|the|of|is|can|i)\b)",
         " ",
         text,
     )
@@ -1011,13 +1011,20 @@ def query(
     else:
         if scope and not raw_count:
             terms = _terms(rest)
+            # A product-free Chinese question often names an application or
+            # service in Latin letters. An incidental match on "配置" alone
+            # is not evidence about a tool absent from the visible sources.
+            required = unknown
+            if not scoped and not resolved and not api_scope and re.search(r"[\u3400-\u9fff]", rest):
+                names_in_text = re.findall(r"\b[a-z][a-z0-9]{3,}\b", fold(rest), re.ASCII)
+                required = list(dict.fromkeys([*unknown, *names_in_text]))[:32]
             items, passage_count = _passages(
                 db,
                 scope,
                 terms,
                 limit,
                 only_first=not q.strip() or (not terms and names),
-                required=unknown,
+                required=required,
                 method=(
                     unknown[0]
                     if api_scope

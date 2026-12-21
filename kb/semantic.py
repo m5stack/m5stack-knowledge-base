@@ -6,7 +6,7 @@ import re
 import sqlite3
 import time
 
-from . import constraints, discovery, knowledge, ranking, technical, titles, vectors
+from . import constraints, discovery, knowledge, portal, ranking, technical, titles, vectors
 from .db import generation
 from .models import MAX_CANDIDATES, MAX_QUERY, Unavailable
 from .originals import verified_bytes
@@ -106,6 +106,7 @@ def _policy(rt, ctx, result, body, mode):
     if (
         not rest
         or not body.q
+        or portal.local_request(body.q)
         or len(body.q) > MAX_QUERY
         or not titles.public_text(body.q)
         or not titles.public_text(rest)

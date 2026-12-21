@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 from collections import Counter
 from urllib.parse import quote, urlsplit
 
@@ -71,7 +72,7 @@ def public_details(asset, *, show_path):
     return details
 
 
-def manual(store, db, allowed, body):
+def manual(store, db, allowed, body, *, search_text=False):
     """Return a single authorized manual source, respecting explicit locators first."""
     if INTERNAL in allowed:
         from . import portal
@@ -90,9 +91,21 @@ def manual(store, db, allowed, body):
             visible = by_collection(store, db, [INTERNAL])
             if filters:
                 visible = filter_assets(visible, filters, body.include_history)
+
+            def passage_match(query):
+                from .retrieval import ready
+
+                try:
+                    with store.connect(index=True) as idx:
+                        return portal.joint_evidence(idx, query, ready)
+                except sqlite3.DatabaseError:
+                    # Let the normal internal lookup report the unavailable
+                    # index. Never fall through to a different source or model.
+                    return True
+
             if visible and (
                 filters.keys() & {"path", "path_in_repo", "asset_id", "family", "filename"}
-                or portal.preferred(visible, body.q)
+                or portal.preferred(visible, body.q, passages=passage_match if search_text else None)
             ):
                 return INTERNAL
     return CENTER if preferred(store, db, allowed, body) else None

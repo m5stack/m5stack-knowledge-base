@@ -38,6 +38,24 @@ _GROUPS = (
     "macos mac 苹果电脑",
     "windows win",
     "android 安卓",
+    "图像 图片 配图 image images",
+    "视频 video",
+    "音频 audio",
+    "知识库",
+    "代理 proxy",
+    "代码 code",
+    "插件 extension extensions plugin plugins",
+    "抓取 爬取 抓网页",
+    "搜索 搜索引擎 检索 search",
+    "对话 聊天 问答 chat",
+    "培训",
+    "课件 幻灯片 slides",
+    "联网 上网 online",
+    "切换 换成 改成",
+    "写作 文案 写文档",
+    "编程 编码 写代码",
+    "注册 开通 申请",
+    "网址 url",
 )
 _EXPAND = {words[0]: words for words in map(str.split, _GROUPS)}
 _SAME = {name: key for key, names in _EXPAND.items() for name in names}
@@ -45,21 +63,27 @@ _ALIAS = re.compile(
     "|".join(rf"\b{w}\b" if w.isascii() else w for w in sorted(_SAME, key=lambda x: (-len(x), x))),
     re.ASCII,
 )
-_LOCAL = re.compile(r"内网|内部|公司|局域网|同事|员工|\b(?:intranet|internal)\b", re.ASCII)
+_LOCAL = re.compile(
+    r"内网|内部|公司|局域网|同事|员工|文档中心|企业内|团队私有|\b(?:intranet|internal|staff)\b",
+    re.ASCII,
+)
 _HARDWARE = re.compile(
     r"原理图|引脚|针脚|芯片|电压|尺寸|固件|烧录|开发板|数据手册|"
     r"\b(?:gpio|schematic|pinout|firmware|datasheet|psram)\b",
     re.ASCII,
 )
 _NOISE = re.compile(
-    r"请问|如何|怎么|什么|有哪些|哪里|在哪|一下|查找|帮我|使用|我们|需要|"
-    r"\b(?:how|to|do|does|i|can|the|a|an|for|on|in|is|with|of|and|use|using|where|please|set up|get)\b",
+    r"请问|如何|怎么|什么|有哪些|哪里|在哪|一下|查找|帮我|使用|我们|需不需要|需要|"
+    r"为什么|有没有|没有|能不能|可不可以|可以|我想|给我|一个|支持|直接|应该|"
+    r"\b(?:how|to|do|does|i|can|the|a|an|for|on|in|is|with|of|and|use|using|where|please|set up|get|"
+    r"my|your|what|are|which|work|from|find|make|add|enable|into|via|as)\b",
     re.ASCII,
 )
 _GENERIC = re.compile(
     r"ai|api|ide|mcp|sdk|https?|url|app|pc|os|ios|android|mac|macos|linux|windows|python|npm|pip|git|"
-    r"json|code|server|local|proxy|model|base|provider|service"
+    r"json|code|server|local|proxy|model|base|provider|service|github|v[0-9]+"
 )
+_IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII)
 _CLIENTS = {"桌面", "网页", "手机", "命令行"}
 _SYSTEMS = {"macos", "windows", "linux", "android", "ios"}
 _INTERFACES = {"api", "mcp", "sdk", "http", "https"}
@@ -118,9 +142,22 @@ class _Query:
         self.raw = fold(q)
         self.phrase = _phrase(q)
         text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
+        # Accept a space in a compound application name only when an authorized
+        # source actually spells it as one word. Keep two named apps independent.
+        self.labels = set().union(*(p.labels for p in self.pages))
+
+        def join(m):
+            left, right = m.groups()
+            name = left + right
+            if name in self.labels and left not in self.labels:
+                return name
+            return m[0]
+
+        text = _IDENTIFIER_PAIR.sub(join, text)
         self.words = _terms(text)
         self.names = _names(self.words)
         self.required = self.names | (self.words & _INTERFACES)
+        self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
         self.variants = [
             (self.words & group, group - self.words)
             for group in (_CLIENTS, _SYSTEMS)
@@ -155,43 +192,68 @@ class _Query:
                 return None
         if matched <= self.names and len(self.words - self.names) >= 2 and len(self.names) == 1:
             return None
+        if len(matched) == 1 and (
+            len(self.words) >= 6 or len(self.words) >= 4 and not matched & page.labels
+        ):
+            return None
         # A dedicated manual is stronger than an incidental mention in a
         # different service's setup instructions. A literal section is stronger
         # still, including when its outline number was omitted.
         named = self.names & page.labels
         clients = matched & page.labels & _CLIENTS
+        topic = matched & page.labels - self.names - _SYSTEMS - _CLIENTS
+        service = bool(
+            not self.names
+            and matched & {"密钥", "帐号", "api", "平台"}
+            and page.asset.get("role") == "service"
+        )
         section_match = len(section) if len(section) >= 3 and section in self.phrase else 0
         return (
             self.exact(page),
-            len(matched) + bool(named) + bool(clients) + bool(section_match),
+            len(matched) + bool(named) + bool(clients) + bool(section_match) + bool(topic),
             bool(section and section == self.phrase),
+            len(self.names & page.names) if topic else 0,
+            len(matched & page.title),
             section_match,
+            service,
             len(named),
             len(clients),
             -len(page.names - self.names) if named else 0,
-            self.local
-            and bool(matched & {"密钥", "帐号", "api", "平台"})
-            and page.asset.get("role") == "service",
             "教程" in self.words and page.asset.get("role") == "guide",
             len(matched & page.title) * 2 + len(matched & heading) * 2 + len(matched & page.labels),
             len(matched & body),
         )
 
 
-def preferred(assets: list[dict], q: str) -> bool:
-    """Route mixed searches using metadata only. Explicit collection filters take precedence."""
+def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
+    """Use visible labels, plus a joint evidence check for ambiguous text searches."""
     if not q.strip():
         return False
     query = _Query(assets, q)
-    if not query.pages or _HARDWARE.search(query.raw):
+    if not query.pages:
         return False
     if any(query.exact(p) for p in query.pages):
         return True
-    labels = set().union(*(p.labels for p in query.pages))
+    labels = query.labels
     unknown = query.names - labels
+    hardware = _HARDWARE.search(query.raw)
+    # An integration guide can name a second tool only in its instructions.
+    # For ambiguous tutorial requests, require co-located evidence for both
+    # names. The file-only path must never consult passage text.
+    if (
+        passages
+        and query.names
+        and (unknown or hardware or len(query.names) > 1)
+        and center_search.intent(q)
+        and any(query.words & p.title and len(query.words & p.labels) >= 2 for p in query.pages)
+        and passages(query)
+    ):
+        return True
+    if hardware:
+        return False
     if any(re.search("[0-9]", w) for w in unknown):
         return False
-    if query.local:
+    if query.local and not (knowledge._BRAND.search(query.raw) and "文档中心" in query.raw):
         return True
     if unknown:
         return False
@@ -201,14 +263,50 @@ def preferred(assets: list[dict], q: str) -> bool:
         names = {w for w in query.names if not knowledge._BRAND.fullmatch(w)}
         if any(not center_search.intent(name) for name in names):
             return True
-        cues = {"智能体", "技能", "密钥", "配置", "记忆", "代理", "客户端"} | _CLIENTS
+        cues = {
+            "智能体",
+            "技能",
+            "密钥",
+            "配置",
+            "记忆",
+            "代理",
+            "客户端",
+            "生图",
+            "抓取",
+            "图像",
+        } | _CLIENTS
         return bool(names and query.words & labels & cues)
     # A generic API, guide or installation query alone is ambiguous.
     hits = query.words & labels
+    if hits & {"技能", "配音", "生图", "抓取", "培训", "课件", "知识库"}:
+        return True
+    if "密钥" in query.words and query.words & {"复制", "注册", "分发", "切换", "api"}:
+        return True
+    if hits & {"图像", "视频", "音频"} and re.search(
+        r"生成|素材|配音|换个|背景|改图|制作|合成", query.raw
+    ):
+        return True
     if "记忆" in hits and re.search("长期|持久|历史|清除|保存|重置", query.raw):
         return True
-    subject = hits & {"智能体", "命令行", "桌面", "网页", "模型", "记忆", "ai", "平台", "客户端"}
-    return bool(subject and len(hits) > 1 or {"文档", "更新"} <= hits)
+    subject = hits & {
+        "智能体",
+        "命令行",
+        "桌面",
+        "网页",
+        "记忆",
+        "ai",
+        "平台",
+        "客户端",
+        "代理",
+        "联网",
+    }
+    return bool(
+        subject
+        and len(hits) > 1
+        or {"文档", "更新"} <= hits
+        or "模型" in hits
+        and hits & {"切换", "配置", "帐号", "教程", "插件", "api"}
+    )
 
 
 def _strongest(hits):
@@ -219,6 +317,12 @@ def _strongest(hits):
     # With many guides for the same client, one repeated name alone is
     # insufficient when a guide actually covers the requested action.
     return [item for rank, item in hits if rank[0] == exact and 2 * rank[1] > coverage]
+
+
+def joint_evidence(db, query, ready):
+    """Confirm the requested tools in a single accessible, indexed passage."""
+    usable = [p.asset for p in query.pages if ready(p.asset)]
+    return bool(usable and _rank(db, _Query(usable, query.raw)))
 
 
 def rank_files(assets: list[dict], q: str) -> list[dict]:

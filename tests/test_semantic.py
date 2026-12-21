@@ -163,6 +163,9 @@ def test_no_egress_from_private_sources_denied_requests_or_credentials(live, key
         "Board Seven 密钥为测试",
         "Board Seven 令牌为" + "kb_" + "A" * 48,
         "Board Seven 见https://example.org",
+        "Board Seven 公司账号操作",
+        "Board Seven 内网开发板固件",
+        "Board Seven internal instructions",
     ]:
         assert ask(client, q, retrieval="semantic")["retrieval"]["route"] == "local"
     assert ask(client, retrieval="local")["retrieval"]["route"] == "local"

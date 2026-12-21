@@ -237,3 +237,36 @@ def test_shared_brand_and_service_names_do_not_capture_public_manuals(db):
         "Azure Arduino",
     ):
         assert not portal.preferred([team], q)
+
+
+def test_compound_client_spelling_and_optional_supplier(db):
+    editor = add(db, "edit.md", "SketchFox 插件", "安装工作区工具。")
+    for q in ("Sketch Fox 插件安装", "GitHub SketchFox 插件"):
+        assert portal.preferred([editor], q)
+        assert (
+            portal.search(db, [editor], q, 5)["results"][0]["citation"]["asset_id"]
+            == editor["asset_id"]
+        )
+    assert not portal.preferred([editor], "Sketch Frog 插件")
+
+
+def test_mixed_tutorial_requires_joint_evidence_without_widening_metadata(db):
+    page = add(db, "setup.md", "SketchFox 安装教程", "打开 MoonPad，选择默认工作区。")
+    other = add(db, "alternate.md", "SketchFox 连接教程", "安装其他插件。")
+    q = "SketchFox 安装教程中如何设置 MoonPad"
+    check = lambda query: portal.joint_evidence(db, query, lambda page: True)
+    assert not portal.preferred([page], q)
+    assert not portal.preferred([other], q, passages=check)
+    assert portal.preferred([page, other], q, passages=check)
+    assert not portal.preferred(
+        [page, other], q, passages=lambda query: portal.joint_evidence(db, query, lambda p: p == other)
+    )
+
+
+def test_shared_terminology_or_a_single_action_does_not_establish_a_topic(db):
+    page = add(
+        db, "docs.md", "工具培训", "注册用户可以申请编辑权限。", aliases=["注册", "模型", "测试"]
+    )
+    assert not portal.preferred([page], "模型性能测试")
+    assert not portal.preferred([page], "M5Stack 文档中心快速入口与开发工具")
+    assert not portal.search(db, [page], "公司如何申请轨道升降机驾驶许可证", 2)["total"]

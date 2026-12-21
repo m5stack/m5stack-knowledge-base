@@ -146,7 +146,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             mode == "search"
             and not related
             and not body.attribute.strip()
-            and (guide := center.manual(store, db, allowed, body))
+            and (guide := center.manual(store, db, allowed, body, search_text=True))
         ):
             # A missing API, register or software build is not answered by
             # unrelated product claims and must not fall through to a model.
