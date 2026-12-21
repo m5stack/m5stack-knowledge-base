@@ -4,7 +4,8 @@ Set BASE_URL and KB_TOKEN_FILE, or choose --lan-readonly on a trusted HTTPS LAN.
 Supply the prepare directory with --snapshot. Both HTTP and MCP must see the
 same center, paginated files, and revision-pinned text. --originals also hashes
 the admitted file bytes over HTTP, without following upstream links or saving
-copies. The request budget is shared across all calls, including guest lookup.
+copies. Use --internal for a screened staff snapshot and the unified search
+surface. The request budget is shared across all calls, including guest lookup.
 
 The directory source_rev identifies the publication. A file's source_rev
 identifies its last change and can predate even the bundle's direct parents.
@@ -17,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -27,6 +29,7 @@ from pathlib import Path
 import httpx
 from fastapi import HTTPException
 
+from kb.center import INTERNAL, portal_url
 from kb.client.center import directory
 from kb.client.fetch_original import (
     FILES,
@@ -42,6 +45,7 @@ from kb.client.fetch_original import (
     verify_reader,
 )
 from kb.db import canonical, digest
+from ops import portal_source
 from ops.center_source import COLLECTION, load_bundle, read_page
 
 BATCH = 100
@@ -92,7 +96,18 @@ class Pin:
         return f"{FILES}/{self.asset_id}/original"
 
 
-def pair(http, tool, args):
+def pair(http, tool, args, *, internal=False):
+    if internal:
+        if tool == "docs_center":
+            query, key = {"mode": "catalog", "collections": [INTERNAL]}, "catalog"
+        elif tool == "find_files":
+            query, key = {"mode": "files", **args}, "files"
+        else:
+            query, key = {"read": args}, "read"
+        body = checked(http.post("/api/v1/search", json=query)).json()
+        other = metadata(http, True, "search", query)
+        require(canonical(body) == canonical(other), "http_mcp_disagree")
+        return body[key]
     if tool == "docs_center":
         body = checked(http.get("/api/v1/center")).json()
     elif tool == "find_files":
@@ -107,10 +122,12 @@ def pair(http, tool, args):
 
 
 def overview(http, bundle):
-    data = directory(pair(http, "docs_center", {}))
+    internal = isinstance(bundle, portal_source.Bundle)
+    name = INTERNAL if internal else COLLECTION
+    data = directory(pair(http, "docs_center", {}, internal=internal), name)
     facets = {name: Counter(getattr(page, name) for page in bundle.pages) for name in FACETS}
     expected = {
-        "collection": COLLECTION,
+        "collection": name,
         "source_rev": bundle.target,
         "coverage_sha256": digest(canonical(sorted((page.path, page.sha256) for page in bundle.pages))),
         "total": len(bundle.pages),
@@ -123,7 +140,9 @@ def overview(http, bundle):
 
 
 def check_public(data, page, path):
-    expected = {"collection": COLLECTION, "path": path, "sha256": page.sha256, "title": page.title}
+    internal = isinstance(page, portal_source.Page)
+    name = INTERNAL if internal else COLLECTION
+    expected = {"collection": name, "path": path, "sha256": page.sha256, "title": page.title}
     expected.update({k: getattr(page, k) for k in FACETS})
     match({"collection": data["collection"], **guide_fields(data)}, expected, "page_mismatch")
     redacted = page.original_sha256 is not None
@@ -131,12 +150,17 @@ def check_public(data, page, path):
     require("original_sha256" not in data, "private_metadata")
     if redacted:
         require("source_url" not in data, "private_metadata")
+    elif internal:
+        if origin := os.getenv("KB_PORTAL_ORIGIN"):
+            expected_url = portal_url(page.path, origin)
+            require(expected_url and data.get("source_url") == expected_url, "source_link_mismatch")
     else:
         require(data["source_url"] == page.source_url, "source_link_mismatch")
 
 
 def pin_file(row, page):
     check_public(row, page, page.path)
+    internal = isinstance(page, portal_source.Page)
     pin = Pin(row["doc_id"], row["asset_id"], row["revision"], row["source_rev"], row["size_bytes"])
     require(ID.fullmatch(pin.doc_id) and ID.fullmatch(pin.asset_id), "invalid_identifier")
     require(type(pin.revision) is int and 1 <= pin.revision < 2**63, "invalid_revision")
@@ -145,8 +169,8 @@ def pin_file(row, page):
     match(
         row,
         {
-            "path_in_repo": "static/" + page.path,
-            "source": COLLECTION,
+            "path_in_repo": ("doc/" if internal else "static/") + page.path,
+            "source": INTERNAL if internal else COLLECTION,
             "kind": "document",
             "current_revision": pin.revision,
             "availability": "available",
@@ -159,17 +183,18 @@ def pin_file(row, page):
 
 
 def enumerate_files(http, bundle, generation, counts):
+    internal = isinstance(bundle, portal_source.Bundle)
     expected = {page.path: page for page in bundle.pages}
     pins = {}
     docs, assets, cursors = set(), set(), set()
     query = {
-        "collections": [COLLECTION],
+        "collections": [INTERNAL if internal else COLLECTION],
         "filters": {"kind": "document"},
         "selection": "list",
         "limit": BATCH,
     }
     while True:
-        data = pair(http, "find_files", query)
+        data = pair(http, "find_files", query, internal=internal)
         match(
             data,
             {"outcome": "found", "total": len(expected), "catalog_generation": generation},
@@ -208,6 +233,7 @@ def enumerate_files(http, bundle, generation, counts):
 
 
 def verify_text(http, page, pin, raw, counts):
+    internal = isinstance(page, portal_source.Page)
     # Text offsets count Unicode characters after BOM and newline normalization.
     # The file and citation hashes still refer to the admitted raw byte stream.
     text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
@@ -215,7 +241,7 @@ def verify_text(http, page, pin, raw, counts):
     identity = {"doc_id": pin.doc_id, "revision": pin.revision, "asset_id": pin.asset_id}
     offset, line = 0, 1
     while offset < len(text):
-        data = pair(http, "read", {**identity, "offset": offset, "limit": CHUNK})
+        data = pair(http, "read", {**identity, "offset": offset, "limit": CHUNK}, internal=internal)
         part = text[offset : offset + CHUNK]
         stop = offset + len(part)
         match(
@@ -230,7 +256,7 @@ def verify_text(http, page, pin, raw, counts):
         )
         require(data["text"] == part, "text_mismatch")
         cite = data["citation"]
-        check_public(cite, page, "static/" + page.path)
+        check_public(cite, page, ("doc/" if internal else "static/") + page.path)
         match(
             cite,
             {
@@ -263,7 +289,7 @@ def verify_original(http, page, pin):
     require(size == pin.size_bytes and sha.hexdigest() == page.sha256, "original_mismatch")
 
 
-def inspect_center(http, folder, *, lan_readonly, originals, qps):
+def inspect_center(http, folder, *, lan_readonly, originals, qps, internal=False):
     counts = {
         "overview_pairs": 0,
         "find_pairs": 0,
@@ -283,7 +309,7 @@ def inspect_center(http, folder, *, lan_readonly, originals, qps):
     hooks.append(pace)
     stage = "snapshot"
     try:
-        bundle = load_bundle(folder)
+        bundle = portal_source.load_bundle(folder) if internal else load_bundle(folder)
         counts["expected"] = len(bundle.pages)
         if lan_readonly:
             stage = "identity"
@@ -296,7 +322,7 @@ def inspect_center(http, folder, *, lan_readonly, originals, qps):
         for page in bundle.pages:
             stage = "source"
             pin = pins[page.path]
-            raw = read_page(folder, page)
+            raw = portal_source.read_page(folder, page) if internal else read_page(folder, page)
             require(len(raw) == pin.size_bytes, "file_size_mismatch")
             counts["raw_bytes"] += len(raw)
             counts["redacted"] += int(page.original_sha256 is not None)
@@ -349,6 +375,9 @@ def main(argv=None):
     parser.add_argument(
         "--originals", action="store_true", help="Also stream and hash every admitted file"
     )
+    parser.add_argument(
+        "--internal", action="store_true", help="Check internal-docs via unified search"
+    )
     lan_option(parser)
     args = parser.parse_args(argv)
     if not math.isfinite(args.qps) or args.qps <= 0 or not math.isfinite(1 / args.qps):
@@ -363,6 +392,7 @@ def main(argv=None):
                 http,
                 args.snapshot,
                 lan_readonly=args.lan_readonly,
+                internal=args.internal,
                 originals=args.originals,
                 qps=args.qps,
             )

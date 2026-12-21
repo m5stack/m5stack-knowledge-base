@@ -1,0 +1,237 @@
+"""One entry point, separate scopes and exact evidence for each caller."""
+
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import pytest
+from fastapi import HTTPException
+
+from kb import indexes, knowledge, recovery, semantic, vectors, worker
+from kb.app import create_app
+from kb.center import CENTER, INTERNAL, portal_url
+from kb.client import fetch_original
+from kb.db import transaction
+from kb.originals import publish, stage
+from tests.test_center_api import BODY, GUIDE, item, tool
+from tests.test_lan import HOST, session
+from tests.test_models import seed
+
+URL = "/api/v1/search"
+ORIGIN = "http://manuals.example.test:9000"
+PORTAL = "Orbit/安装 1.md"
+STAFF = "# Orbit 安装指南\n\n## Windows 安装\n\n打开启动程序，在设置中选择工作区。\n"
+SPEC = "# Magnolia\n\n## 规格参数\n\n| 参数 | 说明 |\n| --- | --- |\n| 产品重量 | 32g |\n"
+
+
+def publish_docs(store):
+    with store.connect() as db, transaction(db):
+        db.executemany(
+            "INSERT INTO collections VALUES(?, 'sync', 1)",
+            [(INTERNAL,), (CENTER,), ("shapes",)],
+        )
+        for i, (path, text) in enumerate(
+            [
+                (PORTAL, STAFF),
+                ("Orbit/config.md", "# Orbit 配置\n\n复制 [REDACTED] 到专用输入框。"),
+            ]
+        ):
+            meta = {
+                "source": INTERNAL,
+                "repo": INTERNAL,
+                "source_rev": "e" * 40,
+                "path": path,
+                "path_in_repo": "doc/" + path,
+                "family": "Orbit",
+                "title": text.splitlines()[0][2:],
+                "locale": "zh_CN",
+                "role": "tutorial",
+            }
+            if i:
+                meta["original_sha256"] = "d" * 64
+            publish(db, INTERNAL, f"staff-{i}", meta, stage(store, path, text.encode()))
+        for name in ("Magnolia", "Jasmine"):
+            path = name + ".step"
+            publish(
+                db,
+                "shapes",
+                name,
+                {"path": path, "kind": "design_source", "role": "mechanical", "product": name},
+                stage(store, path, b"ISO-10303-21;\nEND-ISO-10303-21;"),
+            )
+    item(store, GUIDE, BODY, related_products=["Magnolia"])
+    assert worker.run(store, once=True)["ready"] == 3
+
+
+@pytest.fixture
+def site(store, admin, monkeypatch):
+    seed(store, SPEC, product="Magnolia")
+    publish_docs(store)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"products-docs,{CENTER},{INTERNAL},shapes")
+    monkeypatch.setenv("KB_PORTAL_ORIGIN", ORIGIN)
+    with session(create_app(store)) as client:
+        yield client
+
+
+def ask(http, **args):
+    response = http.post(URL, json=args)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data == tool(http, "search", **args)
+    return data
+
+
+def test_question_only_and_scoped_context(site, store, monkeypatch):
+    def external(*args, **kwargs):
+        pytest.fail("Guide or file unexpectedly reached product models")
+
+    monkeypatch.setattr(semantic, "apply", external)
+    hit = ask(site, q="Orbit 在 Windows 上怎么安装", context_chars=500)
+    assert hit["retrieval"]["reason"] == "internal_docs"
+    row = hit["results"][0]
+    cite = row["citation"]
+    assert cite["path"] == "doc/" + PORTAL
+    assert cite["collection"] == INTERNAL and cite["source_url"] == ORIGIN + "/docs/" + quote(PORTAL)
+    assert "工作区" in row["context"]["text"]
+    assert row["context"]["citation"]["sha256"] == cite["sha256"]
+    pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
+    text = ask(site, read={**pin, "limit": 1200})["read"]
+    assert text == tool(site, "read", **pin, limit=1200)
+    assert text["text"] == STAFF
+    assert site.post(URL, json={"read": {**pin, "asset_id": "wrong"}}).status_code == 409
+    assert ask(site, q="Magnolia Arduino 快速上手")["results"][0]["citation"]["collection"] == CENTER
+    files = ask(site, q="Magnolia.step")["files"]
+    assert files == tool(site, "find_files", q="Magnolia.step")
+    assert files["results"][0]["path"] == "Magnolia.step"
+    with store.connect() as db:
+        settings = SimpleNamespace(collections=[INTERNAL, CENTER, "products-docs"])
+        assert vectors.allowed_sources(db, settings) == {"products-docs"}
+
+
+def test_one_request_includes_files_and_keeps_fact_conditions(site):
+    content = ask(site, q="Magnolia 的产品重量是多少")
+    assert content["results"][0]["value"] == "32g"
+    facts = ask(site, q="Magnolia 的产品重量是多少", mode="facts")
+    assert facts == tool(site, "facts", q="Magnolia 的产品重量是多少")
+    for args in (
+        {"q": "Magnolia 的产品重量是多少，再给我 Magnolia.step"},
+        {"q": "Magnolia 的产品重量是多少，同时查找结构文件"},
+        {"q": "Magnolia 的产品重量是多少", "files": {"q": "Magnolia.step"}},
+    ):
+        data = ask(site, **args)
+        assert data["results"] == content["results"]
+        selected = data["files"]
+        assert selected["outcome"] == "found" and selected["total"] == 1
+        assert selected["results"][0]["path"] == "Magnolia.step"
+
+
+def test_discovery_copies_and_catalog_cursors(site):
+    directory = ask(site, mode="catalog", collections=[INTERNAL])["catalog"]
+    assert directory["total"] == directory["indexed"] == 2
+    assert directory["redacted"] == 1 and directory["facets"]["family"] == {"Orbit": 2}
+    assert ask(site, mode="catalog", collections=[CENTER])["catalog"] == tool(site, "docs_center")
+    args = {"q": "Orbit", "mode": "files", "collections": [INTERNAL], "selection": "list", "limit": 1}
+    first = ask(site, **args)["files"]
+    second = ask(site, **args, cursor=first["next_cursor"])["files"]
+    rows = first["results"] + second["results"]
+    assert len({r["asset_id"] for r in rows}) == 2
+    redacted = next(r for r in rows if r.get("redacted"))
+    assert "source_url" not in redacted and "original_sha256" not in redacted
+    assert fetch_original.guide_fields(redacted)["redacted"] is True
+    assert fetch_original.guide_fields(next(r for r in rows if not r.get("redacted")))[
+        "source_url"
+    ].startswith(ORIGIN)
+    with pytest.raises(fetch_original.Failure):
+        fetch_original.guide_fields({**redacted, "source_url": ORIGIN + "/docs/Orbit/config.md"})
+    with pytest.raises(fetch_original.Failure):
+        fetch_original.guide_fields({**rows[0], "source_url": "javascript:alert(1)"})
+    assert (
+        site.post(URL, json={**args, "q": "changed", "cursor": first["next_cursor"]}).status_code == 409
+    )
+
+
+def test_grants_are_checked_per_operation(site, key):
+    file_key = key(scopes=["files.read"], files_collections=["shapes"])
+    text_key = key(scopes=["text.read"], text_collections=[INTERNAL])
+    spec_key = key(scopes=["search"], search_collections=["products-docs"])
+    for h in (file_key, text_key, spec_key):
+        tools = site.post(
+            "/mcp", headers=h, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        ).json()["result"]["tools"]
+        assert "search" in {t["name"] for t in tools}
+    assert site.post(URL, headers=file_key, json={"q": "Magnolia.step"}).json()["files"]["total"] == 1
+    assert site.post(URL, headers=file_key, json={"q": "Magnolia 产品重量"}).status_code == 403
+    cite = ask(site, q="Orbit 安装指南")["results"][0]["citation"]
+    pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
+    assert site.post(URL, headers=text_key, json={"read": pin}).json()["read"]["text"] == STAFF
+    for args in [
+        {"q": "Orbit 安装指南", "collections": [INTERNAL]},
+        {"collections": [INTERNAL], "mode": "catalog"},
+        {"q": "Magnolia", "mode": "files"},
+        {"q": "Magnolia", "files": {"q": "Magnolia.step"}},
+        {"read": pin},
+        {"q": "Magnolia", "context_chars": 600},
+    ]:
+        r = site.post(URL, headers=spec_key, json=args)
+        assert r.status_code == 403 and "Orbit" not in r.text
+        m = site.post(
+            "/mcp",
+            headers=spec_key,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "search", "arguments": args},
+            },
+        ).json()["result"]
+        assert m["isError"] and m["structuredContent"]["status"] == 403
+
+
+def test_portal_search_never_converts_examples_to_facts(site, store):
+    assert not ask(site, mode="facts", collections=[INTERNAL], q="Orbit 重量")["results"]
+    assert recovery.rebuild(store)["ready"] == 4
+    with store.connect() as db, store.connect(index=True) as index:
+        rows = indexes.inventory(db)
+        indexes.validate(index, rows, knowledge.PARSER_VERSION)
+        with pytest.raises(HTTPException, match="Incomplete full-text"), transaction(index):
+            index.execute("DELETE FROM portal_fts")
+            indexes.validate(index, rows, knowledge.PARSER_VERSION)
+    assert ask(site, q="Orbit 安装指南")["total"] >= 1
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "",
+        None,
+        "javascript:evil",
+        "http://user@host",
+        "https://host/foo",
+        "https://host:0",
+        "https://host:99999",
+        "https://host#hash",
+        "https://host?x",
+        "https://host\\evil",
+    ],
+)
+def test_origin_safety(origin):
+    assert portal_url(PORTAL, origin) is None
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"mode": "catalog"},
+        {"mode": "catalog", "collections": [INTERNAL, CENTER]},
+        {"mode": "read", "q": "Orbit"},
+        {"read": {"doc_id": "a", "revision": 1}, "q": "Orbit"},
+        {"mode": "files", "q": "Orbit", "attribute": "weight"},
+        {"mode": "files", "q": "Orbit", "files": {"q": "other"}},
+        {"mode": "facts", "q": "Orbit", "related": True},
+        {"q": "Orbit", "context_chars": 4001},
+        {"mode": "search", "cursor": "unrelated", "q": "Orbit"},
+    ],
+)
+def test_conflicting_options_are_rejected(site, args):
+    assert site.post(URL, json=args).status_code == 400

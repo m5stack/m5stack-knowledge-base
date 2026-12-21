@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import re
 from collections import Counter
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .db import consistent_read
 
 CENTER = "docs-center"
+INTERNAL = "internal-docs"
+GUIDES = frozenset({CENTER, INTERNAL})
 DIRECTORIES = {
     "json/start_page_cn.json": ("zh_CN", "start", "zh_CN/start"),
     "json/start_page_en.json": ("en", "start", "en/start"),
@@ -30,15 +34,68 @@ def source_url(path):
     return "https://docs.m5stack.com/" + route
 
 
+def portal_url(path, origin):
+    """Build a portal link from deployment configuration, never from the Markdown."""
+    if (
+        not isinstance(origin, str)
+        or not re.fullmatch(r"https?://[a-zA-Z0-9.\-:\[\]]+/?", origin)
+        or not path.endswith(".md")
+        or not path.isprintable()
+        or "\\" in path
+        or any(p in {"", ".", ".."} for p in path.split("/"))
+    ):
+        return None
+    try:
+        parts = urlsplit(origin)
+        if parts.port == 0 or not parts.hostname or parts.netloc.endswith(":"):
+            return None
+    except ValueError:
+        return None
+    return origin.rstrip("/") + "/docs/" + quote(path, safe="/")
+
+
 def public_details(asset, *, show_path):
     """Never follow a document-supplied URL. A scrubbed record is a copy."""
     details = {k: asset[k] for k in ("role", "family", "title", "locale") if asset.get(k)}
     path = asset["path"]
     if asset.get("original_sha256"):
         details["redacted"] = True
-    elif show_path and (url := source_url(path)):
-        details["source_url"] = url
+    elif show_path:
+        url = (
+            portal_url(path, os.getenv("KB_PORTAL_ORIGIN"))
+            if asset.get("collection") == INTERNAL
+            else source_url(path)
+        )
+        if url:
+            details["source_url"] = url
     return details
+
+
+def manual(store, db, allowed, body):
+    """Return a single authorized manual source, respecting explicit locators first."""
+    if INTERNAL in allowed:
+        from . import portal
+        from .catalog import filter_assets
+        from .files import by_collection
+
+        filters = body.filters
+        if len(allowed) == 1 or filters.get("source") == INTERNAL or filters.get("repo") == INTERNAL:
+            return INTERNAL
+        if filters.get("kind", "document") == "document" and not filters.keys() & {
+            "sku",
+            "product",
+            "hardware_version",
+            "subject",
+        }:
+            visible = by_collection(store, db, [INTERNAL])
+            if filters:
+                visible = filter_assets(visible, filters, body.include_history)
+            if visible and (
+                filters.keys() & {"path", "path_in_repo", "asset_id", "family", "filename"}
+                or portal.preferred(visible, body.q)
+            ):
+                return INTERNAL
+    return CENTER if preferred(store, db, allowed, body) else None
 
 
 def preferred(store, db, allowed, body):
@@ -75,22 +132,24 @@ def preferred(store, db, allowed, body):
 
 
 @consistent_read
-def overview(store, db, user, *, snapshot):
+def overview(store, db, user, collection=CENTER, *, snapshot):
     """Discover only the current, authorized tree. This call reads no page body."""
     from .files import by_collection
     from .retrieval import ready
 
-    user.restrict("search", [CENTER])
+    if collection not in GUIDES:
+        raise ValueError("Unknown documentation source")
+    user.restrict("search", [collection])
     head = db.execute(
         "SELECT source_rev,coverage,created_at FROM snapshots WHERE collection=? AND source=? ORDER BY rowid DESC LIMIT 1",
-        (CENTER, CENTER),
+        (collection, collection),
     ).fetchone()
-    rows = by_collection(store, db, [CENTER])
+    rows = by_collection(store, db, [collection])
     counts = {}
     for key in ("locale", "role", "family"):
         counts[key] = dict(sorted(Counter(r[key] for r in rows if r.get(key)).items()))
     return {
-        "collection": CENTER,
+        "collection": collection,
         "source_rev": head["source_rev"] if head else None,
         "coverage_sha256": head["coverage"] if head else None,
         "published_at": head["created_at"] if head else None,

@@ -14,7 +14,7 @@ from . import center, knowledge, semantic, titles, variants
 from .access import Collection, Model, Short
 from .catalog import _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
-from .files import Query, by_collection, link
+from .files import FileQuery, Query, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes
 from .parsers_facts import LABELS, requested_keys
 from .worker import reindex
@@ -42,6 +42,18 @@ class TextRequest(Model):
     asset_id: Short | None = None
 
 
+class UnifiedQuery(SearchQuery):
+    """Start with q alone. Advanced options reuse the dedicated read contracts."""
+
+    mode: Literal["auto", "search", "files", "facts", "read", "catalog"] = "auto"
+    files: FileQuery | None = None
+    read: TextRequest | None = None
+    context_chars: int | None = Field(default=None, ge=1, le=4000, strict=True)
+    selection: Literal["one", "list"] | None = None
+    cursor: Short | None = None
+    evidence_collections: list[Collection] | None = Field(default=None, min_length=1, max_length=128)
+
+
 class IndexRequest(Model):
     collection: Collection | None = None
     doc_id: Short | None = None
@@ -54,7 +66,7 @@ def enrich(db, user, citation, asset):
     show_path = db.execute(
         "SELECT show_path FROM collections WHERE id=?", (asset["collection"],)
     ).fetchone()[0]
-    if asset["collection"] == center.CENTER:
+    if asset["collection"] in center.GUIDES:
         citation.update(center.public_details(asset, show_path=show_path))
     if show_path:
         citation["path"] = asset.get("path_in_repo") or asset["path"]
@@ -70,14 +82,17 @@ def ready(asset):
     )
 
 
-def _guides(store, db, user, body, snapshot):
-    from . import center_search
+def _guides(store, db, user, body, snapshot, collection):
+    if collection == center.INTERNAL:
+        from . import portal as engine
+    else:
+        from . import center_search as engine
 
-    rows = filter_assets(by_collection(store, db, [center.CENTER]), body.filters, body.include_history)
+    rows = filter_assets(by_collection(store, db, [collection]), body.filters, body.include_history)
     candidates = {r["asset_id"]: r for r in rows if ready(r)}
     try:
         with store.connect(index=True) as idx:
-            result = center_search.search(idx, list(candidates.values()), body.q.strip(), body.limit)
+            result = engine.search(idx, list(candidates.values()), body.q.strip(), body.limit)
             titles.score(idx, body.q, result["results"], knowledge._tokens)
     except sqlite3.DatabaseError:
         result = {
@@ -96,7 +111,9 @@ def _guides(store, db, user, body, snapshot):
         enrich(db, user, cite, asset)
     result.update(
         resolved_filters=body.filters,
-        retrieval=semantic.local(body.retrieval, "docs_center"),
+        retrieval=semantic.local(
+            body.retrieval, "internal_docs" if collection == center.INTERNAL else "docs_center"
+        ),
         index_status=Counter(
             r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
         ),
@@ -122,19 +139,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
     index_generation = snapshot.index
-    if center.CENTER in allowed:
+    if center.GUIDES.intersection(allowed):
         # Tutorials are evidence for instructions. Code examples, sample
         # credentials and threshold values cannot establish a hardware fact.
         if (
             mode == "search"
             and not related
             and not body.attribute.strip()
-            and center.preferred(store, db, allowed, body)
+            and (guide := center.manual(store, db, allowed, body))
         ):
             # A missing API, register or software build is not answered by
             # unrelated product claims and must not fall through to a model.
-            return _guides(store, db, user, body, snapshot)
-        allowed = [name for name in allowed if name != center.CENTER]
+            return _guides(store, db, user, body, snapshot, guide)
+        allowed = [name for name in allowed if name not in center.GUIDES]
     visible = by_collection(store, db, allowed)
     rows = filter_assets(visible, body.filters, body.include_history)
     series = knowledge.series_in_query(rows, body.q)
@@ -349,8 +366,12 @@ def register_retrieval(app, store):
             return search(store, db, req.state.identity, body, mode)
 
     @router.post("/search")
-    def query_search(req: Request, body: SearchQuery):
-        return ask(req, body)
+    def query_search(req: Request, body: UnifiedQuery):
+        from .unified import lookup
+
+        req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
+        with store.connect() as db:
+            return lookup(store, db, req.state.identity, body)
 
     @router.post("/facts")
     def query_facts(req: Request, body: ContentQuery):

@@ -21,8 +21,8 @@ from .fetch_original import (
 )
 
 
-def directory(data):
-    if data["collection"] != "docs-center":
+def directory(data, collection="docs-center"):
+    if data["collection"] != collection:
         raise Failure("invalid_response")
     result = {"collection": data["collection"]}
     for k in ("total", "indexed", "redacted", "catalog_generation", "index_generation"):

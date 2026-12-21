@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS chunks(
 CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id,line_start);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_fts USING fts5(title, heading, body);
+CREATE VIRTUAL TABLE IF NOT EXISTS portal_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_terms USING fts5(heading,body,detail=column);
 CREATE TABLE IF NOT EXISTS facts(
     asset_id TEXT NOT NULL, product TEXT NOT NULL, key TEXT NOT NULL,
@@ -79,12 +80,20 @@ def _tokens(text: str) -> list[str]:
     return tokens
 
 
+def _table(asset):
+    # Private manuals must not affect public document scores or model inputs.
+    return {"docs-center": "center_fts", "internal-docs": "portal_fts"}.get(
+        asset.get("collection"), "chunks_fts"
+    )
+
+
 def discard(db: sqlite3.Connection, sid: str) -> None:
     db.execute("DELETE FROM title_seals WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM table_headers WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM center_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
+    db.execute("DELETE FROM portal_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute(
         "DELETE FROM center_terms WHERE rowid=(SELECT min(id) FROM chunks WHERE asset_id=?)", (sid,)
     )
@@ -107,7 +116,7 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
     fields = {f.line: f.attribute for f in parsed.facts if f.origin == "spec"}
     heading_lines = {n for n, _, _ in parsed.headings}
     length = 0
-    fts = "center_fts" if asset.get("collection") == "docs-center" else "chunks_fts"
+    fts = _table(asset)
     first = None
     sections, content = set(), set()
     for passage in parsed.passages:
@@ -399,11 +408,10 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
         # On common words filtering *after* a global FTS match makes product
         # lookups scan every instructional page. Keep the same authorized
         # statistics and citations with independent posting lists.
-        fts = (
-            "center_fts"
-            if assets and all(a.get("collection") == "docs-center" for a in assets.values())
-            else "chunks_fts"
-        )
+        scopes = {_table(a) for a in assets.values()}
+        if len(scopes) > 1:
+            raise ValueError("Search each documentation index separately")
+        fts = next(iter(scopes), "chunks_fts")
         rows = db.execute(
             f"""
             SELECT c.*, {fts}.title, {fts}.heading AS h_tokens, {fts}.body

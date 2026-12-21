@@ -139,8 +139,10 @@ def guard_output(http, result):
 
 
 def guide_fields(row):
-    """Only expose the canonical public link of a non-redacted documentation page."""
-    if row.get("collection") != "docs-center":
+    """Validate a manual link as metadata only. Never fetch it or forward credentials."""
+    from ..center import GUIDES, INTERNAL, portal_url, source_url
+
+    if row.get("collection") not in GUIDES:
         return {}
     result = {}
     for key in ("title", "locale", "role", "family", "path", "path_in_repo", "source_rev", "sha256"):
@@ -154,10 +156,15 @@ def guide_fields(row):
             raise Failure("invalid_response")
         result["redacted"] = row["redacted"]
     if "source_url" in row:
-        path = result.get("path_in_repo", result.get("path", "")).removeprefix("static/")
-        from ..center import source_url
-
-        if result.get("redacted") or not source_url(path) or row["source_url"] != source_url(path):
+        url = row["source_url"]
+        if result.get("redacted") or not isinstance(url, str):
+            raise Failure("invalid_response")
+        path = result.get("path_in_repo", result.get("path", ""))
+        if row.get("collection") == INTERNAL:
+            expected = portal_url(path.removeprefix("doc/"), url.partition("/docs/")[0])
+        else:
+            expected = source_url(path.removeprefix("static/"))
+        if not expected or url != expected:
             raise Failure("invalid_response")
         result["source_url"] = row["source_url"]
     return result
@@ -258,6 +265,10 @@ def find(http, args):
         if k not in {"command", "mcp", "lan_readonly"} and v is not None
     }
     body = metadata(http, args.mcp, "find_files", query)
+    return file_results(body)
+
+
+def file_results(body):
     if (
         body["outcome"] not in {"found", "ambiguous", "not_found"}
         or type(body["total"]) is not int

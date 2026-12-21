@@ -21,6 +21,7 @@ from .fetch_original import (
     checked,
     client,
     configuration_error,
+    file_results,
     find,
     guard_output,
     guide_fields,
@@ -203,7 +204,7 @@ def content(http, args):
         or type(body["total"]) is not int
         or not isinstance(body["results"], list)
         or body["total"] < len(body["results"])
-        or (body["outcome"] in {"found", "conflict"} and not body["results"])
+        or (body["outcome"] in {"found", "conflict"} and not body["results"] and "files" not in body)
     ):
         raise Failure("invalid_response")
     result = {
@@ -211,6 +212,13 @@ def content(http, args):
         "total": body["total"],
         "results": [evidence(row) for row in body["results"]],
     }
+    if "files" in body:
+        returned = file_results(body["files"])
+        if len(returned["results"]) > args.limit:
+            raise Failure("invalid_response")
+        if returned["total"] > len(returned["results"]):
+            returned["truncated"] = True
+        result["files"] = returned
     if "retrieval" in body:
         result["retrieval"] = routing(body["retrieval"])
         if args.retrieval and result["retrieval"]["requested"] != args.retrieval:
@@ -317,6 +325,8 @@ def main(argv=None):
         return configuration_error(args.lan_readonly)
     with http:
         result = {"content": branch(http, args, content)}
+        if "files" in result["content"]:
+            result["files"] = result["content"].pop("files")
         if args.files is not None:
             result["files"] = branch(http, args, files)
     print(json.dumps(result, ensure_ascii=False, indent=2))

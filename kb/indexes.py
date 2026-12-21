@@ -81,6 +81,9 @@ def validate(idx, rows, parser):
     check_center = idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_fts'").fetchone()
     centers = [key for key, row in rows.items() if row.get("collection") == "docs-center"]
     check(check_center or not centers, 409, "Missing documentation index")
+    portal = [key for key, row in rows.items() if row.get("collection") == "internal-docs"]
+    check_portal = idx.execute("SELECT 1 FROM sqlite_master WHERE name='portal_fts'").fetchone()
+    check(check_portal or not portal, 409, "Missing internal document index")
     has_terms = idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_terms'").fetchone()
     check(has_terms or not centers, 409, "Missing documentation page index")
     if has_terms:
@@ -97,15 +100,19 @@ def validate(idx, rows, parser):
             409,
             "Incomplete documentation page index",
         )
-    for name, op in (("chunks_fts", "NOT IN"), ("center_fts", "IN")):
-        if name == "center_fts" and not check_center:
-            continue  # an index built before the documentation collection
+    for name, op, scope, present in (
+        ("chunks_fts", "NOT IN", centers + portal, True),
+        ("center_fts", "IN", centers, check_center),
+        ("portal_fts", "IN", portal, check_portal),
+    ):
+        if not present:
+            continue  # Pre-upgrade backups without this collection.
         expected = f"SELECT id FROM chunks WHERE asset_id {op} (SELECT value FROM json_each(?))"
         check(
             idx.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
-            == idx.execute(f"SELECT count(*) FROM ({expected})", (canonical(centers),)).fetchone()[0]
+            == idx.execute(f"SELECT count(*) FROM ({expected})", (canonical(scope),)).fetchone()[0]
             and not idx.execute(
-                f"{expected} EXCEPT SELECT rowid FROM {name} LIMIT 1", (canonical(centers),)
+                f"{expected} EXCEPT SELECT rowid FROM {name} LIMIT 1", (canonical(scope),)
             ).fetchone(),
             409,
             "Incomplete full-text index",
@@ -120,6 +127,8 @@ def seal(target, rows, parser):
             idx.execute("INSERT INTO center_fts(center_fts) VALUES('integrity-check')")
         if idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_terms'").fetchone():
             idx.execute("INSERT INTO center_terms(center_terms) VALUES('integrity-check')")
+        if idx.execute("SELECT 1 FROM sqlite_master WHERE name='portal_fts'").fetchone():
+            idx.execute("INSERT INTO portal_fts(portal_fts) VALUES('integrity-check')")
         check(idx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0, 409, "Index is busy")
     report = {
         "schema": 1,

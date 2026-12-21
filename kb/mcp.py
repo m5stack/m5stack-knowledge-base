@@ -7,7 +7,7 @@ from pydantic import Field
 
 from . import __version__
 from .access import Collection, Model, Short
-from .center import CENTER, overview
+from .center import CENTER, INTERNAL, overview
 from .db import canonical, digest
 from .files import (
     Directory,
@@ -20,8 +20,9 @@ from .files import (
     project,
     write,
 )
-from .retrieval import ContentQuery, SearchQuery, TextRequest, read, search
+from .retrieval import ContentQuery, TextRequest, UnifiedQuery, read, search
 from .rules import RulesQuery, applicable_rules
+from .unified import lookup
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 
@@ -75,9 +76,11 @@ TOOLS = {
     ),
     "search": (
         "search",
-        SearchQuery,
+        UnifiedQuery,
         (
-            "Search visible evidence. Cite immutable revisions. On ambiguous, ask for clarification. "
+            "Start here. Send just q to find specifications, manuals or files. Read results for evidence "
+            "and files.results for downloads. Use context_chars for surrounding text, or pass a pinned "
+            "read object to revisit an exact revision. Cite immutable revisions. On ambiguous, ask for clarification. "
             "Respect missing evidence and conflicts. Verify any review_required result against "
             "the source, even a fact supporting a second reading. Check structured_coverage for "
             "fields still missing typed values. After missing evidence, "
@@ -125,6 +128,8 @@ def list_tools(store, user):
     tools = []
     for name, (scope, schema, desc) in TOOLS.items():
         allowed = writable if scope == "write" else user.allowed(scope)
+        if name == "search":
+            allowed = allowed | user.allowed("files.read") | user.allowed("text.read")
         if name == "docs_center" and CENTER not in allowed:
             continue
         if not allowed or (name == "applicable_rules" and "rules" not in allowed):
@@ -138,10 +143,15 @@ def list_tools(store, user):
                     choice["items"]["enum"] = sorted(allowed)
         if name == "list_files":
             args["properties"]["collection"]["enum"] = sorted(allowed)
+        if name == "search" and INTERNAL in user.allowed("search"):
+            desc += (
+                ' For internal services or tutorials, use q alone or collections=["internal-docs"].'
+                ' Use mode="catalog" and that collection to check the latest snapshot.'
+            )
         if CENTER in allowed:
             if name == "search":
                 desc += (
-                    ' For services, tutorials, register manuals or downloads, set collections=["docs-center"].'
+                    ' For public device tutorials, register manuals or downloads, set collections=["docs-center"].'
                     " Call docs_center for locale, role and family filters. For software downloads, "
                     "use family=download with locale=multi. Use the read tool for surrounding steps."
                 )
@@ -163,10 +173,13 @@ def list_tools(store, user):
 
 def invoke(store, db, user, name, arguments, req):
     scope, schema, _ = TOOLS[name]
-    user.require(scope)
+    if name != "search":
+        user.require(scope)
     if name == "applicable_rules":
         user.restrict("search", ["rules"])
     body = schema.model_validate(arguments)
+    if name == "search":
+        return lookup(store, db, user, body)
     if name == "docs_center":
         return overview(store, db, user)
     if name == "write_document":
