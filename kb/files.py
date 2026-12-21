@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center, media
+from . import center, media, uiflow_examples
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import CatalogView, _skus, _spelling, filter_assets, resolve_query, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
@@ -336,8 +336,13 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     # catalog checks. A guide merely mentioning its stems is not that file.
     literal = named_file(query.q)
     attachment = not literal and media.media_terms(query.q)
-    guide = None if literal or attachment else center.manual(store, db, allowed, query)
-    if guide:
+    example = uiflow_examples.request(query.q)
+    guide = None if literal or attachment or example else center.manual(store, db, allowed, query)
+    if example:
+        allowed = [name for name in allowed if name == media.UIFLOW]
+        assets = by_collection(store, db, allowed, indexed=True)
+        result = uiflow_examples.select(assets, raw, example)
+    elif guide:
         if guide == center.INTERNAL:
             from .portal import rank_files
         else:
@@ -366,7 +371,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             media.order_attachments(result, query.q)
         if result["outcome"] == "ambiguous" and not query.include_history and query.selection != "list":
             media.same_original(result)
-    if result["outcome"] == "not_found" and user.allowed("search") and not guide:
+    if result["outcome"] == "not_found" and user.allowed("search") and not (guide or example):
         from .retrieval import follow_component
 
         result = follow_component(store, db, user, query, assets, result)
