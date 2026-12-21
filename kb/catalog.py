@@ -194,18 +194,22 @@ class CatalogView(tuple):
         return view
 
     @cached_property
-    def labels(self):
+    def _label_maps(self):
         if not self._parts:
-            return _labels(list(self))
-        labels = defaultdict(set)
+            return _base_labels(self)
+        # Keep alias and canonical orders separate until the whole authorized
+        # scope is assembled. A model in one section can shadow another's SKU.
+        maps = (defaultdict(set), defaultdict(set))
         for part in self._parts:
-            for key, names in part.labels.items():
-                labels[key].update(names)
-        # An exact model in one section wins over aliases in any other.
-        for key, names in labels.items():
-            if len(names) > 1 and (exact := {n for n in names if _fold(n) == key}):
-                labels[key] = exact
-        return labels
+            for merged, source in zip(maps, part._label_maps, strict=True):
+                for key, names in source.items():
+                    merged[key].update(names)
+        return maps
+
+    @cached_property
+    def labels(self):
+        names, canonical = self._label_maps
+        return {**names, **canonical}
 
     @cached_property
     def _families(self):
@@ -309,46 +313,51 @@ def spoken_labels(product: str) -> list[str]:
     return list(dict.fromkeys(variants))
 
 
+def _base_labels(assets, *, mention_in=None):
+    names: dict[str, set[str]] = defaultdict(set)
+    canonical: dict[str, set[str]] = defaultdict(set)
+
+    def bind(index, key, model):
+        if mention_in is None or key in mention_in:
+            index[key].add(model)
+
+    for asset in assets:
+        product = asset.get("product")
+        if product:
+            folded = _fold(product)
+            bind(canonical, folded, product)
+            if not product.isascii():
+                bind(names, _spelling(product), product)
+                bind(names, " ".join(folded.split()), product)
+            for alias in asset.get("aliases") or ():
+                if alias:
+                    bind(names, _fold(alias), product)
+            for sku in _skus(asset):
+                if sku:
+                    bind(names, _fold(sku), product)
+        for related in asset.get("related_products") or ():
+            bind(canonical, _fold(related), related)
+            if not related.isascii():
+                bind(names, _spelling(related), related)
+        for source in _shared(asset) or ():
+            model = source["product"]
+            bind(canonical, _fold(model), model)
+            bind(names, _fold(source["sku"]), model)
+    return names, canonical
+
+
 def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[str, set[str]]:
     """Build a query-local dictionary. Never borrow identity hints across scopes."""
     # Only literal substrings can appear in _word_spans. Other consumers
     # also inspect unmentioned labels to disambiguate SKU or file aliases.
     spoken = has_spoken_label(text)
     all_labels = not mentions_only or spoken
-    names: dict[str, set[str]] = defaultdict(set)
-    canonical: dict[str, set[str]] = defaultdict(set)
-
-    def bind(index, key, model):
-        if all_labels or key in text:
-            index[key].add(model)
-
     if isinstance(assets, CatalogView) and not spoken:
-        names.update(
-            (label, values) for label, values in assets.labels.items() if all_labels or label in text
-        )
+        names = {
+            label: values for label, values in assets.labels.items() if all_labels or label in text
+        }
     else:
-        for asset in assets:
-            product = asset.get("product")
-            if product:
-                folded = _fold(product)
-                bind(canonical, folded, product)
-                if not product.isascii():
-                    bind(names, _spelling(product), product)
-                    bind(names, " ".join(folded.split()), product)
-                for alias in asset.get("aliases") or ():
-                    if alias:
-                        bind(names, _fold(alias), product)
-                for sku in _skus(asset):
-                    if sku:
-                        bind(names, _fold(sku), product)
-            for related in asset.get("related_products") or ():
-                bind(canonical, _fold(related), related)
-                if not related.isascii():
-                    bind(names, _spelling(related), related)
-            for source in _shared(asset) or ():
-                model = source["product"]
-                bind(canonical, _fold(model), model)
-                bind(names, _fold(source["sku"]), model)
+        names, canonical = _base_labels(assets, mention_in=None if all_labels else text)
         if spoken:
             for products in canonical.values():
                 for product in products:

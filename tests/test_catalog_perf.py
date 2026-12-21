@@ -244,6 +244,8 @@ def test_joined_views_preserve_alias_priority_collisions_and_release_order(mixed
                 "files",
             ):
                 assert getattr(a, name) == getattr(b, name), name
+                if isinstance(getattr(a, name), dict):
+                    assert tuple(getattr(a, name)) == tuple(getattr(b, name)), name
             for q in ("Maker", "Board", "Q1", "IC", "Board Mini", "x.PDF", "NoShow"):
                 assert catalog.select_files(a, {"q": q}) == catalog.select_files(list(b), {"q": q})
     assert parts[0].labels["maker"] == {"Board"}
