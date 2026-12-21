@@ -286,7 +286,7 @@ def check(browser, width, shots, limited=False):
 
     for section, mode, title in (("规格", "facts", "查询规格"), ("文件", "files", "查找文件")):
         reply = {**MISSING, "files": MISSING} if mode == "files" else MISSING
-        page.route("**/api/v1/search", lambda route, body=reply: route.fulfill(json=body), times=1)
+        page.route("**/api/v1/search", lambda route, *, body=reply: route.fulfill(json=body), times=1)
         button(page, section).click()
         query = page.get_by_role("searchbox", name=title)
         query.fill(PRODUCT)
