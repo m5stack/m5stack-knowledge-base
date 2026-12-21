@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v2.2 · 内部试点**　[内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v2.2.1 · 内部试点**　[内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
@@ -25,7 +25,7 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | 查产品教程 | 访问 `/#tutorials`，按语言、用途和栏目查驱动、通信协议和示例 |
 | 接入 Agent | 访问 `/#agents` 检查当前工具、下载 Skill 和查看客户端配置。只读工具可独立找原件、读正文、查规格和检索知识 |
 
-内网文档、公开产品教程和产品规格分别由固定的 Git 提交发布。`search` 传 `{"mode":"catalog","collections":["internal-docs"]}` 可以核对当前内网快照。改为 `docs-center` 可查看公开产品教程快照。两个教程集合都在本地检索。参见[内网更新流程](docs/PORTAL-SYNC.md)、[产品教程更新流程](docs/CENTER-SYNC.md)和[复验方法](benchmarks/README.md#文档中心复验)。
+内网文档、公开产品教程和产品规格分别由固定的 Git 提交发布。`search` 传 `{"mode":"catalog","collections":["internal-docs"]}` 可以核对当前内网快照。改为 `docs-center` 可查看公开产品教程快照。两个教程集合都在本地检索。参见[内网更新流程](docs/PORTAL-SYNC.md)、[产品教程更新流程](docs/CENTER-SYNC.md)和[复验方法](benchmarks/README.md#内部文档复验)。
 
 内网免登录和外部模型均需部署者明确启用。试点允许产品文档与 UIFlow2 文档使用语义检索。自动模式可能向模型提供方发送问题和获准的公开候选原文。涉及非公开信息时，在提交前选择「仅本地」。
 

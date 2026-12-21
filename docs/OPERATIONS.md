@@ -173,7 +173,7 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview -
 
 ## 文档中心同步
 
-见[服务、教程和示例](CENTER-SYNC.md)。`python -m ops.center_sync` 负责准备、预览、审核后增量发布。首次导入完成且索引就绪后，可将 `docs-center` 追加到已开放的内网集合。已颁发的密钥保留原授权。升级后要同时运行新版 API 和解析 worker，确保教程进入独立的页面与段落索引。验证时先看 `kb center`，再运行[逐页清点与回读](../benchmarks/README.md#文档中心复验)。
+见[服务、教程和示例](CENTER-SYNC.md)。`python -m ops.center_sync` 负责准备、预览、审核后增量发布。首次导入完成且索引就绪后，可将 `docs-center` 追加到已开放的内网集合。已颁发的密钥保留原授权。升级后要同时运行新版 API 和解析 worker，确保教程进入独立的页面与段落索引。验证时先看 `kb center`，再运行[逐页清点与回读](../benchmarks/README.md#公开产品教程复验)。
 
 ## 产品扩容
 
