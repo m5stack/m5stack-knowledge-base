@@ -14,6 +14,12 @@ LOCATION = re.compile(
 _QUOTED = re.compile(
     r'“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"]+)"|\x60([^\x60]+)\x60|‘([^’]+)’',
 )
+# Control sequences use isolated letters as operands. They are not articles
+# or separate keywords and cannot be reordered across a technical page.
+_PACKET = re.compile(
+    r"(?<![a-zA-Z0-9_.+-])([A-Z]{2,8}(?:[ \t]+[A-Za-z0-9]){2,6})(?![A-Za-z0-9_+]|[.-][A-Za-z0-9])"
+    r"(?:\s*(?:指令|命令)(?!格式|语法))?"
+)
 _AT_FORM = re.compile(r"(?<![a-z0-9_])at\+[a-z0-9_]+=(?:\?|[+-]?\d+(?:,\d+)*(?![a-z0-9_,.]))", _FLAGS)
 _LITERAL_REQUEST = re.compile(
     r"(?<=页)\s*[里上中]?\s*有|(?:提及|提到|包含|写有|能找到|有没有)(?:了|过)?|\b(?:mentions?|contains?|includes?)\b",
@@ -43,7 +49,7 @@ _MENTIONS = re.compile(
     _FLAGS,
 )
 _REQUEST_WORDS = re.compile(
-    r"(?:用户|使用|数据|操作|安装|开发)?手册|规格书|原理图|电路图|同时|一起|关于|"
+    r"(?:用户|使用|数据|操作|安装|开发|指令|命令)?手册|规格书|原理图|电路图|同时|一起|关于|"
     r"(?:(?:串口|数据|总线)?(?:通信|通讯|控制)?)协议|证书|应用文档|表格|示例|这(?:个|里|一节|节)|"
     r"这两(?:个|处)|两个|一共|具体|有关于|完整|应该|应当|请帮忙|"
     r"有|了|第|是|(?<!校验)(?<!饱)和|与|以及|及|"
@@ -86,7 +92,31 @@ def quoted(q):
             text = before
             value = re.sub(r"^both\s+", "", value, flags=_FLAGS)
             phrases.extend(v.strip() for v in _JOIN.split(value) if v.strip())
+
     return text, tuple(dict.fromkeys(phrases))
+
+
+def packets(text, phrases):
+    """Preserve short opcodes after filenames and product names are bound."""
+    phrases = list(phrases)
+
+    def packet(m):
+        phrases.append(" ".join(m[1].split()))
+        return " "
+
+    text = _PACKET.sub(packet, text)
+    return text, tuple(dict.fromkeys(phrases))
+
+
+def exact_packets(phrases):
+    # In command sets a lower-case operand can be a distinct operation.
+    return {
+        i: re.compile(
+            r"(?<![a-zA-Z0-9_.+-])" + r"\s+".join(phrase.split()) + r"(?![a-zA-Z0-9_+]|[.-][a-zA-Z0-9])"
+        )
+        for i, phrase in enumerate(phrases)
+        if (m := _PACKET.fullmatch(phrase)) and m[1] == phrase
+    }
 
 
 def clauses(text):

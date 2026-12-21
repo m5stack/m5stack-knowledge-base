@@ -62,11 +62,15 @@ _LABELS = (
     ("写操作", "write", "writes", "writing"),
     ("擦除", "erase", "erasing"),
     ("命令", "指令", "command", "commands"),
+    ("语法", "格式", "syntax", "format"),
+    ("切换", "switching", "switches", "changing"),
+    ("状态", "status"),
+    ("传感器", "sensor", "sensors"),
 )
 _CONTEXT = re.compile(
     r"如何|怎样|怎么|是否|什么|哪个|哪条|需要|能不能|多少个?|用来|用哪|我想|"
     r"应该|确认|介绍|给出|专门|支持|具体|讲解|查找|提供|实现|相关|"
-    r"介绍|操作|说明|手册|使用|这个|下面|通过|分别|参数|例子|示例|曲线|方法|格式|用哪条|"
+    r"操作|说明|手册|使用|这个|下面|通过|分别|参数|例子|示例|曲线|方法|格式|用哪条|"
     r"语言|应用|执行|语法|对应|两个|部分|电路|图纸|信号|芯片|元件|功能"
 )
 _GENERIC = re.compile(
@@ -82,7 +86,7 @@ _FORMS = {
 }
 _CONTEXT_ONLY = re.compile(
     r"芯片|示例|例子|指令|语法|命令|控制|曲线|电路|接口|信号|引脚|数字|尺寸|年版|"
-    r"封装|机械|设置|参数|按键|天线|定义|位号|框图|启动|固件|对应|信号|设备|开始|名称|实现|语言"
+    r"封装|机械|设置|参数|按键|天线|定义|位号|框图|启动|固件|对应|设备|开始|名称|实现|语言"
 )
 CONTENTS = re.compile(r"\.{5,}|…{3,}|(?:^|\n)\s*(?:目录|(?:table of )?contents)\b", re.IGNORECASE)
 # A port number may be printed as part of a conventional signal name.
@@ -164,6 +168,10 @@ class Topics:
                     required[names[0]] = re.compile(
                         "|".join(pdf_query.literal(v).pattern for v in names)
                     )
+        if any("指令" in t or "命令" in t or t in {"command", "commands"} for t in terms) and any(
+            "语法" in t or "格式" in t or t in {"syntax", "format"} for t in terms
+        ):
+            required["syntax"] = re.compile(r"格式|语法|\b(?:syntax|format)\b", re.ASCII)
         if any("函数" in t for t in terms):
             required["code"] = re.compile(r"函数|\b(?:function|return|def|void)\b", re.ASCII)
         self.required = tuple(required.values())
@@ -171,6 +179,13 @@ class Topics:
             (tuple(pdf_query.literal(v) for v in names), weight)
             for names, weight in list(hints.items())[:48]
         ]
+        # Bigrams overlap heavily. Count the number of distinct requested
+        # subjects before comparing lexical weights across languages.
+        self.concepts = sum(
+            1 << i
+            for i, names in enumerate(list(hints)[:48])
+            if len(names) > 1 and not _CONTEXT_ONLY.fullmatch(names[0])
+        )
         extras.extend(v for names in hints if len(names) > 1 for v in names)
         self.postings = " ".join(dict.fromkeys(extras))
         self.pages = {}
@@ -204,11 +219,20 @@ class Topics:
             weight = sum(w for i, (_, w) in enumerate(self.hints) if soft & (1 << i))
             if (not full and weight < 2) or (self.substance and not weight):
                 continue
-            result[-best[-1]] = (key not in self.listings, weight)
+            result[-best[-1]] = (key not in self.listings, (soft & self.concepts).bit_count(), weight)
         if not result:
             return set()
-        # Keep comparably strong detail pages when the manual has several.
-        detail, high = max(result.values())
+        # When several distinct technical subjects coincide, avoid letting
+        # a repeated product descriptor hide another matching detail page.
+        detail, coverage, high = max(result.values())
+        if coverage >= 2:
+            return {
+                sid
+                for sid, (body, subjects, score) in result.items()
+                if body == detail and subjects == coverage and score * 2 >= high
+            }
+        # A lone mapped word should never displace stronger literal evidence.
+        high = max(score for body, _, score in result.values() if body == detail)
         return {
-            sid for sid, (body, score) in result.items() if body == detail and score * 4 >= high * 3
+            sid for sid, (body, _, score) in result.items() if body == detail and score * 4 >= high * 3
         }

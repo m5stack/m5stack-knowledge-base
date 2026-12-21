@@ -642,6 +642,7 @@ def page_hits(db, assets, request, limit, *, parents=()):
     identification = []
     q, phrases = pdf_query.quoted(request["q"])
     rows, text, selected = pdf_candidates(assets, q)
+    text, phrases = pdf_query.packets(text, phrases)
     n = page_number(q)
     hits = []
     count = 0
@@ -704,6 +705,15 @@ def page_hits(db, assets, request, limit, *, parents=()):
                     }
                 )
     elif n is None and rows:
+        # A terse "file.pdf PART17 which page?" can name the exact subject
+        # that the catalog already matched. A title alone proves no page.
+        if (
+            selected.get("filename")
+            and not phrases
+            and re.fullmatch(r"[a-z0-9_.+-]{3,64}", selected.get("subject", ""), _FLAGS)
+            and not pdf_query.focus(text).strip(" ,!?。.？")
+        ):
+            phrases = (selected["subject"],)
         hits, count = knowledge._page_evidence(
             db, {a["asset_id"]: a for a in rows}, text, limit, bound=True, phrases=phrases
         )

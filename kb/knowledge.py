@@ -1144,7 +1144,9 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
         # OCR or typeset labels can be indexed as separate Han characters.
         # Include those postings for recall, but require the entire phrase.
         query += " " + " ".join(re.findall(r"[\u3400-\u9fff]", query))
-    found = _printed_pages(db, pdfs, query, probes, limit, page=page)
+    found = _printed_pages(
+        db, pdfs, query, probes, limit, page=page, packets=pdf_query.exact_packets(phrases)
+    )
     if not bound or phrases or page is not None or len(pdfs) > 16:
         return found
     if any(not pdf_topics.CONTENTS.search(item["snippet"]) for item in found[0]):
@@ -1153,7 +1155,7 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
     return related if related[1] else found
 
 
-def _printed_pages(db, pdfs, query, probes, limit, *, page=None):
+def _printed_pages(db, pdfs, query, probes, limit, *, page=None, packets=None):
     # A schematic or a wide table can put the requested labels in different
     # chunks. Combine only hits in the same authorized original and physical
     # page. Keep one real excerpt and its own line range, never a joined quote.
@@ -1162,14 +1164,22 @@ def _printed_pages(db, pdfs, query, probes, limit, *, page=None):
     direct = set()
     complete = (1 << len(probes)) - 1
 
+    def witnesses(row):
+        raw = row["snippet"]
+        snippet = pdf_query.normalized(raw)
+        for i, probe in enumerate(probes):
+            if packets and i in packets:
+                yield packets[i].search(raw)
+            else:
+                yield probe.search(snippet)
+
     def supports(row, _):
         if not row["page"] or (page is not None and row["page"] != page):
             return False
-        snippet = pdf_query.normalized(row["snippet"])
         if not grouped:
-            return all(p.search(snippet) for p in probes)
+            return all(witnesses(row))
         key = (row["asset_id"], row["page"])
-        seen = sum(1 << i for i, p in enumerate(probes) if p.search(snippet))
+        seen = sum(1 << i for i, present in enumerate(witnesses(row)) if present)
         if seen:
             coverage[key] = coverage.get(key, 0) | seen
         if seen == complete:
@@ -1185,10 +1195,9 @@ def _printed_pages(db, pdfs, query, probes, limit, *, page=None):
             key = (row["asset_id"], row["page"])
             if key not in split and key not in direct:
                 return False
-            snippet = pdf_query.normalized(row["snippet"])
             if key in split:
-                return bool(probes[0].search(snippet))
-            return all(p.search(snippet) for p in probes)
+                return bool(next(witnesses(row)))
+            return all(witnesses(row))
 
         found = _passages(db, pdfs, query, limit, support=cooccurs, pages=True)
     return found

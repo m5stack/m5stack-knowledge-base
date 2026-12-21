@@ -480,3 +480,74 @@ def test_similar_pin_names_or_disjoint_sheets_do_not_prove_circuits(pages, q):
         role="mainboard",
     )
     assert not ask(q, target)["results"]
+
+
+def test_named_subject_alone_still_needs_to_be_printed_in_the_named_original(pages):
+    add, ask = pages
+    guide = add(
+        "Board.pdf",
+        ["Cover XQ33-A10B", "Drawings XQ33-A10"],
+        collection=media.MANUALS,
+        kind="datasheet",
+        role="component",
+        subject="XQ33-A10",
+    )
+    wrong = add(
+        "Other.pdf",
+        ["Cover XQ33-A10B"],
+        collection=media.MANUALS,
+        kind="datasheet",
+        role="component",
+        subject="XQ33-A10",
+    )
+    q = "Board.pdf XQ33-A10 第几页？"
+    (hit,) = ask(q, guide, wrong)["results"]
+    assert hit["citation"]["page"] == 2 and hit["citation"]["asset_id"] == guide["asset_id"]
+    assert not ask("Other.pdf XQ33-A10 第几页？", guide, wrong)["results"]
+    assert not ask("Board.pdf XQ33-A10 以及 MAGIC3B 第几页？", guide, wrong)["results"]
+
+
+def test_command_format_and_state_changes_prefer_more_complete_bilingual_topics(pages):
+    add, ask = pages
+    guide = add(
+        "Flight.pdf",
+        [
+            "如何设置亮度？设置亮度的命令用于改变亮度。仅介绍配置过程。",
+            "Brightness command format. Calibration instructions.",
+            "低功耗状态，初始上电处于低功耗状态。",
+            "Switching to low power. Status display and current draw.",
+        ],
+    )
+    syntax = ask("Flight.pdf 设置亮度的指令格式在哪一页？", guide)
+    assert syntax["results"][0]["citation"]["page"] == 2
+    state = ask("Flight.pdf 切换到低功耗状态时的电流在哪一页？", guide)
+    assert state["results"][0]["citation"]["page"] == 4
+    for response in [syntax, state]:
+        assert response["results"][0]["review_required"] is True
+    assert not ask("Flight.pdf 第 1 页提到“格式”吗？", guide)["results"]
+    assert not ask("Flight.pdf 的哪一页出现“设置亮度的指令格式”？", guide)["results"]
+
+
+def test_protocol_operands_are_not_independent_optional_keywords(pages):
+    add, ask = pages
+    data = [
+        "GS f n 指令\nr",
+        "指令 GS n r",
+        "DLE x m 指令",
+        "指令 GS r n",
+        "DLE a m 指令",
+        "GS R n 指令",
+    ]
+    original = add("Flow.pdf", data)
+    for packet, n in (("GS r n", 4), ("DLE a m", 5)):
+        q = f"Flow.pdf 中 {packet} 指令在哪一页？"
+        assert {hit["citation"]["page"] for hit in ask(q, original)["results"]} == {n}
+    assert not ask("Flow.pdf 中 GS q n 指令在哪一页？", original)["results"]
+    (upper,) = ask("Flow.pdf 的哪一页有“GS R n”？", original)["results"]
+    assert upper["citation"]["page"] == 6
+    assert not ask("Flow.pdf 第 4 页有“GS R n”吗？", original)["results"]
+    title = add("GS r n handbook.pdf", ["cover in the named original"])
+    assert (
+        ask("GS r n handbook.pdf 第 1 页", title)["results"][0]["snippet"]
+        == "cover in the named original"
+    )
