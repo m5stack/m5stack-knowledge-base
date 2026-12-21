@@ -105,6 +105,24 @@ def _requested_codes(asset):
     return _skus(asset)
 
 
+def attachment_scope(assets, scope):
+    """Partition today's authorized view without losing its owner and SKU indexes."""
+    if isinstance(assets, CatalogView):
+        return assets._attachment_views[scope]
+    if scope == "handbook":
+        return [
+            a
+            for a in assets
+            if a.get("collection") != "product-images"
+            or a.get("media", {}).get("context") == "illustrated_manual"
+        ]
+    return [
+        a
+        for a in assets
+        if (a.get("media", {}).get("context") == "comparison") == (scope == "comparison")
+    ]
+
+
 def _spelling(name: str) -> str:
     # Product titles may use an ASCII Roman numeral where the directory
     # uses a single glyph. This compatibility spelling is an alias only.
@@ -245,6 +263,21 @@ class CatalogView(tuple):
     @cached_property
     def _families(self):
         return {bool(_value(row, "family")) for row in self}
+
+    @cached_property
+    def _attachment_views(self):
+        # Fixed keys, never a query or identity. Share each collection's
+        # extracted rows across the image-only and mixed file scopes.
+        if self._parts:
+            return {
+                key: CatalogView.combine([part._attachment_views[key] for part in self._parts])
+                for key in ("ordinary", "comparison", "handbook")
+            }
+        rows = list(self)
+        return {
+            key: CatalogView(attachment_scope(rows, key))
+            for key in ("ordinary", "comparison", "handbook")
+        }
 
     @cached_property
     def _subjects(self):

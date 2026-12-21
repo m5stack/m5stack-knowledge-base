@@ -355,16 +355,11 @@ def matching_attachments(assets, where, q):
     if IMAGES in where:
         comparing = bool(_COMPARISON.search(q))
         handbook = bool(_HANDBOOK.search(q))
-        assets = [
-            a
-            for a in assets
-            if (a.get("media", {}).get("context") == "comparison") == comparing
-            and (
-                not handbook
-                or a["collection"] != IMAGES
-                or a.get("media", {}).get("context") == "illustrated_manual"
-            )
-        ]
+        if comparing and handbook:
+            return []
+        assets = catalog.attachment_scope(
+            assets, "comparison" if comparing else "handbook" if handbook else "ordinary"
+        )
     if where == {DRAWINGS} and (part := _board_part(q)):
         # Embedded controllers share a role with expansion boards. Only the
         # printed link label proves which particular part was requested.

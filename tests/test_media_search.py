@@ -208,3 +208,28 @@ def test_api_argument_and_numeric_example_intent():
     assert not literal.search("M5.Display.setRotation(30)")
     assert not literal.search("M5.Display.unsetRotation(3)")
     assert uiflow.numeric_example("Display.a(3) 或 Display.b(1)") is None
+
+
+def test_attachment_views_retain_the_authorized_scope_and_stable_row_order():
+    images = [
+        manual(f"P{i}", f"p{i}.png", collection=media.IMAGES, media={"context": context}, sku=f"T{i}")
+        for i, context in enumerate([None, "comparison", "illustrated_manual", "protocol_section"])
+    ]
+    images.append(dict(images[2], asset_id="old", product="Retired", deleted=True))
+    docs = [manual("Device")]
+    group = catalog.CatalogView(images)
+    mixed = catalog.CatalogView.combine([group, catalog.CatalogView(docs)])
+    for scope, view in [
+        ("ordinary", mixed),
+        ("comparison", mixed),
+        ("handbook", group),
+        ("handbook", mixed),
+        ("ordinary", group),
+    ]:
+        selected = catalog.attachment_scope(view, scope)
+        assert selected is catalog.attachment_scope(view, scope)
+        assert list(selected) == catalog.attachment_scope(list(view), scope)
+        assert not selected.named(["Retired"])
+        assert selected.named(["Device"]) == (docs if view is mixed and scope != "comparison" else [])
+    assert catalog.attachment_scope(group, "handbook").named(["P1"]) == []
+    assert catalog.attachment_scope(group, "comparison").named(["P1"]) == [images[1]]
