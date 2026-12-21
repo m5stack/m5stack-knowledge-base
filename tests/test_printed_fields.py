@@ -285,3 +285,41 @@ def test_repeated_feature_on_separate_fields_keeps_each_explicit_state(catalog):
         "12 轨道（开启滤镜）",
         "18 声部（无滤镜）",
     ]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "当启用滤镜时最多可同时支持多少轨道",
+        "请问开启滤镜后，最多还能有多少个轨道",
+        "带滤镜模式下轨道数能达到多少",
+        "如果打开滤镜，轨道上限是多少",
+        "带滤镜时最多可以支持几个轨道",
+    ],
+)
+def test_neutral_modal_words_keep_the_named_count_and_switch(catalog, question):
+    add, ask = catalog
+    add("|轨道数|" + SWITCHED + "|")
+    result = cell(ask("Lamp42 " + question), "轨道数", SWITCHED)
+    assert result["matched_condition"] == SWITCHED.split(" / ")[0]
+
+
+def test_audio_shorthand_requires_an_audio_field_and_a_whole_feature(catalog):
+    add, ask = catalog
+    value = "9 声部（带效果） / 21 声部（无效果）"
+    add("|声部数|" + value + "|\n|节点数|2 节点（带效果） / 6 节点（无效果）|")
+    r = cell(ask("Lamp42 打开音效后，最多能同时播放多少声部"), "声部数", value)
+    assert r["matched_condition"] == value.split(" / ")[0]
+    for question in (
+        "打开音效后最多多少节点",
+        "打开灯效后最多多少声部",
+        "打开功效后最多多少声部",
+        "打开效果器后最多多少声部",
+        "打开立体音效后最多多少声部",
+        "每个通道打开音效后有多少声部",
+        "未关闭效果时最多多少声部",
+    ):
+        reply = ask("Lamp42 " + question)
+        assert reply["outcome"] != "found" and not any(
+            r.get("matched_condition") for r in reply["results"]
+        )

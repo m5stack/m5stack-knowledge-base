@@ -522,17 +522,31 @@ def count_options(label, value):
 def _count_choice(question, label, options):
     """Select only a fully named state, with no extra operating constraints."""
     stem, feature, pair = options
+    question = re.sub(r"^(?:请问|请告诉我|想问一下)?(?:如果|若|当)?", "", question)
     switch = r"(?:在)?(未开启|未启用|没有|没开|关闭|关掉|关了|禁用|不带|不含|无|开启|启用|打开|开了|开着|带|有|含)"
-    state = switch + re.escape(feature) + r"(?:的情况下|的时候|之后|以后|后|时|下)?的?"
-    tail = r"(?:是|为|有)?(?:多少(?:个)?|什么)?"
-    prompt = rf"(?:{re.escape(label)}{tail}|(?:最大)?(?:有|支持)?多少(?:个)?{re.escape(stem)})"
+    # An effects switch on an audio count may also be called 音效. A
+    # shared final character alone cannot establish the same feature.
+    name = r"(?:效果|音效)" if feature == "效果" and re.search("音|声", stem) else re.escape(feature)
+    state = switch + name + r"(?:的?(?:模式|状态))?(?:的情况下|的时候|之后|以后|后|时|下)?的?,?"
+    modal = r"(?:还|仍然|仍)?(?:可以|能够|可|能)?(?:同时)?"
+    amount = r"(?:多少|几)(?:个)?"
+    tail = rf"(?:是|为)?{modal}(?:有|达到|达)?(?:{amount}|什么)?"
+    subject = re.escape(stem)
+    prompt = (
+        rf"(?:最大)?(?:{re.escape(label)}|{subject}上限){tail}"
+        rf"|{subject}(?:有|为|是){amount}"
+        rf"|(?:最大)?{modal}(?:最大)?(?:有|支持|达到|达|播放|提供)?{amount}{subject}"
+    )
+    prompt = "(?:" + prompt + ")"
     match = re.fullmatch(state + prompt, question) or re.fullmatch(
         re.escape(label) + state + tail, question
     )
     if not match:
         return None
     selected = pair[match[1] in _ON]
-    if "多少个" in question and not re.match(r"\d+\s*个?\s*" + re.escape(stem), fold(selected)):
+    if re.search(r"(?:多少|几)个", question) and not re.match(
+        r"\d+\s*个?\s*" + re.escape(stem), fold(selected)
+    ):
         # A group of items is not one item.
         return None
     return selected
