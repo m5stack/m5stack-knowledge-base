@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from . import center_downloads, center_evidence, center_pages, knowledge
+from . import catalog, center_downloads, center_evidence, center_pages, knowledge, media
 from .parsers_facts import fold
 
 _COLLECTION = "docs-center"
@@ -403,6 +403,19 @@ def intent(q: str) -> bool:
         # A bare method normally belongs to an API reference. An explicit
         # native toolchain identifies the corresponding programming guide.
         return bool(_NATIVE.search(text) and not _PYTHON.search(text))
+    if catalog.design_delivery(text):
+        return False
+    if (
+        media.image_task(text)
+        and not _SPECIFICATION.search(text)
+        and (
+            _PLATFORM.search(text)
+            or _PROCEDURE.search(text)
+            or _INSTRUCTIONS.search(text)
+            or re.search(r"函数|教程|関数|\b(?:tutorial|steps?|functions?|when)\b", text, re.ASCII)
+        )
+    ):
+        return True
     if _SERVICE.search(text) or (
         _TECHNICAL.search(q)
         and not re.search(

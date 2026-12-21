@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from . import center, center_search, knowledge, media, portal, semantic, technical, uiflow
-from .catalog import file_location_target, names_in_query, resolve_query, shared_target
+from .catalog import design_delivery, file_location_target, names_in_query, resolve_query, shared_target
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, named_file
 from .originals import BINARY_TYPES, TEXT_TYPES
@@ -45,6 +45,7 @@ _QUESTION = re.compile(
 )
 _FILE_TARGET = re.compile(
     r"(?:固件|手册|文件|模型|工程|图纸|结构件|封装|源码|硬件设计|"
+    r"\b(?:pcb(?:\s*模板|\s+templates?)|(?:3[ -]?d|mechanical)\s+models?)|"
     r"\b(?:firmware|pcb|hardware design|source code|manuals?|step|stp|stl|cad|pdf))\s*[?？]?$",
     re.IGNORECASE | re.ASCII,
 )
@@ -72,7 +73,7 @@ def _file_request(q):
         return False
     hints = resolve_query([], q)
     # Dotted API names and version numbers also look like filenames.
-    if named_file(q, hints):
+    if named_file(q, hints) or design_delivery(q):
         return True
     if center_search.intent(q) or portal.local_request(q):
         return False
@@ -131,6 +132,7 @@ def _pair(q):
     boundaries = list(_JOIN.finditer(q))
     if len(boundaries) > 8:
         return None
+    image_task = media.image_task(q)
     for match in boundaries:
         left, right = q[: match.start()].strip(" \t，,"), q[match.end() :].strip(" \t，,")
         for question, target in ((left, right), (right, left)):
@@ -144,6 +146,10 @@ def _pair(q):
             phrase = _DELIVER.sub("", _INTRO.sub("", target)).strip().removesuffix(".")
             file = file_location_target(phrase)
             direct = file != phrase or _INTRO.match(target) or _DELIVER.search(target)
+            if image_task and not direct and media.has_image(target):
+                # A comma may separate an image processing step from its
+                # question. Keep explicit requests for another artifact.
+                continue
             file = re.sub(r"^它的", "", file)
             if not text or not file or _REFERENCE.match(target) or not _file_request(file):
                 continue

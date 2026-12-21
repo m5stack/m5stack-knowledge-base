@@ -714,6 +714,7 @@ class _Intent:
     source: bool = False
     archived_pdf: bool = False
     model_3d: bool = False
+    expansion_template: bool = False
     many: bool = False
     inconsistent: bool = False
 
@@ -736,6 +737,8 @@ _MODEL_3D = re.compile(
 )
 _SHAPE_EXT = {"stl", "step", "stp", "iges", "igs", "obj", "x_t", "sldprt", "sldasm", "fcstd"}
 _FOOTPRINT = r"封装库?|(?a:\bfootprints?(?:\s+library)?\b)"
+_TEMPLATE = re.compile(r"模板|(?a:\btemplates?\b)")
+_EXPANSION = re.compile(r"扩展\s*(?:模块|板|卡)|(?a:\bexpansion(?:[ -]+(?:board|module|card))?\b)")
 _BOARD = r"主板|主机|(?a:\b(?:main ?board|motherboard)\b)"
 _BASE = r"底座|(?a:\bbase\b)"
 _SCHEMATIC = r"原理图|电路图|(?a:\bschematics?\b)"
@@ -770,7 +773,7 @@ _PURPOSE_WORDS = (
     ("description", _KIND_WORDS[0][1]),
     ("base", _BASE),
     ("footprint", _FOOTPRINT),
-    ("template", r"模板|(?a:\btemplates?\b)"),
+    ("template", _TEMPLATE.pattern),
     ("adapter", r"转接板|适配板|(?a:\badapter\b)"),
     ("mechanical", r"结构|机械|(?a:\b(?:mechanical|cad)\b)"),
     ("pcb", r"(?a:\bpcb\b)"),
@@ -792,6 +795,54 @@ _LOCATION = re.compile(
 def file_location_target(q: str) -> str:
     """Drop only a request for the file's location, never its model or revision."""
     return _LOCATION.sub("", q).strip() or q
+
+
+_DESIGN_FILE = re.compile(
+    r"\b(?:stl|stp|iges|igs|cad|(?:step|mechanical|3[ -]?d)\s+(?:files?|models?|format)|"
+    r"pcb\s+templates?)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_DELIVERY = re.compile(
+    r"^\s*(?:please\s+)?(?:"
+    r"(?:(?:(?:could|can|would|may)\s+(?:i|you)|is\s+it\s+possible\s+to|where\s+can\s+i)"
+    r"\s+(?:please\s+)?)?(?:help\s+me\s+)?"
+    r"(?:provide|share|send|show|give|get|fetch|obtain|find|download|have|see|retrieve|locate|access)|"
+    r"i(?:['’]d|\s+would)\s+like(?:\s+to)?|i(?:['’]m|\s+am)\s+looking\s+for|"
+    r"i\s+(?:need|want)|do\s+you\s+have|(?:is|are)(?:\s+there|(?=\s+.+\bavailable\b)))"
+    r"(?=\s|$)",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def design_delivery(q: str) -> bool:
+    """A delivery verb and file type together distinguish a model from a guide."""
+    return bool(
+        _DESIGN_FILE.search(q)
+        and (_DELIVERY.match(q) or _LOCATION.match(q))
+        and not re.search(
+            r"\b(?:how|tutorials?|guides?|instructions?|examples?|convert|generate|"
+            r"export|read|open|support\w*|compatible|install\w*)\b",
+            q,
+            re.IGNORECASE | re.ASCII,
+        )
+    )
+
+
+def delivery_target(text: str) -> str:
+    """Strip a delivery request before 'Can you ...' can match a CAN bus."""
+    return _DELIVERY.sub(" ", text, count=1)
+
+
+def _design_terms(text: str) -> str:
+    # Product and literal file recognition has already run, so an apostrophe
+    # left behind by a possessive is distinct from a standalone model suffix.
+    return re.sub(
+        r"(?<![\w.+-])['’]s\b|\b(?:a|the)\s+copy\s+of\b|\b(?:in|as)\s+format\b|"
+        r"\bavailable(?:\s+for\s+download)?\s*(?=(?:for\s+)?[?.!]*$)",
+        " ",
+        text,
+        flags=re.ASCII,
+    )
 
 
 _FILLERS = re.compile(
@@ -836,11 +887,14 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
                 repos[_fold(row["repo"])] = row["repo"]
             if subject := row.get("subject"):
                 topics.append((_fold(subject), subject, row.get("kind") == "firmware"))
+    # "Module" may be a topic in an unrelated collection. Keep full model,
+    # SKU and repository recognition on the original phrase.
+    topic_text = _EXPANSION.sub(" ", text) if _TEMPLATE.search(text) else text
     # A descriptive firmware title must not obscure the model and runtime.
     subjects = {
         s: name
         for s, name, firmware in topics
-        if s and s in text and (not firmware or not _word_spans(s, labels))
+        if s and s in topic_text and (not firmware or not _word_spans(s, labels))
     }
     for label in labels:
         if (
@@ -963,6 +1017,8 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         text = before + " " + after
     # A dotted product name can look like an extension. Resolve the full
     # label first. Literal paths and exact basenames have already won above.
+    if design_delivery(text):
+        text = delivery_target(text)
     text = _identify(assets, file_location_target(text), intent)
     if intent.products:
         text = _BRAND.sub(" ", text)
@@ -997,6 +1053,9 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
     if intent.purpose in {"footprint", "template", "adapter"} and re.search(_BOARD, text):
         # A template for an expansion board is not the host's own PCB.
         intent.inconsistent = True
+    if intent.purpose == "template" and _EXPANSION.search(text):
+        intent.expansion_template = True
+        text = _EXPANSION.sub(" ", text)
     if intent.purpose == "footprint" and re.search(r"(?a:\bkicad\b)", text):
         intent.add("ext", "kicad_mod")
         text = re.sub(r"(?a:\bkicad\b)", " ", text)
@@ -1008,6 +1067,8 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
     text = re.sub(ext_word, " ", text)
     if intent.filters.get("ext") in _SHAPE_EXT:
         text = text.replace("模型", " ")
+    if intent.model_3d or intent.purpose == "mechanical" or intent.filters.get("ext") in _SHAPE_EXT:
+        text = _design_terms(text)
     for _, pattern in (*_KIND_WORDS, *_PURPOSE_WORDS):
         text = re.sub(pattern, " ", text)
     # Unknown fullwidth identifiers are constraints too. Normalize only after
@@ -1077,6 +1138,10 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
         return False
     if intent.model_3d and _fold(_value(row, "ext")) not in _SHAPE_EXT:
         return False
+    if intent.expansion_template and not any(
+        _EXPANSION.search(_fold(row.get(key))) for key in ("subject", "title")
+    ):
+        return False
     if intent.source and row.get("kind") not in {"design_source", "source_code"}:
         return False
     # A repository includes supporting files. License documents and guides
@@ -1103,11 +1168,19 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
                 return False
     elif intent.sku_conflict:
         return False
-    elif len(intent.products) > 1:
+    elif len(intent.products) > 1 or (
+        row.get("kind") == "design_source" and len(intent.product_groups) > 1
+    ):
         products = {row.get("product")}
         if related or row.get("kind") == "datasheet":
             products.update(row.get("related_products") or [])
-        if not intent.products.intersection(products):
+        # Independently named devices require evidence of the relationship.
+        # Explicit alternatives are already grouped by _identify.
+        if row.get("kind") == "design_source" and any(
+            group.isdisjoint(products) for group in intent.product_groups
+        ):
+            return False
+        if intent.products and not intent.products.intersection(products):
             return False
     # An explicit design format can identify a template or footprint. Do
     # not broaden product identity, or override "PCB" or "mainboard".

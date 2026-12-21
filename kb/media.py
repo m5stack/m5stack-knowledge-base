@@ -16,15 +16,35 @@ PRODUCTS = "products-docs"
 PDF_COLLECTIONS = frozenset({PDFS, DRAWINGS, MANUALS})
 _IMAGE_FORMATS = {"jpg", "jpeg", "gif", "webp", "png", "bmp"}
 _FLAGS = re.IGNORECASE | re.ASCII
-_PHOTO = re.compile(
+_GALLERY = re.compile(
     r"产品(?:主图|首图|配图|附图|图片?|照(?:片)?)|实物(?:图片?|照(?:片)?)|外观(?:图片?|照(?:片)?)|"
-    r"主图|首图|展示图|相册[中里]?|\b(?:product (?:images?|photos?)|gallery|photos?)\b",
+    r"主图|首图|展示图|相册[中里]?|\b(?:product (?:images?|photos?)|gallery)\b",
     _FLAGS,
 )
+_PHOTO = re.compile(_GALLERY.pattern + r"|\bphotos?\b", _FLAGS)
 _PICTURE = re.compile(r"图片|配图|附图|照片|原图|图像|\bimages?\b", _FLAGS)
 _IMAGE_SPEC = re.compile(
     r"(?:图片|图像)(?:处理|传感器|控制|大小|尺寸|像素|格式|质量|传输|输出)|"
     r"(?:输出|获取|采集)(?:图片|图像)|\bimage (?:sensor|quality|format|resolution)\b",
+    _FLAGS,
+)
+_IMAGE_OBJECT = re.compile(
+    r"图片|照片|图像|拍照|拍摄|画像|写真|撮影|\b(?:images?|pictures?|photos?|snapshots?)\b",
+    _FLAGS,
+)
+_IMAGE_ACTION = re.compile(
+    r"拍照|拍摄|抓拍|采集|预览|绘制|显示(?!屏|器|模组|模块)|读取|写入|保存|上传|加载|传输|处理|替换|"
+    r"定时|延时|锁屏|(?:推送|发送|传|送)(?:到|至)|(?:屏幕|显示器).{0,6}画|"
+    r"撮影|表示|プレビュー|取り込|取得|変更|読み込|"
+    r"\b(?:captur(?:e[ds]?|ing)|tak(?:e[sn]?|ing)|sav(?:e[ds]?|ing)|"
+    r"writ(?:es?|ten|ing)|reads?|draw|display|render|upload|load|stream|transfer|"
+    r"preview|image quality|lock screen|flash(?:ing)?|burn(?:ing)?)\b",
+    _FLAGS,
+)
+_HOW = re.compile(
+    r"如何|怎么|怎样|哪[个些种里张块]|为什么|为何|何时|什么|该用|操作|教程|方法|步骤|"
+    r"ど[これのう]|には|したい|何[をがで]|手順|関数|"
+    r"\b(?:how|which|what|when|where|why|tutorial|steps?|arduino|esphome)\b",
     _FLAGS,
 )
 _BLOCK_DIAGRAM = re.compile(
@@ -109,6 +129,17 @@ def _board_part(q):
     return matches[0] if len(matches) == 1 else None
 
 
+def image_task(q):
+    """Recognize an instruction that manipulates an image on a device."""
+    return bool(
+        _IMAGE_OBJECT.search(q)
+        and _IMAGE_ACTION.search(q)
+        and _HOW.search(q)
+        and not _GALLERY.search(q)
+        and catalog.file_location_target(q) == q.strip()
+    )
+
+
 def _delivery(q):
     """Remove a purpose clause, never unknown identifiers or version hints."""
     q = re.sub(
@@ -137,6 +168,8 @@ def _image_request(q, role=None, pattern=None):
     if not pdf and role in {"dimension", "pinout"} and not _PICTURE.search(q) and not _FORMAT.search(q):
         where.add(PDFS)
     text = _delivery(q)
+    if role == "gallery":
+        text = catalog.delivery_target(text)
     if m := _FORMAT.search(text):
         terms["ext"] = m[0].casefold().replace("jpeg", "jpg")
         text = _FORMAT.sub(" ", text)
@@ -155,6 +188,7 @@ def media_terms(q):
     )
     if (
         page_request(q)
+        or image_task(q)
         or _PROCEDURE.search(q)
         and not (
             example
