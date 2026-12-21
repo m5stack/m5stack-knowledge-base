@@ -1,5 +1,6 @@
 import { button, bytes, collectionName, compact, dialog, el, input, notify, status } from './core.js';
 import { canDownload, getBytes, requestDownload } from './original.js';
+import { copyNotice, isCatalog, isCopy } from './center.js';
 
 const maxItems = 20;
 const maxBytes = 64 * 1024 * 1024;
@@ -22,7 +23,8 @@ function reviewBatch(assets, onDenied) {
     const retry = button('单独下载', () => collect([entry]), 'text');
     retry.hidden = true;
     const entry = { asset, progress, retry, state: 'waiting' };
-    const edition = compact([collectionName(asset.collection), asset.hardware_version && '硬件 ' + asset.hardware_version,
+    const edition = compact([collectionName(asset.collection), isCopy(asset) ? '脱敏副本' : '',
+      isCatalog(asset) ? 'JSON 链接目录' : '', asset.hardware_version && '硬件 ' + asset.hardware_version,
       asset.version && '资料 ' + asset.version, '修订 ' + asset.revision,
       asset.commit && '提交 ' + asset.commit.slice(0, 12), bytes(asset.size_bytes)]);
     list.append(el('li', '', el('div', '', el('strong', '', relativeName(asset)),
@@ -30,7 +32,9 @@ function reviewBatch(assets, onDenied) {
     return entry;
   });
   stop.hidden = true;
-  content.append(el('strong', '', `共 ${assets.length} 份原件，合计 ${bytes(size(assets))}`),
+  const copies = assets.some(isCopy);
+  content.append(el('strong', '', `共 ${assets.length} 份${copies ? '文件' : '原件'}，合计 ${bytes(size(assets))}`),
+    copies ? copyNotice() : '',
     el('p', 'sub', '确认后将按清单顺序核对权限、字节数和 SHA-256，再逐件发起下载。请在浏览器中核对保存结果。若连续下载被拦截，可按行单独下载。'),
     list, el('div', 'batch-footer', summary, el('div', 'actions', confirm, stop, back)));
 
@@ -57,7 +61,7 @@ function reviewBatch(assets, onDenied) {
       notify(progress, '正在核验…');
       try {
         // Each attempt fetches this immutable asset again. Never retain a Blob for a retry.
-        if (!eligible(asset)) throw new Error('无法安全核验原件。');
+        if (!eligible(asset)) throw new Error('无法安全核验文件。');
         const data = await getBytes(asset, active.signal);
         if (closed() || active.signal.aborted) break;
         requestDownload(asset, data);

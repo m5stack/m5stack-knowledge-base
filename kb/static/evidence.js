@@ -1,6 +1,7 @@
 import { api, button, canReadFile, canReadText, collectionName, compact, dialog, el, field,
   heading, icon, idPart, info, input, notify, setBusy, status } from './core.js';
 import { scoreDetails } from './scores.js';
+import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
 
 function position(citation) {
   const c = citation;
@@ -24,14 +25,17 @@ export function relatedPassage(item, openAsset) {
   return evidence({ type, product, heading, title, section, snippet, citation }, openAsset);
 }
 
-export function evidence(result, openAsset) {
+export function evidence(result, openAsset, { browse = false } = {}) {
   const c = result.citation || {};
   const path = typeof result.title === 'string' ? result.title.trim() : '';
-  const title = path || (result.type === 'fact'
+  const title = path || c.title || (result.type === 'fact'
     ? compact([result.product, result.attribute || result.key])
     : compact([result.product, result.heading || result.section || c.filename || collectionName(c.collection)]));
   const owner = path && result.product && !path.includes(result.product) ? result.product : '';
-  const body = el('article', 'evidence', owner && el('p', 'sub', owner), el('h3', '', title || '原文证据'));
+  const context = centerLabel(c) || owner;
+  const copy = isCopy(c);
+  const body = el('article', 'evidence', context && el('p', 'sub', context), el('h3', '', title || '原文证据'),
+    catalogNotice(c), copy && copyNotice());
   const review = result.review_required === true;
   if (review) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
@@ -44,19 +48,22 @@ export function evidence(result, openAsset) {
   } else if (result.value != null) body.append(el('p', 'fact-value', result.value));
   if (!review && result.condition) body.append(el('p', 'sub', '适用条件　' + result.condition));
   if (result.snippet && (review || result.type !== 'fact')) body.append(el('blockquote', '', result.snippet));
-  const scores = scoreDetails(result);
+  const scores = !browse && scoreDetails(result);
   if (scores) body.append(scores);
   if (c.doc_id) {
     const actions = el('div', 'actions');
     if (canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
     if (c.links?.original && canReadFile(c.collection)) {
-      actions.append(button('查看原件', () => openAsset(c.asset_id), 'text', 'file'));
+      const inspect = copy ? '查看副本' : isCatalog(c) ? '查看目录文件' : '查看原件';
+      actions.append(button(inspect, () => openAsset(c.asset_id), 'text', 'file'));
     }
+    const online = onlinePage(c);
+    if (online) actions.append(online);
     const summary = compact([collectionName(c.collection), c.path || c.filename,
       c.hardware_version && '硬件 ' + c.hardware_version, c.version && '资料 ' + c.version,
       c.revision && `修订 ${c.revision}`, position(c)]);
     const details = el('details', 'citation', el('summary', '', summary), info([
-      ['文档标识', c.doc_id], ['原件标识', c.asset_id], ['SHA-256', c.sha256],
+      ['文档标识', c.doc_id], [copy ? '副本标识' : '原件标识', c.asset_id], ['SHA-256', c.sha256],
       ['规格原文', result.type === 'fact' ? result.snippet : null],
       ['SKU', c.sku], ['快照', c.source_rev !== c.commit && c.source_rev || ''],
       ['仓库', c.repo], ['提交', c.commit], ['解析器', c.parser_version],
@@ -96,6 +103,7 @@ export function readText(citation, productLabel = '') {
   content.append(el('p', 'sub', compact([productLabel || citation.path || citation.filename || citation.doc_id,
     `修订 ${citation.revision}`, position(citation)])),
     controls, message, text);
+  if (isCopy(citation)) controls.before(copyNotice());
 
   async function load(offset, direction) {
     if (pending || offset == null) return;
@@ -121,6 +129,7 @@ export function readText(citation, productLabel = '') {
         throw new Error('正文与当前引用不一致，请重新查询。');
       }
       current = page;
+      if (isCopy(page.citation) && !content.querySelector('.copy-note')) controls.before(copyNotice());
       prev.disabled = page.offset === 0;
       next.disabled = page.next_offset == null;
       controls.hidden = false;

@@ -32,7 +32,7 @@ DOCUMENT = """# CoreS3
 
 
 @contextmanager
-def service(store):
+def service(store, collections="products-docs"):
     # Bind before configuration so the approved Host header includes the actual
     # ephemeral port. No reverse proxy, externally routable listener or model key.
     with socket.socket() as listener:
@@ -43,7 +43,7 @@ def service(store):
         config = {
             "KB_MODEL_COLLECTIONS": "",
             "KB_LAN_NETWORKS": "127.0.0.1/32",
-            "KB_LAN_COLLECTIONS": "products-docs",
+            "KB_LAN_COLLECTIONS": collections,
             "KB_LAN_HOSTS": host,
         }
         with patch.dict(os.environ, config):

@@ -22,6 +22,14 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.browser --browser
 
 “预览原件”使用 `files.read`。在用户点击时按固定资产标识重新取件，校验长度，在支持 Web Crypto 的环境中同时检查 SHA-256。仅支持白名单内不超过 1 MiB 的 UTF-8 文本文件，最多显示前 64 KiB 的完整字符，HTML 等标记按原样显示。“读正文”独立检查 `text.read`，读取已解析的指定修订。回归覆盖单独授权、超限、截断处的多字节字符、点击前无取件请求以及撤权后预览拒绝。
 
+## 文档中心的服务与教程
+
+```sh
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.center
+```
+
+在隔离的回环服务中运行 Chromium、Firefox 和 WebKit，默认各测上述五种宽度。可用 `--browser chromium --width 320` 单测，用 `--screenshots tests/web/.artifacts/center` 保存截图。用合成页面检查目录版本与刷新、按语言和栏目筛选、正文检索与定位、分页、在线版链接、服务入口目录、脱敏副本下载及不同身份的可见范围。只对请求失败、伪造链接和分类下线模拟响应。测试不访问外站或模型。
+
 ## 身份、密钥与 Agent 接入
 
 ```sh

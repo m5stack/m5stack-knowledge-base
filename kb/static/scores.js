@@ -57,6 +57,7 @@ export function retrievalControl(page, reset) {
 
 const routes = { local: '本地检索', hybrid: '混合检索', fallback: '已回退到本地检索' };
 const reasons = {
+  docs_center: '检索文档中心的标题、路径和正文',
   requested: '已选择仅本地', disabled: '服务未启用模型', scope: '本次查询范围不适用语义检索',
   clarification: '需要先核对型号或条件', multiple_products: '涉及多个型号，需分别核对',
   input_policy: '输入不符合模型使用条件', structured: '保留本地结构化匹配结果',

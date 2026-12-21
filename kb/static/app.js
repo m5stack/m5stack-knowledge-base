@@ -66,7 +66,8 @@ function changeView(hash) {
 }
 guestLogin.addEventListener('click', () => afterDialogClose(() => changeView('#login')));
 returnGuest.addEventListener('click', () => {
-  if (submit.getAttribute('aria-busy') !== 'true') changeView(history.state?.page === 'agents' ? '#agents' : '');
+  const from = history.state?.page;
+  if (submit.getAttribute('aria-busy') !== 'true') changeView(['agents', 'center'].includes(from) ? '#' + from : '');
 });
 
 function signOut(message, change = false) {
@@ -176,6 +177,7 @@ function shortcut(hash = location.hash) {
     return ['admin', { keys: hash === '#keys', retrieval: hash === '#retrieval' }];
   }
   if (hash === '#agents') return ['agents'];
+  if (hash === '#center' && pages.has('center')) return ['center'];
 }
 
 const needsLogin = hash => hash === '#login' || shortcut(hash)?.[0] === 'admin';
@@ -223,8 +225,16 @@ function start(me) {
 
   if (has('files.read')) addPage('files', '文件', () => explorer('files', navigate));
   if (has('search') && person.search_collections.some(id => id !== 'rules')) {
+    if (person.search_collections.includes('docs-center')) {
+      const center = addPage('center', '服务与教程', () => explorer('center', navigate));
+      center.classList.add('center-tab');
+      center.replaceChildren(el('span', 'full-text', '服务与教程'), el('span', 'short-text', '教程'));
+      center.setAttribute('aria-label', '服务与教程');
+    }
     addPage('search', '内容', () => explorer('search', navigate));
-    addPage('facts', '规格', () => explorer('facts', navigate));
+    if (person.search_collections.some(id => !['rules', 'docs-center'].includes(id))) {
+      addPage('facts', '规格', () => explorer('facts', navigate));
+    }
   }
   if (has('text.read') && !pages.has('search')) addPage('reader', '正文', readerForm);
   if (writable().length) addPage('write', '协作', () => workspace(navigate));

@@ -5,6 +5,7 @@
 #guest-login { flex: none; }
 #return-guest { width: 100%; }
 #sections .short-text { display: none; }
+#sections button { white-space: nowrap; }
 #sections .locked { gap: 4px; }
 #sections .locked .icon { width: 15px; height: 15px; }
 #login .signin-help { font-size: 13px; margin-top: 20px; }
@@ -13,6 +14,22 @@
   font-size: 14px; color: var(--m5-blue-deep); font-weight: 500;
 }
 .guide-link:hover { text-decoration: underline; }
+.center .heading { flex-wrap: wrap; gap: 6px 16px; }
+.center .center-catalog { flex-wrap: wrap; gap: 0 4px; max-width: 100%; }
+.center .center-catalog .icon { display: inline-block; }
+.center-catalog .notice, .center-catalog .notice span { flex: 1 1 auto; }
+.center-query .query-line .icon { margin-left: 14px; }
+.center-filters {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end; gap: 12px 20px; margin-top: 14px;
+}
+.copy-note { color: var(--warning); font-size: 13px; }
+.copy-note strong { margin-right: 8px; }
+.evidence .copy-note { margin-top: 6px; }
+.source:has(.guide-link) { flex-wrap: wrap; gap: 0 16px; }
+.source:has(.guide-link) .actions { max-width: 100%; }
+.source .guide-link { padding-inline: 8px; }
+.mast-inner:has(#sections > :nth-child(7)) { gap: 18px; }
 .access-help .panel { display: grid; gap: 16px; }
 .access-help p { max-width: 52em; }
 
@@ -77,6 +94,11 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
   #sections button { padding-inline: 12px; }
   #username { max-width: 100px; }
 }
+@media (min-width: 761px) and (max-width: 1280px) {
+  #sections:has(> :nth-child(7)) { gap: 0; }
+  #sections:has(> :nth-child(7)) button { padding-inline: 8px; }
+  .mast-inner:has(#sections > :nth-child(7)) #username { max-width: 72px; }
+}
 @media (max-width: 1023px) {
   #username { display: none; }
   #sections button { padding-inline: 9px; }
@@ -86,17 +108,30 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
   #sections .full-text { display: none; }
   #sections .short-text { display: inline; }
   #sections button { padding-inline: 8px; }
+  #sections:not(:has(> :nth-child(7))) .center-tab .full-text { display: inline; }
+  #sections:not(:has(> :nth-child(7))) .center-tab .short-text { display: none; }
+}
+@media (min-width: 761px) and (max-width: 950px) {
+  .mast-inner:has(.center-tab) .brand span { display: none; }
 }
 @media (max-width: 760px) {
-  .mast-inner { gap: 0; }
+  .mast-inner, .mast-inner:has(#sections > :nth-child(7)) { gap: 0; }
   #sections button { padding-inline: 2px; min-width: 44px; }
+  #sections:not(:has(> :nth-child(7))) .center-tab { min-width: max-content; }
   .grant-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
   .grant-scopes { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 0 12px; }
   .grant-list { gap: 12px; }
   .management .subnav .sub { width: 100%; padding-top: 4px; }
   .agent-guide .info { grid-template-columns: 116px minmax(0, 1fr); gap: 0 8px; }
 }
+@media (max-width: 700px) {
+  .center-filters { gap: 8px 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .center-filters .quiet { justify-self: end; }
+  .center-query .query-line input { padding-inline: 10px; }
+  .center .center-catalog { width: 100%; }
+}
 @media (max-width: 500px) {
+  .center-filters { margin-top: 0; }
   .mast-inner:has(#guest-login:not([hidden])) .brand span { display: none; }
   .identity { gap: 8px; }
   #guest-login { padding-inline: 12px; }
@@ -110,11 +145,16 @@ dialog.create-key { width: min(830px, calc(100% - 32px)); }
   .agent-guide .endpoint { align-items: stretch; flex-direction: column; }
   .agent-guide .endpoint code { font-size: 13px; }
 }
+@media (max-width: 390px) {
+  #sections:has(> :nth-child(8)) .section-button { min-width: 36px; }
+}
 @media (max-width: 380px) {
   #sections { margin-inline: -8px; width: calc(100% + 16px); }
   #sections .section-button { font-size: 14px; white-space: nowrap; }
   #sections .locked { gap: 1px; padding-inline: 0; }
   #sections .locked .icon { width: 12px; height: 12px; }
+  .source:has(.guide-link) .actions .icon { display: none; }
+  .center-filters select { padding-inline: 8px; }
   #account { padding-inline: 0; }
   #account .icon:last-child { display: none; }
   #login .signin-help { margin-top: 12px; }

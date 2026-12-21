@@ -1,0 +1,166 @@
+import { api, button, compact, dateTime, dialog, el, field, icon, info, input, notify, select,
+  setBusy, status } from './core.js';
+
+const roles = { service: '服务', tutorial: '教程', reference: '参考资料', guide: '使用指南', example: '示例' };
+const locales = { zh_CN: '简体中文', en: 'English', ja: '日本語', multi: '多语言' };
+const families = {
+  arduino: 'Arduino', esp_idf: 'ESP-IDF', uiflow: 'UIFlow', uiflow2: 'UIFlow2',
+  guide: '开发指南', protocol: '通信协议', homeassistant: 'Home Assistant', stackflow: 'StackFlow',
+  download: '软件下载目录', start: '服务入口',
+};
+const groups = {
+  role: ['类型', roles], locale: ['语言', locales], family: ['栏目', families],
+};
+const display = (labels, value) => Object.hasOwn(labels, value) ? labels[value] : value;
+const number = count => count.toLocaleString('zh-CN');
+
+export function centerLabel(asset) {
+  if (asset.collection !== 'docs-center') return '';
+  return compact(Object.entries(groups).map(([key, [, labels]]) => display(labels, asset[key])));
+}
+
+export const isCopy = asset => asset.collection === 'docs-center' && asset.redacted === true;
+export function copyNotice() {
+  return el('p', 'copy-note', el('strong', '', '脱敏副本'), '疑似密钥已替换，大小与 SHA-256 均以副本为准。');
+}
+
+const catalogs = new Map([
+  ['json/download.json', 'en/download'],
+  ['json/start_page_cn.json', 'zh_CN/start'],
+  ['json/start_page_en.json', 'en/start'],
+  ['json/start_page_ja.json', 'ja/start'],
+]);
+const sourcePath = asset => typeof asset.path === 'string' ? asset.path.replace(/^static\//, '') : '';
+export const isCatalog = asset => asset.collection === 'docs-center' && catalogs.has(sourcePath(asset));
+export function catalogNotice(asset) {
+  if (!isCatalog(asset)) return;
+  return el('p', 'sub', sourcePath(asset) === 'json/download.json'
+    ? '本条收录软件链接目录。下载目录仅取得 JSON 文件，软件请到文档中心下载。'
+    : '本条收录文档中心的服务入口。目录中的链接指向其他页面，取件只包含 JSON 目录。');
+}
+
+// The link opens today's public page. Never interpret page content as HTML or a URL,
+// or use it as a replacement for the cited revision.
+export function onlinePage(asset) {
+  if (asset.collection !== 'docs-center' || isCopy(asset) || typeof asset.source_url !== 'string') return;
+  const path = sourcePath(asset);
+  const route = catalogs.get(path) || (path.endsWith('.md') ? path.slice(0, -3) : '');
+  if (!/^(zh_CN|en|ja)\//.test(route) || route.split('/').some(part => !part || part === '.' || part === '..')) return;
+  try {
+    const url = new URL(asset.source_url);
+    if (url.origin !== 'https://docs.m5stack.com' || url.username || url.password || url.search || url.hash
+        || decodeURIComponent(url.pathname) !== '/' + route) return;
+    return Object.assign(el('a', 'guide-link', '查看在线版'), {
+      href: url.href, target: '_blank', rel: 'noopener noreferrer', title: '在新标签页打开文档中心，内容可能已更新',
+    });
+  } catch {
+    return;
+  }
+}
+
+function showVersion(data) {
+  const { content } = dialog('文档中心版本');
+  content.append(info([
+    ['收录文档', number(data.total) + ' 篇'],
+    ['已索引', number(data.indexed) + ' 篇'],
+    ['其中脱敏副本', Number.isSafeInteger(data.redacted) ? number(data.redacted) + ' 篇' : ''],
+    ['发布时间（上海）', dateTime(data.published_at)],
+    ['来源提交', data.source_rev && el('code', '', data.source_rev)],
+    ['收录清单 SHA-256', data.coverage_sha256 && el('code', '', data.coverage_sha256)],
+  ]), el('p', 'sub', '需要复现某一步时，请核对引用的修订与行号。在线版可能已更新。'));
+}
+
+// Load only counts available to this reader. Catalog changes take effect on the
+// next visit without a hard-coded allowlist of directories or document names.
+export function centerQuery(search, reset) {
+  const q = input('q', '服务名、型号或问题', 'search');
+  q.setAttribute('aria-label', '搜索服务与教程');
+  q.maxLength = 2048;
+  const submit = button('查询', null, 'primary');
+  const controls = {};
+  const filters = el('div', 'center-filters');
+  let current;
+  const summary = status();
+  const version = button('查看版本', () => showVersion(current), 'text');
+  const reload = button('', load, 'quiet icon-only', 'refresh');
+  reload.title = '刷新目录';
+  reload.setAttribute('aria-label', reload.title);
+  version.hidden = reload.hidden = true;
+  const catalog = el('div', 'actions center-catalog', summary, version, reload);
+  const form = el('form', 'query center-query',
+    el('div', 'search-box', el('div', 'query-line', icon('search'), q), submit), filters);
+  for (const [key, [label]] of Object.entries(groups)) {
+    const control = controls[key] = select(key, [], '全部' + label);
+    control.disabled = true;
+    filters.append(field(label, control));
+  }
+  filters.append(button('重置', () => {
+    form.reset();
+    reset();
+  }, 'quiet'));
+
+  async function load() {
+    if (reload.getAttribute('aria-busy') === 'true') return;
+    setBusy(reload, true);
+    notify(summary, '正在读取文档目录…');
+    try {
+      const data = await api('/center');
+      const valid = n => Number.isSafeInteger(n) && n >= 0;
+      const facets = data.facets;
+      if (data.collection !== 'docs-center' || !valid(data.total) || !valid(data.indexed)
+          || data.indexed > data.total || !Object.keys(groups).every(key =>
+            facets?.[key] && !Array.isArray(facets[key]) && typeof facets[key] === 'object'
+            && Object.values(facets[key]).every(valid))) throw new Error('文档目录格式异常。');
+      for (const [key, control] of Object.entries(controls)) {
+        // A removed category must not silently broaden the next query.
+        const selected = control.value;
+        const labels = groups[key][1];
+        const choices = Object.entries(facets[key]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        if (selected && !Object.hasOwn(facets[key], selected)) choices.push([selected, 0]);
+        control.options.length = 1;
+        for (const [id, count] of choices) {
+          control.add(new Option(display(labels, id) + ' · ' + number(count), id));
+        }
+        control.value = selected;
+        control.disabled = !choices.length;
+      }
+      if (current && ['source_rev', 'coverage_sha256', 'indexed', 'total'].some(key => current[key] !== data[key])) reset();
+      current = data;
+      const count = number(data.total) + ' 篇';
+      const indexed = data.indexed === data.total ? '' : '已索引 ' + number(data.indexed) + ' 篇';
+      version.hidden = reload.hidden = false;
+      notify(summary, compact(['文档中心', count, indexed]));
+    } catch (error) {
+      if (error.status === 403) {
+        reset();
+        current = null;
+        version.hidden = reload.hidden = true;
+        for (const field of Object.values(controls)) {
+          field.options.length = 1;
+          field.disabled = true;
+        }
+      }
+      const retry = button('重试', () => {
+        q.focus({ preventScroll: true });
+        load();
+      });
+      notify(summary, error.message, 'error', ...(current ? [] : [retry]));
+    } finally {
+      setBusy(reload, false);
+    }
+  }
+  load();
+
+  function request() {
+    const filters = {};
+    for (const [key, control] of Object.entries(controls)) {
+      if (control.value) filters[key] = control.value;
+    }
+    return { q: q.value.trim(), filters, collections: ['docs-center'], retrieval: 'local', limit: 20 };
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    search(request());
+  });
+  return { form, q, submit, request, catalog };
+}

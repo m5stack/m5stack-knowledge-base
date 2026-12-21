@@ -4,6 +4,7 @@ import { requestDownload } from './original.js';
 const labels = {
   find_files: '查找原件', list_files: '浏览目录', get_original_file: '确认原件版本',
   search: '检索内容', facts: '查询规格', read: '阅读正文', applicable_rules: '查询规则',
+  docs_center: '查看服务与教程目录、语言和版本',
   write_document: '写入文档', get_write_job: '查询写入任务',
 };
 
@@ -144,7 +145,9 @@ export function agentGuide(navigate) {
         el('p', 'sub', guest ? '免登录访问仅限只读。内网以外、写入、管理、自定义权限或独立审计需要单独签发的密钥。'
           : manager ? '给每个 Agent 创建独立身份，仅授予所需集合。请勿共用管理员密钥。'
           : '请向管理员申请 Agent 专用密钥。不要把密钥放进地址、项目文件或对话。'), keys),
-      checkTools()),
+      checkTools(),
+      has('search') && person.search_collections.includes('docs-center') &&
+        el('p', 'sub', '查服务与教程时，让 Agent 先用 docs_center 查看可用栏目，再用 search 指定集合 docs-center。有正文权限时，可用 read 按修订和行号核对步骤。')),
     el('div', 'panel pad',
       el('div', 'skill-title', el('h2', '', '安装 Codex Skill'), skill),
       skillPackage(),

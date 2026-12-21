@@ -1,4 +1,4 @@
-import { api, button, bytes, collectionName, compact, el, empty, heading, icon, kindName,
+import { api, button, bytes, canReadFile, collectionName, compact, el, empty, heading, icon, kindName,
   notify, person, select, setBusy, status } from './core.js';
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
@@ -6,9 +6,10 @@ import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName,
 import { evidence, relatedPassage } from './evidence.js';
 import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
+import { centerLabel, centerQuery, isCopy } from './center.js';
 
-const titles = { files: '文件库', search: '内容检索', facts: '规格查询' };
-const paths = { files: '/files/search', search: '/search', facts: '/facts' };
+const titles = { files: '文件库', search: '内容检索', facts: '规格查询', center: '服务与教程' };
+const paths = { files: '/files/search', search: '/search', facts: '/facts', center: '/search' };
 const attributes = new Map(Object.entries({
   gross_weight: '毛重', product_weight: '产品重量', package_size: '包装尺寸', dimensions: '产品尺寸',
   runtime: '续航时间', battery_capacity: '电池容量', pmic: '电源管理芯片', camera: '摄像头',
@@ -32,6 +33,7 @@ const instructions = {
   files: '按产品和版本查找原件，或从集合目录逐级浏览。',
   search: '查找原文片段，按修订和行号回查出处。',
   facts: '核对产品参数与适用条件。输入多个型号可以对比同一项规格。',
+  center: '在本地检索服务说明、开发步骤与示例代码，或选择分类后直接查询。',
 };
 const narrow = window.matchMedia('(max-width: 860px)');
 
@@ -43,7 +45,7 @@ function directoryTree(collections, browse) {
   const links = new Map();
   for (const id of collections) {
     const glyph = id.startsWith('code:') ? 'code' : ['schematics', 'firmware', 'design-sources'].includes(id)
-      ? 'chip' : ['products-docs', 'datasheets', 'uiflow2-docs'].includes(id) ? 'book' : 'file';
+      ? 'chip' : ['products-docs', 'datasheets', 'uiflow2-docs', 'docs-center'].includes(id) ? 'book' : 'file';
     const entry = button(collectionName(id), () => {
       if (narrow.matches) {
         tree.open = false;
@@ -114,11 +116,13 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const name = button(el('span', '', asset.filename), inspect, 'filename', iconFor(asset));
   const path = asset.path_in_repo || asset.path;
   const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
-  const subject = compact([asset.subject || asset.product, asset.sku]);
-  const target = compact([kindName(asset.kind), roleName(asset.role)]);
+  const center = asset.collection === 'docs-center';
+  const subject = center ? asset.title : compact([asset.subject || asset.product, asset.sku]);
+  const target = centerLabel(asset) || compact([kindName(asset.kind), roleName(asset.role)]);
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
   const version = asset.version ? '资料 ' + asset.version : '';
-  const source = asset.commit ? '提交 ' + asset.commit.slice(0, 9) : '';
+  const revision = asset.commit || (center && asset.source_rev);
+  const source = revision ? '提交 ' + revision.slice(0, 9) : '';
   const actions = el('div', 'actions');
   if (!ambiguous && canDownload(asset)) actions.append(downloadButton(asset, message));
   const detail = button(ambiguous ? '选定' : '详情', inspect, ambiguous ? 'outline' : 'quiet');
@@ -209,7 +213,9 @@ export function explorer(mode, navigate) {
   const allowed = [...(files ? person.files_collections : person.search_collections)];
   const upload = files && writable().length > 0
     && button('上传原件', () => navigate('write', { tab: 'upload' }), 'outline', 'upload');
-  const root = el('section', 'explorer', heading(titles[mode], instructions[mode], upload));
+  const center = mode === 'center';
+  const title = heading(titles[mode], instructions[mode], upload);
+  const root = el('section', center ? 'explorer center' : 'explorer', title);
   if (!allowed.length) {
     root.append(el('div', 'panel', empty('暂无获准集合', '请联系管理员核对当前账户的授权。')));
     return { root };
@@ -224,7 +230,8 @@ export function explorer(mode, navigate) {
   refresh.setAttribute('aria-label', '刷新结果');
   refresh.title = '刷新结果';
   const directory = files && directoryTree(allowed, browse);
-  const form = makeQuery(mode, allowed, search, start);
+  const form = center ? centerQuery(search, start) : makeQuery(mode, allowed, search, start);
+  if (center) title.append(form.catalog);
   const toolbar = el('div', 'toolbar', breadcrumb, resultCount, refresh);
   const body = el('div', 'matches');
   const batch = files ? batchActions(body) : null;
@@ -339,6 +346,15 @@ export function explorer(mode, navigate) {
     notify(message);
     notify(outcome);
     pager.hidden = toolbar.hidden = true;
+    if (center) {
+      const examples = ['EzData2 快速上手', 'M5Burner 串口助手', 'CoreS3 Arduino 摄像头'];
+      body.replaceChildren(empty('试试这些查询', '',
+        ...examples.map(example => button(example, () => {
+          form.q.value = example;
+          form.form.requestSubmit();
+        }))));
+      return;
+    }
     const examples = mode === 'facts'
       ? ['CoreS3 有多沉', 'CoreS3 和 Core2 的屏幕有什么不同']
       : ['CoreS3 的电源管理芯片是什么', 'CoreS3 的 Flash 有多大'];
@@ -380,13 +396,15 @@ export function explorer(mode, navigate) {
 
   function showHeader(target, data, count) {
     const clarify = !files && data.outcome === 'ambiguous';
-    if (report) report.replaceChildren(...retrievalReport(data.retrieval, target.request.retrieval));
+    const browsing = center && !target.request.q;
+    if (report) report.replaceChildren(...(browsing ? [] : retrievalReport(data.retrieval, target.request.retrieval)));
     toolbar.hidden = false;
     if (target.collection) {
       breadcrumb.replaceChildren(breadcrumbs(target, browse));
       directory.highlight(target, data.directories);
     } else {
-      breadcrumb.replaceChildren(el('strong', '', clarify ? '请补充查询条件' : '查询结果'));
+      const title = browsing ? '分类浏览' : '查询结果';
+      breadcrumb.replaceChildren(el('strong', '', clarify ? '请补充查询条件' : title));
       if (files) {
         directory.highlight();
         breadcrumb.append(button('返回目录', () => browse(lastDirectory?.collection || defaultCollection, lastDirectory?.path), 'text'));
@@ -427,8 +445,11 @@ export function explorer(mode, navigate) {
       if (state.failed) note.push(`检索范围内有 ${state.failed} 份内容解析失败。`);
       if (data.degraded === 'index_unavailable') note.push('内容索引暂不可用，请稍后重试。');
       else if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
-      if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
-      const explanation = clarify ? '' : searchInfo(data, hasGaps);
+      if (center && data.total > 100) {
+        note.push('最多显示前 100 项。可按类型、语言或栏目缩小范围。');
+        if (canReadFile('docs-center')) note.push('浏览全部文档请前往「文件」中的「文档中心」。');
+      } else if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
+      const explanation = clarify || center ? '' : searchInfo(data, hasGaps);
       const actions = clarify ? [refineQuery(form, data)] : [];
       notify(outcome, compact([note.join(' '), explanation]), note.length ? 'warn' : '', ...actions);
     }
@@ -438,7 +459,7 @@ export function explorer(mode, navigate) {
     if (!target) return;
     // Refresh, retries and pagination retain their original body. Never replay
     // a previous mode after the user has opted into local-only matching.
-    if (!files && (target.request.retrieval || 'auto') !== retrievalMode()) return;
+    if (!files && !center && (target.request.retrieval || 'auto') !== retrievalMode()) return;
     const signature = JSON.stringify([target, cursor]);
     if (loading === signature) return;
     clearReview?.();
@@ -492,7 +513,7 @@ export function explorer(mode, navigate) {
         if (files) {
           const checkbox = (target.collection || data.outcome === 'found') && batch.offer(item);
           rows.set('file:' + item.asset_id, fileRow(item, ambiguous, showDetail, message, checkbox));
-        } else rows.set(rows.size, evidence(item, showDetail));
+        } else rows.set(rows.size, evidence(item, showDetail, { browse: center && !target.request.q }));
       }
       showHeader(target, data, rows.size);
       if (review && canReview(options.body, data) && JSON.stringify(form.request()) === JSON.stringify(target.request)) {
@@ -521,9 +542,10 @@ export function explorer(mode, navigate) {
       }
       if (!rows.size && (files || !['ambiguous', 'insufficient_evidence'].includes(data.outcome))) {
         children.push(target.collection ? empty('此目录为空', '可以切换其他集合，或使用上方的查找。')
-          : empty('没有符合条件的结果', '请核对型号、资料版本与查询范围。'));
+          : empty('没有符合条件的结果', center ? '试试更短的关键词，或放宽语言和栏目筛选。' : '请核对型号、资料版本与查询范围。'));
       } else if (files && data.results.length) {
-        children.push(el('div', 'file-row columns', ...['名称与位置', '对象与用途', '版本', '原件', '操作'].map(label => el('span', '', label))));
+        const label = data.results.some(isCopy) ? '文件' : '原件';
+        children.push(el('div', 'file-row columns', ...['名称与位置', '对象与用途', '版本', label, '操作'].map(label => el('span', '', label))));
       }
       children.push(...rows.values());
       // Keep an existing row if the service returned the same immutable asset and view.
