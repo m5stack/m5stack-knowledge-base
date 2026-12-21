@@ -155,6 +155,18 @@ def distribution(row):
     return {"distribution_notice": mode}
 
 
+def design_fields(row):
+    if "shared_design_bytes" not in row:
+        return {}
+    if (
+        row.get("collection") != "design-sources"
+        or row.get("role") != "mechanical"
+        or row["shared_design_bytes"] is not True
+    ):
+        raise Failure("invalid_response")
+    return {"shared_design_bytes": True}
+
+
 def guide_fields(row):
     """Validate a manual link as metadata only. Never fetch it or forward credentials."""
     from ..center import GUIDES, INTERNAL, portal_url, source_url
@@ -429,7 +441,7 @@ def file_results(body):
             or (item["availability"] == "available" and not SHA.fullmatch(item["sha256"]))
         ):
             raise Failure("invalid_response")
-        item.update(guide_fields(row), **distribution(row))
+        item.update(guide_fields(row), **distribution(row), **design_fields(row))
         if isinstance(row.get("media"), dict) and "context" in row["media"]:
             context = row["media"]["context"]
             if context not in ("comparison", "protocol_section", "illustrated_manual"):
@@ -488,6 +500,7 @@ def original(http, mcp, identifier, sha):
     if asset["asset_id"] != identifier:
         raise Failure("identity_mismatch")
     distribution(asset)
+    design_fields(asset)
     if asset["availability"] != "available" or "source_review" in asset:
         raise Failure("not_available")
     if asset["sha256"] != sha:
@@ -506,6 +519,7 @@ def deliver(http, asset, output):
         "outcome": "verified",
         **{k: asset[k] for k in ("asset_id", "sha256", "size_bytes")},
         **guide_fields(asset),
+        **design_fields(asset),
         **distribution(asset),
     }
 

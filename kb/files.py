@@ -269,6 +269,24 @@ def _shared_sources(db, pages, sources, item, filters):
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     item = {k: v for k, v in asset.items() if k != "indexed_version"}
+    # Several separately cited product paths may contain the very same
+    # export. Keep their IDs and citations separate. Only report equality
+    # inside the authorized collection, without disclosing sibling names.
+    if (
+        item["collection"] == "design-sources"
+        and item.get("role") == "mechanical"
+        and item.get("sha256")
+        and item["collection"] in user.allowed("files.read")
+        and db.execute(
+            """SELECT 1 FROM assets a JOIN documents d USING(doc_id)
+               WHERE a.sha256=? AND d.collection=? AND d.doc_id<>?
+                 AND d.deleted_at IS NULL AND a.revision=d.current_revision
+                 AND a.availability='available' AND json_extract(a.metadata,'$.role')='mechanical'
+               LIMIT 1""",
+            (item["sha256"], item["collection"], item["doc_id"]),
+        ).fetchone()
+    ):
+        item["shared_design_bytes"] = True
     if asset["collection"] in center.GUIDES:
         show = db.execute(
             "SELECT show_path FROM collections WHERE id=?", (asset["collection"],)

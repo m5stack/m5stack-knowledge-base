@@ -78,6 +78,62 @@ def shape(store):
         return publish(db, "design-sources", "body", original(), stage(store, "Alpha.stl", SHAPE))
 
 
+def test_distinct_design_paths_with_identical_bytes_remain_independent(store, roles, client, tmp_path):
+    paper(store)
+    terms(store)
+    alpha = shape(store)
+    client.headers.update(roles[0])
+
+    def details():
+        return cli.metadata(client, False, "get_original_file", {"asset_id": alpha["asset_id"]})
+
+    assert "shared_design_bytes" not in details()
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "products-docs",
+            "same-content",
+            {"path": "other.md", "product": "Other"},
+            stage(store, "other.md", SHAPE),
+        )
+    assert "shared_design_bytes" not in details()
+    beta_page = b"# Beta\nReference to Beta.stl\n"
+    meta = original(
+        product="Unit Beta",
+        sku="T460",
+        path="Products/T460/Beta.stl",
+        evidence_path="docs/beta.md",
+        evidence_sha256=sha(beta_page),
+    )
+    with store.connect() as db, transaction(db):
+        publish(
+            db,
+            "products-docs",
+            "beta",
+            {"path": "docs/beta.md", "product": "Unit Beta", "sku": "T460", "source_rev": DOCS},
+            stage(store, "beta.md", beta_page),
+        )
+        beta = publish(db, "design-sources", "beta", meta, stage(store, "Beta.stl", SHAPE))
+    for mcp in (True, False):
+        result = cli.metadata(
+            client, mcp, "find_files", {"q": "Alpha.stl", "collections": ["design-sources"]}
+        )
+        assert result["total"] == 1
+        assert cli.file_results(result)["results"][0]["shared_design_bytes"] is True
+        a = cli.original(client, mcp, alpha["asset_id"], sha(SHAPE))
+        assert a["shared_design_bytes"] is True and a["sku"] == "T450"
+        assert "T460" not in json.dumps(a) and beta["asset_id"] not in json.dumps(a)
+        assert cli.deliver(client, a, tmp_path / ("get-" + str(mcp)))["shared_design_bytes"] is True
+        invalid = dict(result["results"][0], shared_design_bytes=1)
+        with pytest.raises(cli.Failure):
+            cli.file_results({**result, "results": [invalid]})
+    with store.connect() as db, transaction(db):
+        publish(
+            db, "design-sources", "beta", meta, stage(store, "Beta.stl", b"replacement"), expected=1
+        )
+    assert "shared_design_bytes" not in details()
+
+
 @pytest.fixture
 def roles(store, key, admin):
     with store.connect() as db, transaction(db):

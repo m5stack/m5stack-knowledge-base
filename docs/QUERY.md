@@ -38,6 +38,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
 5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
 
+结构文件可按产品名或 SKU 查找。一个产品分成多个零件时，先用 `selection="list"` 查看清单，再用完整文件名查具体部件。`shared_design_bytes=true` 说明同一设计集合的另一条现行记录具有相同的文件摘要。仍须保留各自的 `asset_id`、修订、产品页和许可，不能据此判断零件通用性、尺寸公差或适配版本。
+
 芯片对照表单独放在 `component-notes`。例如 `{"q":"FT6336U 寄存器 0x02"}` 可能有不止一个工作模式，`outcome=ambiguous` 时请按模式区分。已知符号时，可查 `{"q":"工厂模式 Work_Mode","collections":["component-notes"]}`。这里的摘录保留 `review_required=true`，要核对表头、模式和原表位置，不能作为板卡工作电压、型号兼容或写入步骤的证据。若原始链接名和工作簿文件名存在差异，按说明保留两种拼写，不自动互换。协议原文仍查 `product-protocols`。
 
 查通信协议时可以直接问 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？"}`。在当前 M025-B 的 I2C 协议中，第 71 行表头与第 77 行数据对应。`table_cell.selector` 的第 3 列是 B2 地址 `0x81`，`table_cell` 的第 6 列才是方向默认值 `0（输出）`。`citation.header_line`、`citation.line_start` 和 `citation.column` 都从 1 开始计数。HTTP、MCP 和 `kb query` 保留表头 `table_header` 与完整行 `snippet`，可按文档、修订和原件 ID 回读。只在同一修订里仅有一个匹配行和列时提供选中值。缺少通道、存在多条定义或值未指定时，请补充引脚、寄存器名或地址，不能把空白作零处理。

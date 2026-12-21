@@ -3,7 +3,7 @@ import { api, button, bytes, canReadFile, collectionName, compact, el, empty, ha
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
-import { canPreviewImage, contextLabel, contextNote, distributionNotice, guideNotice, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
+import { canPreviewImage, contextLabel, contextNote, designNotice, distributionNotice, guideNotice, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
 import { evidence, relatedPassage } from './evidence.js';
 import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
@@ -141,7 +141,7 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const center = isPage(asset);
   const subject = center ? asset.title : compact([asset.subject || asset.product, asset.sku]);
   const target = centerLabel(asset) || uiFlowLabel(asset) || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)]);
-  const warning = sourceReview(asset) || guideNotice(asset) || distributionNotice(asset) || contextNote(asset.media);
+  const warning = sourceReview(asset) || guideNotice(asset) || distributionNotice(asset) || designNotice(asset) || contextNote(asset.media);
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
   const version = asset.version ? '资料 ' + asset.version : '';
   const revision = asset.commit || (center && asset.source_rev);

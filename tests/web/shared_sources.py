@@ -58,7 +58,7 @@ class Catalog(Fixture):
         super().__init__(page)
         self.account.update(
             scopes=["files.read", "text.read"] if reader else ["files.read"],
-            files_collections=["datasheets"],
+            files_collections=["datasheets", "design-sources"],
             search_collections=[],
             text_collections=["products-docs"] if reader else [],
         )
@@ -304,6 +304,30 @@ def check(browser, width, reader, shots):
     expect(sources).to_have_count(0)
     expect(detail).to_contain_text("第 17 行")
     inspect(button(detail, "定位来源行"), FIRST, shared=False)
+    close()
+    # Byte equality never merges the two part records or changes the
+    # selection. Readers see the qualification before requesting a file.
+    design = {
+        **MANUAL,
+        "collection": "design-sources",
+        "kind": "design_source",
+        "role": "mechanical",
+        "filename": "Panel.stl",
+        "related_products": [],
+        "product": "Board A",
+        "sku": "K123",
+        "shared_design_bytes": True,
+    }
+    server.detail = design
+    search({}, design)
+    expect(row).to_contain_text("不能据此认定零件通用")
+    expect(row).not_to_contain_text("Board B")
+    button(row, "详情").press("Enter")
+    expect(detail).to_contain_text("不能据此认定零件通用")
+    expect(detail).to_contain_text("K123")
+    expect(detail).not_to_contain_text("Board B")
+    expect(button(detail, "下载")).to_be_visible()
+    capture("design")
     close()
     assert not server.errors, server.errors
     page.close()

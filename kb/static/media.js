@@ -19,6 +19,10 @@ export const productPdf = file => pdfCollections.includes(file.collection) && fi
   && positive(synced(file)?.pages);
 export const pageCitation = c => pdfCollections.includes(c.collection) && positive(c.pages)
   && positive(c.page) && c.page <= c.pages && ['ocr', 'text'].includes(c.extraction);
+export function designNotice(item) {
+  return item?.collection === 'design-sources' && item.shared_design_bytes === true
+    ? '这份结构文件与另一条设计记录的内容相同。请按本条的产品页、型号和版本核实，不能据此认定零件通用。' : '';
+}
 export function sourceReview(item) {
   if (item.guide_review) {
     const issue = item.guide_review === 'wrong_product' ? '教程正文与产品不符'
