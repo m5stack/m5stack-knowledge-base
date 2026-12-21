@@ -1,6 +1,7 @@
 """Local operations and authenticated read-only clients for HTTP and MCP."""
 
 import argparse
+import gc
 import os
 import sys
 from pathlib import Path
@@ -153,18 +154,35 @@ def main():
                 parser.error("Run kb init first")
             from .app import create_app
 
-            uvicorn.run(
-                create_app(store),
-                host=args.host,
-                port=args.port,
-                # Give the HTTP and MCP clients' five-second idle pools time
-                # to retire a connection before the server closes its side.
-                timeout_keep_alive=15,
-                access_log=False,
-                proxy_headers=False,
-                ssl_certfile=args.cert,
-                ssl_keyfile=args.key,
-            )
+            # Tune only the standalone server. Embedded ASGI apps, workers
+            # and clients must never change a host interpreter's GC policy.
+            limit = os.getenv("KB_SERVER_GC_THRESHOLD")
+            initial = gc.get_threshold()
+            if limit is not None:
+                if not (
+                    limit.isascii()
+                    and limit.isdecimal()
+                    and len(limit) <= 5
+                    and 700 <= int(limit) <= 50000
+                ):
+                    parser.error("KB_SERVER_GC_THRESHOLD must be an integer from 700 to 50000")
+                gc.set_threshold(int(limit), *initial[1:])
+            try:
+                uvicorn.run(
+                    create_app(store),
+                    host=args.host,
+                    port=args.port,
+                    # Give the HTTP and MCP clients' five-second idle pools time
+                    # to retire a connection before the server closes its side.
+                    timeout_keep_alive=15,
+                    access_log=False,
+                    proxy_headers=False,
+                    ssl_certfile=args.cert,
+                    ssl_keyfile=args.key,
+                )
+            finally:
+                if limit is not None:
+                    gc.set_threshold(*initial)
     except HTTPException as exc:
         parser.error(exc.detail)
 
