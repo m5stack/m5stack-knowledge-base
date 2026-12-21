@@ -206,7 +206,7 @@ def printed_modes(idx, scope):
     return {fold(row[0].strip().removeprefix("|").partition("|")[0]) for row in rows}
 
 
-def pool(idx, scope, rest, required, results, nodes, similarities):
+def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=()):
     terms = knowledge._terms(rest)
     fts, _ = knowledge._passages(idx, scope, terms, MAX_HITS, required=required)
     hits = {point(row): row for row in fts}
@@ -286,6 +286,12 @@ def pool(idx, scope, rest, required, results, nodes, similarities):
         if c is not None and c not in selected and len(selected) < MAX_CANDIDATES:
             selected.append(c)
 
+    # Reserve a representative per missing measurement *after* the normal
+    # source, literal, comparison, length and public-text exclusions. A
+    # nominated row still needs the same upstream vote and final validation.
+    if len(ranked) > MAX_CANDIDATES:
+        for check in checks:
+            add(next((c for c in ranked if check(c.row)), None))
     for c in ranked[:6]:
         add(c)
     for k in by_title[:3]:

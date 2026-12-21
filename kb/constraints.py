@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import lexical, technical
+from . import lexical, literal, technical
 from .parsers import _cells
 from .parsers_facts import (
     _BUTTON_COUNT,
@@ -17,6 +17,7 @@ from .parsers_facts import (
     _RUNNING,
     LABELS,
     QUESTIONS,
+    fold,
     has_duration,
 )
 
@@ -286,7 +287,9 @@ def _quantity(query, keys):
             return True
         return bool(
             lexical._MULTIPLE.search(value)
-            or lexical._POSTFIX.search(value)
+            # A standalone component model such as X820 is not a
+            # labelled multiplicity. "microphone x 2" was checked above.
+            or (lexical._POSTFIX.search(value) and not re.fullmatch(r"x\d+", value))
             or re.fullmatch(r"\s*\d+\s*" + _PIECE + r"\s*", value)
             or re.search(r"每侧\s*(?:配备|带有|有)?\s*" + _NUMBERED + r"\s*" + _PIECE, value)
         )
@@ -304,8 +307,12 @@ def validator(ctx, *, state=None):
         return None
     units = _units(query)
     electric = any(u.endswith(("a", "w")) for u in units)
-    count = not electric and bool(
-        keys & _COUNT_KEYS or lexical.asks_count(query) or _COUNT_ASK.search(query)
+    # A separately requested count cannot change the dimension of the
+    # current we are verifying, even when its clause appears first.
+    count = (
+        not state
+        and not electric
+        and bool(keys & _COUNT_KEYS or lexical.asks_count(query) or _COUNT_ASK.search(query))
     )
     if count:
         matches = _quantity(query, keys)
@@ -322,6 +329,7 @@ def validator(ctx, *, state=None):
             return None
         matches = _electric(query, current, units)
     conditions = [re.compile(s, re.ASCII) for s in _STATES if re.search(s, query, re.ASCII)]
+    state_label = re.compile(technical.CURRENT_STATES[state], re.ASCII) if state else None
     other_states = [
         re.compile(rx, re.ASCII)
         for key, rx in technical.CURRENT_STATES.items()
@@ -342,6 +350,13 @@ def validator(ctx, *, state=None):
         terms.difference_update({term for term in terms if any(p.fullmatch(term) for p in conditions)})
 
     def supports(row):
+        # A long table can have hundreds of rows in other modes. Reject
+        # obvious misses before parsing the individual cells. A label hit
+        # still requires a matching reading in its own observation.
+        if state_label and not state_label.search(
+            fold(" ".join(row.get(k) or "" for k in ("heading", "table_header", "snippet")))
+        ):
+            return False
         for label, part in _observations(row, count=count):
             context = _SIDE.sub("每侧", lexical._reading(label))
             value = _SIDE.sub("每侧", lexical._reading(part))
@@ -406,15 +421,29 @@ def missing_fields(ctx, result):
     return set(coverage.get("missing_attributes", {}).get(coverage["members"][0], ()))
 
 
+_OPTIONAL = re.compile(
+    r"外接|外置|外部|扩展|选配|另购|可选|不支持|不包含|不含|"
+    r"\b(?:external|optional|expandable|expansion|unsupported|not included)\b",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _optional(row):
+    # An add-on's capacity is not the specification of the primary board.
+    return any(_OPTIONAL.search(row.get(k) or "") for k in ("heading", "table_header", "snippet"))
+
+
 def _battery(key, query):
     def supports(row):
+        if _optional(row):
+            return False
         # A charging interval and a distinct mention of battery life in the
         # next clause cannot jointly establish runtime.
         for part in re.split("[，,。；;\n]", row["snippet"]):
             if key == "runtime":
                 if (
                     _RUNNING.search(part)
-                    and has_duration(part)
+                    and any(has_duration(cell) for cell in part.split("|"))
                     and technical.supports_runtime(query, part)
                 ):
                     return True
@@ -426,39 +455,85 @@ def _battery(key, query):
 
 
 _BYTES = re.compile(r"\d+(?:\.\d+)?\s*[kKMGT]i?B")
+_MEMORY = {"flash", "psram", "sram", "ram"}
+_FIELDS = re.compile(r"[|,，、。；;+\n]|\s+/\s+|\band\b|以及|[和与及]", re.IGNORECASE | re.ASCII)
 
 
 def _memory(key):
     """A printed capacity must belong to its own column or explicitly labelled phrase."""
     label = LABELS[key]
-    pair = re.compile(rf"(?i:{label.pattern})\s*[:：=为]?\s*{_BYTES.pattern}")
+    # Require a complete phrase in either order. An ambiguous "Flash 8 MB
+    # PSRAM" must never use the same number in both directions.
+    pair = re.compile(
+        rf"(?i:{label.pattern})\s*[:：=为]?\s*{_BYTES.pattern}"
+        rf"|(?:内置|板载)?\s*{_BYTES.pattern}\s*(?i:(?:of\s+)?(?:{label.pattern}))"
+    )
 
     def supports(row):
+        if _optional(row):
+            return False
         if row.get("table_header"):
             headers, values = _cells(row["table_header"]), _cells(row["snippet"])
             if len(headers) == len(values) and any(
                 label.fullmatch(h) and _BYTES.fullmatch(v) for h, v in zip(headers, values, strict=True)
             ):
                 return True
-        return any(pair.fullmatch(p.strip()) for p in re.split("[|,，、。；;+\n]", row["snippet"]))
+        return any(pair.fullmatch(p.strip()) for p in _FIELDS.split(row["snippet"]))
 
     return supports
 
 
+def _field_check(ctx, key):
+    if key in {"runtime", "battery_capacity"}:
+        return _battery(key, ctx["rest"])
+    if key in _MEMORY:
+        return _memory(key)
+    if key not in _COUNT_KEYS:
+        return None
+    # Keep shared scopes and units, but do not require the voltage of a
+    # separate current reading in a printed count.
+    part = literal._count_query(ctx["rest"], ctx["keys"], key)
+    if not part or any(u.endswith(("a", "w")) for u in _units(lexical._reading(part))):
+        return None
+    return validator({**ctx, "rest": part, "keys": [key]})
+
+
+def _current_components(keys, query):
+    # A processor requested in a separate clause does not qualify a
+    # current. Preserve named components attached to the measurement.
+    parts = [
+        part
+        for part in _FIELDS.split(query)
+        if _CURRENT_ASK.search(part)
+        or any(re.search(mode, part, re.ASCII) for mode in technical.CURRENT_STATES.values())
+    ]
+    return [
+        key for key in keys if key in _COMPONENTS and any(QUESTIONS[key].search(part) for part in parts)
+    ]
+
+
 def requirements(ctx, *, missing=frozenset()):
     """Separate coordinated readings: each needs its own corroborating observation."""
-    if missing and set(ctx["keys"]) == {"runtime", "battery_capacity"}:
-        return [_battery(k, ctx["rest"]) for k in ctx["keys"] if k in missing]
-    if missing and set(ctx["keys"]) <= {"flash", "psram", "sram", "ram"}:
-        return [_memory(k) for k in ctx["keys"] if k in missing]
-    primary = validator(ctx)
-    if not primary:
-        return []
+    # Compile a predicate per gap, independent of fields already proved
+    # locally. One unknown field still blocks promotion of the whole answer.
+    checks = []
+    primary = None
+    if missing:
+        fields = missing.difference(technical.CURRENT_STATES)
+        checks = [_field_check(ctx, key) for key in ctx["keys"] if key in fields]
+        if len(checks) != len(fields) or not all(checks):
+            return []
+        missing = missing.difference(fields)
+        if not missing:
+            return checks
+    else:
+        primary = validator(ctx)
+        if not primary:
+            return []
     query = lexical._reading(ctx["rest"])
     states = technical.paired_currents(query)
     if not (missing or states) and (not _JOIN.search(query) or not _CURRENT_ASK.search(query)):
         return [primary]
-    checks = [primary]
     modes = {
         key: rx
         for key, rx in technical.CURRENT_STATES.items()
@@ -469,7 +544,7 @@ def requirements(ctx, *, missing=frozenset()):
     if not missing.issubset(modes):
         return []
     if len(modes) > 1 or missing:
-        checks = []
+        components = _current_components(ctx["keys"], query) if missing else []
         for key, mode in modes.items():
             if missing and key not in missing:
                 continue
@@ -477,10 +552,13 @@ def requirements(ctx, *, missing=frozenset()):
             for other in modes.values():
                 if other != mode:
                     single = re.sub(other, "", single, flags=re.ASCII)
-            check = validator({**ctx, "rest": single}, state=key)
+            keys = [key, *components] if missing else ctx["keys"]
+            check = validator({**ctx, "rest": single, "keys": keys}, state=key)
             if not check:
                 return [] if missing else [primary]
             checks.append(check)
+    else:
+        checks.append(primary)
     for subject, unit in _EXTRA:
         if re.search(subject, query, re.ASCII):
             checks.append(_companion(query, subject, unit))

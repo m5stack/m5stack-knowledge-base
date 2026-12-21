@@ -10,6 +10,7 @@ from . import constraints, discovery, knowledge, ranking, technical, titles, vec
 from .db import generation
 from .models import MAX_CANDIDATES, MAX_QUERY, Unavailable
 from .originals import verified_bytes
+from .parsers import _cells
 from .parsers_facts import has_duration
 
 SUPPORT = 0.78
@@ -142,6 +143,17 @@ def _eligible(db, ctx, rt, result):
     return scoped
 
 
+def _same_cell(fact, passage):
+    """Line equality alone is not enough in a multi-column table."""
+    citation = fact["citation"]
+    return (
+        fact.get("origin") == "spec"
+        and citation.get("column") == 2
+        and citation.get("header_line") == passage["citation"].get("header_line")
+        and _cells(passage["snippet"]) == [fact["attribute"], fact["value"]]
+    )
+
+
 def _change(result, body, ctx, choices, decision):
     """Keep typed facts local. Scored excerpts remain leads with an explicit review boundary."""
     scores = {
@@ -269,7 +281,20 @@ def _change(result, body, ctx, choices, decision):
         # Insert newly supported passages before duplicate observations.
         known = [r for r in result["results"] if r["type"] == "fact" or r.get("matched_keys")]
         first, duplicates = knowledge._partition_fields(known, ctx["keys"])
-        selected = first + selected + duplicates
+        # A single value can contain a second, explicitly labelled reading.
+        # Cite it once without assigning another structured key or value.
+        bound = {ranking.point(r): r for r in known if r["type"] == "fact"}
+        additional = []
+        for row in selected:
+            fact = bound.get(ranking.point(row))
+            if fact and _same_cell(fact, row):
+                fact["review_required"] = True
+                if "table_header" in row:
+                    fact["table_header"] = row["table_header"]
+            else:
+                additional.append(row)
+        selected = first + additional + duplicates
+        total = len(additional)
         total += result["total"] if known and len(known) == len(result["results"]) else len(known)
     if "coverage" in result:
         # Report the structured gaps separately. Passage support is not a new typed value.
@@ -386,7 +411,18 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
                     return
                 choices.extend(group_choices[: MAX_CANDIDATES // len(products)])
         else:
-            choices = ranking.pool(idx, scoped, rest, required, result["results"], nodes, similarities)
+            checks = ()
+            if (
+                mode == "search"
+                and rt.settings.judge
+                and ctx["scoped"]
+                and not ctx["literal"]
+                and (missing := constraints.missing_fields(ctx, result))
+            ):
+                checks = constraints.requirements(ctx, missing=missing)
+            choices = ranking.pool(
+                idx, scoped, rest, required, result["results"], nodes, similarities, checks=checks
+            )
         meta["candidates"] = len(choices)
         if not choices:
             meta["reason"] = "no_candidates"
