@@ -1,0 +1,280 @@
+"""No credentials or provider access. Exercise real service guards with a bounded transport."""
+
+import json
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
+
+import httpx
+import pytest
+
+from kb import __version__, models, vectors
+from kb.db import advance, transaction
+from kb.models import Runtime, Settings, Unavailable
+from kb.originals import publish, stage
+from kb.worker import run
+from tests.test_titles import DOC
+
+PRODUCTS = "products-docs"
+MODEL = "typesafe/jev-1.16-20261216"
+USAGE = {"prompt_tokens": 11, "completion_tokens": 3}
+
+
+def deadline():
+    return time.monotonic() + 3
+
+
+def settings(root, **options):
+    f = root / "mock.secret"
+    f.write_bytes(b"not-a-live-credential")
+    f.chmod(0o600)
+    return Settings(frozenset([PRODUCTS]), f, True, True, **options)
+
+
+def simulate(req):
+    assert req.url.host == "aihubmix.com" and req.url.scheme == "https"
+    assert req.headers["authorization"] == "Bearer not-a-live-credential"
+    data = json.loads(req.content)
+    if req.url.path == "/v1/embeddings":
+        assert data["model"] == models.EMBEDDING and data["dimensions"] == 768
+        rows = [
+            {"index": i, "embedding": [i + 1, 1] + [0] * 766}
+            for i in reversed(range(len(data["input"])))
+        ]
+        return httpx.Response(200, json={"model": models.EMBEDDING, "data": rows, "usage": USAGE})
+    assert req.url.path == "/v1/systemone" and data["model"] == models.JUDGE
+    answers = {k: {"noul": 0.1 if k == "c1" else 0.97, "type": "noul"} for k in data["questions"]}
+    return httpx.Response(200, json={"model": MODEL, "answers": answers, "usage": USAGE})
+
+
+@pytest.fixture
+def adapter(tmp_path):
+    calls = []
+
+    def post(req):
+        calls.append(json.loads(req.content))
+        return simulate(req)
+
+    runtime = Runtime(tmp_path, settings(tmp_path), transport=httpx.MockTransport(post))
+    try:
+        yield runtime, calls
+    finally:
+        runtime.close()
+
+
+def seed(
+    store, text=DOC, key="sample", collection=PRODUCTS, product="Board Seven", expected=None, **more
+):
+    with store.connect() as db, transaction(db):
+        path = f"{key}.md"
+        item = publish(
+            db,
+            collection,
+            key,
+            dict(path=path, product=product, kind="document", sku="D-007", **more),
+            stage(store, path, text.encode()),
+            expected=expected,
+        )
+    assert run(store, once=True) == {"ready": 1}
+    return item
+
+
+def test_queries_and_metering_need_no_plaintext_cache(adapter):
+    rt, calls = adapter
+    a, b = rt.encode(["Title one", "Title two"])
+    assert a[0] < b[0] and a[1] > b[1] and a[1] == pytest.approx(2**-0.5)
+    q = "unrecorded query"
+    assert rt.encode([q], deadline=deadline()) == rt.encode([q], deadline=deadline())
+    for _ in range(2):
+        answer = rt.choose(q, ["one", "two"], deadline())
+        assert answer.model == MODEL and answer.scores == (0.97, 0.1) and answer.enough == 0.97
+    rt.choose(q, ["two", "one"], deadline())
+    assert len(calls) == 4
+    meter = rt.usage.today()
+    assert (meter["requests"], meter["failed"], meter["input_tokens"], meter["output_tokens"]) == (
+        4,
+        0,
+        44,
+        12,
+    )
+    assert meter["operations"]["judge"]["completed"] == 2
+    assert q.encode() not in rt.usage.path.read_bytes() and q not in str(rt.cache)
+
+
+def test_only_public_titles_are_indexed_and_repaired(store, admin, adapter):
+    rt, calls = adapter
+    rt.root = store.root
+    seed(store, DOC + "\n## Secret token: hidden\n")
+    seed(store, "# Unapproved", key="other", collection="uiflow2-docs")
+    tally = vectors.refresh(store, rt)
+    assert tally["unique"] == tally["embedded"] == 6 and tally["batches"] == 1
+    assert set(calls[0]["input"]) == {
+        "Board Seven",
+        "Device",
+        "规格参数",
+        "产品重量",
+        "毛重",
+        "Details",
+    }
+    assert vectors.refresh(store, rt)["batches"] == 0 and len(calls) == 1
+    with closing(sqlite3.connect(store.root / "title_vectors.sqlite")) as db, db:
+        db.execute("UPDATE vectors SET data=x'00' WHERE text_hash=(SELECT min(text_hash) FROM vectors)")
+    assert vectors.status(store, rt)["state"] == "warming"
+    assert vectors.refresh(store, rt)["batches"] == 1 and len(calls[-1]["input"]) == 1
+    assert vectors.status(store, rt)["state"] == "ready"
+    seed(store, DOC.replace("Device", "Changed"), expected=1)
+    vectors.refresh(store, rt)
+    assert calls[-1]["input"] == ["Changed"]
+
+
+def test_new_revision_during_refresh_cannot_bind_vectors(store, admin, tmp_path):
+    seed(store)
+
+    def post(req):
+        with store.connect() as db:
+            advance(db)
+        return simulate(req)
+
+    rt = Runtime(store.root, settings(tmp_path), transport=httpx.MockTransport(post))
+    with pytest.raises(Unavailable, match="catalog_changed"):
+        vectors.refresh(store, rt)
+    assert not (store.root / "title_vectors.sqlite").exists()
+    rt.close()
+
+
+@pytest.mark.parametrize(
+    "name", ["uploads", "progress", "daily-reports", "unknown", "products-docs,upload"]
+)
+def test_deny_unapproved_allowlist(monkeypatch, name):
+    monkeypatch.setenv("KB_MODEL_COLLECTIONS", name)
+    with pytest.raises(ValueError):
+        Settings.from_env()
+
+
+def test_credential_guards(tmp_path, monkeypatch):
+    monkeypatch.delenv("KB_MODEL_COLLECTIONS", raising=False)
+    assert not Settings.from_env().enabled
+    config = settings(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(config.key_file)
+    for path in [None, link, tmp_path, tmp_path / "absent"]:
+        with pytest.raises(Unavailable, match="credential"):
+            replace(config, key_file=path).authorization()
+    config.key_file.chmod(0o644)
+    with pytest.raises(Unavailable, match="credential"):
+        config.authorization()
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "x" * 385, "http://example.org", "secret: not-for-egress", "token=ABCD", "x\x01y"]
+)
+def test_bad_inputs_never_reach_transport(adapter, bad):
+    rt, calls = adapter
+    with pytest.raises(Unavailable):
+        rt.encode([bad], deadline=deadline())
+    with pytest.raises(Unavailable):
+        rt.choose(bad, ["ok"], deadline())
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "bad", [[0] * 768, [1] * 12, [True] * 768, [float("nan")] * 768, [float("inf")] * 768]
+)
+def test_invalid_vectors(bad):
+    with pytest.raises(Unavailable):
+        models.unit_vector(bad)
+
+
+@pytest.mark.parametrize("bad", [-0.01, 1.1, float("nan"), True, "0.99", None])
+def test_invalid_scores(bad):
+    with pytest.raises(Unavailable):
+        models.decision(
+            {
+                "model": MODEL,
+                "answers": {"c0": {"type": "noul", "noul": bad}, "enough": {"type": "noul", "noul": 1}},
+            },
+            ["c0"],
+        )
+
+
+@pytest.mark.parametrize(
+    "version", ["jev-unspecified", "vendor/jev-1.1", "jev-1.1/junk", "other", "typesafe/jev-1.16-date"]
+)
+def test_reject_misrouted_models(version):
+    assert not models.JEV_VERSION.fullmatch(version)
+
+
+@pytest.mark.parametrize(
+    "error", ["duplicate", "bad_meter", "unknown_model", "missing", "oversize", "redirect", "deadline"]
+)
+def test_broken_provider_circuit_and_status(error, tmp_path):
+    def broken(req):
+        if error == "deadline":
+            raise httpx.ReadTimeout("sensitive information")
+        if error == "redirect":
+            return httpx.Response(302, headers={"Location": "https://example.org"})
+        if error == "oversize":
+            return httpx.Response(200, content=b"-" * 2_000_001)
+        body = simulate(req).json()
+        if error == "duplicate":
+            body["data"][0]["index"] = 0
+        elif error == "bad_meter":
+            body["usage"]["prompt_tokens"] = True
+        elif error == "unknown_model":
+            body["model"] = "unknown"
+        else:
+            body.pop("data")
+        return httpx.Response(200, json=body)
+
+    rt = Runtime(tmp_path, settings(tmp_path), transport=httpx.MockTransport(broken))
+    for _ in range(3):
+        with pytest.raises(Unavailable, match="^(timeout|provider|invalid_response)$"):
+            rt.encode(["one", "two"])
+    with pytest.raises(Unavailable, match="cooldown"):
+        rt.encode(["one"])
+    assert rt.usage.today()["failed"] == 3
+    rt.close()
+
+
+def test_quota_shared_between_clients(tmp_path):
+    first, second = [
+        Runtime(tmp_path, settings(tmp_path, per_day=1), transport=httpx.MockTransport(simulate))
+        for _ in range(2)
+    ]
+    first.encode(["one"])
+    with pytest.raises(Unavailable, match="budget"):
+        second.choose("q", ["a"], deadline())
+    assert second.usage.today()["requests"] == 1
+    first.close()
+    second.close()
+
+
+def test_identical_concurrent_calls_use_one_slot(tmp_path):
+    start = threading.Barrier(5)
+
+    def call():
+        start.wait(timeout=5)
+        return rt.encode(["question"], deadline=deadline())
+
+    rt = Runtime(tmp_path, settings(tmp_path, concurrency=1), transport=httpx.MockTransport(simulate))
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        out = list(pool.map(lambda _: call(), range(5)))
+    assert len(set(out)) == 1 and rt.usage.today()["requests"] == 1
+    rt.close()
+
+
+def test_admin_scope_and_protocol_guards(client, admin, key):
+    reader = key(scopes=["search"], search_collections=[PRODUCTS])
+    endpoint = "/api/v1/admin/retrieval"
+    assert client.get(endpoint, headers=reader).status_code == 403
+    info = client.get(endpoint, headers=admin).json()
+    assert info["state"] == "disabled" and not info["enabled"] and "key_file" not in str(info)
+    body = {"id": 1, "jsonrpc": "2.0", "method": "initialize", "params": {}}
+    for version, status in [("2099-01-01", 400), ("2025-11-25", 200)]:
+        res = client.post("/mcp", headers={**reader, "MCP-Protocol-Version": version}, json=body)
+        assert res.status_code == status
+        if status == 200:
+            assert res.json()["result"]["serverInfo"]["version"] == __version__

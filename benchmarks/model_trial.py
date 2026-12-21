@@ -25,6 +25,7 @@ import httpx
 
 from kb import knowledge
 from kb.catalog import names_in_query
+from kb.models import JEV_VERSION
 
 from .check_held_out import stage
 
@@ -140,7 +141,7 @@ class Trial:
             check(
                 model == EMBED
                 if route == "embeddings"
-                else isinstance(model, str) and model.startswith("jev-")
+                else isinstance(model, str) and bool(JEV_VERSION.fullmatch(model))
             )
             usage = body["usage"]
             prompt = usage.get("input_tokens", usage.get("prompt_tokens"))

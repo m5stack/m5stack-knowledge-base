@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import HTTPException, Request, Response
 from pydantic import Field
 
+from . import __version__
 from .access import Collection, Model, Short
 from .db import canonical, digest
 from .files import (
@@ -158,6 +159,9 @@ def invoke(store, db, user, name, arguments, req):
 def register_mcp(app, store):
     @app.post("/mcp")
     def rpc(req: Request, body: dict):
+        versions = req.headers.getlist("mcp-protocol-version")
+        if versions and (len(versions) != 1 or versions[0] not in VERSIONS):
+            raise HTTPException(400, "Unsupported MCP protocol version")
         identifier = body.get("id")
         if type(identifier) not in (int, str):
             identifier = None
@@ -181,7 +185,7 @@ def register_mcp(app, store):
             result = {
                 "protocolVersion": requested if requested in VERSIONS else VERSIONS[0],
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "m5stack-knowledge-base", "version": "0.1.0"},
+                "serverInfo": {"name": "m5stack-knowledge-base", "version": __version__},
             }
         elif method == "ping":
             result = {}

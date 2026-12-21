@@ -758,13 +758,7 @@ def _run(chooser, trial):
             "calls": len(calls),
             "model_requested": model_trial.JUDGE if trial else None,
             "versions": sorted(
-                {
-                    c["model"]
-                    for c in calls
-                    if re.fullmatch(
-                        r"jev-(?:latest|[0-9]{1,3}(?:\.[0-9]{1,3}){1,3})", c.get("model", "")
-                    )
-                }
+                {c["model"] for c in calls if model_trial.JEV_VERSION.fullmatch(c.get("model", ""))}
             ),
             "disabled": bool(trial and trial.disabled),
             "p95_ms": p95([c["elapsed_ms"] for c in calls]),

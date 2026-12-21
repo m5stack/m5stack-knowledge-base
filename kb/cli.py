@@ -32,6 +32,10 @@ def main():
     init.add_argument("--output", type=Path, help="Write the one-time credential to a new 0600 file")
     commands.add_parser("migrate")
     commands.add_parser("verify")
+    vectors = commands.add_parser("titles", help="Build or inspect the optional title-only vectors")
+    options = vectors.add_mutually_exclusive_group()
+    options.add_argument("--status", action="store_true")
+    options.add_argument("--watch", action="store_true", help="Keep up with new title revisions")
     commands.add_parser("build-index").add_argument("target", type=Path)
     switch = commands.add_parser("switch-index")
     switch.add_argument("source", type=Path)
@@ -73,6 +77,22 @@ def main():
                 print(bootstrap(store)["token"])
         elif args.action == "migrate":
             store.migrate()
+        elif args.action == "titles":
+            import sqlite3
+
+            from .db import canonical
+            from .models import Runtime, Settings, Unavailable
+            from .vectors import maintain, refresh, status
+
+            if args.watch:
+                return maintain(store)
+            rt = Runtime(store.root, Settings.from_env())
+            try:
+                print(canonical(status(store, rt) if args.status else refresh(store, rt)))
+            except (Unavailable, sqlite3.Error, OSError) as exc:
+                parser.error(str(exc) if isinstance(exc, Unavailable) else "Title cache unavailable")
+            finally:
+                rt.close()
         elif args.action in ("build-index", "switch-index"):
             from .db import canonical
             from .indexes import build_index, switch_index

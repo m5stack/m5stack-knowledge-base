@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import time
 from collections import deque
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -14,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from . import __version__, models, vectors
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
 from .db import Store, advance, audit, check, digest, setting, transaction
 
@@ -61,7 +64,24 @@ def record(store, actor, action, code, fields):
 
 def create_app(store: Store | None = None):
     store = store or Store.from_env()
-    app = FastAPI(title="M5Stack Knowledge Base", docs_url=None, redoc_url=None, openapi_url=None)
+    if store.models is None:
+        store = replace(store, models=models.Runtime(store.root, models.Settings.from_env()))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            store.models.close()
+
+    app = FastAPI(
+        title="M5Stack Knowledge Base",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
     app.state.store = store
     buckets = {}
     quota = int(os.environ.get("KB_REQUESTS_PER_MINUTE", "6000"))
@@ -222,6 +242,11 @@ def register_admin(app, store):
     from .worker import reindex
 
     base = BASE + "/admin"
+
+    @app.get(base + "/retrieval")
+    def retrieval_status(req: Request):
+        req.state.identity.require("admin.read")
+        return vectors.status(store, store.models)
 
     @app.get(base + "/status")
     def status(req: Request):

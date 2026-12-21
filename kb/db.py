@@ -13,9 +13,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from fastapi import HTTPException
+
+if TYPE_CHECKING:
+    from .models import Runtime
 
 
 def now() -> str:
@@ -120,6 +123,7 @@ class Store:
     # Metadata only. Never retain identities, links, query rankings, snippets or file bytes.
     catalog: dict = field(default_factory=dict, repr=False, compare=False)
     catalog_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    models: Runtime | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_env(cls):

@@ -55,7 +55,7 @@ def fake(request):
     return httpx.Response(
         200,
         json={
-            "model": "jev-sample",
+            "model": "typesafe/jev-1.16-20261216",
             "usage": {"input_tokens": 100, "output_tokens": 25},
             "answers": {
                 "best": {
