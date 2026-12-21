@@ -47,6 +47,7 @@ class Request:
     subject: str
     scene: bool
     editions: tuple[str, ...] = ()
+    possible_name: str = ""
 
 
 def request(q):
@@ -63,7 +64,7 @@ def request(q):
                 # "X320 是什么" asks for the product. "X320 预装的是什么"
                 # asks for the contents of a particular edition.
                 if pattern is _END and (labels := editions.question(subject)):
-                    return Request(q, False, labels)
+                    return Request(q, False, labels, subject)
                 return Request(subject, pattern is _SCENES)
     if labels := editions.question(q):
         return Request(q, False, labels)
@@ -186,6 +187,11 @@ def _section(db, page, headings):
 
 def lookup(db, pages, target, body):
     marked = {}
+    # A complete title can itself contain a device number and a feature
+    # such as RAM. Prefer its declared name over interpreting the words as
+    # separate model constraints. A partial title must still pass below.
+    if target.possible_name and named(list(pages.values()), target.possible_name):
+        target = Request(target.possible_name, False)
     if target.editions:
         for code in target.editions:
             for page, codes, _, _ in _headers(db, pages, code):

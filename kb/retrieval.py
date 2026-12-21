@@ -165,6 +165,8 @@ def _product_field(store, db, allowed, body):
     )
     # Names such as "Guide Rail" are products as well as guide vocabulary.
     if intro := product_pages.request(body.q):
+        if intro.possible_name and product_pages.named(pages, intro.possible_name):
+            return True
         if intro.editions:
             active = {p["asset_id"]: p for p in pages if ready(p)}
             try:

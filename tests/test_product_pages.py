@@ -80,6 +80,21 @@ def test_section_not_a_matching_header(library, q):
             assert pin["asset_id"] == first["citation"]["asset_id"]
 
 
+def test_product_title_can_itself_look_like_a_model_question(library, store):
+    add(
+        store,
+        DOC.replace("Guide Rail", "XYZ32-CAM PSRAM").replace("X320", "U310"),
+        name="XYZ32-CAM PSRAM",
+        code="U310",
+        key="cam",
+    )
+    for suffix in ("是做什么的", "的主要用途是什么", "是什么"):
+        reply = ask(library, q="XYZ32-CAM PSRAM " + suffix)
+        assert reply["outcome"] == "found"
+        assert reply["results"][0]["heading"] == "描述"
+        assert reply["results"][0]["product"] == "XYZ32-CAM PSRAM"
+
+
 def test_application_and_catalog_separation(library):
     r = ask(library, q="X320-B 能用在哪些场景？", retrieval="local")
     assert "温室监测" in r["results"][0]["snippet"]
