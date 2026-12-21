@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import catalog, editions, identity, knowledge
+from . import catalog, editions, identity, knowledge, technical
 from .parsers import PARSER_VERSION
 
 _CODE = editions.CODE
@@ -22,14 +22,68 @@ _HEADER = re.compile(
 _INTRO = re.compile(
     r"^(?:能否|能不能|请问|请|帮我|给我|简单|简要|麻烦|我想了解|想了解|想知道|\s)*"
     r"(?:(?:介绍|说明|讲讲|了解)(?:一下|下)?\s*|(?:please\s+)?(?:describe|introduce|what(?:'s| is))\s+)"
-    r"(?P<subject>.+?)(?:\s+(?:used for|for|used to do))?$",
+    r"(?:(?:the )?(?:purpose|function|role) of )?(?:the )?"
+    r"(?P<subject>.+?)(?:\s+(?:(?:used|designed|intended) for|for|used to do))?$",
     _FLAGS,
 )
 _END = re.compile(
     r"(?:\s*的)?\s*(?:产品(?:简介|介绍|描述|用途)|简介|介绍(?:一下)?|有什么(?:用(?:处|途)?|作用)|"
     r"(?:主要)?(?:用途|作用|功能)(?:是什么|是啥|有哪些)?|(?:主要)?是(?:一款)?(?:什么|啥)(?:产品|设备|东西)?|"
-    r"是(?:个)?(?:用来|拿来|主要)?(?:做什么|干什么|干嘛|做啥|干啥)的?|有啥用|能做什么|能干嘛|"
+    r"(?:是(?:个)?|能|可以)(?:用来|拿来|主要)?(?:做什么|干什么|干嘛|做啥|干啥)用?的?|"
+    r"主要有什么(?:用途|用处|作用)|有啥用|"
     r"(?:は|って)何(?:ですか|に使うの|に使いますか)?|\s+(?:overview|description|purpose))$",
+    _FLAGS,
+)
+_PURPOSE = re.compile(r"what does (?:the )?(.+?) do|what can i use (?:the )?(.+?) for", _FLAGS)
+# Only a complete component name and a complete owner are admissible.
+# Quantity, compatibility and code questions stay on their original paths.
+_ID = r"(?=[a-z0-9-]{3,36}\b)(?=[a-z-]+\d{2})[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+_PART = rf"(?P<part>{_ID})"
+_ROLE = [
+    re.compile(pattern, _FLAGS)
+    for pattern in (
+        r"(?:请问\s*)?(?P<owner>.+?)\s*(?:(?:板?上|里(?:面)?|中|内)的?|的|通过)\s*"
+        + _PART
+        + r"\s*(?:芯片|传感器)?(?:是(?:用来)?(?:做什么|干嘛|干什么|测什么)用?的?|"
+        r"(?:的)?(?:作用|用途|功能)是什么|有什么(?:用(?:途)?|作用|功能)|是什么用途|"
+        r"负责(?:什么|哪些操作|检测哪些数据)|实现什么功能)",
+        r"(?:what (?:does|is|role does|function does|tasks does|purpose does)|"
+        r"(?:which|what) (?:quantities|properties) does) (?:the )?"
+        r"(?:(?:purpose|role|function) of (?:the )?)?"
+        + _PART
+        + r"(?: chip| sensor)?(?: do| (?:used )?for| play| provide| handle| measure)?"
+        r" (?:in|on) (?:the )?(?P<owner>.+?)(?: do| measure)?",
+    )
+]
+# A component name on a product page can describe the previous generation.
+# Only explicit, directional replacements invalidate the current premise.
+_REPLACED = re.compile(
+    rf"\s*(?:替换为|更换为|(?:was |has been )?replaced by (?:the )?)\s*({_ID})\b", _FLAGS
+)
+_SUCCESSOR = re.compile(rf"\b({_ID})\s*是\s*$", _FLAGS)
+_PREDECESSOR = re.compile(r"\s*(?:[\u3400-\u9fff]{0,8}(?:传感器|芯片|模组))?的(?:升级版|替代品)")
+_NEGATIVE = re.compile(
+    r"没有|[不未][再使安装用采配搭含是支具]|并非|替[换代]|改[为用]|旧[款版]|升级|前代|上一代|"
+    r"移除|拆除|取消|仅供|可选|选配|外接|可搭配|预留|[\[<]|~~|"
+    r"\b(?:not|optional|without|removed|formerly|replaced|external|unsupported|previous)\b",
+    _FLAGS,
+)
+# Stop before another part, listed alternative or object of the component.
+_BREAK = re.compile(
+    r"[,、]|和|与|及|搭配|连接|接入|支持|另配|\b(?:and|or|with|but)\b|"
+    r"(?<![\w-])[a-z][a-z-]*\d[\w-]*",
+    _FLAGS,
+)
+_FUNCTION = re.compile(
+    r"传感器|控制器|收发器|编解码|驱动|计时|放大|管理|转换|处理器|隔离|监控|测量|采集|拓展|"
+    r"主控|控制芯片|充电芯片|地磁计|负责|功放|用于|用作|接收|发射|"
+    r"\b(?:rtc|sensor|driver|controller|amplifier|converter|used for)\b",
+    _FLAGS,
+)
+_MEASURE = re.compile(r"检测|测什么|传感器|\b(?:measure|sensor)\b", _FLAGS)
+_SENSOR = re.compile(
+    r"(?:温|湿|压|浓度|流|距离|光|角|速度|姿态|磁|氧|心率|气体).{0,8}传感器|"
+    r"(?:检测|监测|测量|采集).{2}|\bmeasures? \w{2}",
     _FLAGS,
 )
 _SCENES = re.compile(
@@ -48,6 +102,8 @@ class Request:
     scene: bool
     editions: tuple[str, ...] = ()
     possible_name: str = ""
+    part: str = ""
+    measurement: bool = False
 
 
 def request(q):
@@ -55,6 +111,18 @@ def request(q):
     q = identity.normalized(q).strip(" \t\n?。！!")
     if not q:
         return None
+    if len(q) <= 256:
+        for pattern in _ROLE:
+            if (
+                (m := pattern.fullmatch(q))
+                and not technical.interface_word(m["part"])
+                and not re.fullmatch(r"(?:gpio|pin|io|uart)\d+", m["part"], _FLAGS)
+            ):
+                return Request(
+                    m["owner"].strip(), False, part=m["part"], measurement=bool(_MEASURE.search(q))
+                )
+        if m := _PURPOSE.fullmatch(q):
+            return Request(m[1] or m[2], False)
     for pattern in (_SCENES, _END):
         if m := pattern.search(q):
             subject = re.sub(
@@ -169,7 +237,51 @@ def named(pages, phrase):
     return [a for a in pages if a.get("product") in names]
 
 
-def _section(db, page, headings):
+def _shared_page(db, page):
+    if len(catalog._skus(page)) > 1:
+        return True
+    data = db.execute(
+        "SELECT substr(text,1,2048) FROM extracted WHERE asset_id=? AND parser=?",
+        (page["asset_id"], PARSER_VERSION),
+    ).fetchone()
+    mark = _printed_header(page, data[0]) if data else None
+    return bool(mark and len(mark[0]) > 1)
+
+
+def _part_evidence(text, target):
+    """Keep a literal component and an explanation together in the source description."""
+    literal = re.compile(r"(?<![\w./+-])" + re.escape(target.part) + r"(?![\w/+-]|\.\w)", _FLAGS)
+    need = _SENSOR if target.measurement else _FUNCTION
+    for sentence in re.split(r"[。!?;\n]|\.\s", identity.normalized(text)):
+        for label in literal.finditer(sentence):
+            before = sentence[: label.start()]
+            after = sentence[label.end() :]
+            newer = _REPLACED.match(after)
+            if not newer and _PREDECESSOR.match(after):
+                newer = _SUCCESSOR.search(before)
+            if newer and newer[1].casefold() != target.part.casefold():
+                return "replaced"
+            if _NEGATIVE.search(sentence):
+                continue
+            left = _BREAK.split(before)[-1][-20:].strip()
+            right = _BREAK.split(after, 1)[0][:28].strip()
+            if "兼容" in left or "兼容" in right:
+                continue
+            # An immediate verb can continue the description across a comma.
+            if (
+                (continuation := re.match(r"\s*(?:芯片)?\s*,\s*(?:提供|用于|负责)([^,]{2,32})", after))
+                and not re.search(r"\b[a-z][a-z-]*\d", continuation[1], _FLAGS)
+                and need.search(continuation[1])
+            ):
+                return "supported"
+            role = need.search(left)
+            if need.search(right) or (
+                role and re.fullmatch(r"(?:芯片|器|模组)?(?:采用)?", left[role.end() :].strip())
+            ):
+                return "supported"
+
+
+def _paragraphs(db, page, headings):
     rows = db.execute(
         """SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
         WHERE c.asset_id=? AND e.parser=? AND c.heading IN (SELECT value FROM json_each(?))
@@ -182,7 +294,27 @@ def _section(db, page, headings):
             r"[a-zA-Z0-9\u3400-\u9fff]", text
         ):
             continue
-        return knowledge._passage(page, row, 0, {})
+        yield knowledge._passage(page, row, 0, {})
+
+
+def _component(db, page, target, filters):
+    for row in _paragraphs(db, page, _DESCRIPTION):
+        if status := _part_evidence(row["snippet"], target):
+            row["review_required"] = True
+            if status == "replaced":
+                return {
+                    "results": [],
+                    "total": 0,
+                    "outcome": "insufficient_evidence",
+                    "resolved_filters": filters,
+                    "identification": [row],
+                    "clarification": "描述中存在器件更替，不能据此确认所查器件用于该版本。请核对原文。",
+                }
+            return {"results": [row], "total": 1, "outcome": "found", "resolved_filters": filters}
+
+
+def _section(db, page, headings):
+    return next(_paragraphs(db, page, headings), None)
 
 
 def lookup(db, pages, target, body):
@@ -219,6 +351,10 @@ def lookup(db, pages, target, body):
     hits = [m[0] for m in marked.values()] if marked else named(list(pages.values()), target.subject)
     if not hits:
         return
+    if target.part:
+        if len(hits) != 1 or _shared_page(db, hits[0]) or named(list(pages.values()), target.part):
+            return
+        return _component(db, hits[0], target, body.filters)
     rows = []
     details = []
     for page in hits:
