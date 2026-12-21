@@ -186,6 +186,15 @@ def journey(browser, width, shots, limited=False):
 
     expect(scope.locator("option[value=schematics]")).to_contain_text("仅文件")
     expect(page.locator(".suggestions button")).to_have_count(4)
+    flagged = {
+        **PRODUCT,
+        "citation": {**PRODUCT["citation"], "guide_notice": "wrong_link"},
+        "review_required": True,
+    }
+    ask("演示模块教程", answer(flagged))
+    expect(results.locator(".media-note")).to_contain_text("文内链接")
+    expect(results.locator(".review-required")).to_contain_text("具体步骤")
+    expect(results.locator("blockquote")).to_have_text(PRODUCT["snippet"])
     comparison = {
         "type": "passage",
         "citation": {"collection": "products-docs", "line_start": 42, "line_end": 47},

@@ -160,7 +160,7 @@ def scan(store, db, settings, *, verify=False):
             ASSET + " AND revision=current_revision AND collection IN (SELECT value FROM json_each(?))",
             (json.dumps(sorted(allowed)),),
         ):
-            asset = store.pdf_review.project(as_asset(r))
+            asset = store.serving_asset(as_asset(r))
             if eligible(asset, allowed):
                 if verify:
                     verified_bytes(store, db, asset)

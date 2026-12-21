@@ -22,8 +22,9 @@ from kb import center, files, titles, worker
 from kb.access import Policy, bootstrap, identify, issue
 from kb.client.fetch_original import Parser
 from kb.db import Store, canonical, digest, generation, transaction
+from kb.guide_review import NOTICES
 from kb.importer import read_local
-from kb.originals import verified_bytes
+from kb.originals import lookup, verified_bytes
 from kb.parsers import PARSER_VERSION
 from ops.center_source import COLLECTION, SOURCE, load_bundle
 from ops.center_sync import refresh
@@ -161,15 +162,43 @@ def _reader(store):
         return identify(db, token=token)
 
 
+def _stored(store, db, served):
+    """In the disposable replay, verify access denial and the retained bytes independently."""
+    status = store.guide_review.reason(served["path"], served["sha256"])
+    if not status or status in NOTICES:
+        require(served.get("guide_notice") == status and not served.get("guide_review"), "notice")
+        return served
+    require(
+        served.get("guide_review") == status
+        and served.get("parse_status") == "skipped"
+        and served.get("availability") == "reference_only",
+        "held_revision",
+    )
+    try:
+        verified_bytes(store, db, served)
+    except HTTPException as exc:
+        require(exc.status_code == 410, "held_status")
+    else:
+        raise Mismatch("held_visible")
+    raw = lookup(db, served["asset_id"])
+    require(raw and store.serving_asset(raw) == served, "held_source")
+    return raw
+
+
 def _verify(store, reader, folder, bundle, old, actions, moves):
     coverage = digest(canonical(sorted((p.path, p.sha256) for p in bundle.pages)))
+    statuses = Counter(store.guide_review.reason(p.path, p.sha256) for p in bundle.pages)
+    notices = sum(statuses[k] for k in NOTICES)
+    held = len(bundle.pages) - statuses[None] - notices
     total = 0
     with store.connect() as db, store.connect(index=True) as idx:
         overview = center.overview(store, db, reader)
         require(
             overview["source_rev"] == bundle.target
             and overview["coverage_sha256"] == coverage
-            and overview["total"] == overview["indexed"] == len(bundle.pages)
+            and overview["total"] == overview["indexed"] + held == len(bundle.pages)
+            and overview["held_for_review"] == held
+            and overview["with_notices"] == notices
             and overview["redacted"] == sum(bool(p.original_sha256) for p in bundle.pages)
             and overview["facets"]
             == {k: Counter(getattr(p, k) for p in bundle.pages) for k in ("locale", "family", "role")},
@@ -215,17 +244,22 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
                 )
             else:
                 require(item == prior, "unchanged_revision")
+            stored = (
+                lookup(db, item["asset_id"])
+                if item.get("guide_review") or item.get("guide_notice")
+                else item
+            )
             require(
                 item["source"] == SOURCE
                 and item["source_rev"] == (bundle.target if p.path in actions else prior["source_rev"])
                 and item["path_in_repo"] == "static/" + p.path
-                and all(item.get(k) == v for k, v in p.model_dump(exclude={"source_url"}).items()),
+                and all(stored.get(k) == v for k, v in p.model_dump(exclude={"source_url"}).items()),
                 "page_metadata",
             )
             content = read_local(folder, "pages/" + p.path, store.max_bytes)
             asset = files.authorize_asset(store, db, reader, item["asset_id"])
             require(
-                verified_bytes(store, db, asset) == content
+                verified_bytes(store, db, _stored(store, db, asset)) == content
                 and hashlib.sha256(content).hexdigest() == p.sha256,
                 "current_bytes",
             )
@@ -254,7 +288,9 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
                         pinned[k] == prior[k]
                         for k in ("path", "source_rev", "doc_id", "revision", "sha256")
                     )
-                    and hashlib.sha256(verified_bytes(store, db, pinned)).hexdigest()
+                    and hashlib.sha256(
+                        verified_bytes(store, db, _stored(store, db, pinned))
+                    ).hexdigest()
                     == prior["sha256"],
                     "historical_revision",
                 )
@@ -263,6 +299,8 @@ def _verify(store, reader, folder, bundle, old, actions, moves):
         "coverage_sha256": coverage,
         "verified": len(current),
         "ready": overview["indexed"],
+        "held_for_review": held,
+        "with_notices": notices,
         "bytes": total,
         "screened": overview["redacted"],
     }

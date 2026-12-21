@@ -19,10 +19,28 @@ export const productPdf = file => pdfCollections.includes(file.collection) && fi
   && positive(synced(file)?.pages);
 export const pageCitation = c => pdfCollections.includes(c.collection) && positive(c.pages)
   && positive(c.page) && c.page <= c.pages && ['ocr', 'text'].includes(c.extraction);
-export const sourceReview = item => item.distribution_notice === 'source_only'
-  ? '原件的使用范围待确认，目前仅展示来源。'
-  : ['mislabeled_report', 'model_conflict', 'marked_nonpublic'].includes(item.source_review)
+export function sourceReview(item) {
+  if (item.guide_review) {
+    const issue = item.guide_review === 'wrong_product' ? '教程正文与产品不符'
+      : item.guide_review === 'wrong_title' ? '标题与正文不符'
+        : item.guide_review === 'wrong_example' ? '示例与教程不符'
+          : item.guide_review === 'claim_conflict' ? '教程说明与产品资料有冲突' : '教程修订待复核';
+    return issue + '，当前只保留目录记录。请核对其他语言的原文和产品型号。';
+  }
+  if (item.distribution_notice === 'source_only') return '原件的使用范围待确认，目前仅展示来源。';
+  return ['mislabeled_report', 'model_conflict', 'marked_nonpublic'].includes(item.source_review)
     ? '原件待复核，仅供追溯文档出处，请勿用作规格依据。' : '';
+}
+export function guideNotice(item) {
+  switch (item?.guide_notice) {
+    case 'wrong_link': return '文内链接与产品或页面路径不符，请按型号核对产品页，勿直接照链接操作。';
+    case 'check_revision': return '标题或链接可能混用了其他版次，请按正文核对实际版本。';
+    case 'check_identifier': return '文档中的型号标识不完整，请对照产品页确认完整 SKU。';
+    case 'check_title': return '标题和链接指向其他产品，不能据此判断示例适用型号。请查同主题的其他语言版本。';
+    case 'check_claim': return '个别说明与产品页有出入，文内链接也需核对。请按正确型号的规格表确认功能。';
+    default: return '';
+  }
+}
 export const distributionNotice = item => item.distribution_notice === 'intranet_only'
   ? '仅限公司内部查阅，请勿外传或提交给外部模型。' : '';
 

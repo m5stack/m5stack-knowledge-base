@@ -58,9 +58,35 @@ python -m ops.center_sync apply "$BUNDLE" --expect "$APPROVED"
 python -m kb.cli verify
 ```
 
-发布事务更新清单和解析队列。保持正常 worker 运行。隔离演练中可用 `python -m kb.cli worker --once` 排空队列。等概览的 `indexed` 与 `total` 相同、`source_rev` 和 `coverage_sha256` 与预览相同，再确认回读。若有解析失败，检查失败任务并修复原件或解析器。不要把尚未索引的页面算作已可检索。
+发布事务更新清单和解析队列。保持正常 worker 运行。隔离演练中可用 `python -m kb.cli worker --once` 排空队列。等概览的 `indexed + held_for_review` 与 `total` 相同、`source_rev` 和 `coverage_sha256` 与预览相同，再确认回读。未启用复核时，`held_for_review` 为零。若有解析失败，检查失败任务并修复原件或解析器。不要把尚未索引的页面算作已可检索。
 
 重复应用同一快照前需重新预览。无变化时 `published=0`、`withdrawn=0`、`snapshot_changed=false`，不会重建原文索引。只有上游提交号变化时会更新快照水位。命令均为单次运行，文档仓库发布时可按此流程触发。没有后台轮询和自动撤文。
+
+## 已确认的原文错配
+
+多语言路径相同不保证内容相同。先核对产品、版次、正文、代码和引用的图片。若标题或操作与另一型号混用，单独记录受影响的语言和位置。保留未受影响的教程，不改写来源快照。
+
+可选的 `KB_GUIDE_REVIEW_FILE` 指向绝对路径的私有 JSON。首层是带语言目录的相对路径，第二层以这份入库副本的 SHA-256 为键，值为复核结果。示例中的摘要仅演示格式。
+
+```json
+{
+  "ja/guide/example/pins.md": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "wrong_product",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "approved"
+  }
+}
+```
+
+| 复核结果 | 服务行为 |
+|---|---|
+| `wrong_product`、`wrong_example`、`wrong_title`、`claim_conflict` | `guide_review` 标明原因，仅保留目录记录。拒绝原件和直达正文，旧修订也逐一核对 |
+| `check_title`、`check_claim` | 目录可查、指定路径可读，附 `guide_notice`。不自动推荐作为问题答案 |
+| `check_revision`、`check_identifier`、`wrong_link` | 展示原文并提示核对版次、完整编码或链接。疑似错误的标题或版次不再提供目录别名 |
+| `approved` | 仅放行核实过的同路径同摘要版本 |
+
+未列出的路径照常发布。已列路径出现未复核的新摘要时，标为 `changed`，保留来源等待检查。产品说明路径以 `static/zh_CN/` 开头，仅支持精确摘要的 `wrong_link` 提示和 `approved`，不影响产品参数。内部服务说明与 UIFlow2 原始资料不使用这份清单。
+
+在服务和单次同步命令中配置相同的文件，原子替换后重启服务。查看 `preview` 的 `held_for_review` 和 `with_notices` 列表。相关决定变化后重新预览才能发布。概览中的同名字段为数量。复验包含明确拒绝、带提示回读、正常同名页和原件校验。备份时单独留存清单及其摘要，恢复后先加载同一份清单再开放访问。
 
 ## 身份和版本
 

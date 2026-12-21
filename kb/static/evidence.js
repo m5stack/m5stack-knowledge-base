@@ -1,7 +1,7 @@
 import { api, button, canReadFile, canReadText, collectionName, compact, dialog, el, field,
   heading, icon, idPart, info, input, notify, setBusy, status } from './core.js';
 import { scoreDetails } from './scores.js';
-import { distributionNotice, pageCitation, productPdf, sourceReview } from './media.js';
+import { distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
 import { readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
 
@@ -89,7 +89,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     ? result.matched_skus.join(' / ') : '';
   if (matched) body.append(el('p', 'sub', '原文对应型号　' + matched));
   if (copy) body.append(copyNotice());
-  const warning = sourceReview(c) || sourceReview(result) || distributionNotice(c) || distributionNotice(result);
+  const warning = guideNotice(c) || sourceReview(c) || sourceReview(result) || distributionNotice(c) || distributionNotice(result);
   if (warning) body.append(el('p', 'media-note', warning));
   const pdf = pageCitation(c);
   if (pdf) {
@@ -103,7 +103,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   const review = result.review_required === true;
   if (review) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
-      c.collection === 'internal-docs' ? '请打开相关章节核对具体步骤。'
+      c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
         : result.scores?.jev != null ? '候选原文尚未确认，请核对来源和适用条件。' : '相关规格原文，请核对字段和适用条件。'));
   } else if (result.matched_condition) {
     const values = el('dl', 'condition-values',
@@ -164,6 +164,8 @@ export function readText(citation, productLabel = '') {
   const { panel, content, signal } = dialog('阅读正文', 'reader');
   const message = status();
   const text = el('div', 'reading');
+  const notice = el('p', 'media-note');
+  notice.hidden = true;
   const range = el('span', 'sub');
   const prev = button('上一页', () => load(Math.max(0, current.offset - 8000), 'prev'));
   const next = button('下一页', () => load(current.next_offset));
@@ -175,7 +177,7 @@ export function readText(citation, productLabel = '') {
   jump.hidden = !citation.line_start;
   content.append(el('p', 'sub', compact([productLabel || citation.path || citation.filename || citation.doc_id,
     `修订 ${citation.revision}`, position(citation)])),
-    controls, message, text);
+    controls, message, notice, text);
   if (isCopy(citation)) controls.before(copyNotice());
 
   async function load(offset, direction) {
@@ -207,6 +209,8 @@ export function readText(citation, productLabel = '') {
       next.disabled = page.next_offset == null;
       controls.hidden = false;
       range.textContent = compact([position(page.citation || {}), `共 ${page.total} 字符`]);
+      notice.textContent = guideNotice(page.citation);
+      notice.hidden = !notice.textContent;
       text.replaceChildren();
       const start = page.citation?.line_start;
       const lines = page.text.split('\n');

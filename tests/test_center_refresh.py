@@ -129,6 +129,22 @@ def test_isolated_replay(pair, tmp_path, monkeypatch, capsys):
     assert result["repeat"] == {"published": 0, "indexed": 0, "snapshot_changed": False}
 
 
+def test_reviewed_translations_keep_their_storage_and_serving_checks(tmp_path, monkeypatch):
+    pages = {"ja/jumper": "A pin", "en/jumper": "B pin"}
+    old = snapshot(tmp_path, FIRST, pages)
+    new = snapshot(tmp_path, NEXT, {**pages, "ja/jumper": "B pin"}, parents=[FIRST])
+    path = "ja/guide/jumper.md"
+    old_sha = hashlib.sha256((old / "pages" / path).read_bytes()).hexdigest()
+    current_sha = hashlib.sha256((new / "pages" / path).read_bytes()).hexdigest()
+    policy = tmp_path / "review.json"
+    policy.write_text(json.dumps({path: {old_sha: "wrong_product", current_sha: "approved"}}))
+    monkeypatch.setenv("KB_GUIDE_REVIEW_FILE", str(policy))
+    result = check.replay(old, new)
+    assert result["previous"]["verified"] == result["next"]["verified"] == 2
+    assert result["previous"]["held_for_review"] == 1
+    assert result["previous"]["ready"] == 1 and result["next"]["ready"] == 2
+
+
 def test_only_the_changed_download_listing_is_reindexed(tmp_path):
     resources = directories()
     old = snapshot(tmp_path, FIRST, {}, resources=resources)

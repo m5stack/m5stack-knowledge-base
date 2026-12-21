@@ -12,6 +12,7 @@ from pydantic import Field
 
 from . import (
     center,
+    guide_review,
     knowledge,
     literal,
     media,
@@ -81,6 +82,8 @@ def enrich(db, user, citation, asset):
     ).fetchone()[0]
     if asset["collection"] in center.GUIDES:
         citation.update(center.public_details(asset, show_path=show_path))
+    elif asset.get("guide_notice"):
+        citation["guide_notice"] = asset["guide_notice"]
     if show_path:
         if asset["collection"] == "uiflow2-docs":
             citation["path"] = asset["path"]
@@ -116,7 +119,7 @@ def _guides(store, db, user, body, snapshot, collection, examined):
     rows = filter_assets(
         by_collection(store, db, [collection], indexed=True), body.filters, body.include_history
     )
-    candidates = {r["asset_id"]: r for r in rows if ready(r)}
+    candidates = {r["asset_id"]: r for r in rows if ready(r) and guide_review.eligible(r, body)}
     try:
         with store.connect(index=True) as idx:
             options = (
@@ -143,6 +146,8 @@ def _guides(store, db, user, body, snapshot, collection, examined):
             verified_bytes(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
+        if asset.get("guide_notice"):
+            row["review_required"] = True
     result.update(
         resolved_filters=body.filters,
         retrieval=semantic.local(
@@ -405,7 +410,7 @@ def read(store, db, user, body: TextRequest, *, page_focus=None):
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
     )
     check(item and item["collection"] in user.allowed("text.read"), 404, "Unknown revision")
-    item = store.pdf_review.project(item)
+    item = store.serving_asset(item)
     check(body.asset_id is None or body.asset_id == item["asset_id"], 409, "Citation mismatch")
     check(ready(item), 409, "Text unavailable for this revision")
     verify_index_source(store, db, item)

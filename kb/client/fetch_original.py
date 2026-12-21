@@ -159,9 +159,40 @@ def guide_fields(row):
     """Validate a manual link as metadata only. Never fetch it or forward credentials."""
     from ..center import GUIDES, INTERNAL, portal_url, source_url
 
+    if row.get("collection") == "products-docs" and "guide_notice" in row:
+        if row["guide_notice"] != "wrong_link":
+            raise Failure("invalid_response")
+        return {"guide_notice": "wrong_link"}
     if row.get("collection") not in GUIDES:
         return {}
     result = {}
+    if "guide_notice" in row:
+        from ..guide_review import NOTICES
+
+        if (
+            row.get("collection") != "docs-center"
+            or not isinstance(row["guide_notice"], str)
+            or row["guide_notice"] not in NOTICES
+            or "guide_review" in row
+            or row.get("review_required") is not True
+        ):
+            raise Failure("invalid_response")
+        result.update(guide_notice=row["guide_notice"], review_required=True)
+    if "guide_review" in row:
+        from ..guide_review import REASONS
+
+        reason = row["guide_review"]
+        if (
+            row.get("collection") != "docs-center"
+            or not isinstance(reason, str)
+            or reason not in REASONS | {"changed"}
+            or row.get("review_required") is not True
+            or row.get("availability") != "reference_only"
+            or row.get("parse_status") != "skipped"
+            or {"links", "source_url"}.intersection(row)
+        ):
+            raise Failure("invalid_response")
+        result.update(guide_review=reason, review_required=True)
     for key in ("title", "locale", "role", "family", "path", "path_in_repo", "source_rev", "sha256"):
         if key in row:
             value = row[key]

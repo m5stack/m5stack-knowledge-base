@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from fastapi import HTTPException
 
+from .guide_review import GuideReview
 from .pdf_review import Review
 
 if TYPE_CHECKING:
@@ -127,6 +128,11 @@ class Store:
     catalog_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     models: Runtime | None = field(default=None, repr=False, compare=False)
     pdf_review: Review = field(default_factory=Review.from_env, repr=False, compare=False)
+    guide_review: GuideReview = field(default_factory=GuideReview.from_env, repr=False, compare=False)
+
+    def serving_asset(self, asset):
+        """Use one policy view for discovery, indexing eligibility and direct access."""
+        return self.guide_review.project(self.pdf_review.project(asset))
 
     @classmethod
     def from_env(cls):

@@ -84,6 +84,8 @@ function showVersion(data) {
   content.append(info([
     ['收录文档', number(data.total) + ' 篇'],
     ['已索引', number(data.indexed) + ' 篇'],
+    ['待复核', data.held_for_review ? number(data.held_for_review) + ' 篇' : ''],
+    ['含链接提醒', data.with_notices ? number(data.with_notices) + ' 篇' : ''],
     ['其中脱敏副本', Number.isSafeInteger(data.redacted) ? number(data.redacted) + ' 篇' : ''],
     ['发布时间（上海）', dateTime(data.published_at)],
     ['来源提交', data.source_rev && el('code', '', data.source_rev)],
@@ -171,7 +173,11 @@ export function centerQuery(source, search, reset) {
       const valid = n => Number.isSafeInteger(n) && n >= 0;
       const facets = data?.facets;
       if (data?.collection !== source || !valid(data.total) || !valid(data.indexed)
-          || data.indexed > data.total || !Object.keys(categories).every(key =>
+          || data.indexed > data.total || ('held_for_review' in data
+            && (!valid(data.held_for_review) || data.indexed + data.held_for_review > data.total))
+          || ('with_notices' in data && (!valid(data.with_notices)
+            || data.with_notices + (data.held_for_review || 0) > data.total))
+          || !Object.keys(categories).every(key =>
             facets?.[key] && !Array.isArray(facets[key]) && typeof facets[key] === 'object'
             && Object.values(facets[key]).every(valid))) throw new Error('文档目录格式异常。');
       for (const [key, control] of Object.entries(controls)) {
@@ -187,14 +193,16 @@ export function centerQuery(source, search, reset) {
         control.value = selected;
         control.disabled = !choices.length;
       }
-      const changed = current && ['source_rev', 'coverage_sha256', 'indexed', 'total'].some(key => current[key] !== data[key]);
+      const changed = current && ['source_rev', 'coverage_sha256', 'indexed', 'total',
+        'held_for_review', 'with_notices'].some(key => current[key] !== data[key]);
       if (denied || changed) reset();
       denied = false;
       current = data;
       const count = number(data.total) + ' 篇';
       const indexed = data.indexed === data.total ? '' : '已索引 ' + number(data.indexed) + ' 篇';
       version.hidden = reload.hidden = false;
-      notify(summary, compact([collectionName(source), count, indexed]));
+      const held = data.held_for_review ? '待复核 ' + number(data.held_for_review) + ' 篇' : '';
+      notify(summary, compact([collectionName(source), count, indexed, held]));
     } catch (error) {
       if (error.status === 403) {
         denied = true;

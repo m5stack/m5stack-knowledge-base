@@ -174,6 +174,8 @@ uv run kb query 'M5Burner MacOS' --lan-readonly --collection docs-center \
 
 ## 看结果
 
+教程目录中的 `held_for_review` 只计暂缓提供的来源。文件出现 `guide_review` 时，不得用标题推断操作步骤。`guide_notice` 会标记需核对的链接、版次或局部信息。遇到 `check_title`、`check_claim` 时，请查其他可靠来源。不同语言文件应逐一核对型号。
+
 标准输出为一个 JSON 对象。查看 `content.outcome` 和 `files.outcome` 了解各自的结果。只返回文件时省略 `content`，只返回内容时省略 `files`。总数 `total` 大于返回条数时会显示 `truncated: true`，可以增大显示上限或缩小范围。即使只显示一条，也要先检查是否有冲突或歧义。
 
 | 状态 | 如何使用 |

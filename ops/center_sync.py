@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from kb.db import Store, advance, audit, canonical, check, digest, now, transaction, uid
+from kb.guide_review import NOTICES
 from kb.originals import (
     blob_path,
     metadata,
@@ -183,6 +184,15 @@ def _plan(store, bundle, state, channel):
     if head and head["source_rev"] == bundle.target and head["coverage"] != coverage:
         blocked.append({"reason": "snapshot_content_mismatch"})
     approval = digest(canonical([bundle.model_dump(mode="json"), state, changes]))
+    reviews = []
+    if channel.collection == COLLECTION and store.guide_review.decisions is not None:
+        reviews = [
+            {"path": p.path, "sha256": p.sha256, "reason": reason}
+            for p in bundle.pages
+            if (reason := store.guide_review.reason(p.path, p.sha256))
+        ]
+        if reviews:
+            approval = digest(canonical([approval, reviews]))
     report = {
         "target": bundle.target,
         "previous": head["source_rev"] if head else None,
@@ -198,6 +208,9 @@ def _plan(store, bundle, state, channel):
         "blocked": blocked,
         "preview_sha256": approval if not blocked else None,
     }
+    if reviews:
+        report["held_for_review"] = [r for r in reviews if r["reason"] not in NOTICES]
+        report["with_notices"] = [r for r in reviews if r["reason"] in NOTICES]
     return report, writes, missing
 
 

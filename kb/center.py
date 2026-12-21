@@ -59,9 +59,11 @@ def public_details(asset, *, show_path):
     """Never follow a document-supplied URL. A scrubbed record is a copy."""
     details = {k: asset[k] for k in ("role", "family", "title", "locale") if asset.get(k)}
     path = asset["path"]
+    if asset.get("guide_notice"):
+        details.update(guide_notice=asset["guide_notice"], review_required=True)
     if asset.get("original_sha256"):
         details["redacted"] = True
-    elif show_path:
+    elif show_path and not asset.get("guide_review"):
         url = (
             portal_url(path, os.getenv("KB_PORTAL_ORIGIN"))
             if asset.get("collection") == INTERNAL
@@ -205,6 +207,8 @@ def overview(store, db, user, collection=CENTER, *, snapshot):
         "published_at": head["created_at"] if head else None,
         "total": len(rows),
         "indexed": sum(1 for r in rows if ready(r)),
+        "held_for_review": sum(1 for r in rows if r.get("guide_review")),
+        "with_notices": sum(1 for r in rows if r.get("guide_notice")),
         "redacted": sum(1 for r in rows if r.get("original_sha256")),
         "facets": counts,
         "catalog_generation": snapshot.catalog,

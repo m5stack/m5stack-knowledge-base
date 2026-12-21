@@ -5,7 +5,7 @@ export { canDownload, downloadButton, getBytes, requestDownload } from './transf
 import { canEdit } from './access.js';
 import { readText } from './evidence.js';
 import { canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
-  contextLabel, distributionNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
+  contextLabel, distributionNotice, guideNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
 import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, onlinePage } from './center.js';
 
 export const availability = {
@@ -264,6 +264,7 @@ export function openAsset(id, navigate, selection, expected) {
           el('span', '', compact([contextLabel(media) || roleName(media.role), bytes(asset.size_bytes), `修订 ${asset.revision}`]))) : '',
         versionNote(media),
         distributionNotice(asset) && el('p', 'media-note', distributionNotice(asset)),
+        guideNotice(asset) && el('p', 'media-note', guideNotice(asset)),
         catalogNotice(asset) || '', redacted ? copyNotice() : '',
         note && el('p', review ? 'media-note' : 'sub', note), actions, message, productSources(asset, selection) || '', meta,
       );

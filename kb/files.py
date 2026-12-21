@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center, media, uiflow_examples
+from . import center, guide_review, media, uiflow_examples
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import (
     CatalogView,
@@ -134,11 +134,15 @@ def by_collection(store, db, allowed, *, indexed=False):
           (SELECT v FROM settings WHERE k='cursor_secret')""").fetchone()
         )
         # A replacement Store can share this cache across app instances.
-        if store.catalog.get("pdf_review") is not store.pdf_review:
+        if (
+            store.catalog.get("pdf_review") is not store.pdf_review
+            or store.catalog.get("guide_review") is not store.guide_review
+        ):
             store.catalog.clear()
         if store.catalog.get("version") != version:
             _refresh_catalog(store.catalog, db)
             store.catalog["pdf_review"] = store.pdf_review
+            store.catalog["guide_review"] = store.guide_review
         if indexed:
             key = tuple(allowed)
             views = store.catalog["views"]
@@ -161,7 +165,7 @@ def by_collection(store, db, allowed, *, indexed=False):
                 for r in db.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'")
             }
             for row in db.execute(sql, (canonical(missing),)):
-                asset = store.pdf_review.project(as_asset(row))
+                asset = store.serving_asset(as_asset(row))
                 collection = asset["collection"]
                 if collection in heads:
                     asset["is_current"] = asset.get("commit") == heads[collection]
@@ -479,6 +483,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             from .center_search import rank_files
 
         assets = filter_assets(by_collection(store, db, [guide]), query.filters, query.include_history)
+        if query.q.strip() and not query.filters.get("path"):
+            assets = [a for a in assets if guide_review.eligible(a, query)]
         ranked = rank_files(assets, query.q.strip())
         found = len(ranked) == 1 or query.selection == "list"
         result = {
@@ -571,7 +577,7 @@ def authorize_asset(store, db, user, asset_id):
     user.require("files.read")
     item = lookup(db, asset_id)
     check(item and item["collection"] in user.allowed("files.read"), 404, "Original not found")
-    return store.pdf_review.project(item)
+    return store.serving_asset(item)
 
 
 def revision_header(value, expected=None):

@@ -15,6 +15,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 
 ## 查内网文档和产品教程
 
+`guide_review` 仅为目录记录，不可作操作依据。见到 `guide_notice` 时，按提示检查标题、版次、SKU、功能和链接。`check_title` 和 `check_claim` 只能作为待核线索。核对产品与版次后再引用其他语言的资料。
+
 1. 问公司服务、AI 工具、账号申请、客户端配置、培训或使用步骤时，用 `{"q":"如何申请 API Key","collections":["internal-docs"],"retrieval":"local","context_chars":2400,"limit":3}`，将问题改为用户原话。没有正文权限时去掉 `context_chars`。不可用内部资料回答无关的产品问题。
 2. 查看文档中心的当前版本、数量和分类用 `{"mode":"catalog","collections":["internal-docs"]}`。查看目录摘要用 `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}`。超过 100 项按实际栏目筛选。产品操作教程另选 `docs-center`，例如 `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}`。
 3. 查看前三条结果的 `context.text`。继续回读仍用 `search`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"line":15,"before":8,"limit":2400}}`。标识、修订、行号均取自同一条引用。查看 `read.text`，用 `next_offset` 继续时改传 `offset`，移除 `line` 和 `before`。

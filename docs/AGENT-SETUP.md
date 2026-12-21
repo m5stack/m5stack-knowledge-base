@@ -167,6 +167,8 @@ codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
 
 ## 从文档中心查服务和教程
 
+产品教程里，`guide_review` 表示只保留目录记录。不要据此推断接线或运行代码。有 `guide_notice` 时，按提示核对标题、版次、SKU、声明和文内链接。`check_title` 和 `check_claim` 只供主动查阅，需另找依据。不同语言的相同路径也可能对应不同内容。核对产品和完整版本后，引用实际使用的语言和行号。
+
 打开 `/#center` 可查看内网服务和工具说明。对需要内网资料的 Agent，限定 `internal-docs` 可以防止同名的产品教程参与。只查工具和步骤时，建议用下面第一条。需要核对同步情况时看第二条的 `catalog`。第三条列出已授权目录的标题和摘要，最多取 100 项。更多内容可用实际的 `filters.family` 细分。
 
 ```sh

@@ -32,6 +32,18 @@ def directory(data, collection="docs-center"):
         result[k] = n
     if max(result["indexed"], result["redacted"]) > result["total"]:
         raise Failure("invalid_response")
+    if "held_for_review" in data:
+        held = data["held_for_review"]
+        if type(held) is not int or not 0 <= held <= result["total"] - result["indexed"]:
+            raise Failure("invalid_response")
+        result["held_for_review"] = held
+    if "with_notices" in data:
+        count = data["with_notices"]
+        if type(count) is not int or not 0 <= count <= result["total"] - result.get(
+            "held_for_review", 0
+        ):
+            raise Failure("invalid_response")
+        result["with_notices"] = count
     for k, pattern in (
         ("source_rev", r"[0-9a-f]{40}(?:[0-9a-f]{24})?"),
         ("coverage_sha256", r"[0-9a-f]{64}"),

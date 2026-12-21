@@ -173,6 +173,8 @@ def list_tools(store, user):
                     ' For public device tutorials, register manuals or downloads, set collections=["docs-center"].'
                     " Call docs_center for locale, role and family filters. For software downloads, "
                     "use family=download with locale=multi. Request surrounding steps with read."
+                    " Check guide_notice before following links or applying steps. A guide_review"
+                    " record cannot support instructions."
                 )
             elif name == "facts":
                 desc += " Tutorials in docs-center are passages only. Use search for instructions."
