@@ -210,28 +210,104 @@ def citation_source(cite):
     return {k: cite[k] for k in ("doc_id", "asset_id", "revision", "sha256", "line_start", "line_end")}
 
 
-def shared_sources(row):
+def _product_citation(cite):
+    return (
+        cite.get("collection") == "products-docs"
+        and all(
+            isinstance(cite.get(k), str) and cite[k].strip() for k in ("source_rev", "parser_version")
+        )
+        and not {"page", "page_end", "pages", "extraction"}.intersection(cite)
+    )
+
+
+def drawing_primary(row, *, summary=False):
+    """Keep a base drawing's own product citation distinct from its host boards."""
+    direct = row.get("source_citation")
+    if (
+        row.get("collection") != "schematics"
+        or row.get("kind") != "schematic_pdf"
+        or row.get("role") != "base"
+        or row.get("source_unavailable")
+        or not direct
+    ):
+        return None
+    sources = row.get("source_citations", [])
+    owner = {"product": row.get("product"), "sku": row.get("sku"), "citation": direct}
+    if sources.count(owner) != 1:
+        return None
+    # The CLI summary omits internal provenance. The original response must
+    # carry it and the live record is checked again before any text is read.
+    if not summary:
+        related = row.get("related_products")
+        if (
+            row.get("source") != "product-media"
+            or row.get("evidence_collection") != "products-docs"
+            or type(row.get("evidence_line")) is not int
+            or row["evidence_line"] != direct["line_start"]
+            or not isinstance(related, list)
+            or not 1 <= len(related) < 100
+            or not all(isinstance(p, str) and p.strip() for p in related)
+            or len({p.casefold() for p in [*related, owner["product"]]}) != len(related) + 1
+            or any(
+                s["product"] not in [owner["product"], *related] or not _product_citation(s["citation"])
+                for s in sources
+            )
+        ):
+            return None
+    return {**owner, "citation": citation_source(direct)}
+
+
+def shared_sources(row, *, summary=False):
     """Keep only distinct product bindings and the immutable line coordinates."""
     sources = row.get("source_citations", [])
     if not isinstance(sources, list) or len(sources) > 100:
         raise Failure("invalid_response")
     result = []
-    seen = {k: set() for k in ("product", "sku", "asset_id")}
+    seen = {k: set() for k in ("product", "sku", "asset_id", "doc_id")}
     for source in sources:
         cite = citation_source(source["citation"])
         for name, known in seen.items():
-            value = cite[name] if name == "asset_id" else source[name]
+            value = cite[name] if name in ("asset_id", "doc_id") else source[name]
             if not isinstance(value, str) or not value.strip() or value.casefold() in known:
                 raise Failure("invalid_response")
             known.add(value.casefold())
         result.append({"product": source["product"], "sku": source["sku"], "citation": cite})
+    if result and "source_citation" in row:
+        direct = citation_source(row["source_citation"])
+        if len(result) == 1:
+            if result[0]["citation"] != direct:
+                raise Failure("invalid_response")
+        elif drawing_primary(row, summary=summary) is None:
+            raise Failure("invalid_response")
+    return result
+
+
+def reviewed_reference(row):
+    """Only a public reason code and a product-page reference can survive a rejection."""
+    reason = row["source_review"]
+    cite = row.get("source_citation")
     if (
-        result
-        and "source_citation" in row
-        and (len(result) != 1 or result[0]["citation"] != citation_source(row["source_citation"]))
+        reason not in ("mislabeled_report", "marked_nonpublic", "model_conflict")
+        or row.get("collection") != "datasheets"
+        or row.get("kind") != "datasheet"
+        or row.get("source") != "product-media"
+        or row.get("availability") != "reference_only"
+        or row.get("parse_status") != "skipped"
+        or row.get("sha256") is not None
+        or row.get("size_bytes") is not None
+        or {"links", "media", "page", "pages", "page_end", "source_citations"}.intersection(row)
+        or (
+            cite
+            and (
+                not _product_citation(cite)
+                or row.get("evidence_collection") != "products-docs"
+                or type(row.get("evidence_line")) is not int
+                or row.get("evidence_line") != cite["line_start"]
+            )
+        )
     ):
         raise Failure("invalid_response")
-    return result
+    return reason
 
 
 def notice_file(row, name):
@@ -294,6 +370,8 @@ def file_results(body):
         ):
             raise Failure("invalid_response")
         item.update(guide_fields(row))
+        if "source_review" in row:
+            item["source_review"] = reviewed_reference(row)
         if "source_unavailable" in row:
             if (
                 row["source_unavailable"] is not True
@@ -340,7 +418,7 @@ def original(http, mcp, identifier, sha):
     asset = metadata(http, mcp, "get_original_file", {"asset_id": identifier})
     if asset["asset_id"] != identifier:
         raise Failure("identity_mismatch")
-    if asset["availability"] != "available":
+    if asset["availability"] != "available" or "source_review" in asset:
         raise Failure("not_available")
     if asset["sha256"] != sha:
         raise Failure("digest_mismatch")

@@ -13,6 +13,7 @@ from .fetch_original import (
     citation_source,
     client,
     configuration_error,
+    drawing_primary,
     guard_output,
     guide_fields,
     lan_option,
@@ -42,25 +43,29 @@ def from_query(index, *, file=False, sku=None):
     row = data["results"][index - 1]
     target = None
     selection = None
+    primary = False
     if file:
         target = row["asset_id"]
         if not ID.fullmatch(target):
             raise ValueError
-        sources = shared_sources(row)
+        sources = shared_sources(row, summary=True)
         if sku is not None:
             (selection,) = [s for s in sources if s["sku"].casefold() == sku.casefold()]
             cite = selection["citation"]
         else:
             cite = citation_source(row["source_citation"])
             if sources:
-                (selection,) = sources
+                # Shared manuals still require an explicit SKU. A validated
+                # base drawing can have one direct owner and several hosts.
+                (selection,) = [s for s in sources if s["citation"] == cite]
+                primary = len(sources) > 1
     else:
         cite = row["citation"]
     if type(cite["line_start"]) is not int or type(cite["revision"]) is not int:
         raise ValueError
     if not ID.fullmatch(cite["asset_id"]) or not ID.fullmatch(cite["doc_id"]):
         raise ValueError
-    return cite, target, selection
+    return cite, target, selection, primary
 
 
 def parse(argv):
@@ -79,7 +84,9 @@ def parse(argv):
         metavar="N",
         help="Read the source line behind file N from kb find or kb query --files on stdin",
     )
-    parser.add_argument("--source-sku", help="Choose a shared manual's product source with --from-file")
+    parser.add_argument(
+        "--source-sku", help="Choose a product source for a shared file with --from-file"
+    )
     parser.add_argument("--doc-id")
     parser.add_argument("--revision", type=int)
     parser.add_argument("--asset-id", help="Also pin the asset from the citation")
@@ -107,11 +114,11 @@ def parse(argv):
         ):
             parser.error("Do not override a citation")
         try:
-            cite, target, selection = from_query(index, file=file_index is not None, sku=sku)
+            cite, target, selection, primary = from_query(index, file=file_index is not None, sku=sku)
             args.doc_id, args.asset_id = cite["doc_id"], cite["asset_id"]
             args.revision, args.line = cite["revision"], cite["line_start"]
             if target:
-                args.source = (target, cite, selection)
+                args.source = (target, cite, selection, primary)
         except (TypeError, ValueError, LookupError, OSError, AttributeError, RecursionError, Failure):
             parser.error("Expected an unambiguous query result")
     if args.offset is None:
@@ -143,10 +150,12 @@ def request(http, args):
     if source:
         # The file and the product page have independent permissions and
         # lifetimes. A newer source must not inherit a stale line number.
-        target, pinned, selection = source
+        target, pinned, selection, primary = source
         record = metadata(http, args.mcp, "get_original_file", {"asset_id": target})
         if selection is not None:
             live = selection in shared_sources(record)
+            if primary:
+                live = live and drawing_primary(record) == selection
         else:
             live = (
                 bool(record.get("source_citation"))
