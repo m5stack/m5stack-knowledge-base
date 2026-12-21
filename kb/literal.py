@@ -483,15 +483,20 @@ def coordinated(db, scope, rest, keys, unknown):
     found, missing = {}, []
     for part in parts:
         terms = technical.properties(part, requested_keys(part, ""))
-        if name := _resolve(table, [_name(part)]):
+        if name := _resolve(table, _candidates(part)):
             # Always run the normal per-field qualification checks for
             # operating points, sensitivity, addresses and similar quantities.
-            if qualified := set(terms) & _QUALIFIED:
+            qualified = {
+                term
+                for term in terms
+                if term in technical.TERMS and technical.TERMS[term][1].fullmatch(part)
+            }
+            if qualified:
                 if len(qualified) != 1:
                     return None
                 (name,) = qualified
-                if name not in technical.TERMS or not technical.TERMS[name][1].fullmatch(part):
-                    return None
+            elif set(terms) & _QUALIFIED:
+                return None
             if name in found:
                 return None
             found[name] = part
