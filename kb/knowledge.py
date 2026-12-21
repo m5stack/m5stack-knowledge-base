@@ -1377,7 +1377,7 @@ def query(
     if (
         mode == "search"
         and not (attribute or api_scope or request.get("include_history"))
-        and (actions := operating.request(rest, unknown, unbound=None if scoped else scope.values()))
+        and (actions := operating.for_device(rest, unknown, unbound=None if scoped else scope.values()))
         is not None
         and any(
             a["collection"] == media.PRODUCTS or a["collection"] in media.PDF_COLLECTIONS
@@ -1389,7 +1389,8 @@ def query(
             page = _single_product_page(scope, assets if members is None else members, resolved)
             if (
                 page
-                and operating.request(_BRAND.sub(" ", _without_models(request["q"], [page]))) != actions
+                and operating.for_device(_BRAND.sub(" ", _without_models(request["q"], [page])))
+                != actions
             ):
                 # A partial family or another file's alias cannot bind the device.
                 page = None
