@@ -17,6 +17,7 @@ const roles = {
   library: '库文件', license: '许可证', generated_attribution: '署名说明（生成）', component: '元器件', rule: '规则',
   api_reference: 'API 参考', manifest: '发布清单', rebuild: '重建说明',
   service: '服务', tutorial: '教程', reference: '参考资料',
+  register_table: '寄存器对照表',
   ...mediaRoles,
 };
 export const parseStates = {

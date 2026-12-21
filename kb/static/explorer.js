@@ -66,7 +66,7 @@ function directoryTree(collections, browse) {
   for (const id of collections) {
     const glyph = id === 'product-images' ? 'picture' : id.startsWith('code:') ? 'code'
       : ['schematics', 'firmware', 'design-sources'].includes(id) ? 'chip'
-      : ['products-docs', 'datasheets', 'product-protocols', 'product-pdfs', 'uiflow2-docs',
+      : ['products-docs', 'datasheets', 'product-protocols', 'component-notes', 'product-pdfs', 'uiflow2-docs',
         'docs-center', 'internal-docs'].includes(id) ? 'book' : 'file';
     const entry = button(collectionName(id), () => {
       if (narrow.matches) {

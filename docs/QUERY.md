@@ -18,6 +18,7 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 定位 PDF 物理页 | `{"q":"在 SH1107Datasheet.pdf 中哪页能找到 Ordering Information？"}` |
 | 按文件名找 PDF | `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}` |
 | 查通信协议 | `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？"}` |
+| 查芯片寄存器 | `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"]}` |
 | 查 UIFlow2 方法 | `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` |
 | 取 Python 示例或积木工程 | `{"q":"下载 UIFlow2 示例 cores3_digi_clock_example.py 原件"}` 或 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}` |
 | 同时查内容和文件 | `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}` |
@@ -36,6 +37,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 3. 要原件时保留完整文件名、空格和版次。`files.distinct_originals=1` 表示同一版手册的多个可见出处指向相同字节。核对适用产品时仍要看每个出处。`media.method=restricted` 表示仅能按授权取件。没有页码依据时不猜测。`distribution_notice=source_only` 只展示来源，`intranet_only` 只供公司内部查阅，勿转发给外部模型。
 4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
 5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
+
+芯片对照表单独放在 `component-notes`。例如 `{"q":"FT6336U 寄存器 0x02"}` 可能有不止一个工作模式，`outcome=ambiguous` 时请按模式区分。已知符号时，可查 `{"q":"工厂模式 Work_Mode","collections":["component-notes"]}`。这里的摘录保留 `review_required=true`，要核对表头、模式和原表位置，不能作为板卡工作电压、型号兼容或写入步骤的证据。若原始链接名和工作簿文件名存在差异，按说明保留两种拼写，不自动互换。协议原文仍查 `product-protocols`。
 
 若同步时启用了[示例导航](UIFLOW-SYNC.md#可选的同主题示例导航)，HTTP 和 MCP 的 `search` 首条 UIFlow2 API 结果可能带有 `results[0].topic_examples`。`scope=topic_only` 仅表示该主题的原始 RST 引用了这些示例，不能据此推断某个方法的用法。`source.commit`、`source.sha256` 与 `items[].rst_line` 标识 RST 依据，和 API 引用行分开核对。当前读者须有该集合的 `files.read` 权限。隐藏路径时仍提供文件名和版本，单次最多四个文件。按 `items[].asset_id` 回读文件详情，核对修订和 `sha256` 后取件。完整路径仅随允许展示路径的检索结果返回。`kb query` 保留身份、文件名、摘要、引用行和版本，省略下载链接及目录。网页点「同主题示例」里的文件名会重新核对版本。缺少导航时仍可按文件名查询。
 

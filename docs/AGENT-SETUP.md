@@ -50,6 +50,7 @@
 
 ### 查 UIFlow2、协议和示例
 
+- 已授权芯片对照表时，传 `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"]}`。不确定模式时先确认普通模式和工厂模式的定义。带 `review_required` 的条目要回读表头、原表行和冲突提示。请勿据此推定整机适配或安全写入条件。
 - 要 API 定义，传 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}`。要产品操作教程，可把集合改为 `docs-center` 并写明产品和操作。要通信协议正文，例如 `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？","collections":["product-protocols"]}`。
 - API 首条结果中的 `topic_examples` 可列出最多四个同主题示例。只在能读该集合文件时显示。核对 `items[].asset_id`、`revision`、`source_rev` 和 `sha256`，再打开源码确认目标设备和方法。`rst_line` 是示例在主题文档中的引用行，API 定义的引用仍取 `citation`。
 - 要原始工程，传 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。要 Python 源码，传 `{"q":"下载 UIFlow2 示例 cores3_digi_clock_example.py 原件"}`。保留文件后缀，同名时补全路径。不可把示例可下载写成已经在用户的硬件上运行通过。

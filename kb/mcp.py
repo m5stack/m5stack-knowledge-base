@@ -164,6 +164,11 @@ def list_tools(store, user):
                     )
             if media.PROTOCOLS in primary:
                 desc += ' For bus protocols use "product-protocols". Check device and address width.'
+            if "component-notes" in primary:
+                desc += (
+                    ' For register tables use "component-notes" with the chip, mode and symbol.'
+                    " Review the source rows. They do not establish board compatibility."
+                )
             if media.IMAGES in files:
                 desc += ' For product photos use selection="list" and check the SKU on each source.'
             if (primary & text) & media.PDF_COLLECTIONS:

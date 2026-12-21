@@ -1,0 +1,142 @@
+"""Independent register definitions cannot silently answer a board question."""
+
+import pytest
+
+from kb.client.fetch_original import metadata
+from kb.client.query import content, parse
+from kb.component_notes import COLLECTION
+from kb.db import transaction
+from kb.originals import publish, stage
+from kb.worker import run
+
+SAMPLE = """# Sensor registers
+
+## 普通模式
+
+| 位置 | 地址 · 符号 | 默认值 |
+| --- | --- | --- |
+| 普通模式 Work mode A6 | 0x01 · PIN_MODE | 0x02 |
+| 普通模式 Work mode A7 | 0x02 · TD_COUNT | 0x01 |
+| 普通模式 Work mode A8 | 0x10～0x20 · Reserved | — |
+| 普通模式 Work mode A9 | 0x15 · POS_XH | 0x00 |
+
+## 工厂模式
+
+| 位置 | 地址 · 符号 | 默认值 |
+| --- | --- | --- |
+| 工厂模式 Factory mode A5 | 0x02 · FACT_COUNT | 0x04 |
+| 工厂模式 Factory mode A6 | 0x10 · POS_XH | 0x01 |
+"""
+
+
+@pytest.fixture
+def notes(store, client, key):
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (COLLECTION,))
+        db.execute("INSERT INTO collections VALUES('product-protocols', 'sync', 1)")
+        publish(
+            db,
+            "product-protocols",
+            "demo",
+            {
+                "path": "static/zh_CN/protocol/Unknown9/I2C.md",
+                "title": "Unknown9 I2C 控制协议",
+                "role": "protocol",
+                "source": "product-media",
+                "product": "Unknown9",
+                "source_rev": "a" * 40,
+            },
+            stage(store, "I2C.md", b"# Controller\n\nGPIO_M_L register.\n"),
+            expected=0,
+        )
+        for subject, role, text in [
+            ("Probe7", "register_table", SAMPLE),
+            ("Probe8", "reference", "# Probe8\n\nWord 原件缺少诊断时长单位。\n"),
+        ]:
+            path = subject + ".md"
+            publish(
+                db,
+                COLLECTION,
+                subject,
+                {
+                    "path": path,
+                    "source": "reviewed",
+                    "source_rev": "v1",
+                    "role": role,
+                    "subject": subject,
+                },
+                stage(store, path, text.encode()),
+                expected=0,
+            )
+    assert run(store, once=True) == {"ready": 3}
+    client.headers.update(
+        key(
+            scopes=["search", "text.read"],
+            text_collections=[COLLECTION],
+            search_collections=[COLLECTION, "products-docs", "product-protocols"],
+        )
+    )
+
+    def ask(q, **options):
+        args = dict(q=q, **options)
+        r = client.post("/api/v1/search", json=args).raise_for_status().json()
+        assert r == metadata(client, True, "search", args)
+        for item in r["results"]:
+            assert item["type"] == "passage" and item["review_required"] is True
+            assert "value" not in item and "links" not in item["citation"]
+        return r
+
+    return ask
+
+
+def test_same_address_needs_a_mode_and_never_uses_default_bytes(notes, client):
+    r = notes("Probe7 寄存器 0x02", retrieval="semantic")
+    assert r["outcome"] == "ambiguous"
+    assert r["retrieval"]["route"] == "local" and not r["retrieval"]["embedding"]
+    assert {row["citation"]["line_start"] for row in r["results"]} == {8, 16}
+    assert notes("Probe7 register 0x02", limit=1)["outcome"] == "ambiguous"
+    for mode, name, line in [("普通模式", "TD_COUNT", 8), ("Factory mode", "FACT_COUNT", 16)]:
+        q = f"Probe7 {mode} 0x02"
+        got = notes(q)
+        assert got["outcome"] == "found" and got["total"] == 1
+        item = got["results"][0]
+        assert name in item["snippet"] and item["citation"]["line_start"] == line
+        for via in ([], ["--mcp"]):
+            typed = content(client, parse([q, *via]))
+            assert typed["results"][0]["snippet"] == item["snippet"]
+        read = metadata(
+            client,
+            True,
+            "search",
+            {"read": {k: item["citation"][k] for k in ("asset_id", "doc_id", "revision")}},
+        )
+        assert read["read"]["text"].splitlines()[line - 1] == item["snippet"]
+
+
+def test_literal_names_and_overlapping_ranges(notes):
+    assert notes("TD_COUNT 的读写属性", collections=[COLLECTION])["total"] == 1
+    assert notes("TD_COUNT 的最大值是多少？")["total"] == 1
+    assert notes("Unknown9 寄存器 TD_COUNT")["retrieval"]["reason"] == "product_protocol"
+    assert notes("寄存器 GPIO_M_L")["retrieval"]["reason"] == "product_protocol"
+    assert notes("普通模式 TD_COUNT 和工厂模式 FACT_COUNT")["total"] == 2
+    assert notes("Probe7 工厂模式 TD_COUNT")["total"] == 0
+    assert notes("Probe7 寄存器 TD_COUNT 和 TD_OTHER")["total"] == 0
+    assert notes("Probe7 普通模式 0x01 TD_COUNT")["total"] == 0
+    assert "Reserved" in notes("Probe7 普通模式 0x11")["results"][0]["snippet"]
+    assert notes("Probe7 普通模式 0x15")["outcome"] == "ambiguous"
+    assert notes("Probe7 POS_XH")["outcome"] == "ambiguous"
+    assert notes("Probe7 普通模式 0xff")["total"] == 0
+
+
+def test_provenance_stays_out_of_board_facts_and_grants(notes, client, key):
+    assert "诊断" in notes("Probe8 Word 原件")["results"][0]["snippet"]
+    assert notes("Probe7 寄存器 0x02", filters={"subject": "Probe8"})["total"] == 0
+    assert notes("Probe7 0x02", collections=["products-docs"])["total"] == 0
+    assert notes("Probe70 寄存器 TD_COUNT")["total"] == 0
+    assert notes("Probe7 普通模式 0x02", mode="facts")["total"] == 0
+    client.headers.update(key(scopes=["search"], search_collections=["products-docs"]))
+    assert notes("Probe7 普通模式 0x02")["total"] == 0
+    assert (
+        client.post("/api/v1/search", json={"q": "TD_COUNT", "collections": [COLLECTION]}).status_code
+        == 403
+    )
