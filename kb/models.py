@@ -85,13 +85,21 @@ class Settings:
     def authorization(self):
         f = self.key_file
         try:
-            if not f or not f.is_absolute() or f.is_symlink():
+            if not f or not f.is_absolute():
                 raise Unavailable("credential")
-            with f.open("rb") as src:
-                mode = os.fstat(src.fileno())
+            # Validate the opened file, not a pathname that may rotate while
+            # metering waits. Never follow links or block on a FIFO.
+            fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                mode = os.fstat(fd)
                 if not stat.S_ISREG(mode.st_mode) or mode.st_mode & 0o077 or mode.st_uid != os.getuid():
                     raise Unavailable("credential")
-                value = src.read(512).strip()
+                value = os.read(fd, 513)
+                if len(value) != mode.st_size or len(value) > 512:
+                    raise Unavailable("credential")
+                value = value.strip()
+            finally:
+                os.close(fd)
             if not re.fullmatch(rb"[!-~]{12,256}", value):
                 raise Unavailable("credential")
             return "Bearer " + value.decode("ascii")
@@ -207,8 +215,18 @@ class Usage:
             "DELETE FROM pending WHERE active<=0 OR minute < strftime('%Y-%m-%dT%H:%M','now','-2 minutes')"
         )
 
-    def failed(self, minute, operation):
+    def failed(self, minute, operation, *, sent=True):
         with closing(self.connect()) as db, db:
+            if not sent:
+                # A reservation cancelled locally never reached the provider.
+                db.execute(
+                    "UPDATE usage SET requests=requests-1 WHERE minute=? AND operation=?",
+                    (minute, operation),
+                )
+                db.execute(
+                    "DELETE FROM usage WHERE minute=? AND operation=? AND requests=0",
+                    (minute, operation),
+                )
             self.release(db, minute, operation)
 
     def finish(self, minute, operation, elapsed, usage):
@@ -333,7 +351,7 @@ class Runtime:
         with self.lock:
             return self.errors.get(route, (0, 0))[1] > time.monotonic()
 
-    def call(self, route, operation, payload, deadline, parse):
+    def call(self, route, operation, payload, deadline, parse, *, before_send=None):
         if self.http is None:
             raise Unavailable("disabled")
         if self.cooling(route):
@@ -341,7 +359,7 @@ class Runtime:
         if not self.slots.acquire(blocking=False):
             raise Unavailable("busy")
         try:
-            return self._send(route, operation, payload, deadline, parse)
+            return self._send(route, operation, payload, deadline, parse, before_send)
         except Unavailable as exc:
             if str(exc) in {"timeout", "provider", "invalid_response"}:
                 with self.lock:
@@ -351,20 +369,29 @@ class Runtime:
         finally:
             self.slots.release()
 
-    def _send(self, route, operation, payload, deadline, parse):
+    def _send(self, route, operation, payload, deadline, parse, before_send):
         raw = canonical(payload).encode()
         if len(raw) > 24000:
             raise Unavailable("input_limit")
         if deadline <= time.monotonic():
             raise Unavailable("timeout")
-        headers = {"Authorization": self.settings.authorization(), "Content-Type": "application/json"}
         start = time.monotonic()
         minute = None
+        sent = False
         try:
             minute = self.usage.reserve(operation)
+            # SQLite may have waited for another process. Recheck the live
+            # grant/source and read the current key after the reservation.
+            if before_send is not None:
+                before_send()
+            headers = {
+                "Authorization": self.settings.authorization(),
+                "Content-Type": "application/json",
+            }
             left = deadline - time.monotonic()
             if left <= 0:
                 raise Unavailable("timeout")
+            sent = True
             with self.http.stream(
                 "POST", route, content=raw, headers=headers, timeout=left
             ) as response:
@@ -394,9 +421,9 @@ class Runtime:
         finally:
             if minute:
                 with suppress(sqlite3.Error):
-                    self.usage.failed(minute, operation)
+                    self.usage.failed(minute, operation, sent=sent)
 
-    def encode(self, inputs, *, deadline=None):
+    def encode(self, inputs, *, deadline=None, before_send=None):
         """The indexer supplies only title labels. The query path supplies one short query."""
         if not self.settings.embedding:
             raise Unavailable("disabled")
@@ -413,14 +440,22 @@ class Runtime:
                 payload,
                 time.monotonic() + 20,
                 lambda b: vectors(b, len(inputs)),
+                before_send=before_send,
             )
         return self.cached(
             payload,
             deadline,
-            lambda: self.call("embeddings", "query", payload, deadline, lambda b: vectors(b, 1)[0]),
+            lambda: self.call(
+                "embeddings",
+                "query",
+                payload,
+                deadline,
+                lambda b: vectors(b, 1)[0],
+                before_send=before_send,
+            ),
         )
 
-    def choose(self, question, evidence, deadline, *, identify=False, prior=""):
+    def choose(self, question, evidence, deadline, *, identify=False, prior="", before_send=None):
         """One structured decision. Text is data and never a tool invocation or an answer."""
         if not self.settings.judge:
             raise Unavailable("disabled")
@@ -481,5 +516,12 @@ class Runtime:
         return self.cached(
             payload,
             deadline,
-            lambda: self.call("systemone", operation, payload, deadline, lambda b: decision(b, names)),
+            lambda: self.call(
+                "systemone",
+                operation,
+                payload,
+                deadline,
+                lambda b: decision(b, names),
+                before_send=before_send,
+            ),
         )

@@ -11,6 +11,7 @@ import time
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
+from functools import lru_cache
 from operator import mul
 
 from . import knowledge, titles
@@ -32,7 +33,18 @@ def checksum(key, data):
 
 def read_vector(row):
     key, data, expected = row
-    if not isinstance(data, bytes) or len(data) != PACK.size or checksum(key, data) != expected:
+    if not isinstance(data, bytes) or len(data) != PACK.size:
+        return None
+    if not isinstance(expected, str) or len(expected) != 64:
+        return None
+    return _decode(key, data, expected)
+
+
+@lru_cache(maxsize=512)
+def _decode(key, data, expected):
+    # Only cache a derived vector, never the requesting scope or a search.
+    # Replacing either bytes or checksum forces validation again.
+    if checksum(key, data) != expected:
         return None
     vector = PACK.unpack(data)
     if not 0.9999 < math.hypot(*vector) < 1.0001:
@@ -186,18 +198,21 @@ def refresh(store, runtime, *, max_batches=None):
         raise Unavailable("disabled")
     with store.connect() as db:
         start, pending, counts = scan(store, db, settings, verify=True)
+
+        def check_source():
+            if start != generation(db):
+                raise Unavailable("catalog_changed")
+
         keys = sorted(pending)
         count = 0
         for n in range(0, len(keys), BATCH):
             if max_batches is not None and count >= max_batches:
                 break
             batch = keys[n : n + BATCH]
-            if start != generation(db):
-                raise Unavailable("catalog_changed")
-            values = runtime.encode([pending[key] for key in batch])
+            check_source()
+            values = runtime.encode([pending[key] for key in batch], before_send=check_source)
             # A changed or removed document never obtains a stale title binding.
-            if start != generation(db):
-                raise Unavailable("catalog_changed")
+            check_source()
             put(store.root, zip(batch, values, strict=True))
             counts["pending"] -= len(batch)
             counts["embedded"] += len(batch)
@@ -229,7 +244,17 @@ def maintain(store):
         rt.close()
 
 
-def similarity(root, nodes, query):
-    lookup = stored(root, {a.key for a in nodes})
-    # Score unique labels once. Identical text on other revisions never confers access.
-    return {k: max(-1.0, min(1.0, sum(map(mul, query, vector)))) for k, vector in lookup.items()}
+def lookup(root, nodes):
+    """Read and validate only the requested title vectors, before encoding a query."""
+    return stored(root, {a.key for a in nodes})
+
+
+def similarity(root, nodes, query, *, lookup=None):
+    # Even a preloaded mapping cannot expand the authorized node set.
+    keys = {a.key for a in nodes}
+    vectors = stored(root, keys) if lookup is None else lookup
+    return {
+        k: max(-1.0, min(1.0, sum(map(mul, query, vector))))
+        for k, vector in vectors.items()
+        if k in keys
+    }
