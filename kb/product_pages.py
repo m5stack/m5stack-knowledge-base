@@ -55,6 +55,43 @@ _ROLE = [
         r" (?:in|on) (?:the )?(?P<owner>.+?)(?: do| measure)?",
     )
 ]
+# Keep the recipient and the proposed power source separate. A picture request,
+# output, voltage, specific connection or operating condition is not this question.
+_SOURCE_REQUEST = [
+    re.compile(pattern, _FLAGS)
+    for pattern in (
+        (
+            r"(?:请问\s*)?(?:如何|怎么|能否|可以)?给\s*(?P<owner>.+?)\s*"
+            r"(?:使用|用|通过)\s*(?P<medium>.+?)\s*供电吗?"
+        ),
+        (
+            r"(?:请问\s*)?(?:如何|怎么|能否|可以)?(?:使用|用|通过)\s*(?P<medium>.+?)\s*"
+            r"给\s*(?P<owner>.+?)\s*供电吗?"
+        ),
+        (
+            r"(?:how (?:can|do|should) i|can i) power (?:the )?(?P<owner>.+?) "
+            r"(?:from|with|using|via|over) (?:an? |the )?(?P<medium>.+?)"
+        ),
+    )
+]
+# The right side is deliberately broader. A possible synonym disables the
+# absence check, but never counts as evidence that a source can power a board.
+_SOURCE_TERMS = [
+    (re.compile(name, _FLAGS), re.compile(hint, _FLAGS))
+    for name, hint in (
+        (r"usb(?:[ -]?(?:type[ -]?)?c)?|type[ -]?c", r"usb|type[ -]?[abc]\b|vbus|通用串行"),
+        (r"grove", r"grove|hy2|4p"),
+        (r"poe|power over ethernet|以太网", r"poe|ethernet|802\.3|rj-?45|以太网|网线|网络供电"),
+        (
+            r"电池(?:组)?|battery(?: pack)?|batteries",
+            r"电池|电芯|充电|锂电|锂离子|锂聚合物|batt|lith|cell|li[- ]?(?:ion|po)|\bbat\b",
+        ),
+        (
+            r"太阳能(?:板|电池板)?|(?:solar|photovoltaic) (?:panel|cell)",
+            r"太阳能|光伏|太陽電|太阳电|solar|photovoltaic|\bpv\b",
+        ),
+    )
+]
 # A component name on a product page can describe the previous generation.
 # Only explicit, directional replacements invalidate the current premise.
 _REPLACED = re.compile(
@@ -112,6 +149,7 @@ class Request:
     possible_name: str = ""
     part: str = ""
     measurement: bool = False
+    power_source: tuple[str, str] | None = None
 
 
 def request(q):
@@ -120,6 +158,13 @@ def request(q):
     if not q:
         return None
     if len(q) <= 256:
+        for pattern in _SOURCE_REQUEST:
+            if (m := pattern.fullmatch(q)) and any(
+                name.fullmatch(m["medium"]) for name, _ in _SOURCE_TERMS
+            ):
+                # A check on an already selected product search is not a
+                # product overview. Keep the whole query for guide routing.
+                return Request(q, False, power_source=(m["owner"].strip(), m["medium"]))
         for pattern in _ROLE:
             if (
                 (m := pattern.fullmatch(q))
@@ -333,11 +378,44 @@ def _component(db, page, target, filters):
         return {"results": [first], "total": 1, "outcome": "found", "resolved_filters": filters}
 
 
+def _unconfirmed_source(db, page, medium, filters):
+    """Quote a sole, current input specification only as context for a missing qualifier."""
+    entries = db.execute(
+        """SELECT c.*,e.text,f.condition FROM facts f JOIN extracted e USING(asset_id)
+        JOIN chunks c ON c.asset_id=f.asset_id AND c.line_start=f.line AND c.line_end=f.line
+        WHERE f.asset_id=? AND e.parser=? AND f.origin='spec' AND length(e.text)<=131072
+        AND f.attribute IN ('供电方式','供电接口','电源供电方式','输入电源','电源输入') LIMIT 2""",
+        (page["asset_id"], PARSER_VERSION),
+    ).fetchall()
+    if len(entries) != 1 or entries[0]["condition"]:
+        return
+    row = entries[0]
+    hint = next((pattern for name, pattern in _SOURCE_TERMS if name.fullmatch(medium)), None)
+    if not hint or hint.search(identity.normalized(row["text"])):
+        return
+    context = knowledge._passage(page, row, 0, {})
+    context["review_required"] = True
+    return {
+        "results": [],
+        "total": 0,
+        "outcome": "insufficient_evidence",
+        "resolved_filters": filters,
+        "identification": [context],
+        "clarification": "当前产品页没有确认所问的供电来源。请核对原表，不要从额定电压推断接线方式。",
+    }
+
+
 def _section(db, page, headings):
     return next(_paragraphs(db, page, headings), None)
 
 
 def lookup(db, pages, target, body):
+    if target.power_source:
+        owner, medium = target.power_source
+        hits = named(list(pages.values()), owner)
+        if len(hits) != 1 or _shared_page(db, hits[0]) or named(list(pages.values()), medium):
+            return
+        return _unconfirmed_source(db, hits[0], medium, body.filters)
     marked = {}
     # A complete title can itself contain a device number and a feature
     # such as RAM. Prefer its declared name over interpreting the words as
