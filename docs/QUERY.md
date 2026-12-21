@@ -2,6 +2,10 @@
 
 `kb query` 用一次命令提交一个内容问题和一个可选的文件问题。两项操作分别鉴权，独立返回结果。客户端不自动下载原件，也不会把内容答案填进文件过滤条件。
 
+## 如何选择检索方式
+
+默认 `--retrieval auto` 先试本地，需要时把问题和获准的公开证据交给模型判断。仅查本地可以选 `--retrieval local`。要检查语义候选用 `--retrieval semantic`，仍受权限与数据范围限制。展开每条内容的 `title_source`、`scores` 和 `citation` 可核对[标题生成、正文覆盖与证据边界](RETRIEVAL-V2.md)。文件查询独立进行。
+
 ## 选择连接身份
 
 在仓库根目录用 `uv run kb`。已安装项目 wheel 时直接用 `kb`，无需开发目录。仓库内仍兼容 `python -m ops.query`。将服务根地址写入 `BASE_URL`，例如 `https://kb.example.org`，省略 `/mcp`。使用内部 CA 时，通过 `KB_CA_FILE` 指定已核验的证书文件。客户端校验证书并拒绝重定向。
