@@ -33,6 +33,7 @@ def publish_docs(store):
             [
                 (PORTAL, STAFF),
                 ("Orbit/config.md", "# Orbit 配置\n\n复制 [REDACTED] 到专用输入框。"),
+                ("Orbit/media.md", "# 培训课件下载\n\n选择培训日期查看课件。"),
             ]
         ):
             meta = {
@@ -46,7 +47,7 @@ def publish_docs(store):
                 "locale": "zh_CN",
                 "role": "tutorial",
             }
-            if i:
+            if i == 1:
                 meta["original_sha256"] = "d" * 64
             publish(db, INTERNAL, f"staff-{i}", meta, stage(store, path, text.encode()))
         for name in ("Magnolia", "Jasmine"):
@@ -59,7 +60,7 @@ def publish_docs(store):
                 stage(store, path, b"ISO-10303-21;\nEND-ISO-10303-21;"),
             )
     item(store, GUIDE, BODY, related_products=["Magnolia"])
-    assert worker.run(store, once=True)["ready"] == 3
+    assert worker.run(store, once=True)["ready"] == 4
 
 
 @pytest.fixture
@@ -164,15 +165,20 @@ def test_unbound_install_questions_require_the_tool_in_the_evidence(site):
 
 
 def test_discovery_copies_and_catalog_cursors(site):
+    guide = ask(site, q="培训课件下载", context_chars=400)
+    assert "files" not in guide and "培训日期" in guide["results"][0]["context"]["text"]
+    selected = ask(site, q="培训课件下载", mode="files")
+    assert selected["files"]["results"][0]["path"] == "Orbit/media.md"
     directory = ask(site, mode="catalog", collections=[INTERNAL])["catalog"]
-    assert directory["total"] == directory["indexed"] == 2
-    assert directory["redacted"] == 1 and directory["facets"]["family"] == {"Orbit": 2}
+    assert directory["total"] == directory["indexed"] == 3
+    assert directory["redacted"] == 1 and directory["facets"]["family"] == {"Orbit": 3}
     assert ask(site, mode="catalog", collections=[CENTER])["catalog"] == tool(site, "docs_center")
     args = {"q": "Orbit", "mode": "files", "collections": [INTERNAL], "selection": "list", "limit": 1}
     first = ask(site, **args)["files"]
     second = ask(site, **args, cursor=first["next_cursor"])["files"]
-    rows = first["results"] + second["results"]
-    assert len({r["asset_id"] for r in rows}) == 2
+    third = ask(site, **args, cursor=second["next_cursor"])["files"]
+    rows = first["results"] + second["results"] + third["results"]
+    assert len({r["asset_id"] for r in rows}) == 3
     redacted = next(r for r in rows if r.get("redacted"))
     assert "source_url" not in redacted and "original_sha256" not in redacted
     assert fetch_original.guide_fields(redacted)["redacted"] is True
@@ -227,7 +233,7 @@ def test_grants_are_checked_per_operation(site, key):
 
 def test_portal_search_never_converts_examples_to_facts(site, store):
     assert not ask(site, mode="facts", collections=[INTERNAL], q="Orbit 重量")["results"]
-    assert recovery.rebuild(store)["ready"] == 4
+    assert recovery.rebuild(store)["ready"] == 5
     with store.connect() as db, store.connect(index=True) as index:
         rows = indexes.inventory(db)
         indexes.validate(index, rows, knowledge.PARSER_VERSION)

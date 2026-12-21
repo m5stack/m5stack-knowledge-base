@@ -9,6 +9,7 @@ from .catalog import names_in_query, resolve_query
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files
 from .originals import BINARY_TYPES, TEXT_TYPES, extension
+from .parsers_facts import fold
 from .retrieval import ContentQuery, SearchQuery, TextRequest, UnifiedQuery, read, search
 
 _MORE = re.compile(
@@ -46,6 +47,19 @@ def _file_request(q):
     } and not _QUESTION.search(q):
         return True
     return bool(_FILE.search(q) and not _QUESTION.search(q))
+
+
+def _implicit_file(store, db, user, scope, q):
+    if not q.strip() or scope.intersection(center.GUIDES) or not _file_request(q):
+        return False
+    # A download guide describes how to obtain something. Returning its
+    # Markdown file as the requested deliverable would be misleading.
+    if not scope and center.INTERNAL in user.allowed("search"):
+        pages = by_collection(store, db, [center.INTERNAL])
+        title = fold(q)
+        if any(fold(p.get("title")) == title for p in pages):
+            return False
+    return True
 
 
 def _separate(store, db, user, body):
@@ -92,7 +106,7 @@ def _plan(store, db, user, body):
                 or body.cursor
                 or body.evidence_collections
                 or body.filters.keys() & {"filename", "ext"}
-                or (q.strip() and not scope.intersection(center.GUIDES) and _file_request(q))
+                or _implicit_file(store, db, user, scope, q)
             ):
                 mode = "files"
     if mode == "files" or separate:
