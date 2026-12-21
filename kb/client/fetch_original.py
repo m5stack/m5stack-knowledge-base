@@ -352,6 +352,39 @@ def shared_sources(row, *, summary=False):
     return result
 
 
+def protocol_origin(row, *, summary=False):
+    """A product line is one step earlier than the attachment's direct citation."""
+    origin = row["protocol_origin"]
+    direct = row["source_citation"]
+    if (
+        not isinstance(origin, dict)
+        or row.get("collection") not in {"product-pdfs", "product-images"}
+        or row.get("match_scope") != "protocol_section"
+        or row.get("review_required") is not True
+        or row.get("source_citations")
+        or row.get("source_unavailable")
+        or not all(isinstance(origin.get(k), str) and origin[k].strip() for k in ("product", "sku"))
+        or not isinstance(origin.get("citation"), dict)
+        or not isinstance(direct, dict)
+        or not summary
+        and (
+            direct.get("collection") != "product-protocols"
+            or row.get("evidence_collection") != "product-protocols"
+            or direct.get("line_start") != row.get("evidence_line")
+            or not _product_citation(origin["citation"])
+        )
+    ):
+        raise Failure("invalid_response")
+    cite = citation_source(origin["citation"])
+    via = citation_source(direct)
+    if (
+        len({cite["asset_id"], via["asset_id"], row["asset_id"]}) != 3
+        or cite["doc_id"] == via["doc_id"]
+    ):
+        raise Failure("invalid_response")
+    return {"product": origin["product"], "sku": origin["sku"], "citation": cite}
+
+
 def reviewed_reference(row):
     """Only a public reason code and a product-page reference can survive a rejection."""
     reason = row["source_review"]
@@ -473,6 +506,9 @@ def file_results(body):
             item["source_unavailable"] = True
         if "source_citation" in row:
             item["source_citation"] = citation_source(row["source_citation"])
+        if "protocol_origin" in row:
+            item["protocol_origin"] = protocol_origin(row)
+            item.update(match_scope="protocol_section", review_required=True)
         if sources := shared_sources(row):
             item["source_citations"] = sources
         for name in NOTICES:

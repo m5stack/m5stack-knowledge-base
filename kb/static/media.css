@@ -6,6 +6,8 @@
 .media-facts strong { color: var(--m5-blue-deep); font-weight: 550; }
 .media-note { font-size: 14px; color: var(--warning); }
 .file-row .media-note { margin: 4px 0 4px 30px; font-size: 13px; }
+.protocol-links { margin-left: 24px; display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.protocol-links button { padding-inline: 6px; font-size: 13px; }
 .file-row .actions.quick-preview { flex-wrap: nowrap; gap: 0; }
 .file-row .actions.quick-preview button { flex: 1; padding-inline: 3px; min-width: 36px; }
 dialog.picture-viewer { width: min(1080px, calc(100% - 32px)); }

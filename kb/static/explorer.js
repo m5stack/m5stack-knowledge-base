@@ -1,10 +1,10 @@
-import { api, button, bytes, canReadFile, collectionName, compact, el, empty, has, heading, icon, kindName,
+import { api, button, bytes, canReadFile, canReadText, collectionName, compact, el, empty, has, heading, icon, kindName,
   notify, person, select, setBusy, status, unique } from './core.js';
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
 import { canPreviewImage, contextLabel, contextNote, designNotice, distributionNotice, guideNotice, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
-import { evidence, relatedPassage } from './evidence.js';
+import { evidence, readText, relatedPassage } from './evidence.js';
 import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
 import { centerLabel, centerQuery, isCopy, isPage } from './center.js';
@@ -133,15 +133,37 @@ function breadcrumbs(target, browse) {
 // A shared manual keeps its asset ID even when the selected product source changes.
 const sourceSelections = new WeakMap();
 
+function protocolLinks(asset) {
+  if (asset.match_scope !== 'protocol_section') return '';
+  const owner = asset.protocol_origin;
+  const direct = asset.source_citation;
+  const links = el('div', 'protocol-links');
+  for (const cite of [owner?.citation, direct]) {
+    if (!cite?.line_start || !canReadText(cite.collection)) continue;
+    const protocol = cite.collection === 'product-protocols';
+    if (!protocol && cite.collection !== 'products-docs') continue;
+    const title = (protocol ? '协议页' : '产品页') + '第 ' + cite.line_start + ' 行';
+    const label = protocol ? asset.product : owner?.product || asset.product;
+    const show = button(title, () => readText(cite, label), 'text', 'book');
+    // syncRows may reuse an identical DOM node. Bind its click to this revision.
+    show.dataset.source = JSON.stringify([cite.asset_id, cite.doc_id, cite.revision, cite.sha256, label]);
+    links.append(show);
+  }
+  return links.childElementCount ? links : '';
+}
+
 function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const inspect = () => showDetail(asset.asset_id, sourceSelections.get(row));
   const name = button(el('span', '', asset.filename), inspect, 'filename', iconFor(asset));
   const path = asset.path_in_repo || asset.path;
   const location = compact([collectionName(asset.collection), path !== asset.filename && path || '']);
   const center = isPage(asset);
-  const subject = center ? asset.title : compact([asset.subject || asset.product, asset.sku]);
-  const target = centerLabel(asset) || uiFlowLabel(asset) || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)]);
-  const warning = sourceReview(asset) || guideNotice(asset) || distributionNotice(asset) || designNotice(asset) || contextNote(asset.media);
+  const owner = asset.protocol_origin || asset;
+  const subject = center ? asset.title : compact([asset.subject || owner.product, owner.sku]);
+  const target = centerLabel(asset) || uiFlowLabel(asset) || (asset.protocol_origin && '协议页引用的附件')
+    || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)]);
+  const warning = sourceReview(asset) || guideNotice(asset) || distributionNotice(asset) || designNotice(asset)
+    || (asset.protocol_origin && '请核对协议中的模块、型号和固件版本。') || contextNote(asset.media);
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
   const version = asset.version ? '资料 ' + asset.version : '';
   const revision = asset.commit || (center && asset.source_rev);
@@ -166,7 +188,7 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   actions.append(detail);
   const row = el('article', 'file-row',
     el('div', 'identity', checkbox, name, el('div', 'sub', location),
-      warning && el('p', 'media-note', warning)),
+      warning && el('p', 'media-note', warning), protocolLinks(asset)),
     el('div', 'target', el('strong', '', subject || '—'), el('div', 'sub', target)),
     el('div', 'edition', media || compact([hardware, version]) || source || '—',
       el('div', 'sub', compact([`修订 ${asset.revision}`, media && hardware || '', media && version || '',

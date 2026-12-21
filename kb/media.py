@@ -62,7 +62,8 @@ _BLOCK_DIAGRAM = re.compile(
     _FLAGS,
 )
 _HANDBOOK = re.compile(
-    r"(?:用户|使用|操作|安装)手册|(?:产品)?使用说明书|电子说明手册|\buser(?:'s)?\s+manual\b", _FLAGS
+    r"(?:用户|使用|操作|安装)手册|(?:产品)?(?:使用|操作)说明书|电子说明手册|\buser(?:'s)?\s+manual\b",
+    _FLAGS,
 )
 _COMPARISON = re.compile(
     r"(?:产品|新旧版本)?(?:对比|比较)(?:图片|配图|图)|\bcomparison images?\b", _FLAGS
@@ -212,6 +213,8 @@ def _image_request(q, role=None, pattern=None):
 
 def media_terms(q):
     """Return exact attachment constraints or None for a prose question."""
+    from . import protocol_files
+
     example = (
         _UI.search(q) and _EXAMPLE.search(q) and (_ASK.search(q) or _BLOCK.search(q) or _CODE.search(q))
     )
@@ -228,6 +231,8 @@ def media_terms(q):
         )
     ):
         return None
+    if where := protocol_files.request(q):
+        return where, {}, q, False
     if _HANDBOOK.search(q) and not re.search(
         r"如何|怎么|什么|哪(?:个|些)|有无|多久|能否|是多少|怎么用|方法|步骤",
         catalog.delivery_target(q),
@@ -497,7 +502,7 @@ def text_scope(allowed, body, mode):
     return [a for a in allowed if a not in omit]
 
 
-def protocol_owners(assets, proofs):
+def protocol_parents(assets, proofs, *, images=False):
     """Match a protocol attachment to a current, caller-visible parent.
 
     The attachment can carry a full protocol title in its product field.
@@ -511,12 +516,16 @@ def protocol_owners(assets, proofs):
         key = (p.get("path"), p.get("sha256"), p.get("source_rev"))
         if all(key):
             parents[key] = p if key not in parents else None
-    projected = {}
+    parents_by_file = {}
     for row in assets:
         if (
-            row["collection"] != PDFS
+            not (
+                row["collection"] == PDFS
+                and row.get("role") == "protocol"
+                or images
+                and row["collection"] == IMAGES
+            )
             or row.get("source") != "product-media"
-            or row.get("role") != "protocol"
             or row.get("evidence_collection") != PROTOCOLS
             or row.get("product_sources")
         ):
@@ -535,7 +544,20 @@ def protocol_owners(assets, proofs):
                 continue
         elif not owner["product"] or owner["sku"] != row.get("sku"):
             continue
-        projected[row["asset_id"]] = {**row, **owner, "aliases": []}
+        parents_by_file[row["asset_id"]] = parent
+    return parents_by_file
+
+
+def protocol_owners(assets, proofs):
+    """Project only when matching a protocol PDF, not on the returned original."""
+    parents = protocol_parents(assets, proofs)
+    projected = {}
+    for row in assets:
+        if parent := parents.get(row.get("asset_id")):
+            owner = {
+                k: parent.get(k) for k in ("product", "sku", "protocol_sources", "related_products")
+            }
+            projected[row["asset_id"]] = {**row, **owner, "aliases": []}
     return projected
 
 

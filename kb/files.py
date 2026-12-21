@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center, guide_review, media, uiflow_examples
+from . import center, guide_review, media, protocol_files, uiflow_examples
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import (
     CatalogView,
@@ -568,6 +568,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     # catalog checks. A guide merely mentioning its stems is not that file.
     literal = named_file(query.q)
     attachment = not literal and media.media_terms(query.q)
+    protocol = attachment and protocol_files.request(query.q)
     example = uiflow_examples.request(query.q)
     inventory = inventory_target(store, db, allowed, query)
     guide = (
@@ -579,6 +580,14 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         allowed = [name for name in allowed if name == media.UIFLOW]
         assets = by_collection(store, db, allowed, indexed=True)
         result = uiflow_examples.select(assets, raw, example)
+    elif protocol:
+        names = [c for c in allowed if c in protocol]
+        assets = by_collection(store, db, names, indexed=True)
+        proofs = user.allowed("text.read") & {media.PRODUCTS, media.PROTOCOLS}
+        if query.evidence_collections:
+            proofs = proofs.intersection(query.evidence_collections)
+        sources = by_collection(store, db, sorted(proofs), indexed=True)
+        result = protocol_files.select(store, db, assets, sources, query, citation=_citation)
     elif guide:
         filters = query.filters
         if guide == center.INTERNAL:
@@ -619,7 +628,11 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             media.same_original(result, assets, query.q)
         if inventory and result["outcome"] == "not_found":
             _inventory_page(store, user, query, inventory, assets, result)
-    if result["outcome"] == "not_found" and user.allowed("search") and not (guide or example):
+    if (
+        result["outcome"] == "not_found"
+        and user.allowed("search")
+        and not (guide or example or protocol)
+    ):
         from .retrieval import follow_component
 
         result = follow_component(store, db, user, query, assets, result)

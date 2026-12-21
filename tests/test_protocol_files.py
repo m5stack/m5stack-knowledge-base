@@ -1,0 +1,229 @@
+"""Exercise the published product -> embedded protocol -> original file path."""
+
+import io
+import json
+import sys
+
+import pytest
+
+from kb import worker
+from kb.app import create_app
+from kb.client import fetch_original as files
+from kb.client import read
+from kb.db import transaction
+from kb.originals import publish, stage
+from ops.media_bundle import IMAGES, PDFS, PRODUCTS, PROTOCOLS
+from tests import test_media_sync as fixture
+from tests.test_lan import HOST, session
+from tests.test_unified import ask
+
+ALL = [PRODUCTS, PROTOCOLS, IMAGES, PDFS]
+SECTION = "## 通信协议\n"
+TEXT = """# Point
+
+## 通信协议
+
+#### 主控与扩展板
+
+| 指令 | 说明 |
+| --- | --- |
+| Motor | 0x19 |
+| Motor2 | 0x27 |
+
+#### 参数
+
+![Image](size.png)
+[Point RS485 Protocol](serial.pdf)
+
+## 固件
+
+| 指令 | 说明 |
+| --- | --- |
+| Reset | 0x22 |
+
+![Other](not-a-protocol.png)
+"""
+PROTOCOL = """# ModuleCAN UART 控制协议
+
+## 1. 串口设置
+
+| 项目 | 值 |
+| --- | --- |
+| 接口 | UART |
+
+[Registers](commands.pdf)
+![Examples](plot.png)
+"""
+
+
+@pytest.fixture
+def catalog(store, admin, monkeypatch, tmp_path):
+    monkeypatch.setattr(fixture, "PROTOCOL", PROTOCOL.encode())
+    folder = fixture.bundle(
+        tmp_path,
+        monkeypatch,
+        TEXT.replace("#### 参数", fixture.EMBED + "\n#### 参数"),
+        "# Tool\n" + SECTION + fixture.EMBED,
+    )
+    fixture.sync_products(store, folder)
+    fixture.pack(
+        folder,
+        {
+            "size.png": fixture.png(),
+            "not-a-protocol.png": fixture.png(3),
+            "serial.pdf": fixture.pdf("RS485"),
+        },
+    )
+    fixture.pack(
+        folder, {"commands.pdf": fixture.pdf("UART"), "plot.png": fixture.png(4)}, part="protocol-media"
+    )
+    fixture.apply(store, folder)
+    assert not worker.run(store, once=True).get("failed")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", ",".join(ALL))
+    with session(create_app(store)) as http:
+        yield http
+
+
+@pytest.mark.parametrize(
+    ("q", "expected"),
+    [
+        ("列出 Point 的通信协议附件", {"size.png", "serial.pdf", "commands.pdf", "plot.png"}),
+        (
+            "List T1 communication protocol attachments",
+            {"size.png", "serial.pdf", "commands.pdf", "plot.png"},
+        ),
+        ("列出 T1 产品页通信协议章节的图片附件", {"size.png"}),
+        ("列出 Tool 的 UART 协议页引用的 PDF 附件", {"commands.pdf"}),
+        ("T1 通信协议里的参数附图", {"size.png"}),
+        ("T1 RS485 Protocol PDF", {"serial.pdf"}),
+        ("U1 的通信协议图片", {"plot.png"}),
+        ("下载 T1 的 UART 协议 Markdown 文件", {"UART.md"}),
+    ],
+)
+def test_two_distinct_layers(catalog, q, expected):
+    data = ask(catalog, q=q)["files"]
+    assert data["outcome"] == "found" and data["match_scope"] == "protocol_section"
+    assert data["review_required"]
+    results = data["results"]
+    assert len(results) == len(expected)
+    assert {x.get("media", {}).get("filename", x["filename"]) for x in results} == expected
+    assert all(row["links"]["original"] for row in results)
+    for row in results:
+        cite = row["source_citation"]
+        if cite["collection"] == PROTOCOLS:
+            origin = row["protocol_origin"]
+            assert origin["citation"]["collection"] == PRODUCTS
+            assert origin["sku"] == ("U1" if "Tool" in q or "U1" in q else "T1")
+            assert origin["citation"]["asset_id"] != cite["asset_id"]
+        else:
+            assert cite["collection"] == PRODUCTS and "protocol_origin" not in row
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "T1 CAN 版协议 PDF",
+        "T1X 通信协议附件",
+        "T1-Pro 通信协议附件",
+        "T1 通信协议中的寄存器时序图",
+        "T1 通信协议里的芯片用户手册",
+        "T1 整机控制协议 PDF",
+        "Point 的 I2C 协议页引用的图片附件",
+        "U1 的 RS485 通信协议 PDF",
+        "U1 RUI3 固件 AT 协议附件",
+        "Tool 通信协议的参数图",
+    ],
+)
+def test_no_guess_from_an_adjacent_board_or_part(catalog, q):
+    packet = ask(catalog, q=q)
+    assert packet["outcome"] == "not_found" and not packet["files"]["results"]
+
+
+def test_clarification_and_conflicting_constraints(catalog):
+    prompt = "T1 通信协议附件"
+    data = ask(catalog, q=prompt)["files"]
+    assert data["outcome"] == "ambiguous" and data["total"] == 4 and data["clarification"]
+    assert not any("links" in row for row in data["results"])
+    for spec in [{"sku": "U1"}, {"product": "Tool"}, {"sku": "T1", "product": "Tool"}]:
+        assert not ask(catalog, q=prompt, filters=spec)["files"]["results"]
+    for kw in [
+        {"collections": [IMAGES]},
+        {"evidence_collections": [PRODUCTS]},
+        {"evidence_collections": [PROTOCOLS]},
+        {"filters": {"ext": "png"}},
+    ]:
+        assert not ask(catalog, q="T1 UART 协议 PDF", **kw)["files"]["results"]
+
+
+@pytest.mark.parametrize("text", [[PRODUCTS], [PROTOCOLS], []])
+def test_no_derived_relationship_without_both_proofs(catalog, client, key, text):
+    auth = key(
+        scopes=["files.read", "text.read", "search"],
+        files_collections=[PDFS],
+        text_collections=text,
+        search_collections=ALL,
+    )
+    answer = (
+        client.post("/api/v1/search", headers=auth, json={"q": "Tool 通信协议 PDF"})
+        .raise_for_status()
+        .json()
+    )
+    assert answer["outcome"] == "not_found" and not answer["files"]["results"]
+
+
+@pytest.mark.parametrize("mcp", [False, True])
+def test_follow_both_sources_and_refuse_a_stale_binding(catalog, monkeypatch, mcp):
+    answer = ask(catalog, q="Tool 通信协议 PDF")["files"]
+    data = files.file_results(answer)
+    (item,) = data["results"]
+    assert item["protocol_origin"]["sku"] == "U1"
+
+    def parse(*options):
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(data).encode())))
+        return read.parse(["--from-file", "1", *(["--mcp"] if mcp else []), *options])
+
+    direct = read.request(catalog, parse())
+    assert direct["text"].startswith("[Registers]") and direct["citation"]["collection"] == PROTOCOLS
+    result = read.request(catalog, parse("--source-sku", "U1"))
+    assert result["source_sku"] == "U1" and result["text"].startswith("<MarkdownPreview")
+    with pytest.raises(SystemExit):
+        parse("--source-sku", "T1")
+    item["source_citation"]["revision"] += 1
+    with pytest.raises(files.Failure, match="source_changed_or_unavailable"):
+        read.request(catalog, parse("--source-sku", "U1"))
+    item["source_citation"]["revision"] -= 1
+    item["protocol_origin"]["citation"]["sha256"] = "e" * 64
+    with pytest.raises(files.Failure, match="source_changed_or_unavailable"):
+        read.request(catalog, parse("--source-sku", "U1"))
+
+
+def test_replaced_product_suppresses_only_its_own_binding(catalog, store):
+    by_name = {a["product"]: a for a in fixture.current(store, PRODUCTS)}
+    page = by_name["Point"]
+    with store.connect() as db, transaction(db):
+        fields = {k: page[k] for k in ("path", "sku", "product", "source_rev", "kind")}
+        publish(
+            db,
+            PRODUCTS,
+            page["doc_key"],
+            fields,
+            stage(store, page["path"], b"# New\n"),
+            expected=page["revision"],
+        )
+    assert worker.run(store, once=True) == {"ready": 1}
+    assert not ask(catalog, q="T1 通信协议附件")["files"]["results"]
+    assert ask(catalog, q="U1 通信协议 PDF")["files"]["total"] == 1
+
+
+def test_text_uses_only_the_matching_section_and_table_key(catalog):
+    packet = ask(catalog, q="T1 的通信协议原文")
+    assert packet["retrieval"]["reason"] == "product_protocol"
+    assert packet["results"][0]["citation"]["collection"] == PRODUCTS
+    packet = ask(catalog, q="Point 主控与扩展板 Motor 控制的通信帧格式")
+    assert packet["results"][0]["snippet"] == "| Motor | 0x19 |"
+    for label in ("Motor3", "tor", "Reset", "错误小节 Motor"):
+        assert not ask(catalog, q=f"Point {label} 控制的通信帧格式")["results"]
+    assert "UART" in ask(catalog, q="Tool 的 UART 协议")["results"][0]["snippet"]
+    assert not ask(catalog, q="Tool 的 UART 协议波特率是多少")["results"]

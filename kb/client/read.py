@@ -19,6 +19,7 @@ from .fetch_original import (
     guide_fields,
     lan_option,
     metadata,
+    protocol_origin,
     shared_sources,
     verify_reader,
 )
@@ -50,7 +51,13 @@ def from_query(index, *, file=False, sku=None):
         if not ID.fullmatch(target):
             raise ValueError
         sources = shared_sources(row, summary=True)
-        if sku is not None:
+        if sku is not None and "protocol_origin" in row:
+            selection = protocol_origin(row, summary=True)
+            if selection["sku"].casefold() != sku.casefold():
+                raise ValueError
+            cite = selection["citation"]
+            selection["via"] = citation_source(row["source_citation"])
+        elif sku is not None:
             (selection,) = [s for s in sources if s["sku"].casefold() == sku.casefold()]
             cite = selection["citation"]
         else:
@@ -86,7 +93,8 @@ def parse(argv):
         help="Read the source line behind file N from kb find or kb query --files on stdin",
     )
     parser.add_argument(
-        "--source-sku", help="Choose a product source for a shared file with --from-file"
+        "--source-sku",
+        help="Read the selected product's source for a shared file or protocol attachment with --from-file",
     )
     parser.add_argument("--doc-id")
     parser.add_argument("--revision", type=int)
@@ -141,6 +149,32 @@ def parse(argv):
     return args
 
 
+def _via_protocol(http, mcp, record, selection):
+    """Recheck both independent bindings before following a nested product line."""
+    via = selection["via"]
+    if (
+        record.get("collection") not in {"product-pdfs", "product-images"}
+        or record.get("evidence_collection") != "product-protocols"
+        or not record.get("source_citation")
+        or citation_source(record["source_citation"]) != via
+    ):
+        return False
+    parent = metadata(http, mcp, "get_original_file", {"asset_id": via["asset_id"]})
+    if parent.get("collection") != "product-protocols" or any(
+        parent.get(k) != via[k] for k in ("asset_id", "revision", "sha256", "doc_id")
+    ):
+        return False
+    expected = {k: selection[k] for k in ("product", "sku", "citation")}
+    if sources := shared_sources(parent):
+        return expected in sources
+    return (
+        all(parent.get(k) == expected[k] for k in ("sku", "product"))
+        and bool(parent.get("source_citation"))
+        and parent["source_citation"].get("collection") == "products-docs"
+        and citation_source(parent["source_citation"]) == expected["citation"]
+    )
+
+
 def request(http, args):
     body = {
         k: v
@@ -153,7 +187,9 @@ def request(http, args):
         # lifetimes. A newer source must not inherit a stale line number.
         target, pinned, selection, primary = source
         record = metadata(http, args.mcp, "get_original_file", {"asset_id": target})
-        if selection is not None:
+        if selection and "via" in selection:
+            live = _via_protocol(http, args.mcp, record, selection)
+        elif selection is not None:
             live = selection in shared_sources(record)
             if primary:
                 live = live and drawing_primary(record) == selection

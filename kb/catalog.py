@@ -265,6 +265,22 @@ class CatalogView(tuple):
         return {bool(_value(row, "family")) for row in self}
 
     @cached_property
+    def protocol_records(self):
+        """Pinned protocol sources and their files. Do not cache a caller's joins."""
+        return tuple(
+            row
+            for row in self
+            if row.get("source") == "product-media"
+            and (
+                row["collection"] == "product-protocols"
+                or row.get("evidence_collection") == "product-protocols"
+                or row.get("media", {}).get("context") == "protocol_section"
+                or row["collection"] == "product-pdfs"
+                and row.get("role") == "other"
+            )
+        )
+
+    @cached_property
     def _attachment_views(self):
         # Fixed keys, never a query or identity. Share each collection's
         # extracted rows across the image-only and mixed file scopes.

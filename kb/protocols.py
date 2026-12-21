@@ -25,7 +25,7 @@ _REGISTER = re.compile(r"寄存器|\bregisters?\b", _FLAGS)
 _HEX = re.compile(r"\b0x[a-f0-9]{1,8}\b", _FLAGS)
 _BAUD = re.compile(r"波特率|\bbaud(?:\s*rate)?\b", _FLAGS)
 _COMMON = re.compile(
-    r"(?:数据|控制|通信|通讯)?协议|文档|文件|请问|的|中|查找|查看|怎么|如何|请|里的?|说明|是多少|是什么|"
+    r"(?:数据|控制|通信|通讯)?协议|文档|文件|原文|正文|请问|的|中|查找|查看|怎么|如何|请|里的?|说明|是多少|是什么|"
     r"\b(?:a|the|what|which|is|are|in|for|of|on|it|its|does|do|using|protocols?|please|me|show|describe)\b",
     _FLAGS,
 )
@@ -42,6 +42,82 @@ def explicit(q):
         and (_buses(text) or _REGISTER.search(text) or _BAUD.search(text))
         and not _OTHER.search(text)
     )
+
+
+_INLINE = re.compile(r"(?:通[信讯]协议(?:原文|正文)?|(?:通[信讯])?帧格式)[。?？]?$")
+
+
+def inline(q):
+    """A request for the section itself, including inline tables and examples."""
+    return bool(_INLINE.search(q.strip()) and not _OTHER.search(q) and not _buses(q))
+
+
+def _in_product(db, rows, body):
+    q = identity.normalized(body.q).strip(" 。?").casefold()
+    for page in rows:
+        if page["collection"] != "products-docs":
+            continue
+        for label in (page.get("sku"), page.get("product")):
+            if not label or not q.startswith(name := identity.normalized(label).casefold()):
+                continue
+            rest = q[len(name) :].strip().removeprefix("的").strip()
+            if not _INLINE.fullmatch(rest) and not rest.endswith("帧格式"):
+                continue
+            result = {
+                "outcome": "insufficient_evidence",
+                "results": [],
+                "total": 0,
+                "resolved_filters": body.filters,
+            }
+            if not _INLINE.fullmatch(rest) and re.match(r"[-+.0-9a-z]", q[len(name) :], _FLAGS):
+                continue
+            target = (
+                re.sub(r"(?:控制)?的?(?:通[讯信])?帧格式$", "", rest).strip()
+                if rest.endswith("帧格式")
+                else ""
+            )
+            level = 0
+            matches = []
+            # Stay inside an actual Markdown section. A sibling table with
+            # the same channel name cannot define a protocol command.
+            for row in db.execute(
+                """SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
+                WHERE c.asset_id=? AND e.parser=? ORDER BY c.line_start,c.id""",
+                (page["asset_id"], parsers.PARSER_VERSION),
+            ):
+                text = row["snippet"].strip()
+                if title := re.match(r"^(#{1,6})\s+", text):
+                    depth = len(title[1])
+                    if row["heading"] in ("通讯协议", "通信协议"):
+                        level = depth
+                    elif depth <= level:
+                        level = 0
+                    continue
+                if not level or text.startswith(("<", "![", "- [", "[")):
+                    continue
+                if target:
+                    first = text.strip("|").split("|", 1)[0].strip()
+                    if not text.startswith("|") or not first:
+                        continue
+                    command = identity.normalized(first).casefold()
+                    if not target.endswith(command):
+                        continue
+                    qualifier = target.removesuffix(command).strip()
+                    if qualifier and qualifier not in identity.normalized(row["heading"]).casefold():
+                        continue
+                matches.append(knowledge._passage(page, row, 0, {}))
+                if not target:
+                    break
+            if matches:
+                if len(matches) > 1:
+                    result.update(
+                        outcome="ambiguous", clarification="多个通信帧使用该名称，请指定协议小节。"
+                    )
+                else:
+                    result.update(outcome="found", total=1, results=matches)
+                return result
+            if rest.endswith("帧格式"):
+                return result
 
 
 def file_terms(q):
@@ -324,6 +400,10 @@ def _column(db, asset, result, field, key):
 
 
 def search(db, rows, body):
+    if inline(body.q):
+        if result := _in_product(db, rows, body):
+            return result
+        rows = [row for row in rows if row["collection"] == "product-protocols"]
     filters = body.filters
     q = fold(body.q)
     names, _, rest = catalog.shared_target(rows, q)
@@ -424,6 +504,7 @@ def search(db, rows, body):
     spec = _field(rest, buses)
     if abbreviated and text.strip(".,?: 。") and (not (spec or ids) or not _simple_lookup(text)):
         return result
+    words = set()
     if spec:
         text, check = spec
     elif ids:
@@ -455,6 +536,24 @@ def search(db, rows, body):
         support=supports,
         preferred_literal=preferred,
     )
+    if not hits and not (spec or ids or words):
+        # Older protocol documents describe the interface under a numbered
+        # heading. Prefer their first real interface row over a bare title.
+        row = db.execute(
+            """SELECT c.* FROM chunks c JOIN extracted e USING(asset_id)
+            WHERE c.asset_id=? AND e.parser=? AND
+             (c.heading LIKE '%硬件接口' OR c.heading LIKE '%串口设置')
+            ORDER BY c.line_start,c.id""",
+            (candidates[0]["asset_id"], parsers.PARSER_VERSION),
+        )
+        for section in row:
+            if not re.fullmatch(r"(?:\d+[.、]?\s*)?(?:硬件接口|串口设置)", section["heading"]):
+                continue
+            text = section["snippet"].strip()
+            if text.startswith(("#", "| 项目 |", "<", "![", "---")):
+                continue
+            hits, total = [knowledge._passage(candidates[0], section, 0, {})], 1
+            break
     if hits:
         result.update(results=hits, outcome="found", total=total)
     return result

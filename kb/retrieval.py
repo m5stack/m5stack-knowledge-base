@@ -269,6 +269,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     if collection in allowed:
         allowed = [collection] if notes else [k for k in allowed if k != collection]
     protocol_eligible = lookup and media.PROTOCOLS in allowed
+    inline = lookup and (protocol_eligible or media.PRODUCTS in allowed) and protocols.inline(body.q)
     protocol = protocol_eligible and protocols.explicit(body.q)
     if protocol_eligible and not protocol and protocols.possible_column(body.q):
         # An implicit table question must name a product in an authorized,
@@ -276,7 +277,10 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         members = by_collection(store, db, [media.PROTOCOLS], indexed=True)
         scoped = filter_assets(members, body.filters, body.include_history)
         protocol = protocols.implied([a for a in scoped if ready(a)], body.q)
-    if protocol:
+    if inline:
+        protocol = True
+        allowed = [a for a in allowed if a in {media.PRODUCTS, media.PROTOCOLS}]
+    elif protocol:
         allowed = [media.PROTOCOLS]
     if center.GUIDES.intersection(allowed):
         examined = {}
