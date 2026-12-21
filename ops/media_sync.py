@@ -12,6 +12,7 @@ from kb.db import Store, canonical, check, digest, generation, now, transaction,
 from kb.originals import ASSET, Blob, blob_path, publish, stage, valid_blob
 from ops.media_bindings import COLLECTIONS, plan
 from ops.media_bundle import SOURCE, load
+from ops.product_sync import _heads
 
 
 def _state(db):
@@ -28,6 +29,7 @@ def _state(db):
         canonical(
             [
                 generation(db).catalog,
+                _heads(db),
                 [dict(r) for r in current.values()],
                 [known.get(k) for k in COLLECTIONS],
             ]
@@ -36,11 +38,12 @@ def _state(db):
     return current, stamp
 
 
-def _changes(current, records):
+def _changes(store, current, records):
     writes = {}
     occupied = {(c, json.loads(a["metadata"])["path"]): k for (c, k), a in current.items()}
     actions = Counter()
     blocked = []
+    valid = {}
     for (collection, key), (values, h) in records.items():
         old = current.get((collection, key))
         path = values["path"]
@@ -48,6 +51,13 @@ def _changes(current, records):
             blocked.append({"path": path, "reason": "occupied_path"})
             continue
         if old:
+            if old["sha256"]:
+                sha, size = old["sha256"], old["size_bytes"]
+                if (sha, size) not in valid:
+                    valid[sha, size] = valid_blob(blob_path(store, sha), sha, size)
+                if not valid[sha, size]:
+                    blocked.append({"path": path, "reason": "repair_original"})
+                    continue
             if (
                 old["sha256"] == h
                 and old["metadata"] == canonical(values)
@@ -109,8 +119,8 @@ def refresh(store, folder, *, expected=None):
         db.execute("BEGIN")
         current, stamp = _state(db)
         target, rows, objects, stats, rejected = load(store, db, folder)
-        records = plan(db, folder, target, rows, objects, rejected)
-        writes, actions, blocked = _changes(current, records)
+        records = plan(store, db, folder, target, rows, objects, rejected)
+        writes, actions, blocked = _changes(store, current, records)
     coverage = {
         k: digest(
             canonical(
@@ -138,6 +148,10 @@ def refresh(store, folder, *, expected=None):
         return report
     check(not blocked and expected == proof, 409, "Review the current media preview")
     staged = _stage(store, objects, writes)
+    # Hash after the entire staging pass. Verification in stage() alone cannot
+    # catch the removal of an earlier blob as a later one is being written.
+    for h, obj in objects.items():
+        check(valid_blob(blob_path(store, h), h, obj.size), 409, "Media changed during staging")
     with store.connect() as db, transaction(db):
         check(_state(db)[1] == stamp, 409, "Publication changed during staging")
         for c in COLLECTIONS:

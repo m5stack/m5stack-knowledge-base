@@ -11,7 +11,7 @@ from kb import pdf_text
 from kb.catalog import _skus, _spelling
 from kb.db import canonical, check, digest
 from kb.importer import read_local
-from kb.originals import ASSET, as_asset, metadata
+from kb.originals import ASSET, as_asset, blob_path, metadata, valid_blob
 from ops.media_bundle import (
     EXT,
     IMAGES,
@@ -197,7 +197,7 @@ def _metadata(row, group, old=None):
     return collection, values
 
 
-def _provenance(db, folder, target):
+def _provenance(store, db, folder, target):
     heads = _heads(db)
     check(
         set(heads) == set(SOURCES) and all(h["source_rev"] == target for h in heads.values()),
@@ -220,6 +220,7 @@ def _provenance(db, folder, target):
         check(
             asset
             and asset["availability"] == "available"
+            and valid_blob(blob_path(store, asset["sha256"]), asset["sha256"], asset["size_bytes"])
             and asset["parse_status"] == "ready"
             and all(page[k] == asset.get(k) for k in ("sha256", "product", "sku", "series")),
             409,
@@ -347,8 +348,8 @@ def _key(row):
     return "link-" + digest(canonical([row["path"], row["role"], row["url"]]))
 
 
-def plan(db, folder, rev, rows, objects, rejected=()):
-    pages = _provenance(db, folder, rev)
+def plan(store, db, folder, rev, rows, objects, rejected=()):
+    pages = _provenance(store, db, folder, rev)
     result = {}
     paths = set()
 

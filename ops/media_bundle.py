@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kb import pdf_text
-from kb.db import check
+from kb.db import canonical, check
 from kb.importer import read_local
 from kb.originals import validate_file
+from ops import media_verify
 from ops.media_policy import REJECTED
 from ops.product_media import extract, inventory, sha
 from ops.product_sync import Page
@@ -118,21 +119,38 @@ def historical(db, store, row):
 
 def _text(folder, receipts, row, objects):
     h = row["sha256"]
-    receipt = receipts[h]
+    receipt = receipts.get(h)
+    check(receipt, 409, "Missing PDF extraction receipt")
     check(
-        receipt["pages"] == row["pages"]
-        and receipt["encrypted"] == row["encrypted"]
-        and receipt["copyable"] == row["copyable"],
+        type(receipt.get("pages")) is int
+        and receipt["pages"] == row["pages"]
+        and type(receipt.get("encrypted")) is bool
+        and receipt["encrypted"] is row["encrypted"]
+        and type(receipt.get("copyable")) is bool
+        and receipt["copyable"] is row["copyable"],
         409,
         "Mismatched PDF inspection",
     )
     method = receipt["method"]
-    if method == "restricted":
-        check(not receipt.get("text_sha256"), 400, "Unexpected text for a restricted PDF")
+    if method in {"restricted", "empty"}:
+        check(
+            not receipt.get("text_sha256")
+            and not receipt.get("ocr_pages")
+            and not receipt.get("size_bytes"),
+            400,
+            "Unexpected text for a restricted or empty PDF",
+        )
+        check(method == "restricted" or row["copyable"] is True, 403, "Copy permission required")
         return {"method": method, "pages": row["pages"]}
     check(row["copyable"] is True, 403, "Copy permission required")
-    if method == "empty":
-        return {"method": method, "pages": row["pages"]}
+    check(
+        re.fullmatch("[0-9a-f]{64}", str(receipt.get("text_sha256", "")))
+        and type(receipt.get("size_bytes")) is int
+        and receipt["size_bytes"] > 0
+        and isinstance(receipt.get("ocr_pages"), list),
+        409,
+        "Missing PDF text reference",
+    )
     check(method in {"ocr", "text", "mixed"}, 400, "Unreviewed extraction failure")
     info = {k: receipt[k] for k in ("method", "pages", "ocr_pages", "text_sha256")}
     data = Object(
@@ -144,36 +162,24 @@ def _text(folder, receipts, row, objects):
     return info
 
 
-def _image(row, raw, large):
-    mime = row["mime"]
-    check(
-        mime in EXT and mime.startswith("image/") and row["width"] > 0 and row["height"] > 0,
-        400,
-        "Invalid image",
+def _inspection(row):
+    keys = (
+        "mime",
+        "size_bytes",
+        "width",
+        "height",
+        "validation",
+        "frames",
+        "duration_ms",
+        "total_pixels",
+        "encoded_pixels",
+        "auto_preview",
+        "pages",
+        "copyable",
+        "encrypted",
+        "printable",
     )
-    signatures = {
-        "image/png": b"\x89PNG\r\n\x1a\n",
-        "image/jpeg": b"\xff\xd8\xff",
-        "image/webp": b"RIFF",
-        "image/gif": b"GIF8",
-        "image/bmp": b"BM",
-    }
-    check(
-        raw.startswith(signatures[mime]) and (mime != "image/webp" or raw[8:12] == b"WEBP"),
-        400,
-        "Mismatched image header",
-    )
-    if large:
-        check(
-            row.get("validation") == "gif_frames"
-            and row.get("auto_preview") is False
-            and mime == "image/gif"
-            and 1 <= row["frames"] <= 500
-            and row["width"] * row["height"] * row["frames"] == row["total_pixels"] <= 500_000_000,
-            400,
-            "Unreviewed large animation",
-        )
-    return {"method": "image", "width": row["width"], "height": row["height"]}
+    return canonical([row.get(k) for k in keys])
 
 
 def load(store, db, folder):
@@ -225,7 +231,20 @@ def load(store, db, folder):
         if any(p == part and r["kind"] == "pdf" and r["status"] == "ok" for p, r in rows.values()):
             report = json.loads(read_local(folder / "text", h + ".json", MANIFEST_LIMIT))
             check(report["manifest_sha256"] == h, 409, "Stale extraction report")
-            receipts[part] = {r["sha256"]: r for r in report["results"]}
+            entries = report.get("results")
+            check(
+                isinstance(entries, list)
+                and all(
+                    isinstance(r, dict) and re.fullmatch("[0-9a-f]{64}", str(r.get("sha256", "")))
+                    for r in entries
+                ),
+                400,
+                "Invalid extraction receipt",
+            )
+            receipts[part] = {r["sha256"]: r for r in entries}
+            check(len(entries) == len(receipts[part]), 409, "Duplicate PDF extraction receipts")
+    signatures = {}
+    copies = set()
     selected, checks, sources, counts, rejected = [], {}, {}, Counter(), []
     for part, row in rows.values():
         if row["status"] != "ok":
@@ -242,6 +261,8 @@ def load(store, db, folder):
         check((row["mime"] == "application/pdf") == pdf, 400, "Unexpected media type")
         large = part == "large"
         obj = Object(folder / part, f"objects/{h[:2]}/{h}", h, row["size_bytes"], large)
+        mark = _inspection(row)
+        check(signatures.setdefault(h, mark) == mark, 409, "Inconsistent media inspection")
         if reason := REJECTED.get(h):
             # Review is bound to bytes, not a filename. Do not stage even the
             # extracted text of a mislabeled file or of any of its aliases.
@@ -249,13 +270,17 @@ def load(store, db, folder):
             counts[reason] += 1
             rejected.append({**row, "part": part, "reason": reason})
             continue
-        if h not in objects:
+        if (part, h) not in copies:
             raw = obj.read()
+            copies.add((part, h))
+        if h not in objects:
             validate_file("asset." + EXT[row["mime"]], raw, LARGE if large else NORMAL, product_pdf=pdf)
             if part == "exceptions":
                 check(pdf_text.reviewed_tail(raw), 400, "Unapproved PDF exception")
-            if not pdf:
-                checks[h] = _image(row, raw, large)
+            if pdf:
+                media_verify.pdf(raw, row)
+            else:
+                checks[h] = media_verify.image(raw, row, large)
             objects[h] = obj
         check(row["size_bytes"] == objects[h].size, 409, "Inconsistent object size")
         if pdf:
