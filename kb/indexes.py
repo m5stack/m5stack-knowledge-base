@@ -16,6 +16,7 @@ from . import knowledge, titles
 from .db import Store, advance, audit, canonical, check, digest, generation, transaction
 from .originals import ASSET, as_asset, verified_bytes
 from .recovery import checksum, new_directory
+from .worker import parse_source
 
 
 def inventory(db):
@@ -78,6 +79,9 @@ def validate(idx, rows, parser):
         409,
         "Invalid index citations",
     )
+    pdfs = [key for key, row in rows.items() if row.get("media")]
+    check_pdfs = idx.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_fts'").fetchone()
+    check(check_pdfs or not pdfs, 409, "Missing PDF index")
     check_center = idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_fts'").fetchone()
     centers = [key for key, row in rows.items() if row.get("collection") == "docs-center"]
     check(check_center or not centers, 409, "Missing documentation index")
@@ -101,7 +105,8 @@ def validate(idx, rows, parser):
             "Incomplete documentation page index",
         )
     for name, op, scope, present in (
-        ("chunks_fts", "NOT IN", centers + portal, True),
+        ("chunks_fts", "NOT IN", centers + portal + pdfs, True),
+        ("pdf_fts", "IN", pdfs, check_pdfs),
         ("center_fts", "IN", centers, check_center),
         ("portal_fts", "IN", portal, check_portal),
     ):
@@ -123,6 +128,8 @@ def seal(target, rows, parser):
     with target.connect(index=True) as idx:
         validate(idx, rows, parser)
         idx.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
+        if idx.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_fts'").fetchone():
+            idx.execute("INSERT INTO pdf_fts(pdf_fts) VALUES('integrity-check')")
         if idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_fts'").fetchone():
             idx.execute("INSERT INTO center_fts(center_fts) VALUES('integrity-check')")
         if idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_terms'").fetchone():
@@ -159,7 +166,7 @@ def build_index(store: Store, target: Path):
                         asset = rows[asset_id]
                         data = verified_bytes(store, db, asset)
                         try:
-                            parsed = knowledge.parse(asset, data)
+                            parsed = parse_source(store, db, asset, data)
                         except Exception:  # noqa: BLE001 - parser errors can contain private input
                             raise ValueError("Previously indexed revision failed parsing") from None
                         knowledge.publish(idx, asset, parsed)

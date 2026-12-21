@@ -27,6 +27,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 2. 先检查 `outcome`。`ambiguous` 时列出区分项，`conflict` 时并列来源，`insufficient_evidence` 时标明缺项。`degraded` 要说明检索范围可能不完整。用 `coverage` 核对未覆盖字段。
 3. 按 `citation` 中的 `doc_id`、`asset_id`、`revision` 和 `line_start` 回读原文，将最后一项传给 `line`。核对表头、列、原始值、`matched_condition` 及单位。`review_required` 或 `related=true` 的片段需要原文核对。仅有类似工况、其他型号或题外数据时，保留缺证。
 4. 答复标明产品、资料及修订、行号或 PDF 页码，区分文档声明与设备实测。多产品比较逐个核实。
+5. PDF 用 `search` 查页，例如 `{"q":"BMP280 手册里的 Digital Pressure Sensor 在第几页"}`。从同一条引用复制标识与修订，用 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1}}` 读取物理页。保留 `page` 并传回 `next_offset` 作为 `offset`，直到该页读完。`extraction=ocr` 表示机器识别，需对照原件核实参数、引脚和图纸标注。`media.method=restricted` 或 `empty` 的附件只有原件，不能据此推断正文。
 
 `search` 和 `facts` 默认 `retrieval="auto"`，限定本地时选 `"local"`，明确请求语义查找时选 `"semantic"`。查看响应的 `retrieval.route`、`reason`、`embedding` 和 `judge` 确认实际路径与回退原因。
 

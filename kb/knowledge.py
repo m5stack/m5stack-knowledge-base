@@ -23,6 +23,7 @@ from .catalog import (
     has_spoken_label,
     names_in_query,
     resolve_query,
+    shared_target,
     spoken_labels,
 )
 from .parsers import PARSER_VERSION, Parsed, parse
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS chunks(
 CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id,line_start);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_fts USING fts5(title, heading, body);
+CREATE VIRTUAL TABLE IF NOT EXISTS pdf_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS portal_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_terms USING fts5(heading,body,detail=column);
 CREATE TABLE IF NOT EXISTS facts(
@@ -89,6 +91,8 @@ def _tokens(text: str) -> list[str]:
 
 
 def _table(asset):
+    if asset.get("media"):
+        return "pdf_fts"
     # Private manuals must not affect public document scores or model inputs.
     return {"docs-center": "center_fts", "internal-docs": "portal_fts"}.get(
         asset.get("collection"), "chunks_fts"
@@ -99,6 +103,7 @@ def discard(db: sqlite3.Connection, sid: str) -> None:
     db.execute("DELETE FROM title_seals WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM table_headers WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
+    db.execute("DELETE FROM pdf_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM center_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM portal_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
@@ -195,7 +200,7 @@ def _citation(asset: dict, first: int, last: int, page: int | None = None) -> di
     return cite
 
 
-def _line_offset(text: str, line: int) -> int:
+def _line_offset(text: str, line: int, *, allow_end=False) -> int:
     """Locate one line without materializing a list of every line in a long manual."""
     if line == 1:
         return 0
@@ -213,13 +218,13 @@ def _line_offset(text: str, line: int) -> int:
             end = middle
     for _ in range(left):
         start = text.index("\n", start, end) + 1
-    if start == len(text):
+    if start == len(text) and not allow_end:
         raise ValueError("Line not present in this revision")
     return start
 
 
 def read_text(
-    db: sqlite3.Connection, asset: dict, offset: int, limit: int, *, line=None, before=0
+    db: sqlite3.Connection, asset: dict, offset: int, limit: int, *, line=None, before=0, page=None
 ) -> dict | None:
     """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
     if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
@@ -231,7 +236,18 @@ def read_text(
     if row is None:
         return None
     text = row["text"]
-    if line is not None:
+    pages = json.loads(row["page_starts"])
+    boundary = len(text)
+    if page is not None:
+        if line is not None or before or type(page) is not int or not 1 <= page <= len(pages):
+            raise ValueError("Choose one physical PDF page or a line")
+        start = _line_offset(text, pages[page - 1], allow_end=True)
+        if page < len(pages):
+            boundary = _line_offset(text, pages[page], allow_end=True) - 1
+        offset = offset or start
+        if not start <= offset <= boundary:
+            raise ValueError("Offset outside PDF page")
+    elif line is not None:
         if offset:
             raise ValueError("Choose a line or a character offset")
         target = offset = _line_offset(text, line)
@@ -242,11 +258,10 @@ def read_text(
             offset = earlier
     elif before:
         raise ValueError("Context requires a line number")
-    segment = text[offset : offset + limit]
+    segment = text[offset : min(boundary, offset + limit)]
     first = text.count("\n", 0, offset) + 1
     last = first + segment[:-1].count("\n")
     cite = _citation(asset, first, last)
-    pages = json.loads(row["page_starts"])
     if pages:
         cite.update(page=bisect_right(pages, first), page_end=bisect_right(pages, last))
     end = offset + len(segment)
@@ -255,7 +270,8 @@ def read_text(
         "offset": offset,
         "limit": limit,
         "total": len(text),
-        "next_offset": end if end < len(text) else None,
+        "next_offset": end if end < boundary else None,
+        **({"page_end_offset": boundary} if page is not None else {}),
         "citation": cite,
     }
 
@@ -417,18 +433,20 @@ def _passages(db, assets, q, limit, *, only_first=False, required=(), support=No
         # lookups scan every instructional page. Keep the same authorized
         # statistics and citations with independent posting lists.
         scopes = {_table(a) for a in assets.values()}
-        if len(scopes) > 1:
+        # A library can contain user uploads and curated drawings together.
+        # Search only the posting lists needed for the authorized assets.
+        if len(scopes) > 1 and scopes != {"pdf_fts", "chunks_fts"}:
             raise ValueError("Search each documentation index separately")
-        fts = next(iter(scopes), "chunks_fts")
-        rows = db.execute(
+        statements = [
             f"""
             SELECT c.*, {fts}.title, {fts}.heading AS h_tokens, {fts}.body
             FROM {fts} JOIN chunks c ON c.id={fts}.rowid JOIN extracted e USING(asset_id)
             WHERE c.asset_id IN (SELECT value FROM json_each(?)) AND e.parser=?
             AND {fts} MATCH ?
-        """,
-            [*bindings, expr],
-        )
+            """
+            for fts in sorted(scopes or {"chunks_fts"})
+        ]
+        rows = db.execute(" UNION ALL ".join(statements), [*bindings, expr] * len(statements))
         n, length = db.execute(
             """
             SELECT sum(num_chunks),sum(token_count) FROM extracted
@@ -823,6 +841,20 @@ UNRESOLVED_TARGET = re.compile(
 
 def _page_evidence(db, scope, rest, limit):
     """Return only passages with a physical PDF page and the actual search terms."""
+    # A component owns the manual. The product and SKU constrain which
+    # manuals apply, but need not appear as text inside the manufacturer's PDF.
+    linked = [a for a in scope.values() if a.get("media")]
+    if linked:
+        products, _, unbound = shared_target(linked, rest)
+        if products:
+            if len(products) != 1:
+                return [], 0
+            request = resolve_query(linked, rest)
+            criteria = {"product": products[0]}
+            if "sku" in request:
+                criteria["sku"] = request["sku"]
+            scope = {a["asset_id"]: a for a in filter_assets(linked, criteria, True)}
+            rest = unbound
     request = resolve_query([], rest)
     selected = {
         k: v

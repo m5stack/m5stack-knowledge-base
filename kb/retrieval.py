@@ -38,6 +38,7 @@ class TextRequest(Model):
     offset: int = Field(default=0, ge=0, le=16777216)
     limit: int = Field(default=4000, ge=1, le=16000)
     line: int | None = Field(default=None, ge=1, le=16777216, strict=True)
+    page: int | None = Field(default=None, ge=1, le=8192, strict=True)
     before: int = Field(default=0, ge=0, le=20, strict=True)
     asset_id: Short | None = None
 
@@ -69,7 +70,17 @@ def enrich(db, user, citation, asset):
     if asset["collection"] in center.GUIDES:
         citation.update(center.public_details(asset, show_path=show_path))
     if show_path:
-        citation["path"] = asset.get("path_in_repo") or asset["path"]
+        if asset["collection"] == "uiflow2-docs":
+            citation["path"] = asset["path"]
+            if asset.get("path_in_repo"):
+                citation["path_in_repo"] = asset["path_in_repo"]
+        else:
+            citation["path"] = asset.get("path_in_repo") or asset["path"]
+    if (page := citation.get("page")) and (media := asset.get("media")):
+        last = citation.get("page_end", page)
+        citation["pages"] = media["pages"]
+        citation["extraction"] = "ocr" if any(page <= n <= last for n in media["ocr_pages"]) else "text"
+        citation["filename"] = media["filename"]
     if asset["collection"] in user.allowed("files.read"):
         citation["links"] = link(asset["asset_id"])
 
@@ -267,7 +278,7 @@ def read(store, db, user, body: TextRequest):
     try:
         with store.connect(index=True) as idx:
             result = knowledge.read_text(
-                idx, item, body.offset, body.limit, line=body.line, before=body.before
+                idx, item, body.offset, body.limit, line=body.line, before=body.before, page=body.page
             )
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")
@@ -409,6 +420,7 @@ def register_retrieval(app, store):
         offset: int = 0,
         limit: int = 4000,
         line: int | None = None,
+        page: int | None = None,
         before: int = 0,
         asset_id: str | None = None,
     ):
@@ -418,6 +430,7 @@ def register_retrieval(app, store):
             offset=offset,
             limit=limit,
             line=line,
+            page=page,
             before=before,
             asset_id=asset_id,
         )

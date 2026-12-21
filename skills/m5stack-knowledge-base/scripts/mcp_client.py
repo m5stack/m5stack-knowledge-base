@@ -55,6 +55,7 @@ READ_FIELDS = frozenset(
         "locale",
         "mode",
         "offset",
+        "page",
         "path",
         "path_in_repo",
         "product",

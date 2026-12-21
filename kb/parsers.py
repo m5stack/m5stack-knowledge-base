@@ -371,6 +371,11 @@ def _pdf(asset: dict, data: bytes) -> Parsed:
     ):
         # Do not put raw file contents or library exceptions into task receipts.
         raise ValueError("Unreadable, encrypted or oversized PDF") from None
+    return pdf_pages(asset, pages)
+
+
+def pdf_pages(asset: dict, pages: list[str]) -> Parsed:
+    """Preserve physical pages, including empty pages, in every extraction path."""
     if not any(text.strip() for text in pages):
         raise ValueError("No extractable PDF text; OCR required")
     parsed = Parsed("\n".join(pages))

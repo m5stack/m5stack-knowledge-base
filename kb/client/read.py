@@ -85,6 +85,9 @@ def parse(argv):
     parser.add_argument("--asset-id", help="Also pin the asset from the citation")
     position = parser.add_mutually_exclusive_group()
     position.add_argument("--line", type=int, help="Start at a one-based citation line")
+    parser.add_argument(
+        "--page", type=int, help="One physical PDF page (1-based), with optional continuation offset"
+    )
     position.add_argument("--offset", type=int, help="Zero-based character offset")
     parser.add_argument("--before", type=int, default=0, help="Preceding context lines, 0 to 20")
     parser.add_argument("--limit", type=int, default=4000, help="Return at most 16000 characters")
@@ -99,7 +102,8 @@ def parse(argv):
         index = file_index
     if index is not None:
         if any(
-            x is not None for x in (args.doc_id, args.revision, args.asset_id, args.line, args.offset)
+            x is not None
+            for x in (args.doc_id, args.revision, args.asset_id, args.line, args.offset, args.page)
         ):
             parser.error("Do not override a citation")
         try:
@@ -121,6 +125,7 @@ def parse(argv):
         or not 1 <= args.limit <= 16000
         or not 0 <= args.offset <= 16777216
         or (args.line is not None and not 1 <= args.line <= 16777216)
+        or (args.page is not None and (not 1 <= args.page <= 8192 or args.line is not None))
         or not 0 <= args.before <= 20
         or (args.before and not args.line)
     ):
@@ -159,12 +164,17 @@ def request(http, args):
     text, cite = data["text"], data["citation"]
     start, end = cite["line_start"], cite["line_end"]
     offset, total, following = data["offset"], data["total"], data["next_offset"]
+    page = getattr(args, "page", None)
+    boundary = data.get("page_end_offset") if page else total
     if (
         not isinstance(text, str)
         or len(text) > args.limit
         or not all(type(x) is int for x in (start, end, offset, total, cite["revision"]))
         or not 0 <= offset <= total
-        or len(text) != min(total - offset, args.limit)
+        or type(boundary) is not int
+        or not offset <= boundary <= total
+        or (page is not None and (cite.get("page") != page or cite.get("page_end") != page))
+        or len(text) != min(boundary - offset, args.limit)
         or not 1 <= start <= end
         or end != start + text[:-1].count("\n")
         or cite["doc_id"] != args.doc_id
@@ -173,8 +183,8 @@ def request(http, args):
         or (args.asset_id and args.asset_id != cite["asset_id"])
         or (source and cite.get("sha256") != pinned["sha256"])
         or (args.line is not None and not max(1, args.line - args.before) <= start <= args.line <= end)
-        or (args.line is None and offset != args.offset)
-        or following != (offset + len(text) if offset + len(text) < total else None)
+        or (args.line is None and (not page or args.offset) and offset != args.offset)
+        or following != (offset + len(text) if offset + len(text) < boundary else None)
         or (following is not None and type(following) is not int)
     ):
         raise Failure("invalid_response")
@@ -187,6 +197,8 @@ def request(http, args):
         "line_end",
         "page",
         "page_end",
+        "pages",
+        "extraction",
     )
     result = {
         "text": text,

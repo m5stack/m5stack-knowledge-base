@@ -17,11 +17,14 @@ from typing import Literal
 
 from pydantic import Field, TypeAdapter
 
+from . import pdf_text
 from .access import Collection, Identity, Model, Short, relative
 from .center import CENTER, DIRECTORIES
 from .db import Store, advance, audit, canonical, check, now, transaction, uid
 
-Kind = Literal["document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet"]
+Kind = Literal[
+    "document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet", "image"
+]
 TEXT_TYPES = frozenset(
     [
         "md",
@@ -81,6 +84,7 @@ BINARY_TYPES = frozenset(
         "jpg",
         "jpeg",
         "webp",
+        "gif",
         "docx",
         "xlsx",
         "pptx",
@@ -89,7 +93,9 @@ BINARY_TYPES = frozenset(
 PARSED = {"md", "txt", "rst", "pdf"}
 
 
-def indexable(collection, path):
+def indexable(collection, path, media=None):
+    if media:
+        return bool(media.get("text_sha256"))
     ext = extension(path)
     return (
         ext in PARSED
@@ -115,10 +121,36 @@ class ProductSource(Model):
     evidence_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class Media(Model):
+    """Connector-only provenance for the bytes behind an inline link."""
+
+    filename: Short
+    role: Short
+    link_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    method: Literal["image", "text", "mixed", "ocr", "restricted", "empty", "unreadable"]
+    width: int | None = Field(default=None, ge=1, strict=True)
+    height: int | None = Field(default=None, ge=1, strict=True)
+    pages: int | None = Field(default=None, ge=1, le=pdf_text.MAX_PAGES, strict=True)
+    ocr_pages: list[int] = Field(default_factory=list, max_length=pdf_text.MAX_PAGES, strict=True)
+    text_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+def extraction(db, original, digest):
+    return db.execute(
+        """SELECT a.sha256,a.size_bytes,a.availability FROM assets a JOIN documents d USING(doc_id)
+           JOIN collections c ON c.id=d.collection
+           WHERE d.collection=? AND c.channel='sync' AND d.doc_key=? AND d.deleted_at IS NULL
+             AND a.sha256=? AND a.availability='available'
+             AND json_extract(a.metadata,'$.path')=? LIMIT 1""",
+        (pdf_text.COLLECTION, "pdf-" + original, digest, original + ".json.gz"),
+    ).fetchone()
+
+
 class Metadata(Model):
     path: str
     title: Short | None = None
     kind: Kind = "document"
+    media: Media | None = None
     role: Short | None = None
     subject: Short | None = None
     product: Short | None = None
@@ -302,6 +334,54 @@ def metadata(collection, key, values):
         )
     check(m.kind == expected.get(collection, m.kind), 400, "Incorrect collection for file type")
     ext = extension(m.path)
+    if collection == pdf_text.COLLECTION:
+        check(
+            re.fullmatch(r"pdf-[0-9a-f]{64}", key)
+            and m.path == key[4:] + ".json.gz"
+            and m.source == pdf_text.COLLECTION
+            and m.kind == "document"
+            and m.role == "pdf-text",
+            400,
+            "Invalid extraction identity",
+        )
+    if media := m.media:
+        check(
+            (m.evidence_sha256 and m.evidence_source_rev or m.product_sources)
+            and m.source == "product-media"
+            and "/" not in media.filename
+            and "\\" not in media.filename,
+            400,
+            "A media file requires a source page",
+        )
+        if media.method == "image":
+            check(
+                collection == "product-images"
+                and m.kind == "image"
+                and ext in {"png", "jpg", "jpeg", "gif", "webp"}
+                and media.width
+                and media.height
+                and not media.pages
+                and not media.ocr_pages
+                and not media.text_sha256,
+                400,
+                "Invalid image metadata",
+            )
+        else:
+            check(
+                collection in {"product-pdfs", "schematics", "datasheets"}
+                and ext == "pdf"
+                and media.pages
+                and not media.width
+                and not media.height
+                and bool(media.text_sha256) == (media.method in {"text", "ocr", "mixed"})
+                and bool(media.ocr_pages) == (media.method in {"ocr", "mixed"})
+                and media.ocr_pages == sorted(set(media.ocr_pages))
+                and all(1 <= n <= media.pages for n in media.ocr_pages),
+                400,
+                "Invalid PDF metadata",
+            )
+    if m.kind == "image":
+        check(m.media and m.media.method == "image", 400, "Expected a verified image")
     if m.kind == "schematic_pdf":
         check(ext == "pdf", 415, "Expected PDF")
     if m.kind == "source_code":
@@ -328,7 +408,7 @@ def _invalid_constant(_):
     raise ValueError("Non-JSON number")
 
 
-def validate_file(path, data, max_bytes):
+def validate_file(path, data, max_bytes, *, product_pdf=False):
     check(len(data) <= max_bytes, 413, "File too large")
     ext = extension(path)
     check(ext in TEXT_TYPES | BINARY_TYPES, 415, "Unsupported format")
@@ -340,6 +420,8 @@ def validate_file(path, data, max_bytes):
             check(False, 415, "Expected UTF-8")
     else:
         check(bool(data), 415, "Empty binary")
+    if ext == "gif":
+        check(data[:6] in {b"GIF87a", b"GIF89a"}, 415, "Invalid GIF")
     if ext == "m5f2":
         # A block project is an opaque original. Never execute its contents
         # or treat the entire JSON workspace as a documentation paragraph.
@@ -356,7 +438,8 @@ def validate_file(path, data, max_bytes):
             "Expected a UIFlow2 project",
         )
     if ext == "pdf":
-        check(data.startswith(b"%PDF-") and b"%%EOF" in data[-4096:], 415, "Invalid PDF")
+        header = data.startswith(b"%PDF-") or (product_pdf and data.startswith(b"\xef\xbb\xbf%PDF-"))
+        check(header and b"%%EOF" in data[-4096:], 415, "Invalid PDF")
     if ext in {"docx", "pptx", "xlsx", "zip"}:
         check(data[:4] in (b"PK\x03\x04", b"PK\x05\x06"), 415, "Invalid archive header")
     if ext in {"gz", "tgz"}:
@@ -383,8 +466,8 @@ def sync_dir(directory):
         os.close(fd)
 
 
-def stage(store: Store, path: str, data: bytes) -> Blob:
-    validate_file(path, data, store.max_bytes)
+def stage(store: Store, path: str, data: bytes, *, product_pdf=False) -> Blob:
+    validate_file(path, data, store.max_bytes, product_pdf=product_pdf)
     sha = hashlib.sha256(data).hexdigest()
     target = blob_path(store, sha)
     target.parent.mkdir(mode=0o700, exist_ok=True)
@@ -559,6 +642,7 @@ def publish(
         not any(
             values.get(field)
             for field in (
+                "media",
                 "evidence_sha256",
                 "product_sources",
                 "evidence_source_rev",
@@ -606,6 +690,10 @@ def publish(
             409,
             f"Missing {name} for this source revision",
         )
+    if media := values.get("media"):
+        check(blob, 400, "Missing media original")
+        if digest := media.get("text_sha256"):
+            check(extraction(db, blob.sha256, digest), 409, "Missing verified PDF extraction")
     meta = canonical(values)
     sha = blob.sha256 if blob else None
     if before and not force and before["sha256"] == sha and before["metadata"] == meta:
@@ -637,7 +725,9 @@ def publish(
             (doc_id, collection, key, values["path"], revision),
         )
     asset_id = uid("a")
-    status = "pending" if blob and indexable(collection, values["path"]) else "skipped"
+    status = (
+        "pending" if blob and indexable(collection, values["path"], values.get("media")) else "skipped"
+    )
     db.execute(
         "INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?,NULL)",
         (

@@ -99,7 +99,7 @@ TOOLS = {
     "read": (
         "text.read",
         TextRequest,
-        "Read a fixed revision. Use a zero-based offset or one-based line with optional preceding lines. Pin asset_id from a citation.",
+        "Read a fixed revision. Pin asset_id. Use a zero-based offset, one-based line or physical PDF page. Treat OCR as approximate.",
     ),
     "write_document": (
         "write",

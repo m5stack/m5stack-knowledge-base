@@ -25,7 +25,7 @@ from .originals import (
     valid_blob,
     verified_bytes,
 )
-from .worker import ensure_index, reindex
+from .worker import ensure_index, parse_source, reindex
 
 
 @contextmanager
@@ -259,14 +259,16 @@ def rebuild(store):
         rows = db.execute(ASSET + "ORDER BY asset_id").fetchall()
         for row in rows:
             item = as_asset(row)
-            if item["availability"] != "available" or not indexable(item["collection"], item["path"]):
+            if item["availability"] != "available" or not indexable(
+                item["collection"], item["path"], item.get("media")
+            ):
                 continue
             historical = item["revision"] != item["current_revision"]
             if historical and item["parse_status"] != "ready":
                 continue
             data = verified_bytes(store, db, item)
             try:
-                parsed = knowledge.parse(item, data)
+                parsed = parse_source(store, db, item, data)
             except ValueError:
                 check(item["parse_status"] != "ready", 409, "Previously indexed text failed recovery")
                 counts["failed"] += 1

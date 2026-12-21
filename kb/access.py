@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
+from . import pdf_text
 from .db import Store, audit, canonical, check, digest, now, transaction, uid
 
 Scope = Literal["search", "files.read", "text.read", "write", "admin.read", "admin.write"]
@@ -89,7 +90,11 @@ class Identity:
         check(scope in self.policy.scopes, 403, "Scope required: " + scope)
 
     def allowed(self, scope: str) -> set[str]:
-        return set(getattr(self.policy, READ[scope])) if scope in self.policy.scopes else set()
+        return (
+            set(getattr(self.policy, READ[scope])) - {pdf_text.COLLECTION}
+            if scope in self.policy.scopes
+            else set()
+        )
 
     def restrict(self, scope: str, requested=None, filters=None):
         self.require(scope)
@@ -132,7 +137,7 @@ class Identity:
 
 def issue(db, policy: Policy, *, actor: str) -> dict:
     collections = {r[0] for r in db.execute("SELECT id FROM collections")}
-    check(policy.collections() <= collections, 400, "Unknown collection")
+    check(policy.collections() <= collections - {pdf_text.COLLECTION}, 400, "Unknown collection")
     expiry = (
         policy.expires_at.astimezone(UTC).isoformat(timespec="milliseconds")
         if policy.expires_at

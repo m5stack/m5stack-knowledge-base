@@ -34,6 +34,12 @@
 
 管理操作保留在网页和管理 API。只有管理权限的密钥可能看到 **0 个 MCP 工具**。写入授权也不会自动授予读取权限。工具按身份列出，具体文档和修订仍逐次鉴权。详见[授权模型](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/ACCESS-AND-FILES.md)与[协作写入](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/OPERATIONS.md#agent-接入)。
 
+### 回读 PDF 和查原图
+
+使用同一个 `search` 工具或 `POST /api/v1/search`。例如 `{"q":"CoreS3 K128-V1B 原理图"}`、`{"q":"CoreS3 产品图","selection":"list"}`。`files.results` 给出文件版本、摘要及来源，`media.filename` 是原链接中的文件名，存储路径按实际图像格式确定。用确切 SKU 区分不同硬件。可通过 `collections` 限定 `schematics`、`datasheets`、`product-pdfs`、`product-images` 或 `product-protocols`。
+
+查页时可问 `{"q":"BMP280 手册里的 Digital Pressure Sensor 在第几页"}`。从 `content.results` 的引用中复制 `doc_id`、`asset_id`、`revision` 和 `page`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1,"limit":4000}}`。物理页从 1 开始，含封面和空白页，可能与印刷页码不同。下一次保留 `page`，把 `read.next_offset` 作为 `offset`，直至为空。不要同时传 `page` 和 `line`。`citation.extraction` 标明 `text` 或 `ocr`。尺寸、引脚、寄存器及电气参数必须回看原图，机器识别可能出错。受限、空白或无法提取的文件可以按文件名查找，`media.method` 标明情况。
+
 ## 用 Codex 和独立客户端
 
 以下命令适用于 macOS 或 Linux 的 Bash、Zsh。需要 Python 3.11 或更高版本。客户端只依赖标准库，不需要在使用者机器部署服务。

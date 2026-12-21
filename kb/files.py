@@ -13,7 +13,7 @@ from pydantic import Field
 
 from . import center
 from .access import Collection, Identity, Model, Short, relative
-from .catalog import _spelling, filter_assets, resolve_query, select_files
+from .catalog import _skus, _spelling, filter_assets, resolve_query, select_files
 from .db import advance, audit, canonical, check, consistent_read, digest, now, setting, transaction
 from .originals import (
     ASSET,
@@ -199,6 +199,8 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
         item.pop("original_sha256", None)
     # The initial pilot referenced product pages. Other connectors explicitly
     # identify a synchronized source at the same revision as the target.
+    if media := item.get("media"):
+        item["media"] = {k: v for k, v in media.items() if k not in {"text_sha256", "link_sha256"}}
     origin = item.pop("evidence_collection", "products-docs")
     path = item.pop("evidence_path", None)
     line = item.pop("evidence_line", None)
@@ -232,7 +234,14 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
             ref
             and revision
             and origin == "products-docs"
-            and any(item.get(k) and item[k] != ref[k] for k in ("product", "sku"))
+            and (
+                (item.get("product") and item["product"] != ref["product"])
+                or (
+                    item.get("sku")
+                    and item["sku"] != ref["sku"]
+                    and not (item.get("media") and item["sku"] in _skus(dict(ref)))
+                )
+            )
         ):
             ref = None
         if ref:
@@ -360,7 +369,11 @@ def directory(store, db, user: Identity, query: Directory, *, snapshot):
     folders = set()
     files = []
     for row in rows:
-        display = row.get("path_in_repo") or row["path"]
+        display = (
+            row["path"]
+            if row["collection"] == "uiflow2-docs"
+            else row.get("path_in_repo") or row["path"]
+        )
         if display.startswith(prefix):
             name, slash, _ = display[len(prefix) :].partition("/")
             if slash:

@@ -8,9 +8,10 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 
-from . import knowledge
+from . import knowledge, pdf_text
 from .db import Store, advance, canonical, generation, now, transaction, uid
-from .originals import ASSET, as_asset, indexable, lookup, queue, verified_bytes
+from .originals import ASSET, as_asset, extraction, indexable, lookup, queue, verified_bytes
+from .parsers import pdf_pages
 
 
 def ensure_index(store):
@@ -28,7 +29,7 @@ def reindex(db, actor, collection=None, doc_id=None):
     count = 0
     for row in rows:
         asset = as_asset(row)
-        if not indexable(asset["collection"], asset["path"]):
+        if not indexable(asset["collection"], asset["path"], asset.get("media")):
             continue
         # Replacing a job cancels an in-flight attempt as well as its publication ticket.
         db.execute(
@@ -103,13 +104,25 @@ def finish(store, db, job, parsed=None, error=None):
         return status
 
 
+def parse_source(store, db, item, data):
+    """All build, worker and recovery paths use the same immutable extraction."""
+    media = item.get("media")
+    if not media:
+        return knowledge.parse(item, data)
+    row = extraction(db, item["sha256"], media["text_sha256"])
+    if not row:
+        raise ValueError("Missing PDF extraction")
+    pages = pdf_text.decode(verified_bytes(store, db, row), item["sha256"], media)
+    return pdf_pages(item, pages)
+
+
 def process(store, db, job):
     item = lookup(db, job["asset_id"])
     if not is_current(item):
         return finish(store, db, job)
     try:
         data = verified_bytes(store, db, item)
-        parsed = knowledge.parse(item, data)
+        parsed = parse_source(store, db, item, data)
     except HTTPException:
         return finish(store, db, job, error="original_unavailable")
     except Exception:  # noqa: BLE001

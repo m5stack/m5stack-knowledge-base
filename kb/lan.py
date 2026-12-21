@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
 from urllib.parse import urlsplit
 
+from . import pdf_text
 from .access import Identity, Policy
 from .db import canonical, check, digest
 
@@ -29,7 +30,11 @@ class Reader(Identity):
         # A new collection or a switch to an upload channel must never opt in
         # by accident. Recheck even between retrieval and model egress.
         allowed = {r[0] for r in db.execute("SELECT id FROM collections WHERE channel='sync'")}
-        check(self.policy.collections() <= allowed, 403, "Published collection unavailable")
+        check(
+            self.policy.collections() <= allowed - {pdf_text.COLLECTION},
+            403,
+            "Published collection unavailable",
+        )
 
 
 def _values(name):
