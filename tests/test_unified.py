@@ -109,6 +109,26 @@ def test_question_only_and_scoped_context(site, store, monkeypatch):
         assert vectors.allowed_sources(db, settings) == {"products-docs"}
 
 
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Board Seven 文档细节说明",
+        "UIFlow2 I2C.is_ready(0x38)",
+        "UIFlow2 ADC.read_u16",
+        "UIFlow2 RTC.datetime",
+        "Board Seven v1.1",
+        "公司 PPT 下载",
+    ],
+)
+def test_text_prompts_are_not_filenames(site, q):
+    assert "files" not in ask(site, q=q)
+
+
+@pytest.mark.parametrize("q", ["K128 原理图", "Magnolia.step", "CoreS3 固件"])
+def test_explicit_files_use_the_catalog(site, q):
+    assert ask(site, q=q)["files"] == tool(site, "find_files", q=q)
+
+
 def test_one_request_includes_files_and_keeps_fact_conditions(site):
     content = ask(site, q="Magnolia 的产品重量是多少")
     assert content["results"][0]["value"] == "32g"

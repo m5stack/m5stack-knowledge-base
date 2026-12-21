@@ -66,6 +66,10 @@ _INTERFACES = {"api", "mcp", "sdk", "http", "https"}
 _HEADING = re.compile(r"#{1,6}\s+[^\n]+")
 
 
+def local_request(q: str) -> bool:
+    return bool(_LOCAL.search(fold(q)))
+
+
 def _terms(text):
     words = set()
 

@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import re
 
-from . import center, center_search, semantic
+from . import center, center_search, portal, semantic
 from .catalog import names_in_query, resolve_query
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files
+from .originals import BINARY_TYPES, TEXT_TYPES, extension
 from .retrieval import ContentQuery, SearchQuery, TextRequest, UnifiedQuery, read, search
 
 _MORE = re.compile(
-    r"[,，。;；、?\s？]*(?:顺便|同时|另外|一并|再|并)(?:帮我)?(?:给我|发我|找一下|找出|找|查找|提供|给|下载)"
-    r"|[,;?\s]+(?:and|also|then)\s+(?:find|get|give me|send|show me|download|provide)\s+",
+    r"(?:顺便|同时|另外|一并|再|并)(?:帮我)?(?:给我|发我|找一下|找出|找|查找|提供|给|下载)"
+    r"|[,;?\s](?:and|also|then)\s+(?:find|get|give me|send|show me|download|provide)\s+",
     re.IGNORECASE | re.ASCII,
 )
 _FILE = re.compile(
@@ -30,13 +31,19 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 def _file_request(q):
     hints = resolve_query([], q)
-    if hints.keys() & {"filename", "path"}:
+    # Dotted API names and version numbers also look like filenames.
+    if any(extension(hints.get(k, "")) in TEXT_TYPES | BINARY_TYPES for k in ("filename", "path")):
         return True
-    if center_search.intent(q):
+    if center_search.intent(q) or portal.local_request(q):
         return False
     if "ext" in hints:
         return True
-    if "kind" in hints and not _QUESTION.search(q):
+    if hints.get("kind") in {
+        "firmware",
+        "design_source",
+        "schematic_pdf",
+        "datasheet",
+    } and not _QUESTION.search(q):
         return True
     return bool(_FILE.search(q) and not _QUESTION.search(q))
 
@@ -47,6 +54,7 @@ def _separate(store, db, user, body):
     if len(parts) != 2:
         return None
     left, right = (p.strip() for p in parts)
+    left = left.rstrip(",，。;；、?？ \t\r\n")
     if not left or not right or not _file_request(right):
         return None
     authorized = user.restrict("files.read", body.collections, body.filters)

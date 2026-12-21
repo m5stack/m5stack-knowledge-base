@@ -328,7 +328,7 @@ def journey(browser, origin, auth, width, output):
         copy.locator(".batch-check input").check()
         btn(page, "批量取件").click()
         expect(panel.locator(".copy-note")).to_have_text(
-            "脱敏副本疑似密钥已替换，大小与 SHA-256 均以副本为准。"
+            "脱敏副本疑似密钥已替换，保留原行号。大小与 SHA-256 均以副本为准。"
         )
         expect(panel.locator(".batch-list")).to_contain_text("脱敏副本")
         page.keyboard.press("Escape")
