@@ -61,7 +61,12 @@ _FILE_FIELDS = frozenset({"cursor", "selection", "evidence_collections"})
 
 
 def _file_request(q):
-    if knowledge.PAGE_REQUEST.search(q):
+    if knowledge.PAGE_REQUEST.search(q) or re.fullmatch(
+        r"\s*UIFlow\s*2(?:\.0)?\s+[a-z_]\w*(?:\.[a-z_]\w*)*\.(?:step|h|json)(?:\(\))?\s*[?？]?\s*",
+        q,
+        re.ASCII | re.IGNORECASE,
+    ):
+        # Explicit UIFlow2 calls can end in real suffixes such as .h, .json and .step.
         return False
     if _REFERENCE.match(q) and re.search(r"[，,；;。]\s*\S", q):
         # A reference followed by a question still asks for the evidence.
