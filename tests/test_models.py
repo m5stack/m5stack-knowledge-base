@@ -278,3 +278,47 @@ def test_admin_scope_and_protocol_guards(client, admin, key):
         assert res.status_code == status
         if status == 200:
             assert res.json()["result"]["serverInfo"]["version"] == __version__
+
+
+def test_proxy_opt_in_is_loopback_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("KB_MODEL_COLLECTIONS", PRODUCTS)
+    monkeypatch.delenv("KB_MODEL_PROXY_PORT", raising=False)
+    assert Settings.from_env().proxy_port == 0
+    for value in ["-1", "65536", "http://example.invalid", "5@host"]:
+        monkeypatch.setenv("KB_MODEL_PROXY_PORT", value)
+        with pytest.raises(ValueError):
+            Settings.from_env()
+    monkeypatch.setenv("KB_MODEL_PROXY_PORT", "9876")
+    calls = []
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: calls.append(kwargs))
+    Runtime(tmp_path, Settings.from_env())
+    assert calls == [
+        {
+            "base_url": models.PROVIDER,
+            "trust_env": False,
+            "follow_redirects": False,
+            "transport": None,
+            "proxy": "http://127.0.0.1:9876",
+        }
+    ]
+
+
+def test_pending_requests_are_not_failed_calls(adapter):
+    rt, _ = adapter
+    current = rt.usage.reserve("query")
+    assert rt.usage.today()["active"] == 1 and rt.usage.today()["failed"] == 0
+    rt.usage.failed(current, "query")
+    assert rt.usage.today()["active"] == 0 and rt.usage.today()["failed"] == 1
+
+
+def test_identification_and_checking_values_are_separate_decisions(adapter):
+    rt, calls = adapter
+    rt.choose("Question", ["public source"], deadline(), identify=True)
+    rt.choose("Question", ["public source"], deadline(), prior="prior public passage")
+    assert len(calls) == 2
+    assert json.loads(calls[1]["state"])["product_evidence"] == "prior public passage"
+    assert "product_evidence" not in json.loads(calls[0]["state"])
+    assert rt.usage.today()["operations"]["identify"]["completed"] == 1
+    with pytest.raises(Unavailable, match="input_policy"):
+        rt.choose("Question", ["excerpt"], deadline(), prior="token=hidden")
+    assert len(calls) == 2
