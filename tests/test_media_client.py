@@ -215,3 +215,31 @@ def test_review_reason_survives_without_offering_an_original(monkeypatch):
 def test_review_reason_never_masks_a_download_or_a_pdf_page(fields):
     with pytest.raises(files.Failure, match="invalid_response"):
         summary(reviewed() | fields)
+
+
+def test_file_client_keeps_review_scope_without_leaking_media_proofs():
+    item = {
+        "asset_id": "asset",
+        "availability": "available",
+        "sha256": "0" * 64,
+        "review_required": True,
+        "match_scope": "comparison",
+        "media": {"context": "comparison", "link_sha256": "1" * 64},
+    }
+    body = {"total": 1, "results": [item], "outcome": "found"}
+    data = files.file_results(body)["results"][0]
+    assert data["review_required"] and data["match_scope"] == "comparison"
+    assert data["media"] == {"context": "comparison"}
+    with pytest.raises(files.Failure):
+        files.file_results(body | {"results": [item | {"review_required": False}]})
+    page = files.file_results(
+        {
+            "total": 0,
+            "results": [],
+            "outcome": "ambiguous",
+            "review_required": True,
+            "match_scope": "product_page",
+            "requested_sku": "Q128",
+        }
+    )
+    assert page["requested_sku"] == "Q128" and page["review_required"]

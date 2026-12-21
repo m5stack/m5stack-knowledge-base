@@ -88,6 +88,8 @@ TOOLS = {
             "It does not establish any fact or resolve conflicting conditions. "
             "Use retrieval=local to prevent external model requests. Inspect identification and "
             "table_header before interpreting inferred model matches and operating conditions. "
+            "Use matched_skus and source_lines for model-specific evidence. A product_page match "
+            "or comparison image alone cannot confirm a particular edition. "
             "Title and content scores measure term coverage. JEV measures relevance, not correctness."
         ),
     ),

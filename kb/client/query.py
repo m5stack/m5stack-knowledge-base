@@ -176,6 +176,43 @@ def evidence(row):
         raise Failure("invalid_response")
     if "header_line" in location and location["header_line"] >= location["line_start"]:
         raise Failure("invalid_response")
+    if "match_scope" in row:
+        scoped = strings(row, ("match_scope", "selected_sku", "requested_sku"))
+        scope = scoped.get("match_scope")
+        if location["collection"] != "products-docs" or scope not in {"product_page", "sku"}:
+            raise Failure("invalid_response")
+        if scope == "product_page" and not item.get("review_required"):
+            raise Failure("invalid_response")
+        for field in ("matched_skus", "page_skus"):
+            if field in row:
+                codes = string_list(row[field])
+                if not codes or len(set(codes)) != len(codes) or any(not k.strip() for k in codes):
+                    raise Failure("invalid_response")
+                scoped[field] = codes
+        if scope == "sku" and not scoped.get("matched_skus"):
+            raise Failure("invalid_response")
+        if "selected_sku" in scoped and (
+            scope != "sku" or scoped["matched_skus"] != [scoped["selected_sku"]]
+        ):
+            raise Failure("invalid_response")
+        if "page_header_line" in row:
+            header = row["page_header_line"]
+            if type(header) is not int or not 1 <= header < location["line_start"]:
+                raise Failure("invalid_response")
+            scoped["page_header_line"] = header
+        if "source_lines" in row:
+            lines = row["source_lines"]
+            if (
+                not isinstance(lines, list)
+                or not lines
+                or any(type(n) is not int for n in lines)
+                or lines != sorted(set(lines))
+                or lines[0] != location["line_start"]
+                or lines[-1] != location["line_end"]
+            ):
+                raise Failure("invalid_response")
+            scoped["source_lines"] = lines
+        item.update(scoped)
     item["citation"] = location
     item.update(explanation(row))
     return item
@@ -258,6 +295,11 @@ def content(http, args):
         result["related"] = True
     elif body.get("related"):
         raise Failure("invalid_response")
+    if (
+        body["outcome"] == "insufficient_evidence"
+        and result.get("retrieval", {}).get("reason") == "product_page"
+    ):
+        result.update(strings(body, ("clarification",)))
     if body["outcome"] == "ambiguous" and result.get("retrieval", {}).get("reason") != "files":
         result.update(strings(body, ("clarification",)))
         if "candidate_products" in body:

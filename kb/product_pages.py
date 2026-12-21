@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import catalog, identity, knowledge
+from . import catalog, editions, identity, knowledge
 from .parsers import PARSER_VERSION
 
-_CODE = r"[a-z]{1,3}-?\d{2,4}(?:-[a-z0-9]+)*"
+_CODE = editions.CODE
 _FLAGS = re.IGNORECASE | re.ASCII
 _SKU = re.compile(_CODE, _FLAGS)
 _HEADER = re.compile(
@@ -46,10 +46,11 @@ _APPLICATIONS = ("应用场景", "应用", "使用场景", "Applications", "Use 
 class Request:
     subject: str
     scene: bool
+    editions: tuple[str, ...] = ()
 
 
 def request(q):
-    """Only complete introductory questions. Preserve unknown suffixes and constraints."""
+    """Keep unrecognized qualifiers and edition suffixes in the question."""
     q = identity.normalized(q).strip(" \t\n?。！!")
     if not q:
         return None
@@ -59,7 +60,13 @@ def request(q):
                 r"^(?:请问|我想知道|想了解|麻烦介绍一下|请介绍一下)\s*", "", q[: m.start()]
             ).strip()
             if subject:
+                # "X320 是什么" asks for the product. "X320 预装的是什么"
+                # asks for the contents of a particular edition.
+                if pattern is _END and (labels := editions.question(subject)):
+                    return Request(q, False, labels)
                 return Request(subject, pattern is _SCENES)
+    if labels := editions.question(q):
+        return Request(q, False, labels)
     if m := _INTRO.fullmatch(q):
         return Request(m["subject"].strip(), False)
 
@@ -76,24 +83,81 @@ def _headers(db, pages, code):
     )
     for sid, text in rows:
         page = pages[sid]
-        lines = text.splitlines()[:8]
-        marks = [(n, m) for n, line in enumerate(lines, 1) if (m := _HEADER.fullmatch(line.strip()))]
-        if len(marks) != 1:
-            continue
-        line, match = marks[0]
-        before = [l.strip() for l in lines[: line - 1] if l.strip()]
-        if len(before) != 1 or not before[0].startswith("# "):
-            continue
-        codes = tuple(re.split(r"\s*/\s*", match[1]))
-        printed = {c.casefold() for c in codes}
-        registered = {k.casefold() for k in catalog._skus(page) if _SKU.fullmatch(k)}
-        if (
-            registered
-            and registered <= printed
-            and code.casefold() in printed
-            and len(codes) == len(printed)
-        ):
-            yield page, codes, line, match[1]
+        if header := _printed_header(page, text):
+            codes, line, raw = header
+            if code.casefold() in {c.casefold() for c in codes}:
+                yield page, codes, line, raw
+
+
+def _printed_header(page, text):
+    lines = text.split("\n")[:8]
+    marks = [(n, m) for n, line in enumerate(lines, 1) if (m := _HEADER.fullmatch(line.strip()))]
+    if len(marks) != 1:
+        return
+    line, match = marks[0]
+    before = [l.strip() for l in lines[: line - 1] if l.strip()]
+    if len(before) != 1 or not before[0].startswith("# "):
+        return
+    codes = tuple(re.split(r"\s*/\s*", match[1]))
+    printed = {c.casefold() for c in codes}
+    registered = {k.casefold() for k in catalog._skus(page) if _SKU.fullmatch(k)}
+    if registered and registered <= printed and len(codes) == len(printed):
+        return codes, line, lines[line - 1]
+
+
+def constrain_facts(db, candidates, body, result):
+    """A page match cannot turn a sibling's cell into a typed fact.
+
+    This applies to explicit facts, filters and follow-up component lookups,
+    including when the catalog predates the full printed list of SKUs.
+    """
+    requested = set(editions.codes(identity.normalized(body.q)))
+    if key := body.filters.get("sku"):
+        requested.update(editions.codes(key))
+    if not requested:
+        return False
+    keep = []
+    cache = {}
+    for row in result["results"]:
+        sid = row["citation"]["asset_id"]
+        page = candidates[sid]
+        if row["type"] == "fact" and page["collection"] == "products-docs":
+            if sid not in cache:
+                codes = {c.upper() for c in catalog._skus(page) if _SKU.fullmatch(c)}
+                data = db.execute(
+                    "SELECT substr(text,1,2048) FROM extracted WHERE asset_id=? AND parser=?",
+                    (sid, PARSER_VERSION),
+                ).fetchone()
+                mark = _printed_header(page, data[0]) if data else None
+                if mark:
+                    codes.update(c.upper() for c in mark[0])
+                cache[sid] = codes, bool(mark)
+            codes, has_header = cache[sid]
+            if len(codes) > 1 and (members := codes.intersection(requested)):
+                printed = set(editions.codes(identity.normalized(row["snippet"])))
+                # A manually registered common spec may have several approved
+                # aliases and no edition header. Preserve its unqualified value.
+                if not has_header and codes.isdisjoint(printed):
+                    keep.append(row)
+                    continue
+                if len(members) != 1 or codes.intersection(printed) != members:
+                    continue
+                selected = next(iter(members))
+                row.update(
+                    match_scope="sku", matched_skus=[selected], selected_sku=selected, sku=selected
+                )
+        keep.append(row)
+    if len(keep) == len(result["results"]):
+        return False
+    result.update(
+        outcome="insufficient_evidence",
+        results=keep,
+        total=len(keep),
+        clarification="同一产品页包含多个型号，现有字段未能确认所查型号。请核对对应版本的原文。",
+    )
+    # Coverage calculated before scoping no longer describes the answer.
+    result.pop("coverage", None)
+    return True
 
 
 def named(pages, phrase):
@@ -122,6 +186,25 @@ def _section(db, page, headings):
 
 def lookup(db, pages, target, body):
     marked = {}
+    if target.editions:
+        for code in target.editions:
+            for page, codes, _, _ in _headers(db, pages, code):
+                marked[page["asset_id"]] = (page, codes)
+        if len(marked) > 1 and any(len(v[1]) > 1 for v in marked.values()):
+            return {
+                "results": [],
+                "total": 0,
+                "outcome": "ambiguous",
+                "resolved_filters": body.filters,
+                "clarification": "所查型号涉及多个产品页。请分别核对完整型号。",
+            }
+        if len(marked) != 1:
+            return
+        page, codes = next(iter(marked.values()))
+        if len(codes) < 2:
+            return
+        targets = {c.upper() for c in codes}.intersection(target.editions)
+        return editions.evidence(db, page, codes, target.subject, targets, body)
     if _SKU.fullmatch(target.subject):
         marked = {
             a["asset_id"]: (a, codes, n, label)
@@ -144,13 +227,19 @@ def lookup(db, pages, target, body):
         if match := marked.get(page["asset_id"]):
             _, codes, line, label = match
             if len(codes) > 1:
-                row.update(review_required=True, match_scope="product_page", page_skus=list(codes))
+                row.update(
+                    review_required=True,
+                    match_scope="product_page",
+                    page_skus=list(codes),
+                    requested_sku=target.subject,
+                    page_header_line=line,
+                )
                 details.append(
                     knowledge._passage(
                         page,
                         {
                             "heading": page["product"],
-                            "snippet": "SKU:" + label,
+                            "snippet": label,
                             "line_start": line,
                             "line_end": line,
                             "page": None,
@@ -169,6 +258,7 @@ def lookup(db, pages, target, body):
     }
     if len(hits) > 1:
         response["clarification"] = "多页匹配该名称或 SKU，请核对完整产品名。"
-    if details:
-        response["identification"] = details[: body.limit]
+    if details and len(hits) == 1:
+        details[0]["review_required"] = True
+        response["identification"] = details
     return response

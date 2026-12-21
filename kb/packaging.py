@@ -300,7 +300,8 @@ def without_parts(text):
     return _ASSEMBLY.sub(" ", _AFTER.sub(" ", _expand_parts(text)))
 
 
-def _supports(required, source):
+def supports_configuration(required, source):
+    """Match attachment states against one already scoped specification."""
     actual = _configuration(source)
     if _MAIN_ONLY.search(source) and not any(included for _, included in actual):
         actual.add(("body", False))
@@ -321,7 +322,7 @@ def mass_row(item, required):
         p.strip()
         for p in parts
         if len(_MASS.findall(p + " " + (item.get("unit") or ""))) == 1
-        and _supports(required, context + " " + p)
+        and supports_configuration(required, context + " " + p)
     ]
     if len(matched) != 1:
         return False
@@ -348,7 +349,7 @@ def mass_prose(snippet, required):
             and re.search(
                 r"重量|重约|重为|净重|总重|裸机|主机|\b(?:weighs?|weight|mass)\b", sentence, _FLAGS
             )
-            and _supports(required, sentence)
+            and supports_configuration(required, sentence)
         ):
             return True
     return False

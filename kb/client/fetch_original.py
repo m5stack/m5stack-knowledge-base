@@ -370,6 +370,18 @@ def file_results(body):
     ):
         raise Failure("invalid_response")
     result = {"outcome": body["outcome"], "total": body["total"], "results": []}
+    if "match_scope" in body:
+        if (
+            body["match_scope"] not in ("product_page", "protocol_section")
+            or body.get("review_required") is not True
+        ):
+            raise Failure("invalid_response")
+        result.update(match_scope=body["match_scope"], review_required=True)
+        if body["match_scope"] == "product_page":
+            requested = body.get("requested_sku")
+            if not isinstance(requested, str) or not requested.strip():
+                raise Failure("invalid_response")
+            result["requested_sku"] = requested
     for key in ("clarification", "next_cursor"):
         if body.get(key):
             if not isinstance(body[key], str):
@@ -387,6 +399,15 @@ def file_results(body):
         ):
             raise Failure("invalid_response")
         item.update(guide_fields(row), **distribution(row))
+        if isinstance(row.get("media"), dict) and "context" in row["media"]:
+            context = row["media"]["context"]
+            if context not in ("comparison", "protocol_section", "illustrated_manual"):
+                raise Failure("invalid_response")
+            if context != "illustrated_manual":
+                if row.get("match_scope") != context or row.get("review_required") is not True:
+                    raise Failure("invalid_response")
+                item.update(match_scope=context, review_required=True)
+            item["media"] = {"context": context}
         if "source_review" in row:
             item["source_review"] = reviewed_reference(row)
         if "source_unavailable" in row:

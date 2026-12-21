@@ -164,8 +164,21 @@ def _product_field(store, db, allowed, body):
         by_collection(store, db, ["products-docs"], indexed=True), body.filters, False
     )
     # Names such as "Guide Rail" are products as well as guide vocabulary.
-    if (intro := product_pages.request(body.q)) and product_pages.named(pages, intro.subject):
-        return True
+    if intro := product_pages.request(body.q):
+        if intro.editions:
+            active = {p["asset_id"]: p for p in pages if ready(p)}
+            try:
+                with store.connect(index=True) as idx:
+                    if any(
+                        len(codes) > 1
+                        for code in intro.editions
+                        for _, codes, _, _ in product_pages._headers(idx, active, code)
+                    ):
+                        return True
+            except sqlite3.DatabaseError:
+                return False
+        elif product_pages.named(pages, intro.subject):
+            return True
     names = names_in_query(pages, body.q)
     if len(names) != 1:
         return False
@@ -354,7 +367,10 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                     members=rows,
                     context=context,
                 )
-                semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
+                if product_pages.constrain_facts(idx, candidates, body, result):
+                    result["retrieval"] = semantic.local(body.retrieval, "product_page")
+                else:
+                    semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
             terms = context.get("related_terms", body.q or body.attribute)
             titles.score(idx, terms, result["results"], knowledge._tokens)
             if result.get("identification"):
