@@ -39,6 +39,7 @@ TEXT_TYPES = frozenset(
         "h",
         "hpp",
         "py",
+        "m5f2",
         "js",
         "ts",
         "rs",
@@ -89,7 +90,12 @@ PARSED = {"md", "txt", "rst", "pdf"}
 
 
 def indexable(collection, path):
-    return extension(path) in PARSED or (collection == CENTER and path in DIRECTORIES)
+    ext = extension(path)
+    return (
+        ext in PARSED
+        or (collection == CENTER and path in DIRECTORIES)
+        or (collection == "uiflow2-docs" and ext == "py")
+    )
 
 
 class LicenseRef(Model):
@@ -318,6 +324,10 @@ def extension(path):
     return Path(name).suffix.lstrip(".").lower()
 
 
+def _invalid_constant(_):
+    raise ValueError("Non-JSON number")
+
+
 def validate_file(path, data, max_bytes):
     check(len(data) <= max_bytes, 413, "File too large")
     ext = extension(path)
@@ -330,6 +340,21 @@ def validate_file(path, data, max_bytes):
             check(False, 415, "Expected UTF-8")
     else:
         check(bool(data), 415, "Empty binary")
+    if ext == "m5f2":
+        # A block project is an opaque original. Never execute its contents
+        # or treat the entire JSON workspace as a documentation paragraph.
+        try:
+            project = json.loads(data.decode("utf-8-sig"), parse_constant=_invalid_constant)
+        except (ValueError, RecursionError):
+            check(False, 415, "Invalid UIFlow2 project")
+        check(
+            isinstance(project, dict)
+            and isinstance(project.get("type"), str)
+            and isinstance(project.get("version"), str)
+            and isinstance(project.get("components"), list),
+            415,
+            "Expected a UIFlow2 project",
+        )
     if ext == "pdf":
         check(data.startswith(b"%PDF-") and b"%%EOF" in data[-4096:], 415, "Invalid PDF")
     if ext in {"docx", "pptx", "xlsx", "zip"}:
