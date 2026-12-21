@@ -11,6 +11,7 @@ import struct
 import sys
 import time
 from collections import Counter
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
@@ -51,12 +52,16 @@ def checksum(key, data):
 
 
 def read_vector(row, *, cache=True):
+    return _read(row, _decode if cache else _unpack)
+
+
+def _read(row, decode):
     key, data, expected = row
     if not isinstance(data, bytes) or len(data) != PACK.size:
         return None
     if not isinstance(expected, str) or len(expected) != 64:
         return None
-    return (_decode if cache else _unpack)(key, data, expected)
+    return decode(key, data, expected)
 
 
 def _unpack(key, data, expected):
@@ -75,7 +80,31 @@ def _unpack(key, data, expected):
     return vector
 
 
-_decode = lru_cache(maxsize=512)(_unpack)
+_SMALL = 512
+_decode = lru_cache(maxsize=_SMALL)(_unpack)
+
+
+@lru_cache(maxsize=16_384)
+def _checked_bytes(key, data, expected):
+    # Reuse verified immutable payloads (at most 48 MiB), never a list of
+    # accessible titles. A changed row must pass the original checks again.
+    return data if _unpack(key, data, expected) is not None else None
+
+
+class _Packed(Mapping):
+    """Retain bytes during query encoding and decode just the row being scored."""
+
+    def __init__(self, rows):
+        self._rows = {r[0]: data for r in rows if (data := _read(r, _checked_bytes)) is not None}
+
+    def __getitem__(self, key):
+        return PACK.unpack(self._rows[key])
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __len__(self):
+        return len(self._rows)
 
 
 def _rows(root, keys):
@@ -340,15 +369,17 @@ def maintain(store):
 
 def lookup(root, nodes):
     """Read and validate only the requested title vectors, before encoding a query."""
-    return stored(root, {a.key for a in nodes})
+    return _lookup(root, {a.key for a in nodes})
+
+
+def _lookup(root, keys):
+    if len(keys) <= _SMALL:
+        return stored(root, keys)
+    return _Packed(_rows(root, keys))
 
 
 def similarity(root, nodes, query, *, lookup=None):
     # Even a preloaded mapping cannot expand the authorized node set.
     keys = {a.key for a in nodes}
-    vectors = stored(root, keys) if lookup is None else lookup
-    return {
-        k: max(-1.0, min(1.0, sum(map(mul, query, vector))))
-        for k, vector in vectors.items()
-        if k in keys
-    }
+    vectors = _lookup(root, keys) if lookup is None else lookup
+    return {k: max(-1.0, min(1.0, sum(map(mul, query, vectors[k])))) for k in vectors if k in keys}
