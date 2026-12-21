@@ -1,0 +1,350 @@
+{
+  "schema": 1,
+  "images_sha256": "47acee1c453b0aaab98d086ad1987855c06d7018febb204449ffe3d53bba6d58",
+  "focus": [
+    "CoreS3",
+    "CoreS3-SE",
+    "CoreS3-Lite",
+    "Core2",
+    "Core2 v1.1",
+    "Cardputer",
+    "Cardputer-Adv",
+    "Cardputer v1.1",
+    "AtomS3",
+    "AtomS3R",
+    "AtomS3-Lite",
+    "Atom-Matrix",
+    "StickC",
+    "StickC-Plus",
+    "StickC-Plus2",
+    "StickS3",
+    "Paper",
+    "PaperS3",
+    "PaperColor",
+    "CoreInk",
+    "Tab5",
+    "Dial",
+    "Dial v1.1",
+    "StackChan",
+    "Unit Fader",
+    "Unit Joystick2",
+    "Unit Synth",
+    "Unit MIDI",
+    "Unit Relay",
+    "Unit 2Relay",
+    "Unit 4Relay",
+    "BugC2",
+    "Unit CamS3",
+    "Unit CamS3-5MP",
+    "StampFly",
+    "TimerCamera-F",
+    "Atom-Matrix v1.1",
+    "Atom-Lite",
+    "AtomS3R-CAM",
+    "AtomS3R-Ext",
+    "Core2 For AWS",
+    "Core2 v1.3",
+    "CoreS3 Thread BR",
+    "CoreMP135",
+    "CoreP4X",
+    "CoreMatrix",
+    "Station-485",
+    "Watch",
+    "StopWatch",
+    "TimerCamera",
+    "TimerCamera-X",
+    "Unit CAM",
+    "Unit Camera",
+    "StampFly v1.1",
+    "BugC",
+    "StickV",
+    "StickT2",
+    "StickC-Plus SE",
+    "Paper v1.1",
+    "PaperMono",
+    "PaperMono-Lite",
+    "PaperDIY Complete Kit",
+    "Tab5 Keyboard",
+    "Tough",
+    "ToughC5",
+    "StamPLC",
+    "Chain Joystick",
+    "Unit Joystick v1.1",
+    "Module13.2 4Relay",
+    "Module13.2 2Relay",
+    "Unit RollerCAN",
+    "Unit Roller485"
+  ],
+  "appearance": [
+    {
+      "text": "白色方形触屏主机，正面上方有一个小摄像头",
+      "accept": [
+        "CoreS3",
+        "CoreS3-SE",
+        "CoreS3-Lite"
+      ],
+      "wav_sha256": "2773df6919c01ba90fcb992f06744413621e1865a2bfb7fd86d9666e1ad9220c"
+    },
+    {
+      "text": "带完整迷你键盘和横屏的掌上电脑，键盘在屏幕下方",
+      "accept": [
+        "Cardputer",
+        "Cardputer-Adv",
+        "Cardputer v1.1"
+      ],
+      "wav_sha256": "42ceb676ff361cf730c2e6c12085f1784f0e815301672e87269a593a21fe5c7a"
+    },
+    {
+      "text": "拇指大的黑色方块，正面中间一块小彩色屏幕",
+      "accept": [
+        "AtomS3",
+        "AtomS3R"
+      ],
+      "wav_sha256": "706ec16d02de08064ddae692fa2c0428d76ab84d80eff4b61d5ad7ce0448fc72"
+    },
+    {
+      "text": "正面有彩色点阵灯的小方块控制器",
+      "accept": [
+        "Atom-Matrix"
+      ],
+      "wav_sha256": "bf24a54a4ccac6f0149d4f7de8ef57ae69f280bb178cf56b68f45493efe33bec"
+    },
+    {
+      "text": "橙色长条小主机，正面一个方形按键和一块小屏幕",
+      "accept": [
+        "StickC",
+        "StickC-Plus",
+        "StickC-Plus2"
+      ],
+      "wav_sha256": "3c4f46904a9fd94eee64cd89fe15ed5bd415d606d126df7e814c4809ee755aa1"
+    },
+    {
+      "text": "竖向的黑白电子纸阅读器，宽边框，像小相框",
+      "accept": [
+        "Paper",
+        "PaperS3"
+      ],
+      "wav_sha256": "32d0cd98452efc88286dd91a751b34d33e1f7a019b1feb01b97c35223e87b286"
+    },
+    {
+      "text": "大屏触摸平板电脑，周围是白色边框",
+      "accept": [
+        "Tab5"
+      ],
+      "wav_sha256": "ac94eec6a38f15e3710e8cb5b4e8d7c3adcb0bf00b656dbec2b09ccfc6d39870"
+    },
+    {
+      "text": "圆形显示屏外面绕着一个金属旋钮",
+      "accept": [
+        "Dial",
+        "Dial v1.1"
+      ],
+      "wav_sha256": "4542e89cc42faca4f6f1eb13287f1cf4e0ab92f660e39d8c0f9d3ab8d6798c83"
+    },
+    {
+      "text": "有两只眼睛的小型桌面机器人，白色圆头",
+      "accept": [
+        "StackChan"
+      ],
+      "wav_sha256": "f3a9a1a4b34ea86608155ae515fb572101e2b0b043867eafd10256b66ac1f95e"
+    },
+    {
+      "text": "白色长条外壳上只有一个沿直槽滑动的推子",
+      "accept": [
+        "Unit Fader"
+      ],
+      "wav_sha256": "c31c8585643e27051b87c0f1332aa9b6033b53d432e10d53f6def4b0e3dd1ded"
+    },
+    {
+      "text": "白色外壳上顶着一个黑色的拇指摇杆",
+      "accept": [
+        "Unit Joystick2"
+      ],
+      "wav_sha256": "ea80774956d02a04b01036ece664941e35c8a7a565ffad96d0b0b2f32c57a8b4"
+    },
+    {
+      "text": "带四个小轮子和电池的机器人底盘",
+      "accept": [
+        "BugC2"
+      ],
+      "wav_sha256": "af4603e9c56f8d13b680d72fac331eb5f435e96cf63ab08e882495f1bf61e6ff"
+    },
+    {
+      "text": "带镜头的小型白色摄像头，可以插线连接主机",
+      "accept": [
+        "Unit CamS3",
+        "Unit CamS3-5MP"
+      ],
+      "wav_sha256": "860c526d15e83123313f4574b467fdd115a5c8dda0f23f78c245976ab192dc82"
+    },
+    {
+      "text": "带桨叶保护圈的四旋翼迷你飞行器",
+      "accept": [
+        "StampFly"
+      ],
+      "wav_sha256": "8d2f35db9286da2ca27cc7e174b6c0f3a6d95df71a06fa47372a72191c318230"
+    },
+    {
+      "text": "接线端子和四路继电器组成的长方形模块",
+      "accept": [
+        "Unit 4Relay"
+      ],
+      "wav_sha256": "91abbaf0aeb9eb7ecaa876d1c4d2313fb7c90aed6fc13ac17e599d83cfca9d97"
+    },
+    {
+      "text": "正面是两个可接圆形大插头的 MIDI 输入与输出接口",
+      "accept": [
+        "Unit MIDI"
+      ],
+      "wav_sha256": "8c7a8da4dbef488706a1cd08dd8914d084df76ab3481eb7ec1640211c0e725f6"
+    }
+  ],
+  "sheets": [
+    {
+      "pdf": "SCH_DinBase_V1.1.pdf",
+      "sha256": "91298e0fbfb2b73b92f8d53a6f24dd68f543e40adba93f3be1b686b515515af2",
+      "pages": 1
+    },
+    {
+      "pdf": "Sch_M5_CoreS3_v1.0.pdf",
+      "sha256": "58a15454eccb11d2668e1a9a3ad85943b9a58b104c5f1ed137b790192ec27c04",
+      "pages": 7
+    }
+  ],
+  "drawing": [
+    {
+      "part": "TP4057",
+      "topic": "底座锂电池充电与 DC 圆孔插座",
+      "pdf_sha256": "109d2871778df0a6cc352569dcfc92635b3993492f98127f7ed002bf746258f5",
+      "png_sha256": "1f27d36531c458618bd9d1c86156427ffb4ffee17344fe653b885a67ae8c662d"
+    },
+    {
+      "part": "AXP2101",
+      "topic": "电源管理芯片给各路稳压输出供电",
+      "pdf_sha256": "14c018039e51c88f31c3c6c799ad77b327eefffa139a7641eb4b1351b349a116",
+      "png_sha256": "b94e714d999ae776ddcabc1975d1a38e0ac34226aefd30468c18e487244b1415"
+    },
+    {
+      "part": "BM8563",
+      "topic": "实时时钟和低频晶振、升压供电",
+      "pdf_sha256": "2d9ece475d8ef44288db4576b09eb92ecf552c23c7c0dc953426b84670a54114",
+      "png_sha256": "671fe3b40323c9e330eef7e2bd69c828c999cc7316f957738bf914a690a919e4"
+    },
+    {
+      "part": "ESP32-S3",
+      "topic": "无线主控芯片和外接闪存的连线",
+      "pdf_sha256": "d677fd37bb34a0166cf5636d72546baac758c696e4567705c04a043a65627fbd",
+      "png_sha256": "5d710cda618a9cf8b420dd5c85f47c657c06e392488b55f55fb100e4ddfa1907"
+    },
+    {
+      "part": "ES7210",
+      "topic": "麦克风的音频采集和扬声器功放电路",
+      "pdf_sha256": "e80bdf787f4b933e913d7cbaeef023a2fcba2deb56fbb92aac45fbd64e6e680f",
+      "png_sha256": "f2b2a9c3336932ed0517f3237bf9649214ae500db156110cf2ae75e55eb03255"
+    },
+    {
+      "part": "AW9523B",
+      "topic": "IO 扩展器与液晶屏连接器的引脚",
+      "pdf_sha256": "6145be9fbf238f02dd68c8a36abc09314480cc82b124b3dbb6509fce5af8c874",
+      "png_sha256": "319355e803ddb68ed73b494d4ff9dfec4d4dbe5fd5130a8c78699b620a025b4c"
+    },
+    {
+      "part": "ME1502AM5G",
+      "topic": "控制 USB OTG 和总线对外输出的电源开关",
+      "pdf_sha256": "2bba8408aa0903b41065916f6ba810abd5226a74e9d037378f16c5c4aa2233e8",
+      "png_sha256": "659aa3668d78ad633e7711c8a275bb1ade27abd7ef5139aad3ad3b6913a5164b"
+    },
+    {
+      "part": "BMI270",
+      "topic": "六轴惯性传感器和三轴磁力计的接线",
+      "pdf_sha256": "c030f8d7cbc7a33c62c73334d1aca1ba0a65196ad6bea1f4846f9accc8dc274e",
+      "png_sha256": "341d86b150a536db34cbfde141cc3b0f3145ba10e78f0d40e3d8ab10b926d106"
+    }
+  ],
+  "video": [
+    {
+      "product": "CoreS3",
+      "source_sha256": "6a675b96fef3026dd85fe1be008855fd122ebdc0849fcd01374b1278d4cc2049",
+      "clip_sha256": "187ede65efcf5ee83ba901f5d5efa2929bb2679e2cc0feaf335972cadaacbf5b",
+      "offset": 49.696
+    },
+    {
+      "product": "CoreS3-SE",
+      "source_sha256": "810b28d6cc1a56287198d22dbe32ce1debe4a97af80e4bca550a8a127be1be40",
+      "clip_sha256": "04f44c9b15331e4c1f51fa57ffae11542e8b11b1c1dd59d9c785479a51e6c386",
+      "offset": 30.84
+    },
+    {
+      "product": "CoreS3-Lite",
+      "source_sha256": "f993240ac9176fd346f2d71a29fed7f5c634d5c19874538a5ebaea798c98742d",
+      "clip_sha256": "9a86ad5dabf3cd58bb7465c935538b9069a7384dd7741dce53906ef1a9db748b",
+      "offset": 24.428
+    },
+    {
+      "product": "StackChan",
+      "source_sha256": "6cd2d066adb76ee48ed071bfe1fca7e31d199accc8200f5527437b29452e2752",
+      "clip_sha256": "3db80e0a219020b411657da02fce8b0a18f21c89fb0b73426523eb2238283147",
+      "offset": 158.087
+    },
+    {
+      "product": "BugC2",
+      "source_sha256": "da4756605c110841f27fc07d94cf1bc63e9cfb7a9f769f4721b69b0704422dc0",
+      "clip_sha256": "1a31527079e774ce554e661226506c72e4a3031bd29a050cb56552a654f27f51",
+      "offset": 29.68
+    },
+    {
+      "product": "Unit Fader",
+      "source_sha256": "888597481510083f1dcc9664c0a4eeb485ae7b5735902a86ed989cd9d14e20db",
+      "clip_sha256": "0108fefa5db0f5b7533c4b0117738f3362e030bd7967401b42bfc36a6c067aa3",
+      "offset": 9.16
+    },
+    {
+      "product": "Unit MIDI",
+      "source_sha256": "99a8a9400b7b9cdea5ad2e7dafc6c1422b40b2b20c29ac1dc12ecabc1ca5b835",
+      "clip_sha256": "583d5817f92414e389515a348a332541429bb9b136f388308c13fd8b896408c0",
+      "offset": 24.96
+    },
+    {
+      "product": "Unit Synth",
+      "source_sha256": "e28c4414b31c0226036b12efc4992dd348181e20897c6c4fa281f3a555cbcdd3",
+      "clip_sha256": "358b2264ee3247d4f383e2545f44e042381ab08e44f9ffe6d64980a0c212b29c",
+      "offset": 20.96
+    },
+    {
+      "product": "Unit Relay",
+      "source_sha256": "ca4faa863d0fd963abb8f19a97dbc035fbd1d26a85efe044cba0f69b3b70debf",
+      "clip_sha256": "b295002508a89c556e4ade6b4162c83eb993771c4427d06222be8cced357e7fe",
+      "offset": 0
+    },
+    {
+      "product": "Unit 4Relay",
+      "source_sha256": "7e989a3b2775815f8fa952744725d7a86892e3f2716dfbf763d18216981e499e",
+      "clip_sha256": "c8f42227c7a9ebe89dc54543e7d750f7d813e377dece9aaad7065f7278416bd0",
+      "offset": 7.947
+    },
+    {
+      "product": "Unit CamS3-5MP",
+      "source_sha256": "b938ac027bd89dc3f4152ed7850b1ee6200b9ea8d5016ed4df18a068fd552c92",
+      "clip_sha256": "6bf645f37036d235f2b6f5b5a4db63dc70b6d0d2da290c050d45a0786c805c04",
+      "offset": 30.187
+    },
+    {
+      "product": "Unit Joystick2",
+      "source_sha256": "8a23700322c4938258395f5039e55a12f55bb956e18643e37ac01449664d8e73",
+      "clip_sha256": "adf221cd49dd785452af728e464bafb8e5a6441ed5c35d5d85f4ad7d447ee435",
+      "offset": 18.017
+    },
+    {
+      "product": "Unit Roller485",
+      "source_sha256": "f923b76692671e2078f03250a9db2b41ffa4eb09cd1605881c85af1af480edcc",
+      "clip_sha256": "5f02602e680c86c72b88fac542ab656afc75f4c1c1f7eeb8b04758f9be4958e6",
+      "offset": 35.584
+    },
+    {
+      "product": "Tab5 Keyboard",
+      "source_sha256": "ab19fa4c4ac85a9b78f44bd187c46aa8dc931c0dd989d383044bd0bd96ab5b8a",
+      "clip_sha256": "ce1e4c54e777921fc112e51c5796245cc6f575378629e55376a00ffdcefa70d9",
+      "offset": 29.715
+    }
+  ]
+}

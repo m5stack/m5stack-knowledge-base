@@ -1,6 +1,19 @@
-# 验收用例与历史基准 v1.3
+# 验收用例与历史基准 v2
 
 [评估计划](../docs/EVALUATION.md)按 M0–M4 划分范围。运行命令见[服务回归](../docs/OPERATIONS.md)。使用独立临时服务回放文件用例，使用受控试点服务核对真实样本与证据。
+
+## v2 的三组检查
+
+1. **在线问答。** 用同一份读者授权和同一快照运行下列命令。需要能查产品文档且可回读正文。程序先请求 HTTP，再用 MCP 重问同一问题，测量原文覆盖、首位完整性、错误型号、拒答、引用回读、模型参与和延迟。第二次请求可能受缓存影响。自动模式可能产生模型费用。
+2. **文件领取与权限。** 按[八批清单](#原件逐件核对与恢复对照)比较两个通道的原始字节。按[网页验收步骤](../tests/web/README.md)复测访客、个人与管理员身份。避免把压力流量和批量下载共用一把个人密钥。
+3. **多模态研究。** 样本和缓存与在线服务分开。[评测步骤及复现条件](../docs/MULTIMODAL.md)包含产品图、PDF、图纸渲染、合成语音、静音短片和联合编码。下载和付费调用都需要显式开关。
+
+```sh
+uv run --frozen python -m benchmarks.measure_retrieval --live --suite v2 --retrieval local --read-back
+uv run --frozen python -m benchmarks.measure_retrieval --live --suite v2 --retrieval auto --read-back
+```
+
+退出码 0 表示全题通过，1 表示至少一题未通过，2 表示执行或配置异常。其余题组可替换为 `semantic`、`field`、`reserve`、`transfer-a`、`transfer-b` 或 `acceptance` 并去掉 `--read-back`。对 v2、迁移 B 和验收组只读汇总，保持冻结题目和原评分器独立。
 
 ## 文件目录用例
 
@@ -107,6 +120,15 @@ uv run python -m benchmarks.compare_originals "$FRESH" "$UPGRADED" --by-source \
 ### 更新与负载
 
 [运行步骤](../docs/OPERATIONS.md)给出 `check_updates`、`check_idle` 和 `service_load` 的环境与参数。前者回放私有进度更新对可见检索的影响。后两者使用已部署的试验服务，先核对目标和测试时间。下载指标与检索负载分开统计。
+
+对于获准的 HTTPS 免登录环境，可分别运行以下两种模式。默认 `auto` 保留原来的 8 个场景。只有 `local` 显式限制四类内容请求，并校验预热与正式测量的每次响应均为本地且两个模型都未参与。文件请求的参数不变。所有模式均保留原有的请求调度、校验、计时与丢弃统计。
+
+```sh
+uv run --frozen python -m benchmarks.service_load --lan-readonly --seconds 1800 --qps 50 --concurrency 8
+uv run --frozen python -m benchmarks.service_load --lan-readonly --seconds 60 --qps 50 --concurrency 8 --retrieval local
+```
+
+`total.retrieval.routes` 和各组的同名项按响应计数。模型参与包含命中缓存的响应，付费调用以服务计量和提供方账单为准。检查 `warmup` 和 `total` 两处错误，并单独报告 `fast.end_to_end_ms.p99`。快速组不含电源手册多跳场景。局域网身份按来源限流，默认每分钟 6,000 次。
 
 ## 历史实验
 
