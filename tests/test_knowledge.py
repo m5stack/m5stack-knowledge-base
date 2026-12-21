@@ -767,6 +767,23 @@ def test_compound_and_qualified_printed_fields(db):
         assert [row["value"] for row in answer["results"]] == expected
 
 
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_coordinated_baud_rate_and_chinese_distance_keep_printed_values(db, mode):
+    a = add(
+        db,
+        SPEC
+        + "| UART 波特率 | 38400 |\n| 串口波特率 | 9600 mV |\n"
+        + "| 通信距离 | 正对 3 公里 |\n| 输入电源 | 5V |",
+    )
+    for label, value in [("UART 波特率", "38400"), ("通信距离", "正对 3 公里")]:
+        answer = ask(db, [a], f"Scout7 的{label}与输入电源分别是什么？", mode=mode)
+        assert answer["outcome"] == "found"
+        assert [r["value"] for r in answer["results"]] == [value, "5V"]
+    bad = ask(db, [a], "Scout7 串口波特率与输入电源分别是什么？", mode=mode)
+    assert bad["outcome"] == "insufficient_evidence"
+    assert [r["value"] for r in bad["results"]] == ["5V"]
+
+
 def test_literal_field_does_not_relax_extra_constraints_or_use_neighbors(db):
     a = add(db, SPEC + "| 最大功率 | 5W |\n| 发射频率 | 44mA |\n| SPI 通信速率 | 22Mbps |")
     b = add(db, SPEC + "| 发射频率 | 9MHz |\n| USB 模式 | 连接设备 |", "b", "Scout8")

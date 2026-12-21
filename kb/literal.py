@@ -431,7 +431,15 @@ def _resolve(table, wanted):
             + " "
             + lexical._reading(row["value"] + " " + (row["unit"] or ""))
         )
-        if not all(unit.search(value) for unit in units):
+        # 波特率 names the unit itself. Accept a bare positive integer in
+        # that column only, without changing the printed value or its unit.
+        bare_baud = (
+            len(units) == 1
+            and attribute.endswith("波特率")
+            and not row["unit"]
+            and re.fullmatch(r"[1-9][0-9]*", row["value"].strip())
+        )
+        if not bare_baud and not all(unit.search(value) for unit in units):
             return None
         parts = list(lexical._measurements(row["value"]))
         if len(parts) > 1 and lexical._switch_states(parts, "") is not None:
