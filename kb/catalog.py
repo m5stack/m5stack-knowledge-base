@@ -12,6 +12,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 
+from . import identity
+
 _FIELDS = {
     "asset_id",
     "product",
@@ -176,12 +178,30 @@ def _labels(assets: list[dict], text: str = "") -> dict[str, set[str]]:
                     names[_fold(label)].add(product)
     # An alias must never shadow an exact model in the same visible catalog.
     names.update(canonical)
+    if text:
+        inferred = identity.spellings(assets, text, _skus)
+        if inferred:
+            # A component or field after a declared identifier is not a new
+            # product merely because dropping a space makes it look like one.
+            # Keep a longer contiguous name and explicit coordinated mentions.
+            spans = _word_spans(text, names.keys() | inferred.keys())
+            declared = {name for _, _, label in spans for name in names.get(label, ())}
+            for i, (start, end, label) in enumerate(spans):
+                if label in names:
+                    continue
+                left = text[spans[i - 1][1] : start].strip() if i else ""
+                right = text[end : spans[i + 1][0]].strip() if i + 1 < len(spans) else ""
+                if not declared or inferred[label] <= declared or left in _JOINERS or right in _JOINERS:
+                    names[label] = inferred[label]
     return names
 
 
 def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
     """Longest non-overlapping names, with punctuation inside identifiers preserved."""
     spans = []
+    # Typographic dashes, Roman numerals and fullwidth letters are part of
+    # an identifier too. An unknown extension must not expose the base name.
+    boundaries = identity.normalized(text)
     for label in labels:
         if not label:
             continue
@@ -190,10 +210,13 @@ def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
             end = start + len(label)
             at_end = (
                 end == len(text)
-                or text[end] not in _ID_CHARS
-                or (text[end] == "." and (end + 1 == len(text) or text[end + 1] not in _ID_CHARS))
+                or boundaries[end] not in _ID_CHARS
+                or (
+                    boundaries[end] == "."
+                    and (end + 1 == len(text) or boundaries[end + 1] not in _ID_CHARS)
+                )
             )
-            if (not start or text[start - 1] not in _ID_CHARS) and at_end:
+            if (not start or boundaries[start - 1] not in _ID_CHARS) and at_end:
                 spans.append((start, end, label))
             start = text.find(label, end)
     result = []
@@ -203,7 +226,8 @@ def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
     return result
 
 
-_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/")
+_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ")
+_JOINERS = {"和", "与", "及", "或", "、", "，", ",", "&", "and", "or"}
 _BRAND = re.compile(r"(?<![a-z0-9_.+/-])m5stack(?![a-z0-9_.+/-])", re.IGNORECASE | re.ASCII)
 
 
@@ -560,6 +584,13 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
             and (row.get("kind") != "firmware" or not _word_spans(subject, labels))
         ):
             subjects[subject] = row["subject"]
+    for label in labels:
+        if (
+            not label.isascii()
+            and (code := identity.normalized(label)) in skus
+            and labels[label] == labels.get(code)
+        ):
+            skus.setdefault(label, skus[code])
     spans = _model_spans(text, labels.keys() | subjects.keys() | repos.keys() | skus.keys())
     previous = None
     for start, end, label in spans:
@@ -567,7 +598,7 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
             # A single alias can name several products. Coordinated targets
             # ("Board A and Board B") also form one set of alternatives.
             joiner = text[previous:start].strip() if previous is not None else ""
-            if joiner in {"和", "与", "及", "或", "、", "，", ",", "&", "and", "or"}:
+            if joiner in _JOINERS:
                 intent.product_groups[-1].update(labels[label])
             else:
                 intent.product_groups.append(set(labels[label]))

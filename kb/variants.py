@@ -6,11 +6,15 @@ import re
 import unicodedata
 from collections import defaultdict
 
+from . import identity
 from .catalog import (
     _BRAND,
     _EXTRA_VARIANT,
     _SERIES_PREFIX,
     _SERIES_WORD,
+    _WRONG_SERIES,
+    _labels,
+    _model_spans,
     _skus,
     _spelling,
     _visible,
@@ -50,9 +54,10 @@ _OTHER_PART = re.compile(
     r"(?:蓝牙|固件|软件|驱动|协议|主控|芯片|传感器|SDK)的?\s*(?:型号|版本)", _FLAGS
 )
 _MAYBE = re.compile(
-    r"(?:可能|好像|也许|不确定|不清楚|记不清|不知道|分不清)"
-    r"(?:是不是|是否|有没有|有无|带不带|是|有|带有?|后缀|版本|(?=\s*(?:-|v\d)))\s*(?:后缀|版本)?\s*"
-    r"(?P<suffix>-[a-z0-9][a-z0-9.-]*|v\d+(?:\.\d+)*|[a-z]{2,12})"
+    rf"(?:可能|好像|也许|不清楚|{_LOST})"
+    r"(?:[\u3400-\u9fff]{0,6}?(?:是不是|是否|有没有|有无|带不带)(?:带有?|有)?"
+    r"|是|有|带有?|后缀|版本|(?=\s*(?:-|v\d)))\s*(?:后缀|版本)?\s*"
+    r"(?P<suffix>-[a-z0-9][a-z0-9.-]*|v\d+(?:\.\d+)*|[a-z][a-z0-9]{0,11})"
     r"(?![a-z0-9_.+/-]|\s+[a-z0-9])",
     _FLAGS,
 )
@@ -66,10 +71,7 @@ _ALTERNATIVE = re.compile(
 )
 
 
-def _normalized(q):
-    # Preserve string positions for slicing quantities and punctuation verbatim.
-    text = re.sub(r"[\uff01-\uff5e\u3000²]", lambda m: unicodedata.normalize("NFKC", m[0]), q)
-    return re.sub(r"[\u2010-\u2015\u2212]", "-", text)
+_normalized = identity.normalized
 
 
 def _stem(label, titles):
@@ -109,21 +111,44 @@ def _branch(title: str, stem: str) -> str:
     if stem[-1].isalpha() and (digits := re.match(r"\d+(?=[ -]|$)", tail)):
         return digits[0]
     if (title[len(stem) - 1].islower() or stem[-1].isdigit()) and (
-        code := re.match(r"[A-Z]{1,3}(?=$|-[A-Z][a-z])", tail)
+        code := re.match(r"[A-Z]{1,3}\d*(?=$|-[A-Z][a-z]| [vV]\d+(?:\.\d+)*$)", tail)
     ):
         return code[0]
+    if (
+        (tail.startswith(" ") or tail.istitle())
+        and tail.strip().isalpha()
+        and _EXTRA_VARIANT.fullmatch(" " + tail.strip().casefold())
+    ):
+        return tail.strip()
     if re.fullmatch(r" (?:[A-Z]{1,2}|[vV]?\d+(?:\.\d+)*°?)", tail):
         return tail.strip()
     return ""
 
 
-def _sku_groups(rows):
+_SKU_STEM = re.compile(r"[a-z]+-?\d+(?:-[a-z0-9]+)*", _FLAGS)
+_MASKED_CODE = re.compile(
+    r"(?<![a-z0-9_.+/-])(?P<stem>[a-z]+-?\d+(?:-[a-z0-9]+)*)"
+    r"-(?:\?+|\*+|…+|\.{3,})(?![a-z0-9_.+/-])",
+    _FLAGS,
+)
+
+
+def _sku_groups(rows, *, include_exact=False):
+    """Index complete segments only, allowing nested suffixes on real codes."""
     groups = defaultdict(set)
     for row in rows:
-        for sku in _skus(row):
-            base, _, suffix = _spelling(sku).partition("-")
-            if row.get("product") and suffix and "/" not in suffix and re.fullmatch(r"[a-z]+\d+", base):
-                groups[base].add((row["product"], suffix))
+        if not (name := row.get("product")):
+            continue
+        for raw in _skus(row):
+            code = _spelling(raw)
+            if not _SKU_STEM.fullmatch(code):
+                continue
+            if include_exact:
+                groups[code].add((name, ""))
+            for mark in re.finditer("-", code):
+                base = code[: mark.start()]
+                if _SKU_STEM.fullmatch(base):
+                    groups[base].add((name, code[mark.end() :]))
     return groups
 
 
@@ -146,6 +171,27 @@ def _options(forms, stem):
     return bases[0] if len(bases) == 1 else set()
 
 
+def _sku_options(rows, stem, *, allow_partial):
+    """Handle a reported missing ending when the prefix is itself an issued SKU.
+
+    A plain exact SKU still wins, and the existing no-exact-match route handles
+    abbreviated families. A root need not be the part before the first dash.
+    """
+    stem = stem.removeprefix("sku ")
+    if not _SKU_STEM.fullmatch(stem):
+        return None
+    products = [r for r in rows if r.get("collection") == "products-docs"]
+    options = _sku_groups(products, include_exact=True).get(stem)
+    if not options:
+        return None
+    names = {name for name, _ in options}
+    if not allow_partial and (not any(not tail for _, tail in options) or len(names) < 2):
+        return None
+    if len({_spelling(row.get("series") or "") for row in products if row.get("product") in names}) > 1:
+        return set()
+    return options
+
+
 def _suffix_hint(text, titles):
     """A tentative protocol or model name is not itself a suffix."""
     if _MIXED.search(text) and (pair := _ALTERNATIVE.search(text)):
@@ -157,9 +203,53 @@ def _suffix_hint(text, titles):
         return maybe
     if word in titles or _BUS.fullmatch(word) or _PORT.fullmatch(word):
         return None
+    if len(word) <= 3 and any(t + word in titles for t in titles):
+        return maybe
     if re.search(r"尾号|后缀|尾码", text) or any(t.endswith("-" + word) for t in titles):
         return maybe
     return None
+
+
+def _alias_scope(assets, q, *, selected, series):
+    """Keep the alias out of the requested property and any condition tokens.
+
+    Use the same longest labels as the file catalog. The knowledge parser
+    removes declared labels separately. A complete name always wins over a
+    derived spelling, and separate requested models are not one family.
+    """
+    if series or has_spoken_label(q):
+        return None
+    clean = " ".join(q.split())
+    text = clean.casefold()
+    if len(clean) != len(text):
+        return None
+    rows = _visible(assets)
+    proposals = identity.spellings(rows, text, _skus)
+    if not proposals:
+        return None
+    labels = _labels(rows, text)
+    spans = _model_spans(text, labels)
+    hits = [
+        (start, end, key)
+        for start, end, key in spans
+        if key in proposals and labels[key] == proposals[key]
+    ]
+    if len(hits) != 1:
+        return None
+    start, end, key = hits[0]
+    names = labels[key]
+    # Fullwidth typography of an existing shared code has exactly the same
+    # coverage as the literal code. It is not an abbreviated model family.
+    plain = _spelling(key)
+    if len(names) > 1 and plain != key and labels.get(plain) == names:
+        return None
+    if selected and len(names) != 1:
+        return None
+    if any(labels[label] != names for _, _, label in spans):
+        return None
+    if _EXTRA_VARIANT.match(text[end:]) or _WRONG_SERIES.search(text[:start]):
+        return [], q
+    return sorted(names, key=lambda v: (_spelling(v), v)), (clean[:start] + " " + clean[end:]).strip()
 
 
 def partial_family(assets, q, *, selected=False, series=None):
@@ -168,23 +258,39 @@ def partial_family(assets, q, *, selected=False, series=None):
     Return None for normal resolution, including fully identified alternatives.
     An empty list means an incomplete hint cannot safely identify any visible row.
     """
-    if (
-        not (_PARTIAL.search(q) or _MAYBE.search(q) or _MIXED.search(q))
-        or _COMPARE.search(q)
-        or has_spoken_label(q)
-    ):
+    series_hint = series and "系列" in q
+    text = _normalized(q)
+    if not series and (masked := _MASKED_CODE.search(text)):
+        options = _sku_options(_visible(assets), _spelling(masked["stem"]), allow_partial=True)
+        # A visible separator before a missing ending excludes a bare code.
+        names = {name for name, tail in (options or ()) if tail}
+        rest = (q[: masked.start()] + " " + q[masked.end() :]).strip()
+        if (
+            (not selected and len(names) < 2)
+            or (selected and len(names) != 1)
+            or _MASKED_CODE.search(_normalized(rest))
+            or names_in_query(assets, rest)
+        ):
+            return [], q
+        return sorted(names, key=lambda v: (_spelling(v), v)), rest
+    if not (series_hint or _PARTIAL.search(q) or _MAYBE.search(q) or _MIXED.search(q)):
+        return _alias_scope(assets, q, selected=selected, series=series)
+    comparisons = re.sub(r"(?:两|多|几)款", "", q) if _MIXED.search(q) else q
+    if _COMPARE.search(comparisons) or has_spoken_label(q):
         return None
     rows = _visible(assets)
     # "X 系列" can mean a partial product name, but a real catalog series wins.
     if series and any(_spelling(a.get("series") or "") == _spelling(series) for a in rows):
         return None
-    text = _normalized(q)
     forms = list(_forms(rows))
     titles = {form.casefold() for _, _, form in forms}
     maybe = _suffix_hint(text, titles)
-    partial = _PARTIAL.search(_OTHER_PART.sub(" ", text))
-    if not partial and (not maybe or _OTHER_PART.search(text)):
-        return None
+    model_text = _OTHER_PART.sub(" ", text)
+    partial = _PARTIAL.search(model_text) or (
+        _MIXED.search(model_text) and re.search(_PART, model_text)
+    )
+    if not (series_hint or partial) and (not maybe or _OTHER_PART.search(text)):
+        return _alias_scope(assets, q, selected=selected, series=series)
     suffix = ""
     if maybe:
         start, stop = maybe.span("suffix")
@@ -208,6 +314,13 @@ def partial_family(assets, q, *, selected=False, series=None):
             continue
         options = _options(forms, stem)
         if options is None:
+            aliases = identity.spellings(rows, stem, _skus).get(stem, ())
+            if len(aliases) == 1 and set(names_in_query(rows, stem)) == set(aliases):
+                stem = _spelling(next(iter(aliases)))
+                options = _options(forms, stem)
+        if options is None:
+            options = _sku_options(rows, stem, allow_partial=bool(suffix or selected or series_hint))
+        if options is None:
             if _SERIES_PREFIX.match(stem) and not names_in_query(rows, label):
                 return [], q
             continue
@@ -221,6 +334,13 @@ def partial_family(assets, q, *, selected=False, series=None):
         base = {name for name, branch in options if not branch}
         if suffix:
             branches = {name for name, branch in options if branch == suffix}
+            complete = {
+                name
+                for _, name, form in forms
+                if form.casefold() in {stem + suffix, stem + "-" + suffix, stem + " " + suffix}
+            }
+            if complete:
+                branches &= complete
             # A user choosing the exact base model after clarification
             # has intentionally ruled out the tentative suffix.
             if not branches and not (selected and base):
@@ -241,13 +361,20 @@ def partial_family(assets, q, *, selected=False, series=None):
             names = set(extra)
         elif exact and set(exact) != base:
             return None
-        elif not selected and not base and len({branch for _, branch in options}) < 2:
+        elif (
+            not selected and not base and (len(names) < 2 or len({branch for _, branch in options}) < 2)
+        ):
             return [], q
+        # An undeclared series is not a second spelling for a single title.
+        if series_hint and not (partial or suffix or selected) and len(names) < 2:
+            return None
         if selected and len(names) != 1:
             return None
         hit = sorted(names, key=_spelling), rest.strip()
     if hit:
         return hit
+    if series_hint and not (partial or suffix):
+        return None
     # Preserve the ordinary exact-title and abbreviated SKU routes.
     products = [a for a in rows if a.get("collection") == "products-docs"]
     if exact or (not suffix and variant_candidates(products, q, selected=selected)[0]):
