@@ -34,3 +34,23 @@ def test_existing_index_gets_covering_counts_without_reparsing(index):
     assert knowledge._passages(index, allowed, "status", 3) == before
     knowledge.discard(index, "0")
     assert knowledge._passages(index, allowed, "status", 3)[1] == before[1] - 1
+
+
+def test_small_lookup_seeks_the_term_before_reading_each_snippet(index):
+    doc = add(index, ("unrelated material\n\n" * 200) + "target", "a")
+    add(index, "target", "different")
+    stale = add(index, "target", "old")
+    index.execute("UPDATE extracted SET parser='stale' WHERE asset_id='old'")
+    trace = []
+    index.set_trace_callback(trace.append)
+    hits, total = knowledge._passages(index, {"a": doc, "old": stale}, "target", 5)
+    index.set_trace_callback(None)
+    assert total == len(hits) == 1
+    assert hits[0]["citation"]["asset_id"] == "a"
+    # Avoid timing thresholds and exact query-plan strings. The bounded
+    # virtual-table scan must be outside the loop that fetches chunk text.
+    sql = next(stmt for stmt in trace if "chunks_fts MATCH" in stmt)
+    plan = [row["detail"] for row in index.execute("EXPLAIN QUERY PLAN " + sql)]
+    postings = next(i for i, step in enumerate(plan) if "chunks_fts" in step)
+    snippets = next(i for i, step in enumerate(plan) if step.startswith(("SEARCH c ", "SCAN c ")))
+    assert postings < snippets

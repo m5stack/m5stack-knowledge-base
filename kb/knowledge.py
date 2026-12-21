@@ -596,16 +596,19 @@ def _passages(
             if 1 <= len(assets) <= 16:
                 # FTS5 can seek inside a document range. Only use the bounds
                 # as a hint: rowids may have gaps or belong to other readers.
-                # Keep the exact asset and parser joins for each returned row.
+                # Resolve the parser once per asset, then MATCH before loading
+                # snippets. Without the second CROSS JOIN SQLite 3.45 can
+                # repeat the entire full-text lookup for every document row.
                 statements.append(f"""
                     {columns}
                     FROM (
                         SELECT asset_id, min(id) lo, max(id) hi FROM chunks
                         WHERE asset_id IN (SELECT value FROM json_each(?)) GROUP BY asset_id
-                    ) b CROSS JOIN {fts}
-                    JOIN chunks c ON c.id={fts}.rowid AND c.asset_id=b.asset_id
-                    JOIN extracted e ON e.asset_id=c.asset_id
-                    WHERE e.parser=? AND {fts} MATCH ? AND {fts}.rowid BETWEEN b.lo AND b.hi
+                    ) b
+                    CROSS JOIN extracted e ON e.asset_id=b.asset_id AND e.parser=?
+                    CROSS JOIN {fts}
+                    CROSS JOIN chunks c ON c.id={fts}.rowid AND c.asset_id=b.asset_id
+                    WHERE {fts} MATCH ? AND {fts}.rowid BETWEEN b.lo AND b.hi
                     """)
             else:
                 statements.append(f"""
