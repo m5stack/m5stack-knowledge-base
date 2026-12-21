@@ -131,6 +131,27 @@ def list_tools(store, user):
             continue
         operations = {"readOnlyHint": True, "openWorldHint": False}
         args = schema.model_json_schema()
+        if name in {"find_files", "search", "facts"}:
+            choices = args["properties"]["collections"]["anyOf"]
+            for choice in choices:
+                if choice.get("type") == "array":
+                    choice["items"]["enum"] = sorted(allowed)
+        if name == "list_files":
+            args["properties"]["collection"]["enum"] = sorted(allowed)
+        if CENTER in allowed:
+            if name == "search":
+                desc += (
+                    ' For services, tutorials, register manuals or downloads, set collections=["docs-center"].'
+                    " Call docs_center for locale, role and family filters. For software downloads, "
+                    "use family=download with locale=multi. Use the read tool for surrounding steps."
+                )
+            elif name == "facts":
+                desc += " Tutorials in docs-center are passages only. Use search for instructions."
+            elif name == "find_files":
+                desc += (
+                    ' For guide files use collections=["docs-center"], with optional filters such as '
+                    'locale="zh_CN", family="arduino", role="tutorial" or an exact source path.'
+                )
         if name == "write_document":
             operations.update(readOnlyHint=False, destructiveHint=True, idempotentHint=False)
             args["properties"]["collection"]["enum"] = sorted(writable)

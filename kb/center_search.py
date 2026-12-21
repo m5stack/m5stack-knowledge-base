@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from . import center_downloads, knowledge
+from . import center_downloads, center_pages, knowledge
 from .parsers_facts import fold
 
 _COLLECTION = "docs-center"
@@ -22,6 +22,46 @@ _INTENT = re.compile(
     re.ASCII,
 )
 _PLATFORM = re.compile(r"\b(?:arduino|espidf|uiflow[12]?|m5unified|m5gfx)\b", re.ASCII)
+_SERVICE = re.compile(
+    r"固件恢复|恢复(?:初始|原厂)固件|出荷時|初期ファームウェア|ファームウェア.{0,10}復元|"
+    r"串口驱动|云平台|语音(?:合成|识别)|デバイス(?:登録|管理)|クラウドサービス|"
+    r"开发平台|管理平台|控制台|クラウド|認証|使用例|帐号注册|账户注册|账号注册|"
+    r"\b(?:openai|azure|blynk|esptool|aws\s*iot|restful|webhook|access\s*token|"
+    r"rest (?:api|endpoint)|api (?:key|endpoint|reference)|(?:web|ai|cloud) (?:ide|console|portal)|"
+    r"chat\s*completions?|text\s*to\s*speech|speech\s*to\s*text|mqtt\s*broker)\b",
+    re.ASCII,
+)
+_PROTOCOL = re.compile(
+    r"(?:协议|プロトコル|寄存器|レジスタ|命令帧|控制指令|命令格式|通信命令|"
+    r"通讯帧|データフレーム|数据帧|指令集|命令码|命令字|波特率|ボーレート)|"
+    r"\b(?:0x[0-9a-f]+|protocols?|registers?|commands?|packet format|command set|baud rate|opcodes?)\b",
+    re.ASCII,
+)
+_INTERFACE = re.compile(
+    r"串口|通信|通讯|制御|レジスタ|寄存器|"
+    r"\b(?:i2c|uart|spi|modbus|rs485|communication|esp[\s-]?now|[akmu]\d{3})\b",
+    re.ASCII,
+)
+_OPERATION = re.compile(
+    r"(?:操作|配置|开通|上传|故障|报错|安装|初始化|激活|授权|调试|恢复|编译|设置|发布|流程|排查|生成|"
+    r"範例|コマンド|設定|初期化|書き込|手順|ダウンロード|起動|サンプル|導入|対処|エラー)|"
+    r"\b(?:install\w*|configur\w*|setup|set up|flash the|publish\w*|upload\w*|"
+    r"troubleshoot\w*|enable|deploy\w*|provision\w*|factory|pairing|steps)\b",
+    re.ASCII,
+)
+_TECHNICAL = re.compile(
+    r"(?:0[xX][0-9a-fA-F]{2,}\b|[A-Za-z0-9]+(?:_[A-Za-z0-9]+){2,}|"
+    r"\b(?:GET|POST|PUT|DELETE)\s+/|/(?:api|v[0-9]+)/|"
+    r"指令|コマンド|操作方法|操作步骤|[读写]取寄存器|サンプルコード|"
+    r"\b(?:payload|endpoint|request body|call the api|example sketch|firmware image|"
+    r"factory firmware|json response|user manual)\b)",
+    re.ASCII | re.IGNORECASE,
+)
+_BOARD = re.compile(
+    r"(?:[akmuf]\d{3}\w*|(?:atom|board|core|stick|stamp|tab|cardputer|stackchan|"
+    r"dial|paper|uiflow|ezdata|unit|m5)\w*\d\w*)",
+    re.ASCII,
+)
 _ACTION = re.compile(
     r"如何|怎么|安装|配置|入门|操作|部署|接入|例程|示例|设置|串口|项目|字体|分享|文件管理|开发|"
     r"入口|開発|設定|方法|共有|プロジェクト|始め|入門|書き込|"
@@ -91,6 +131,7 @@ def _normalize(text):
     text = _ALIAS.sub(lambda m: _SPACES.sub("", m[0]), fold(text))
     text = _FLOW.sub(lambda m: _SPACES.sub("", m[1]) + m[2], text)
     text = _SKU.sub(r"\1\2", text)
+    text = re.sub(r"\b([a-z]+\d+)-([a-z])\b", r"\1\2", text, flags=re.ASCII)
     text = _SUFFIX.sub(r"\1\2", text)
     return _BRAND.sub("", text)
 
@@ -98,21 +139,43 @@ def _normalize(text):
 def intent(q: str) -> bool:
     """Conservative positive signal for callers that also search product documents."""
     text = _normalize(q)
+    if re.search(r"\b[a-z]\w*(?:\.[a-z_]\w*)+\s*\(", text, re.ASCII):
+        return False
+    if _SERVICE.search(text) or (
+        _TECHNICAL.search(q)
+        and not re.search(
+            r"引脚|规格|原理图|外形|封装|i2c\s*(?:address|地址|アドレス)|\bpinout\b", text, re.ASCII
+        )
+    ):
+        return True
+    if (
+        _PROTOCOL.search(text)
+        and _INTERFACE.search(text)
+        and not re.search(r"支持|规格|兼容|対応|サポート|support|specification|compatible", text)
+    ):
+        return True
     if _INTENT.search(text) or (
         "m5stack" in text
         and (_ACCOUNT.search(text) or re.search(r"服务|サービス|\bservices?\b", text, re.ASCII))
     ):
         return True
     if center_downloads.requested(text) and re.search(
-        r"驱动|软件|ドライバ|\b(?:drivers?|tools?|software|ch9102|cp210x|uiflow[12]?|arduino|ide)\b",
+        r"驱动|软件|ドライバ|\b(?:drivers?|tools?|software|ch9102|cp210x|uiflow[12]?|arduino|ide|"
+        r"windows|linux|macos|android|ios)\b",
         text,
         re.ASCII,
     ):
         return True
     if not _PLATFORM.search(text):
-        return False
-    if re.search(r"\b[a-z]\w*(?:\.[a-z_]\w*)+\s*\(", text, re.ASCII):
-        return False
+        return bool(
+            _OPERATION.search(text)
+            and not re.search(
+                r"多少|是什么|规格|参数|引脚|原理图|封装|几路|対応|仕様|仕様書|サポート|"
+                r"\b(?:support\w*|spec\w*|compatible|pins?|pinout|schematic\w*|dimensions?)\b",
+                text,
+                re.ASCII,
+            )
+        )
     # The Arduino example catalog is organized by board and feature. Explicit
     # questions about support and product specifications still go to hardware.
     return bool(
@@ -138,6 +201,7 @@ class _Query:
     role: str | None
     download: bool
     account: bool
+    identifiers: frozenset[str]
 
 
 @lru_cache(maxsize=2048)
@@ -160,15 +224,42 @@ def _query(q, assets):
     account = "m5stack" in text and bool(_ACCOUNT.search(text))
     if download:
         text = center_downloads.strip(text)
+    # Keep the CAN bus acronym while removing auxiliary verbs in questions.
+    if "CAN" not in q:
+        text = re.sub(r"\bcan\b", " ", text, flags=re.ASCII)
+    text = re.sub(
+        r"\b(?:could|would|should|does|my|me|need|want|there|it|this|which|its|their|from|get)\b|"
+        r"我想|我的|上面|里面|有没有|请问|怎么才能|去哪里|教えて|たいです|したい|するには|する方法|"
+        r"できますか|どうすれば|を使って|について|ください|どこから",
+        " ",
+        text,
+        flags=re.ASCII,
+    )
     tokens = dict.fromkeys(
         w
         for w in _tokens(_NOISE.sub(" ", text))
         if w not in {"的", "和", "用", "在", "中", "上", "给", "版", "の", "で", "を"}
     )
+    identifiers = frozenset(
+        part
+        for name in re.findall(
+            r"\b(?:0[xX][0-9A-Fa-f]+|[A-Z]{4,}|[A-Z]+(?:_[A-Z]+)+|[A-Z]*[a-z]{2,}[A-Z][a-z]\w*)\b",
+            q,
+            re.ASCII,
+        )
+        for part in _tokens(name)
+        if part in tokens and len(part) > 1 and part not in {"rest", "http", "https", "json", "wifi"}
+    )
     required = frozenset(
         w
         for w in tokens
-        if w in _ANCHORS or (w.isascii() and not w.isdigit() and re.search("[0-9]", w))
+        if w in _ANCHORS
+        or (
+            w.isascii()
+            and not w.isdigit()
+            and re.search("[0-9]", w)
+            and not re.fullmatch(r"0x[0-9a-f]+", w)
+        )
     )
     role = None
     if re.search(r"服务|サービス|\bservices?\b", text, re.ASCII):
@@ -192,7 +283,7 @@ def _query(q, assets):
                         named.update(phrase)
         required = required.union(named)
     words = required.union(list(tokens)[:48])
-    return _Query(q.strip(), locale, words, required, role, download, account)
+    return _Query(q.strip(), locale, words, required, role, download, account, identifiers - required)
 
 
 @lru_cache(maxsize=8192)
@@ -331,10 +422,12 @@ def _body_pages(db, assets, words):
 
 
 def _candidates(db, assets, query, words):
+    if words and not query.required and not query.account:
+        return assets
     ranked = _ranked(assets, query)
     # Tool and library names can appear under "Requirements" on a tutorial
     # about a particular board. Only relax tool placement, never the board.
-    tools = query.required & _TOOLS
+    tools = query.required & (_TOOLS | {"esp32", "esp8266"})
     if not ranked and tools and query.required - tools:
         boards = _ranked(assets, replace(query, required=query.required - tools))
         ranked = _body_pages(db, boards, tools)
@@ -345,28 +438,74 @@ def _candidates(db, assets, query, words):
         anchors = set(_tokens(_ACCOUNT.search(fold(query.text))[0])) | {"m5stack"}
         pages = _body_pages(db, ranked if query.required else assets, anchors)
         return sorted(pages, key=_stable)
-    if not words or (query.required and not ranked):
-        return ranked
-    # Bring in exact answers from deep sections even when many other pages
-    # have a more obvious title. Avoid visiting unrelated chapters in Python.
-    if ranked and words <= _keys(ranked[0])[1]:
-        return ranked
-    extra = _body_pages(db, ranked if query.required else assets, words)
-    extra.sort(key=_stable)
-    extra.sort(key=lambda a: _page_rank(a, query), reverse=True)
-    present = {a["asset_id"] for a in extra}
-    return extra + [a for a in ranked if a["asset_id"] not in present]
+    return ranked
+
+
+def _references(db, assets, query, words):
+    """A neutral manual can explicitly discuss a model outside its title.
+
+    Never attribute another board's page to it. Only the quoted section
+    counts. A linked product, directory entry or other chapter is not enough.
+    """
+    if not words or query.account or query.download or not query.required:
+        return []
+    boards = {t for t in query.required if _BOARD.fullmatch(t) and t not in _ANCHORS}
+    if len(boards) != 1:
+        return []
+    (model,) = boards
+    if re.fullmatch(r"[akmuf]\d{3}\w*", model) or model.startswith(("uiflow", "ezdata")):
+        return []
+    candidates = []
+    for a in assets:
+        if a.get("family") in {"start", "protocol"}:
+            continue
+        keys = _keys(a)[1]
+        if query.required - keys != boards:
+            continue
+        if any(_BOARD.fullmatch(t) and t not in _ANCHORS for t in keys):
+            continue
+        candidates.append(a)
+    return _body_pages(db, candidates, boards)
 
 
 def _search_pages(db, assets, query):
+    # Numeric names can be firmware commands, chip numbers or versioned
+    # options. Require these on the same page, without treating every such
+    # token as a board. A product or SKU still has to match page metadata.
+    technical = {
+        name
+        for name in query.required - _TOOLS - _ANCHORS
+        if any(c.isdigit() for c in name) and not _BOARD.fullmatch(name)
+    }
+    if technical:
+        for asset in assets:
+            for name in _identities(tuple(asset.get("related_products") or ())):
+                technical.difference_update(name)
+            if not technical:
+                break
+    if technical:
+        query = replace(
+            query,
+            required=query.required - technical,
+            identifiers=query.identifiers.union(technical),
+        )
     # Remove terms fixed by page identity. "Arduino" on every line of an
     # Arduino example says little about the requested task.
     words = query.words - query.required
     ranked = _candidates(db, assets, query, words)
-    if not words:
+    reference = False
+    if not ranked:
+        ranked = _references(db, assets, query, words)
+        reference = bool(ranked)
+        if reference:
+            words = words | {t for t in query.required if _BOARD.fullmatch(t)}
+    if not words or not ranked:
         return ranked, {}
+    ranked, page_scores, weights = center_pages.rank(db, ranked, query, words, _keys)
+    if len(words) >= 5 and len(weights) <= 1 and not query.required - _ANCHORS:
+        return [], {}
     # Fixed candidate budget independent of the caller's display limit.
-    scope = {a["asset_id"]: a for a in ranked[:100]}
+    scope = {a["asset_id"]: a for a in ranked[:40]}
     if not scope:
         return [], {}
     rows, _ = knowledge._passages(db, scope, " ".join(sorted(words)), 300)
@@ -386,6 +525,19 @@ def _search_pages(db, assets, query):
         if bare:
             body = set()
         matches = head | body
+        if reference:
+            missing = query.required - _keys(scope[sid])[1]
+            if not missing <= matches or not matches - query.required:
+                continue
+            if re.search(
+                r"不适用|不支持|非対応|対象外|\b(?:not|except|excluded|without)\b",
+                fold(row["snippet"]),
+                re.ASCII,
+            ):
+                continue
+            row["review_required"] = True
+        if query.identifiers - matches - _keys(scope[sid])[1]:
+            continue
         if not matches:
             continue
         if scope[sid].get("family") == "start" and not query.required <= set(_tokens(row["heading"])):
@@ -394,7 +546,9 @@ def _search_pages(db, assets, query):
         # when it actually provides the URL. Never splice the two citations.
         label = bool(re.fullmatch(r"[^:\n：]{1,40}[:：]", row["snippet"]))
         score = (
-            len(matches) + len(head) - label,
+            sum(weights.get(t, 1.0) for t in sorted(matches))
+            + 0.65 * sum(weights.get(t, 1.0) for t in sorted(head))
+            - label,
             not bare,
             len(row["snippet"]) > 16,
             len(body),
@@ -408,6 +562,8 @@ def _search_pages(db, assets, query):
     # hundreds of pages merely repeating a common word obscures useful hits.
     def support(a):
         index = best.get(a["asset_id"])
+        if reference and not index:
+            return 0
         common = words.intersection(_keys(a)[1]) if a.get("family") != "start" else set()
         if index:
             return len(common.union(index[2]))
@@ -420,7 +576,8 @@ def _search_pages(db, assets, query):
         exact, matches, preferred, role, title, intro, size = _page_rank(a, query)
         hit = best.get(a["asset_id"])
         extra = hit[0][0] if hit else 0
-        return exact, 2 * matches + extra, preferred, title, role, intro, size
+        quality = page_scores[a["asset_id"]] + 0.85 * extra + 0.25 * matches
+        return exact, quality, preferred, title, role, intro, size
 
     ranked.sort(key=order, reverse=True)
     return ranked, {sid: r for sid, (_, r, _) in best.items()}

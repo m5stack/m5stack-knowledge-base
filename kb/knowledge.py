@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS chunks(
 CREATE INDEX IF NOT EXISTS chunks_asset ON chunks(asset_id,line_start);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_fts USING fts5(title, heading, body);
+CREATE VIRTUAL TABLE IF NOT EXISTS center_terms USING fts5(heading,body,detail=column);
 CREATE TABLE IF NOT EXISTS facts(
     asset_id TEXT NOT NULL, product TEXT NOT NULL, key TEXT NOT NULL,
     attribute TEXT NOT NULL, value TEXT NOT NULL, unit TEXT, condition TEXT,
@@ -84,6 +85,9 @@ def discard(db: sqlite3.Connection, sid: str) -> None:
     db.execute("DELETE FROM titles WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM center_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
+    db.execute(
+        "DELETE FROM center_terms WHERE rowid=(SELECT min(id) FROM chunks WHERE asset_id=?)", (sid,)
+    )
     db.execute("DELETE FROM chunks WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM facts WHERE asset_id=?", (sid,))
     db.execute("DELETE FROM extracted WHERE asset_id=?", (sid,))
@@ -104,6 +108,8 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
     heading_lines = {n for n, _, _ in parsed.headings}
     length = 0
     fts = "center_fts" if asset.get("collection") == "docs-center" else "chunks_fts"
+    first = None
+    sections, content = set(), set()
     for passage in parsed.passages:
         cursor = db.execute(
             "INSERT INTO chunks(asset_id,line_start,line_end,page,heading,snippet) VALUES(?,?,?,?,?,?)",
@@ -115,10 +121,21 @@ def publish(db: sqlite3.Connection, asset: dict, parsed: Parsed) -> None:
         text = titles.body(passage.snippet, passage.line_start in heading_lines)
         field_title, value = titles.split_field(text, label)
         heading, body = _tokens(passage.heading) + _tokens(field_title), _tokens(value)
+        if fts == "center_fts":
+            first = first or cursor.lastrowid
+            sections.update(heading)
+            content.update(body)
         length += len(title) + len(heading) + len(body)
         db.execute(
             f"INSERT INTO {fts}(rowid,title,heading,body) VALUES(?,?,?,?)",
             (cursor.lastrowid, " ".join(title), " ".join(heading), " ".join(body)),
+        )
+    if first is not None:
+        # One posting list per page. Candidates can match a task and a tool
+        # in different sections. Citations still use individual passages.
+        db.execute(
+            "INSERT INTO center_terms(rowid,heading,body) VALUES(?,?,?)",
+            (first, " ".join(sorted(sections)), " ".join(sorted(content))),
         )
     db.executemany(
         "INSERT INTO facts VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",

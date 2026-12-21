@@ -427,3 +427,172 @@ def test_one_incidental_word_in_a_tutorial_is_weak_evidence(db):
     first = center_search.search(db, [a], "Board9 的产品重量是多少？", 1)["results"][0]
     assert first["review_required"] is True
     assert first["type"] == "passage"
+
+
+@pytest.mark.parametrize(
+    ("q", "number"),
+    [
+        ("Where can I get the USB driver for Windows?", 5),
+        ("Linux 版本 M5Burner 软件安装包", 3),
+        ("M5Burner を MacOS で入手したい", 1),
+        ("Is there a download link for M5Burner for Windows 10?", 2),
+        ("Please give me a link to the latest Linux CP210x driver download", 8),
+    ],
+)
+def test_natural_download_questions(db, download, q, number):
+    assert center_search.intent(q)
+    result = center_search.search(db, [download], q, 5)
+    assert [row["citation"]["line_start"] for row in result["results"]] == [number]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "U602 用哪些 I2C 寄存器控制？",
+        "U602 の I2C レジスタマップ",
+        "What is the UART protocol for U602?",
+        "Where are the commands in the UART communication protocol?",
+        "出荷時のファームウェアに復元するには？",
+        "OpenAI compatible chat completions API",
+        "设备的 API 如何获得 access token？",
+        "AWS IoT の使い方",
+    ],
+)
+def test_protocol_and_service_routes(q):
+    assert center_search.intent(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "U602 的 I2C 地址",
+        "U602 的 UART 引脚",
+        "Which protocol does U602 support?",
+        "U602 支持什么通讯协议？",
+        "U602 I2C address",
+        "CoreS3 电池接口",
+    ],
+)
+def test_register_manual_does_not_steal_product_specs(q):
+    assert not center_search.intent(q)
+
+
+def test_protocol_selects_register_value_in_same_sku(db):
+    a = page(
+        db,
+        "en/protocol/U602/UART.md",
+        "U602 UART Protocol",
+        "# U602 UART Protocol\n\nProtocol details.\n\n## Configuration\n\nWrite control register 0x4A to set brightness.\n\nUse 9600 baud by default.",
+    )
+    b = page(
+        db,
+        "en/protocol/U602-B/UART.md",
+        "U602-B UART Protocol",
+        "# U602-B UART Protocol\n\n## Register 0x4A\n\nControl brightness.",
+    )
+    found = center_search.search(
+        db, [a, b], "Which UART command controls brightness on U602 at 0x4A?", 3
+    )
+    assert [row["citation"]["line_start"] for row in found["results"]] == [7]
+    assert "0x4A" in found["results"][0]["snippet"]
+    assert not center_search.search(db, [a, b], "U602 UART command at 0x9C", 3)["results"]
+
+
+def test_unknown_technical_identifiers_are_not_supported_by_generic_titles(db):
+    a = page(db, "en/guide/start.md", "AWS Cloud", "## Configuration\n\nConfigure an AWS device.")
+    for q in [
+        "Cloud configuration using XyzMissingService",
+        "Cloud configuration using SpaceWizard",
+        "AWS device guide for NO_SUCH_DEVICE",
+        "Cloud API for QZAP",
+    ]:
+        assert not center_search.search(db, [a], q, 3)["results"]
+
+
+def test_non_title_component_in_a_platform_guide(db):
+    a = page(
+        db,
+        "en/arduino/start.md",
+        "Arduino Quick Start",
+        "# Arduino Quick Start\n\n## Board Manager\n\nAdd ESP32 with the board manager URL.",
+    )
+    found = center_search.search(db, [a], "How to add the ESP32 board manager URL in Arduino IDE?", 5)
+    assert found["results"][0]["citation"]["asset_id"] == a["asset_id"]
+    assert found["results"][0]["citation"]["line_start"] == 5
+    assert not center_search.search(db, [a], "How to add ESP32S9 to the Arduino IDE?", 5)["results"]
+
+
+def test_technical_codes_may_name_a_body_section_instead_of_the_device(db):
+    manual = page(
+        db,
+        "en/protocol/U907/I2C.md",
+        "U907 I2C Protocol",
+        "# U907 single-channel protocol\n\n## Diagnostic commands\n\nSend CODE72 to query state.\n\nCheck the board label.",
+    )
+    other = page(
+        db,
+        "en/protocol/U908/I2C.md",
+        "U908 I2C",
+        "# U908\n\nCODE72 reads brightness.\n\nDo not use this page with U907.",
+    )
+    for assets in ([other, manual], [manual, other]):
+        out = center_search.search(db, assets, "What does CODE72 do in the U907 I2C protocol?", 5)
+        assert len(out["results"]) == 1
+        assert "query state" in out["results"][0]["snippet"]
+        assert not center_search.search(db, assets, "U907 command CODE82", 3)["results"]
+    assert not center_search.search(db, [other], "U907 command CODE72", 5)["results"]
+    assert not center_search.rank_files([other, manual], "U907 command CODE72")
+
+
+def test_page_term_recall_and_scoped_rarity(db):
+    target = page(
+        db,
+        "en/guide/record.md",
+        "Using a portal",
+        "# Portal\n\n## Log in\n\nAuthorize a private workspace.\n\n## Actions\n\nSave the calibration record.",
+    )
+    noise = [
+        page(db, f"en/guide/p{i}.md", f"Workspace {i}", "# Workspace\n\nYour workspace.")
+        for i in range(110)
+    ]
+    q = "How can I save the calibration record in my workspace?"
+    result = center_search.search(db, [*noise, target], q, 3)
+    assert "calibration record" in result["results"][0]["snippet"]
+    page(db, "en/guide/hidden.md", q, "# Private\n\nDo not include this calibration record.")
+    assert center_search.search(db, [target, *noise], q, 3) == result
+
+
+def test_goal_in_manual_and_model_example_have_distinct_subjects(db):
+    manual = page(
+        db,
+        "en/guide/robot/driver.md",
+        "Robot driver manual",
+        "# Robot driver manual\n\n## Example boards\n\nSelect Board9 for the calibration demo.",
+    )
+    mismatch = page(
+        db,
+        "en/arduino/board8/program.md",
+        "Board8 programming",
+        "# Board8 programming\n\nDo not use Board9 for the calibration demo.",
+    )
+    result = center_search.search(db, [manual, mismatch], "Board9 calibration demo", 5)
+    assert len(result["results"]) == 1
+    row = result["results"][0]
+    assert row["citation"]["line_start"] == 5 and row["review_required"]
+    assert "Board9" in row["snippet"]
+    assert not center_search.search(db, [mismatch], "Board9 calibration demo", 5)["results"]
+    assert not center_search.search(db, [manual], "Board9-Z calibration demo", 5)["results"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "U602 I2C 0xF2 读写",
+        "K501 UART packet format",
+        "Where is the REST endpoint for cloud device authentication?",
+        "How do I use the AI console?",
+        "M5Stack のデバイス管理画面を開く",
+    ],
+)
+def test_instruction_topics_without_explicit_word_tutorial(q):
+    assert center_search.intent(q)

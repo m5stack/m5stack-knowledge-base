@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 
 import httpx
 
@@ -31,11 +32,25 @@ def directory(data):
         result[k] = n
     if max(result["indexed"], result["redacted"]) > result["total"]:
         raise Failure("invalid_response")
-    for k in ("source_rev", "coverage_sha256"):
+    for k, pattern in (
+        ("source_rev", r"[0-9a-f]{40}(?:[0-9a-f]{24})?"),
+        ("coverage_sha256", r"[0-9a-f]{64}"),
+    ):
         v = data[k]
-        if v is not None and not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", v):
+        if v is not None and not re.fullmatch(pattern, v):
             raise Failure("invalid_response")
         result[k] = v
+    published = data.get("published_at")
+    if published is not None:
+        if not isinstance(published, str) or not published.isprintable():
+            raise Failure("invalid_response")
+        try:
+            parsed = datetime.fromisoformat(published)
+        except ValueError:
+            raise Failure("invalid_response") from None
+        if not parsed.tzinfo:
+            raise Failure("invalid_response")
+    result["published_at"] = published
     result["facets"] = {}
     for k in ("locale", "role", "family"):
         bucket = data["facets"][k]

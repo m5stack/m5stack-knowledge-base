@@ -131,9 +131,9 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             and not body.attribute.strip()
             and center.preferred(store, db, allowed, body)
         ):
-            guides = _guides(store, db, user, body, snapshot)
-            if len(allowed) == 1 or guides["results"] or guides.get("degraded"):
-                return guides
+            # A missing API, register or software build is not answered by
+            # unrelated product claims and must not fall through to a model.
+            return _guides(store, db, user, body, snapshot)
         allowed = [name for name in allowed if name != center.CENTER]
     visible = by_collection(store, db, allowed)
     rows = filter_assets(visible, body.filters, body.include_history)

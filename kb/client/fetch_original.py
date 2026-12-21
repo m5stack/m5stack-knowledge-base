@@ -157,11 +157,7 @@ def guide_fields(row):
         path = result.get("path_in_repo", result.get("path", "")).removeprefix("static/")
         from ..center import source_url
 
-        if (
-            result.get("redacted")
-            or not source_url(path)
-            or row["source_url"] != source_url(path)
-        ):
+        if result.get("redacted") or not source_url(path) or row["source_url"] != source_url(path):
             raise Failure("invalid_response")
         result["source_url"] = row["source_url"]
     return result

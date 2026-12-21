@@ -7,12 +7,30 @@ import re
 from . import knowledge
 from .parsers_facts import fold
 
-_DOWNLOAD = re.compile(r"下载(?!模式)|ダウンロード|\bdownloads?\b(?! mode)", re.ASCII)
+_DOWNLOAD = re.compile(
+    r"下载(?!模式)|安装包|ダウンロード|入手(?:したい|でき|方法)|インストーラー?|"
+    r"\b(?:downloads?\b(?! mode)|installers?\b|where (?:do|can) i (?:get|obtain)\b)",
+    re.ASCII,
+)
 _DRIVER = re.compile(r"驱动(?:程序)?|ドライバ[ー]?|\bdrivers?\b", re.ASCII)
 _MAC = re.compile(r"\bmac(?:\s*os)?\b|苹果(?:电脑|系统)|マック", re.ASCII)
 _WIN = re.compile(r"\bwin(?:dows)?[ -]?([0-9]*)\b|微软系统|ウィンドウズ", re.ASCII)
 _OS = {"macos", "linux", "windows", "android", "ios", "x64", "arm", "silicon"}
 _IGNORE = {
+    "available",
+    "can",
+    "could",
+    "direct",
+    "give",
+    "latest",
+    "me",
+    "need",
+    "official",
+    "obtain",
+    "there",
+    "want",
+    "would",
+    "your",
     "app",
     "bin",
     "center",
@@ -46,7 +64,7 @@ def requested(text):
     return bool(
         _DOWNLOAD.search(text)
         or _DRIVER.search(text)
-        and (_MAC.search(text) or _WIN.search(text) or "usb" in text)
+        and (_MAC.search(text) or _WIN.search(text) or "usb" in text or "linux" in text)
     )
 
 

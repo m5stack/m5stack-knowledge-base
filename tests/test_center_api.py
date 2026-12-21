@@ -69,6 +69,10 @@ def test_directory_discovery_scope_and_backwards_compatibility(live, admin):
     tools = rpc(live, "tools/list")["tools"]
     assert len(tools) == 7 and "docs_center" in {t["name"] for t in tools}
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
+    schemas = {t["name"]: t["inputSchema"]["properties"] for t in tools}
+    for name in ["find_files", "search", "facts"]:
+        assert CENTER in schemas[name]["collections"]["anyOf"][0]["items"]["enum"]
+    assert CENTER in schemas["list_files"]["collection"]["enum"]
     del live.headers["user-agent"]
     legacy = live.post(
         "/mcp",
@@ -80,6 +84,11 @@ def test_directory_discovery_scope_and_backwards_compatibility(live, admin):
     assert doc == tool(live, "docs_center")
     assert doc["total"] == doc["indexed"] == 2 and doc["redacted"] == 1
     assert center.directory(doc)["facets"]["locale"] == {"zh_CN": 1, "en": 1}
+    published = "2026-12-15T04:05:06.000+00:00"
+    assert center.directory(doc | {"published_at": published})["published_at"] == published
+    for bad in [{"coverage_sha256": "b" * 40}, {"published_at": "yesterday"}]:
+        with pytest.raises(center.Failure):
+            center.directory(doc | bad)
     assert rpc(live, "tools/call", name="docs_center", arguments={"collection": "rules"})["isError"]
     assert live.post("/api/v1/admin/reindex", json={"collection": CENTER}).status_code == 403
 
@@ -90,6 +99,8 @@ def test_product_and_tutorial_are_separate_sources(live, store):
         assert r["outcome"] == "found" and [a["value"] for a in r["results"]] == ["32g"]
     explicit = tool(live, "facts", q="Magnolia 产品重量", collections=[CENTER])
     assert explicit["outcome"] == "insufficient_evidence" and not explicit["results"]
+    absent = tool(live, "search", q="Magnolia QZAP 设备注册教程")
+    assert not absent["results"] and absent["retrieval"]["reason"] == "docs_center"
     for scope in ({"collections": [CENTER]}, {}):
         args = dict(q="Magnolia Arduino 快速上手教程", filters={"locale": "zh_CN"}, **scope)
         result = live.post("/api/v1/search", json=args).json()
@@ -146,6 +157,10 @@ def test_scoped_reader_never_gains_collection_access(store, client, key):
         == 403
     )
     assert "docs_center" not in {r["name"] for r in rpc(client, "tools/list")["tools"]}
+    available = rpc(client, "tools/list")["tools"]
+    assert CENTER not in json.dumps(available)
+    schema = next(t["inputSchema"] for t in available if t["name"] == "search")
+    assert schema["properties"]["collections"]["anyOf"][0]["items"]["enum"] == ["products-docs"]
     assert (
         rpc(client, "tools/call", name="docs_center", arguments={})["structuredContent"]["status"]
         == 403
@@ -188,6 +203,12 @@ def test_isolated_fts_survives_rebuild_and_rejects_wrong_partition(live, store):
     with store.connect() as db, store.connect(index=True) as idx:
         rows = indexes.inventory(db)
         indexes.validate(idx, rows, knowledge.PARSER_VERSION)
+        with (
+            pytest.raises(HTTPException, match="Incomplete documentation page index"),
+            transaction(idx),
+        ):
+            idx.execute("DELETE FROM center_terms")
+            indexes.validate(idx, rows, knowledge.PARSER_VERSION)
         with pytest.raises(HTTPException, match="Incomplete full-text index"), transaction(idx):
             idx.execute(
                 "INSERT INTO chunks_fts(rowid,title,heading,body) SELECT rowid,title,heading,body FROM center_fts"
