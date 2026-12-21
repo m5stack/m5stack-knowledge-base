@@ -479,3 +479,110 @@ def test_list_markers_versions_and_unrelated_limits_are_not_evidence(db, service
         "total": 0,
         "results": [],
     }
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "预览工具安装失败，下载超时怎么办？",
+        "压缩包导入后报错，应该怎么处理？",
+        "worker.toml 应该保存在哪个目录？",
+        "Where should I put the plugin config file?",
+        "The asset download failed. How do I restart it?",
+        "替换项目中的资源文件以后，还能使用之前的预览吗？",
+    ],
+)
+def test_file_in_a_procedure_is_not_a_request_for_an_original(q):
+    assert portal.procedure(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "下载 firmware.ini",
+        "下载 host-config.json，发我源文件",
+        "找不到新版本，给我旧版的原理图",
+        "GridPad 启动失败怎么排查，顺便下载底座的 PDF",
+        "Installation failed. Send me the original file.",
+        "修改版图纸的原始附件",
+        "取一份控制器的数据手册，核对第 6 页",
+        "MaplePad 屏幕分辨率和尺寸图 PNG",
+    ],
+)
+def test_delivery_is_preserved_even_alongside_a_question(q):
+    assert not portal.procedure(q)
+
+
+def test_reusable_workflow_ends_with_its_verification_section(db):
+    app = add(
+        db,
+        "section.md",
+        "CloudDesk 渲染插件安装",
+        "本文演示 CloudDesk 插件安装，以及交付前检查渲染结果的流程。"
+        "\n\n## 安装说明\n\n先添加插件。"
+        "\n\n## 检查输出\n\n检查渲染结果是否包含透明通道。",
+    )
+    q = "先完成 CloudDesk 渲染插件安装，交付前要检查什么结果？"
+    assert portal.search(db, [app], q, 1)["results"][0]["citation"] == knowledge._citation(app, 11, 11)
+    intro = portal.search(db, [app], "CloudDesk 渲染插件安装教程", 1)["results"][0]
+    assert intro["citation"] == knowledge._citation(app, 3, 3)
+
+
+def test_exact_field_in_visible_service_beats_split_tokens_in_another_step(db):
+    app = add(
+        db,
+        "events.md",
+        "EventBus 任务推送",
+        "EventBus 推送队列的列表入口。\n\n## 事件"
+        "\n\nEventBus 推送队列 topic 对应的 ready 事件，事件推送日志。"
+        "\n\n事件 topic_ready 推送给订阅者。",
+    )
+    q = "EventBus 里的 topic_ready 事件推送给谁？"
+    assert not portal.preferred([app], q)
+    assert portal.preferred(
+        [app], q, passages=lambda query: portal.joint_evidence(db, query, lambda _: True)
+    )
+    assert not portal.rank_files([app], q)
+    assert portal.search(db, [app], q, 1)["results"][0]["citation"] == knowledge._citation(app, 9, 9)
+
+
+def test_a_condition_and_the_ui_location_select_the_original_instruction(db):
+    app = add(
+        db,
+        "preview.md",
+        "WaveBox 信号预览",
+        "在入口页调节预览信号。\n\n## 调节\n\n退出之前保存信号源。\n\n修改线路后重新载入信号源。",
+    )
+    menu = add(db, "menu.md", "WaveBox 列表", "左侧可以找回收藏记录。\n\n## 右侧\n\n显示最近记录。")
+    for q, doc, n in [
+        ("WaveBox 修改线路以后，信号预览还需要重新载入吗？", app, 9),
+        ("WaveBox 退出之前如何处理信号源？", app, 7),
+        ("WaveBox 列表左边的记录包括什么？", menu, 3),
+    ]:
+        first = portal.search(db, [app, menu], q, 1)["results"][0]
+        assert first["citation"] == knowledge._citation(doc, n, n)
+
+
+def test_language_and_web_content_do_not_imply_the_wrong_client(db):
+    article = add(db, "tool.md", "团队知识库 Skill 和 MCP 操作指南", "在 Linux 上导入 profile。")
+    q = "Knowledge base Skill on Linux, should I import a profile?"
+    assert portal.preferred(
+        [article], q, passages=lambda query: portal.joint_evidence(db, query, lambda _: True)
+    )
+    assert portal.search(db, [article], q, 1)["results"][0]["citation"] == knowledge._citation(
+        article, 3, 3
+    )
+    tool = add(db, "merge.md", "工具选择指南", "多个 PDF 合并后可直接导出。")
+    q = "怎样选择适合合并多个 PDF 并导出的工具，网页问答能做吗？"
+    assert portal.search(db, [tool], q, 1)["results"][0]["citation"] == knowledge._citation(tool, 3, 3)
+    assert not portal.search(db, [tool], "网页端怎么合并多个 PDF？", 1)["results"]
+
+
+def test_document_feedback_needs_a_visible_matching_title(db):
+    page = add(db, "review.md", "M5Stack 文档反馈与跟进", "举例说明问题。")
+    other = add(db, "other.md", "M5Stack 文档教程", "这里有反馈。")
+    q = "M5Stack 官方文档有误，怎样反馈？"
+    assert portal.preferred([page], q)
+    assert not portal.preferred([other], q)
+    assert not portal.preferred([page], "M5Stack 官方文档示例")
+    assert not portal.preferred([page], "CoreS3 引脚文档的信号反馈是什么？")

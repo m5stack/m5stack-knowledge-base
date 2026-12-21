@@ -23,8 +23,11 @@ _GROUPS = (
     "维护者 维护人员 管理员 administrator maintainer",
     "启动失败 无法启动 不能启动 启动不了 起不来 打不开",
     "超时 timeout",
+    "左侧 左边 左方",
+    "右侧 右边 右方",
     "演示 展示 示例 案例 demo example",
-    "文档 文档库 docs documentation documents",
+    "文档 文档库 docs documentation document documents",
+    "反馈 feedback",
     "记忆 memory",
     "工具 tools tool",
     "技能 skills skill",
@@ -44,7 +47,7 @@ _GROUPS = (
     "图像 图片 配图 image images",
     "视频 video",
     "音频 audio",
-    "知识库",
+    "知识库 knowledgebase",
     "代理 proxy",
     "代码 code",
     "插件 extension extensions plugin plugins",
@@ -71,6 +74,32 @@ _LOCAL = re.compile(
     r"内网|内部|公司|局域网|同事|员工|文档中心|企业内|团队私有|\b(?:intranet|internal|staff)\b",
     re.ASCII,
 )
+# These checks only disambiguate text from an original-file request. They
+# neither select staff material nor require a catalog or a passage lookup.
+_DELIVERY = re.compile(
+    r"(?:给我|发我|发给我|给一份|提供|索取|列出|取回).{0,32}(?:文件|资料包|附件|图纸|原件|原图|原理图|pdf\b)"
+    r"|(?:另外|顺便|同时|还要|再帮我|并|[,;。])\s*(?:请|帮我)?"
+    r"(?:下载(?!失败|报错|出错|异常|超时|不了|时|后)|提供|发我)"
+    r"|\b(?:send|give|fetch|supply|provide)\b.{0,40}\b(?:files?|original|attachment|pdf)\b",
+    re.ASCII,
+)
+_TROUBLE = re.compile(
+    r"(?:下载|导入|上传|解压|安装|启动|读取|加载)(?:时|后|一直|提示|出现)?(?:失败|报错|出错|异常|超时|不了|无效|被阻止)"
+    r"|(?:无法|不能|没法)(?:打开|下载|加载|导入|读取)"
+    r"|\b(?:download|import|upload|installation|startup|loading) (?:failed|fails?|error|timed out)\b",
+    re.ASCII,
+)
+_CONFIG_LOCATION = re.compile(
+    r"(?:配置|设置|环境变量|\.(?:json|ya?ml|toml|ini|conf)\b).{0,40}"
+    r"(?:放|写|保存|填|建|存|添加)(?:到|进|在|到哪个)?(?:哪|什么(?:目录|位置|文件))"
+    r"|\bwhere (?:do|should|can|must) (?:i|we) (?:save|put|edit|create)\b.{0,48}"
+    r"(?:config|settings|\.(?:json|ya?ml|toml|ini|conf)\b)",
+    re.ASCII,
+)
+_CHANGED = re.compile(
+    r"(?:改过|修改|更新|替换|编辑|删除|重新上传).{0,18}(?:文件|资源|代码|配置|版本|图片)"
+    r".{0,48}(?:是否|还能|还算|有效|能否|怎么办|需要|重新|会不会)"
+)
 _DIRECTORY = re.compile(
     r"(?:文档|服务|教程|列表|清单|目录|全部|所有|总览|浏览|列出|查看|显示|一览|和|与|的|[\s、，,?？。])+"
 )
@@ -84,12 +113,13 @@ _NOISE = re.compile(
     r"请问|如何|怎么|什么|有哪些|哪里|在哪|一下|查找|帮我|使用|我们|需不需要|需要|"
     r"为什么|有没有|没有|能不能|可不可以|可以|我想|给我|一个|支持|直接|应该|"
     r"\b(?:how|to|do|does|i|can|the|a|an|for|on|in|is|with|of|and|use|using|where|please|set up|get|"
-    r"my|your|what|are|which|work|from|find|make|add|enable|into|via|as)\b",
+    r"my|your|what|are|which|work|from|find|make|add|enable|into|via|as|am|should|must|"
+    r"setting up|include|need|be|we|our)\b",
     re.ASCII,
 )
 _GENERIC = re.compile(
     r"ai|api|ide|mcp|sdk|https?|url|app|pc|os|ios|android|mac|macos|linux|windows|python|npm|pip|git|"
-    r"json|code|server|local|proxy|model|base|provider|service|github|vs|v[0-9]+"
+    r"json|code|server|local|proxy|model|base|provider|service|github|import|export|vs|v[0-9]+"
 )
 # Tokens in application names can also be hardware names, components and
 # model suffixes. Alone they identify neither an internal tool nor a user.
@@ -135,7 +165,13 @@ _CLIENTS = {"桌面", "网页", "手机", "命令行"}
 _SYSTEMS = {"macos", "windows", "linux", "android", "ios"}
 _INTERFACES = {"api", "mcp", "sdk", "http", "https"}
 _HEADING = re.compile(r"#{1,6}\s+[^\n]+")
-_LINK = re.compile(r"网页(?:的)?(?:链接|网址|地址|url)")
+_WEB_OBJECT = re.compile(r"网页(?:的)?(?:链接|网址|地址|url|问答|搜索|抓取)")
+_FIELD = re.compile(r"\b[a-z][a-z0-9]*(?:[._][a-z0-9]+)+\b", re.ASCII)
+_CONTEXT = re.compile(
+    r"(?:改了?|更换|换了?|切换|调整|修改|重设)[\u3400-\u9fff]{0,7}([\u3400-\u9fff]{2})(?:后|时|[,。;?])"
+    r"|([\u3400-\u9fff]{2})(?:之前|之后|以后|的时候)"
+)
+_CHECKS = re.compile(r"(?:需|该|如何|怎样|怎么|要).{0,4}?(检查|核对|确认|验证|验收|复测|排查)")
 _FAULT = {"超时", "启动失败", "报错", "失败", "异常", "冲突", "无效", "失效"}
 # Use a four-character CJK phrase or a complete identifier next to a bigram.
 # Match within a single visible label, never across multiple aliases.
@@ -272,6 +308,16 @@ def local_request(q: str) -> bool:
     return bool(_LOCAL.search(fold(q)))
 
 
+def procedure(q: str) -> bool:
+    """Detect troubleshooting and configuration questions mentioning a file."""
+    text = fold(q)
+    return bool(
+        text
+        and not _DELIVERY.search(text)
+        and (_TROUBLE.search(text) or _CONFIG_LOCATION.search(text) or _CHANGED.search(text))
+    )
+
+
 def _terms(text):
     words = set()
 
@@ -279,7 +325,8 @@ def _terms(text):
         words.add(_SAME[m[0]])
         return " "
 
-    text = _ALIAS.sub(collect, re.sub(r"[_+.-]+", " ", fold(text)))
+    text = re.sub(r"[_+.-]+", " ", fold(text))
+    text = _ALIAS.sub(collect, re.sub(r"\bknowledge\s+base\b", "knowledgebase", text, flags=re.ASCII))
     return words.union(w for w in knowledge._tokens(text) if len(w) > 1)
 
 
@@ -339,6 +386,10 @@ class _Query:
 
         text = _IDENTIFIER_PAIR.sub(join, text)
         self.words = _terms(text)
+        self.fields = set(_FIELD.findall(self.raw))
+        self.context = {part for group in _CONTEXT.findall(self.raw) for part in group if part}
+        clauses = re.split(r"[,。;?]\s*", self.raw.rstrip("。?"))
+        self.checks = set(_CHECKS.findall(clauses[-1]))
         self.names = _names(self.words)
         self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
         if self.measurement:
@@ -349,7 +400,7 @@ class _Query:
         self.required = self.names | (self.words & _INTERFACES)
         self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
         variants = self.words
-        if _LINK.search(text) and "网页" not in _terms(_LINK.sub(" ", text)):
+        if _WEB_OBJECT.search(text) and "网页" not in _terms(_WEB_OBJECT.sub(" ", text)):
             variants = self.words - {"网页"}
         self.variants = [
             (variants & group, group - variants) for group in (_CLIENTS, _SYSTEMS) if variants & group
@@ -529,7 +580,12 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
         and (not boards or (applications - public) & labels)
         and (unknown or hardware or len(query.names) > 1)
         and (query.words & labels) - _SHARED - _COMMON
-        and (center_search.intent(q) or "知识库" in query.words)
+        and (
+            center_search.intent(q)
+            or "知识库" in query.words
+            or query.fields
+            and (applications - public) & labels
+        )
         and any(query.words & p.title and len(query.words & p.labels) >= 2 for p in query.pages)
     )
     if passages and (staff_topic or mixed) and passages(query):
@@ -549,6 +605,10 @@ def preferred(assets: list[dict], q: str, *, passages=None) -> bool:
         return True
     if unknown:
         return False
+    if {"文档", "反馈"} <= query.words and any(
+        {"文档", "反馈"} <= p.title and query.names <= p.labels for p in query.pages
+    ):
+        return True
     if query.names:
         # Public company names and service protocols also occur in staff
         # manuals. They need a second, staff-specific cue to claim the query.
@@ -645,10 +705,11 @@ def _rank(db, query):
         return exact
     scope = {p.asset["asset_id"]: p for p in query.pages}
     best = {}
+    excerpts = {}
     introductions = {}
     for sid, page in scope.items():
         if not query.measurement and (score := query.score(page, passage=True)):
-            best[sid] = (score, None)
+            best[sid] = score
     # Retrieve only authorized passages. Suppress repeated Markdown headings
     # when a real paragraph in their section gives the same evidence.
     rows, _ = knowledge._passages(db, {k: p.asset for k, p in scope.items()}, query.index, 512)
@@ -682,11 +743,31 @@ def _rank(db, query):
         score = query.score(page, heading, body, _phrase(section), passage=True, introduced=introduced)
         if not score or (bare and row["snippet"].startswith("# ") and sid in best):
             continue
-        rank = (*score, not bare, row["score"], -row["citation"]["line_start"])
-        if sid not in best or rank > best[sid][0]:
-            best[sid] = (rank, row)
+        # Select an excerpt independently from the document score. Prefer
+        # the named field, the circumstance under which a fault occurred, or
+        # the requested verification step over an introductory overview.
+        tail = not bare, row["score"], -row["citation"]["line_start"]
+        best[sid] = max(best.get(sid, ()), (*score, *tail))
+        literal = query.fields and query.fields.intersection(_FIELD.findall(fold(row["snippet"])))
+        focus = bool(literal or query.context & body)
+        check = bool(
+            query.checks & heading & body and (query.words & body) - heading - page.labels - _COMMON
+        )
+        rank = (
+            check,
+            score[1] + 2 * focus,
+            *score[2:],
+            len(query.names) > 1 and query.names <= body,
+            *tail,
+        )
+        if sid not in excerpts or rank > excerpts[sid][0]:
+            excerpts[sid] = (rank, row)
     return _strongest(
-        [(best[sid][0], (page.asset, best[sid][1])) for sid, page in scope.items() if sid in best]
+        [
+            (best[sid], (page.asset, excerpts[sid][1] if sid in excerpts else None))
+            for sid, page in scope.items()
+            if sid in best
+        ]
     )
 
 
