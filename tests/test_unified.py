@@ -146,6 +146,23 @@ def test_one_request_includes_files_and_keeps_fact_conditions(site):
         assert selected["results"][0]["path"] == "Magnolia.step"
 
 
+def test_separate_file_request_inherits_scope_and_limit_unless_explicit(site):
+    query = {"q": "Magnolia 重量", "collections": ["products-docs"], "limit": 1}
+    implicit = ask(site, **query, files={"q": "Magnolia.step"})
+    assert implicit["files"]["outcome"] == "not_found"
+    explicit = ask(
+        site, **query, files={"collections": ["shapes"], "q": "结构文件", "selection": "list"}
+    )
+    assert explicit["files"]["total"] == 2 and len(explicit["files"]["results"]) == 1
+    assert explicit["files"]["next_cursor"]
+
+
+def test_unbound_install_questions_require_the_tool_in_the_evidence(site):
+    result = ask(site, q="FalconBoarding 的产品重量是多少", retrieval="local")
+    assert not result["results"]
+    assert not ask(site, q="LemonArchive 如何设置工作区")["results"]
+
+
 def test_discovery_copies_and_catalog_cursors(site):
     directory = ask(site, mode="catalog", collections=[INTERNAL])["catalog"]
     assert directory["total"] == directory["indexed"] == 2

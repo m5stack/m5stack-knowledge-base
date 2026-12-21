@@ -148,7 +148,7 @@ def list_tools(store, user):
                 ' For internal services or tutorials, use q alone or collections=["internal-docs"].'
                 ' Use mode="catalog" and that collection to check the latest snapshot.'
             )
-        if CENTER in allowed:
+        if CENTER in user.allowed(scope):
             if name == "search":
                 desc += (
                     ' For public device tutorials, register manuals or downloads, set collections=["docs-center"].'

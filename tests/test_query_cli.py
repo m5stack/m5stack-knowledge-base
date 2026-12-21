@@ -218,6 +218,22 @@ def test_malformed_clarifications_are_rejected(missing):
         query.content(client, query.parse(["technical"]))
 
 
+def test_file_requests_need_only_one_question_and_one_endpoint(live):
+    invoke, store, _, _, mcp = live
+    ambiguous = invoke("DemoBoard 原理图", "--limit", "1")
+    assert set(ambiguous) == {"files"}
+    assert ambiguous["files"]["outcome"] == "ambiguous"
+    assert ambiguous["files"]["truncated"] is True and ambiguous["files"]["clarification"]
+    single = invoke("TEST-B 原理图", "--filters", '{"hardware_version":"v2.0"}')
+    assert set(single) == {"files"} and single["files"]["outcome"] == "found"
+    assert single["files"]["results"][0]["hardware_version"] == "v2.0"
+    missing = invoke("ghost123.bin")
+    assert missing["files"] == {"outcome": "not_found", "results": [], "total": 0}
+    with store.connect() as db:
+        actions = [r[0] for r in db.execute("SELECT action FROM audit ORDER BY id")]
+        assert actions[-3:] == (["mcp.search"] if mcp else ["POST /api/v1/search"]) * 3
+
+
 def test_two_authorized_queries_are_scoped_independently(live):
     invoke, store, assets, _, mcp = live
     both = invoke(*MIXED)

@@ -193,6 +193,9 @@ def content(http, args):
         query["retrieval"] = args.retrieval
     if args.related:
         query["related"] = True
+    if args.files and mode == "search":
+        # The caller explicitly chose two independently authorized operations.
+        query["mode"] = "search"
     if args.collection:
         query["collections"] = args.collection
     if args.mcp:
@@ -214,6 +217,7 @@ def content(http, args):
     }
     if "files" in body:
         returned = file_results(body["files"])
+        returned.pop("next_cursor", None)
         if len(returned["results"]) > args.limit:
             raise Failure("invalid_response")
         if returned["total"] > len(returned["results"]):
@@ -253,7 +257,7 @@ def content(http, args):
         result["related"] = True
     elif body.get("related"):
         raise Failure("invalid_response")
-    if body["outcome"] == "ambiguous":
+    if body["outcome"] == "ambiguous" and result.get("retrieval", {}).get("reason") != "files":
         result.update(strings(body, ("clarification",)))
         if "candidate_products" in body:
             result["candidate_products"] = string_list(body["candidate_products"])
@@ -327,6 +331,8 @@ def main(argv=None):
         result = {"content": branch(http, args, content)}
         if "files" in result["content"]:
             result["files"] = result["content"].pop("files")
+            if result["content"].get("retrieval", {}).get("reason") == "files":
+                del result["content"]
         if args.files is not None:
             result["files"] = branch(http, args, files)
     print(json.dumps(result, ensure_ascii=False, indent=2))

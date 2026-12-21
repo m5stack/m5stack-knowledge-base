@@ -75,7 +75,12 @@ def _plan(store, db, user, body):
             400,
             "Provide file options in one place",
         )
-        return q, body.files
+        plan = body.files
+        if body.collections and not plan.collections:
+            plan = plan.model_copy(update={"collections": body.collections})
+        if "limit" not in plan.model_fields_set:
+            plan = plan.model_copy(update={"limit": body.limit})
+        return q, plan
     separate = None
     if mode == "auto" and not body.attribute and not body.related:
         readable = user.allowed("files.read")
@@ -108,7 +113,7 @@ def _context(store, db, user, result, n):
             continue
         pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
         row["context"] = read(
-            store, db, user, TextRequest(**pin, line=cite["line_start"], before=1, limit=n)
+            store, db, user, TextRequest(**pin, line=cite["line_start"], before=8, limit=n)
         )
 
 
