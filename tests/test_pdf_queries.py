@@ -265,3 +265,96 @@ def test_specific_board_revision_never_routed_to_wrong_or_grouped_edition(pages)
         "Scout7 V2A V1.0 原理图第2页",
     ):
         assert not ask(q, original, revised, grouped)["results"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Scout7.pdf 第 2 页提到 Scout7 了吗？",
+        "Scout7.pdf 第 2 页有 Scout7 吗？",
+        "在 Scout7.pdf 第 2 页能找到 K700 吗？",
+        "Scout7.pdf 第 2 页提到 Power On 了吗？",
+        "Which page of Scout7.pdf mentions Guide-2?",
+        "Which page of Scout7.pdf mentions three missing words?",
+        "Scout7.pdf 哪页同时有 AX_STATUS 和校准矩阵？",
+        "Scout7.pdf 中哪一页列出了校准矩阵与 AX_STATUS 两项？",
+        "Scout7.pdf 哪一页标有 AX_STATUS 和 AX_FAKE？",
+        "Scout7.pdf 里，哪页讲了 AX_STATUS 和 AX_CMD？",
+        "Scout7.pdf 哪一页有 AX_STATUS 和 AX_CMD 的设置？",
+        "Scout7.pdf 哪一页有 AX_STATUS 和 AX_MISSING 的设置？",
+        "Scout7.pdf 中哪个页码提供 AT+CONFIG=?",
+        "Scout7.pdf 哪页标明“轴向压力”和 RX_CTRL？",
+    ],
+)
+def test_title_names_and_context_cannot_satisfy_missing_words(pages, query):
+    add, ask = pages
+    original = add("Scout7.pdf", ["AX_CMD\n轴向压力", "Power Off 2\nAX_STATUS\nRX_CTRL\nAT+CONFIG=1"])
+    result = ask(query, original)
+    assert result["outcome"] == "insufficient_evidence"
+    assert result["total"] == 0 and not result["results"]
+
+
+def test_only_unquoted_topic_lookup_can_expand_technical_vocabulary(pages):
+    add, ask = pages
+    original = add("Delta.pdf", ["Mode", "Blue LED on port G3"])
+    (hit,) = ask("Delta.pdf 蓝色指示灯接线表在哪一页？", original)["results"]
+    assert hit["review_required"] is True
+    assert hit["snippet"] == "Blue LED on port G3"
+    assert hit["citation"] == knowledge._citation(original, 2, 2, 2)
+    for query in (
+        "Delta.pdf 哪一页有“蓝色指示灯”？",
+        "Delta.pdf 第 2 页有没有蓝色指示灯？",
+        "Delta.pdf 的 G8 蓝色指示灯接线表在哪一页？",
+    ):
+        assert not ask(query, original)["results"]
+
+
+def test_named_port_may_be_a_power_or_data_signal_but_never_a_model_suffix(pages):
+    add, ask = pages
+    original = add("Delta.pdf", ["Mode", "供电开关 PWR42", "AX42 供电开关", "PWR142 供电开关"])
+    (hit,) = ask("Delta.pdf 里 42 端口的供电方向是在哪页说明的？", original)["results"]
+    assert hit["review_required"] is True
+    assert hit["citation"]["page"] == 2
+    assert not ask("Delta.pdf 哪页提到“42”？", original)["results"]
+
+
+def test_searching_a_chip_family_never_treats_a_partial_name_as_an_alias(pages):
+    add, ask = pages
+    original = add("S01.pdf", ["Cover", "XK4400 safety threshold"], subject="XK4400A")
+    variants = [
+        add(f"XK4400_{n}.pdf", [f"XK4400X {n} safety threshold"], subject="XK4400X") for n in range(20)
+    ]
+    q = "Which page of XK4400 manual describes the safety threshold?"
+    (hit,) = ask(q, original, *variants)["results"]
+    assert hit["citation"]["asset_id"] == original["asset_id"]
+    assert not ask(q, *variants)["results"]
+
+
+@pytest.mark.parametrize(
+    "term", ["AX719", "AX719-F", "V1.2", "U123", "12.7", "AT+LEVEL=?", "AT+LEVEL=1"]
+)
+def test_topic_matching_cannot_truncate_identifiers_numbers_or_command_forms(pages, term):
+    add, ask = pages
+    original = add(
+        "Delta.pdf",
+        ["AX719-FL V1.21 AB-U123 112.7\nAT+LEVEL=10 AT+LEVEL=1,2", "Blue LED"],
+    )
+    for q in (
+        f"Delta.pdf 里的 {term} 参数在哪一页？",
+        f"Delta.pdf 第 1 页能看到“{term}”吗？",
+    ):
+        assert not ask(q, original)["results"]
+
+
+def test_command_location_keeps_both_argument_and_operator(pages):
+    add, ask = pages
+    original = add("Delta.pdf", ["AT+LEVEL=10", "AT+LEVEL=1", "AT+LEVEL=?"])
+    for n, command in enumerate(("AT+LEVEL=10", "AT+LEVEL=1", "AT+LEVEL=?"), 1):
+        (hit,) = ask(f"Delta.pdf 中执行 {command} 的例子在哪一页？", original)["results"]
+        assert hit["citation"]["page"] == n
+
+
+def test_no_color_substitution_on_a_technical_drawing(pages):
+    add, ask = pages
+    original = add("Delta.pdf", ["Red LED"])
+    assert not ask("Delta.pdf 蓝色指示灯接线表在哪一页？", original)["results"]

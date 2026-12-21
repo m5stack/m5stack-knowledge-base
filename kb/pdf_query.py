@@ -14,36 +14,42 @@ LOCATION = re.compile(
 _QUOTED = re.compile(
     r'“([^”]+)”|「([^」]+)」|『([^』]+)』|"([^"]+)"|\x60([^\x60]+)\x60|‘([^’]+)’',
 )
+_AT_FORM = re.compile(r"(?<![a-z0-9_])at\+[a-z0-9_]+=(?:\?|[+-]?\d+(?:,\d+)*(?![a-z0-9_,.]))", _FLAGS)
+_LITERAL_REQUEST = re.compile(
+    r"(?<=页)\s*[里上中]?\s*有|(?:提及|提到|包含|写有|能找到|有没有)(?:了|过)?|\b(?:mentions?|contains?|includes?)\b",
+    _FLAGS,
+)
+_JOIN = re.compile(r"(?<!校验)(?<!饱)和|与|以及|、|\band\b", _FLAGS)
 # Strip only conversational scaffolding. Numbers, part numbers and versions
 # on *either* side of a page number still require an exact binding.
 _INSTRUCTIONS = re.compile(
-    r"帮忙找找|帮忙找|给到|能给|想看|能看到|可以看到|标出|能查到|查到|查阅|看一下|"
-    r"请提供|提供|一下子|帮我看|查询|查一下|能不能|帮忙|找找|"
-    r"\b(?:i(?:'m| am)? looking for|i need to|can i|please show me|look up|pull up|from the)\b|"
+    r"帮忙找找|帮忙找|给到|能给|想看|能查到|查到|"
+    r"请提供|提供|帮我看|查询|能不能|找找|"
+    r"\b(?:i(?:'m| am)? looking for|i need to|can (?:i|you)|please show me|look up|pull up|from the)\b|"
     r"请问|麻烦(?:你)?|请|(?:能不能|能否|可以|可否|能)?帮(?:忙|我)|给我|想要?|"
     r"查阅|看看|阅读|打开|核对|定位|查找|查看|翻到|跳到|显示|查一下|看一下|"
     r"原文|正文|内容|文件|原件|原图|物理页|资料|文档|出处|一下|看(?!门狗)|读(?!取|数|写)|"
     r"能否|可以|吗|中的|里面|里的|的|里|中|从(?!机)|在|上(?!电|拉|升)|把|我|"
-    r"\b(?:could|can|would|you|please|open|read|from|in|the|show|on|of|me|for|give|"
-    r"get|display|check|find|physical|original|text|contents?|file|document|pull up|turn to)\b",
+    r"\b(?:could|would|you|please|open|read|from|in|the|show|on|of|me|for|give|"
+    r"get|display|check|find|physical|original|text(?! mode)|contents?|file|document|turn to)\b",
     _FLAGS,
 )
 _MENTIONS = re.compile(
     r"是否(?:有|包含|提到|写有)|有(?:没有|无)|(?:能|可(?:以)?)?找到|标(?:明|出)|解释|能见到|"
-    r"列(?:了|有)|给(?:出|了)|关于|位于|所在|(?:能|可以)?看到|提起|写明|"
-    r"(?:提到|写到|写着|引用|提及|标注|列出|描述|说明|介绍|讲到|写(?!入)|讲|画|包含|出现|包括)(?:了|过)?|"
+    r"列(?:了|有)|给(?:出|了)|关于|位于|所在|(?:能|可以)?看到|提起|写明|调用|"
+    r"(?:提到|写到|写着|引用|提及|标注|列出|描述|说明|介绍|讲到|(?<![大小读])写(?!入)|讲|画|包含|出现|包括)(?:了|过)?|"
     r"\b(?:mentions?|contains?|lists?|appears?|includes?|describes?|shows?|features?|"
     r"explains?|gives?|introduces?|covers?|trace|look up|discusses|talks? about)\b",
     _FLAGS,
 )
 _REQUEST_WORDS = re.compile(
     r"(?:用户|使用|数据|操作|安装|开发)?手册|规格书|原理图|电路图|同时|一起|关于|"
-    r"(?:(?:串口|数据|总线)?(?:通信|通讯|控制)?)协议|应用文档|表格|示例|这(?:个|里|一节|节)|"
+    r"(?:(?:串口|数据|总线)?(?:通信|通讯|控制)?)协议|证书|应用文档|表格|示例|这(?:个|里|一节|节)|"
     r"这两(?:个|处)|两个|一共|具体|有关于|完整|应该|应当|请帮忙|"
     r"有|了|第|是|(?<!校验)(?<!饱)和|与|以及|及|"
     r"\b(?:is|are|do|does|did|and|a|an|that|there|any|this|which|what|where|"
     r"schematics?|data[ -]?sheets?|manuals?|user|protocols?|guides?|pdf|i|it|should|about|"
-    r"can|could|to|exactly|how|please|for|also|these|this|them|we)\b",
+    r"could|to|exactly|how|please|for|also|these|this|them|we)\b",
     _FLAGS,
 )
 _HAN = r"[\u3400-\u9fff]"
@@ -61,7 +67,37 @@ def quoted(q):
         phrases.append(value)
         return " "
 
-    return _QUOTED.sub(keep, q), tuple(dict.fromkeys(phrases))
+    text = _QUOTED.sub(keep, q)
+    if not phrases and (marker := _LITERAL_REQUEST.search(text)):
+        # In "does A.pdf page 3 mention X?" X is page content even if X
+        # is also a known SKU or appears in the filename. Preserve stop words
+        # inside the label, and never eat a following document/page clause.
+        before, value = text[: marker.start()], text[marker.end() :].strip()
+        value = value.strip(" ：:")
+        if not value.endswith("=?"):
+            value = re.sub(r"(?:了?[吗么])?[。？.!！?]+$|了?[吗么]$", "", value).strip()
+        if (
+            value
+            and len(value) <= 128
+            and (not marker[0].strip().endswith("有") or re.search(r"第\s*\d+\s*页$", before))
+            and re.search(r"\.pdf\b|第几页|哪一?页|\b(?:which|what) page\b", before, _FLAGS)
+            and not re.search(r"\.pdf\b|页|[,，;；]|\bpage\b", value, _FLAGS)
+        ):
+            text = before
+            value = re.sub(r"^both\s+", "", value, flags=_FLAGS)
+            phrases.extend(v.strip() for v in _JOIN.split(value) if v.strip())
+    return text, tuple(dict.fromkeys(phrases))
+
+
+def clauses(text):
+    return _JOIN.split(text)
+
+
+def words(text, token):
+    """Keep the command form intact even when the FTS index splits punctuation."""
+    if not _AT_FORM.search(text):
+        return token.findall(text)
+    return re.findall(_AT_FORM.pattern + "|" + token.pattern, text, _FLAGS)
 
 
 def normalized(text):
@@ -74,7 +110,26 @@ def literal(phrase):
     phrase = normalized(phrase)
     start = r"(?<![a-z0-9_])" if re.match(r"[a-z0-9_]", phrase) else ""
     end = r"(?![a-z0-9_])" if re.search(r"[a-z0-9_]$", phrase) else ""
+    if re.fullmatch(r"[a-z0-9_.+-]+", phrase) and re.search(r"\d|_|\+", phrase):
+        start = r"(?<![a-z0-9_.+-])"
+        end = r"(?![a-z0-9_+]|[.-][a-z0-9])"
+    if _AT_FORM.fullmatch(phrase):
+        end = r"(?![a-z0-9_,]|\s*,|\.\d)"
     return re.compile(start + re.escape(phrase) + end, re.ASCII)
+
+
+_PLURAL = re.compile(r"(pins?|functions?|commands?|registers?|ports?|channels?|signals?)", re.ASCII)
+
+
+def variants(term):
+    """A generic English plural is not a separate part number."""
+    if _PLURAL.fullmatch(term):
+        return (term.rstrip("s"), term.rstrip("s") + "s")
+    return (term,)
+
+
+def word(term):
+    return re.compile("|".join(literal(v).pattern for v in variants(term)))
 
 
 def focus(text):
@@ -96,7 +151,7 @@ def page_qualifier(text, phrases):
 # Only the clause identifying the document can contribute a title word.
 # Quoted or post-title terms remain mandatory printed evidence.
 _DOC = re.compile(
-    r"数据手册|手册|规格书|说明书|指南|文档|协议|证书|资料|"
+    r"数据手册|手册|规格书|说明书|指南|文档|协议|证书|资料|寄存器|"
     r"\b(?:data[ -]?sheets?|manuals?|protocols?|guides?|application note)\b",
     _FLAGS,
 )
@@ -115,15 +170,20 @@ def heading_terms(rows, text):
     marker = _DOC.search(text)
     if not marker:
         return rows, text
-    prefix = text[: marker.start()]
+    prefix = LOCATION.sub(lambda m: " " * len(m[0]), text[: marker.start()])
     if len(_LABEL.findall(prefix)) > 32:
         return rows, text
 
     def bound(match):
         nonlocal rows
         token = match[0].casefold()
+        # Title words never replace a target named after the document.
+        title = token.isalpha() and len(token) >= 3 and bool(focus(token).strip())
+        if _MENTIONS.search(prefix[: match.start()]):
+            return match[0]
         if not (
             _BUS.fullmatch(token)
+            or title
             or (len(token) >= 3 and re.search(r"[a-z]", token) and re.search(r"\d", token))
         ):
             return match[0]
@@ -133,22 +193,33 @@ def heading_terms(rows, text):
             return match[0]
         if _VERSION.fullmatch(token):
             return match[0]
-        boundary = r"[a-z0-9]" if _BUS.fullmatch(token) else r"[a-z0-9+.-]"
+        boundary = r"[a-z0-9]" if title or _BUS.fullmatch(token) else r"[a-z0-9+.-]"
         pattern = re.compile(
             r"(?<!" + boundary + ")" + re.escape(token) + r"(?!" + boundary + ")", _FLAGS
         )
-        candidates = [
-            r
-            for r in rows
-            if any(
+
+        def named(row):
+            subject = row.get("subject") or ""
+            if (
+                not title
+                and not _BUS.fullmatch(token)
+                and _LABEL.fullmatch(subject)
+                and re.search(r"\d", subject)
+                and not pattern.search(subject)
+            ):
+                # A filename stem cannot override a different declared part.
+                # Leave the term for exact matching against the printed page.
+                return False
+            return any(
                 pattern.search(label or "")
                 for label in (
-                    r.get("subject"),
-                    r.get("media", {}).get("label"),
-                    (r.get("filename") or "")[:-4],
+                    subject,
+                    row.get("media", {}).get("label"),
+                    (row.get("filename") or "")[:-4],
                 )
             )
-        ]
+
+        candidates = [r for r in rows if named(r)]
         if not candidates:
             return match[0]
         rows = candidates

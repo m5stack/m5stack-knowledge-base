@@ -22,6 +22,7 @@ from . import (
     packaging,
     pdf_index,
     pdf_query,
+    pdf_topics,
     prose,
     technical,
     titles,
@@ -1058,12 +1059,30 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
         if key in selected:
             text = text.replace(fold(selected[key]), " ")
     focus = pdf_query.focus(text)
-    terms = list(dict.fromkeys(_WORD.findall(focus)))
+    terms = list(dict.fromkeys(pdf_query.words(focus, _WORD)))
     if len(terms) + len(phrases) > 16:
         return [], 0
-    probes = [pdf_query.literal(t) for t in (*phrases, *terms)]
+    probes = [pdf_query.literal(t) for t in phrases] + [pdf_query.word(t) for t in terms]
     if not probes:
         return [], 0
+
+    if bound and page is None and not phrases and len(pdfs) > 16:
+        # A datasheet may carry an ordering suffix in its title. Narrow by
+        # the *printed* identifier, never by a guessed part-number prefix.
+        codes = [t for t in terms if len(t) >= 4 and re.search("[a-z]", t) and re.search("[0-9]", t)]
+        if codes:
+            marker = pdf_query.literal(codes[0])
+            identified = set()
+
+            def printed(row, _):
+                if row["page"] and marker.search(pdf_query.normalized(row["snippet"])):
+                    identified.add(row["asset_id"])
+                return False
+
+            _passages(db, pdfs, codes[0], 1, support=printed, pages=True)
+            pdfs = {k: v for k, v in pdfs.items() if k in identified}
+            if not pdfs:
+                return [], 0
 
     # A schematic or a wide table can put the requested labels in different
     # chunks. Combine only hits in the same authorized original and physical
@@ -1088,26 +1107,60 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
             return True
         return False
 
-    query = " ".join((*phrases, *terms))
+    query = " ".join([*phrases, *(v for t in terms for v in pdf_query.variants(t))])
     if len(pdfs) <= 16:
         # OCR or typeset labels can be indexed as separate Han characters.
         # Include those postings for recall, but require the entire phrase.
         query += " " + " ".join(re.findall(r"[\u3400-\u9fff]", query))
     found = _passages(db, pdfs, query, limit, support=supports, pages=True)
     split = {key for key, seen in coverage.items() if seen == complete} - direct
-    if not split:
+    if split:
+
+        def cooccurs(row, _):
+            key = (row["asset_id"], row["page"])
+            if key not in split and key not in direct:
+                return False
+            snippet = pdf_query.normalized(row["snippet"])
+            if key in split:
+                return bool(probes[0].search(snippet))
+            return all(p.search(snippet) for p in probes)
+
+        found = _passages(db, pdfs, query, limit, support=cooccurs, pages=True)
+    if not bound or phrases or page is not None or len(pdfs) > 16:
         return found
+    if any(not pdf_topics.CONTENTS.search(item["snippet"]) for item in found[0]):
+        return found
+    related = _topic_pages(db, pdfs, text, terms, limit)
+    return related if related[1] else found
 
-    def cooccurs(row, _):
-        key = (row["asset_id"], row["page"])
-        if key not in split and key not in direct:
-            return False
-        snippet = pdf_query.normalized(row["snippet"])
-        if key in split:
-            return bool(probes[0].search(snippet))
-        return all(p.search(snippet) for p in probes)
 
-    return _passages(db, pdfs, query, limit, support=cooccurs, pages=True)
+def _topic_pages(db, pdfs, text, terms, limit):
+    """Return only printed excerpts for a paraphrased subject on a narrow scope."""
+    if sum(map(len, terms)) > 128:
+        return [], 0
+    clauses = [pdf_query.words(pdf_query.focus(part), _WORD) for part in pdf_query.clauses(text)]
+    topic = pdf_topics.Topics(terms, clauses)
+    if not topic.hints and not topic.required:
+        return [], 0
+    query = " ".join([*terms, topic.postings])
+
+    def observe(row, _):
+        if row["page"]:
+            topic.observe(row, pdf_query.normalized(row["snippet"]))
+        return False
+
+    _passages(db, pdfs, query, 1, support=observe, pages=True)
+    accepted = topic.candidates()
+    if not accepted:
+        return [], 0
+
+    def supported(row, _):
+        return row["id"] in accepted
+
+    hits, count = _passages(db, pdfs, query, limit, support=supported, pages=True)
+    for hit in hits:
+        hit["review_required"] = True
+    return hits, count
 
 
 def query(
