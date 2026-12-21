@@ -1,4 +1,4 @@
-import { $, api, button, collectionName, dateTime, dialog, el, has, heading, icon, info, person,
+import { $, afterDialogClose, api, button, collectionName, dateTime, dialog, el, has, heading, icon, info, person,
   run, scopes, status } from './core.js';
 import { explorer } from './explorer.js';
 import { openAsset } from './original.js';
@@ -64,7 +64,7 @@ function changeView(hash) {
   history.replaceState({ page: currentPage }, '', '/' + hash);
   invalidate();
 }
-guestLogin.addEventListener('click', () => changeView('#login'));
+guestLogin.addEventListener('click', () => afterDialogClose(() => changeView('#login')));
 returnGuest.addEventListener('click', () => {
   if (submit.getAttribute('aria-busy') !== 'true') changeView(history.state?.page === 'agents' ? '#agents' : '');
 });
@@ -165,7 +165,7 @@ window.addEventListener('popstate', ({ state }) => {
 });
 
 function addPage(id, label, create) {
-  const tab = button(label, () => navigate(id), 'section-button');
+  const tab = button(label, () => afterDialogClose(() => navigate(id)), 'section-button');
   pages.set(id, { label, button: tab, create });
   navigation.append(tab);
   return tab;

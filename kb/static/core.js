@@ -171,6 +171,15 @@ export async function sha256(data) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// history.go() completes asynchronously. A tab activated during that gap
+// must be opened after the old page's popstate, or it will be undone.
+let closingDialog = false;
+window.addEventListener('popstate', () => { closingDialog = false; });
+export function afterDialogClose(action) {
+  if (closingDialog) window.addEventListener('popstate', action, { once: true });
+  else action();
+}
+
 export function dialog(title, css = '') {
   const panel = el('dialog', css);
   const heading = el('h2', '', title);
@@ -203,6 +212,7 @@ export function dialog(title, css = '') {
     if (history.state?.panel !== heading.id) return;
     // Two Escapes can close nested dialogs before either close event runs.
     const remaining = document.querySelectorAll('dialog[open]').length;
+    closingDialog = true;
     history.go(-Math.max(1, depth - remaining));
   }, { once: true });
   return { panel, content, signal: controller.signal };

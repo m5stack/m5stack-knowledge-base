@@ -346,6 +346,20 @@ def interruptions(browser):
         assert page.evaluate("history.state") == {"page": "facts"}
     page.go_back()
     expect(page.get_by_role("searchbox", name="查找文件")).to_be_visible()
+    # Activate another tab after close requests history.go() but before its
+    # popstate arrives. A prompt keyboard action must win that race.
+    button(page, "账户和退出登录").press("Enter")
+    page.get_by_role("dialog").evaluate("""panel => {
+        window.addEventListener('popstate', () => { document.documentElement.finishedClose = true; }, {once:true});
+        const next = [...document.querySelectorAll('#sections button')].find(b => b.textContent === '规格');
+        panel.addEventListener('close', () => next.click(), {once:true});
+    }""")
+    page.keyboard.press("Escape")
+    expect(page.locator("html")).to_have_js_property("finishedClose", True)
+    expect(q).to_be_visible()
+    assert page.evaluate("history.state") == {"page": "facts"}
+    page.go_back()
+    expect(page.get_by_role("searchbox", name="查找文件")).to_be_visible()
     assert not fixture.errors, fixture.errors
     page.close()
 
