@@ -14,9 +14,21 @@ from dataclasses import dataclass
 from functools import lru_cache
 from operator import mul
 
+from fastapi import HTTPException
+
 from . import knowledge, titles
 from .db import generation
-from .models import BATCH, DIMENSIONS, EMBEDDING, INPUT_VERSION, JUDGE, Runtime, Settings, Unavailable
+from .models import (
+    BATCH,
+    DIMENSIONS,
+    EMBEDDING,
+    INPUT_VERSION,
+    JUDGE,
+    Runtime,
+    Settings,
+    Unavailable,
+    model_slot,
+)
 from .originals import ASSET, as_asset, verified_bytes
 
 SIGNATURE = f"{EMBEDDING}/{DIMENSIONS}/{INPUT_VERSION}"
@@ -31,17 +43,16 @@ def checksum(key, data):
     return hashlib.sha256((SIGNATURE + "/" + key).encode() + data).hexdigest()
 
 
-def read_vector(row):
+def read_vector(row, *, cache=True):
     key, data, expected = row
     if not isinstance(data, bytes) or len(data) != PACK.size:
         return None
     if not isinstance(expected, str) or len(expected) != 64:
         return None
-    return _decode(key, data, expected)
+    return (_decode if cache else _unpack)(key, data, expected)
 
 
-@lru_cache(maxsize=512)
-def _decode(key, data, expected):
+def _unpack(key, data, expected):
     # Only cache a derived vector, never the requesting scope or a search.
     # Replacing either bytes or checksum forces validation again.
     if checksum(key, data) != expected:
@@ -52,17 +63,23 @@ def _decode(key, data, expected):
     return vector
 
 
-def stored(root, keys):
+_decode = lru_cache(maxsize=512)(_unpack)
+
+
+def _rows(root, keys):
     path = root / "title_vectors.sqlite"
     if not keys or not path.exists():
-        return {}
+        return
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
-        rows = db.execute(
+        yield from db.execute(
             """SELECT text_hash,data,checksum FROM vectors WHERE signature=?
                AND text_hash IN (SELECT value FROM json_each(?))""",
             (SIGNATURE, json.dumps(sorted(keys))),
         )
-        return {r[0]: v for r in rows if (v := read_vector(r)) is not None}
+
+
+def stored(root, keys):
+    return {r[0]: v for r in _rows(root, keys) if (v := read_vector(r)) is not None}
 
 
 def put(root, pairs):
@@ -124,7 +141,7 @@ def anchors(idx, sids):
 def scan(store, db, settings, *, verify=False):
     allowed = allowed_sources(db, settings)
     start = generation(db)
-    records = {}
+    records = set()
     if allowed:
         for r in db.execute(
             ASSET + " AND revision=current_revision AND collection IN (SELECT value FROM json_each(?))",
@@ -134,20 +151,31 @@ def scan(store, db, settings, *, verify=False):
             if eligible(asset, allowed):
                 if verify:
                     verified_bytes(store, db, asset)
-                records[r["asset_id"]] = asset
+                records.add(r["asset_id"])
     names = {}
     counts = Counter()
     if records:
         with store.connect(index=True) as idx:
-            if verify and not titles.valid(idx, records):
-                raise Unavailable("invalid_title")
-            for node in anchors(idx, records):
-                counts[node.kind] += 1
-                names[node.key] = node.label
+            # Validate and enumerate the same read snapshot. SQLite can
+            # return malformed types from a damaged derived database.
+            idx.execute("BEGIN")
+            try:
+                if not titles.valid(idx, records):
+                    raise Unavailable("invalid_title")
+                for node in anchors(idx, records):
+                    counts[node.kind] += 1
+                    names[node.key] = node.label
+            except (TypeError, ValueError, AttributeError):
+                raise Unavailable("invalid_title") from None
+    # A full scan needs only the missing labels. Keep one decoded vector at
+    # a time and leave the hot interactive cache undisturbed.
+    unique = len(names)
+    for row in _rows(store.root, names):
+        if read_vector(row, cache=False) is not None:
+            names.pop(row[0])
     if generation(db) != start:
         raise Unavailable("catalog_changed")
-    have = stored(store.root, names)
-    pending = {k: v for k, v in names.items() if k not in have}
+    pending = names
     return (
         start,
         pending,
@@ -155,11 +183,56 @@ def scan(store, db, settings, *, verify=False):
             "documents": counts["document"],
             "sections": counts["section"],
             "fields": counts["field"],
-            "unique": len(names),
-            "embedded": len(have),
+            "unique": unique,
+            "embedded": unique - len(pending),
             "pending": len(pending),
         },
     )
+
+
+def _stamp(path):
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not info.st_size and path.name.endswith("-wal"):
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _revision(store, db):
+    """Observe derived-file damage or replacement even without a manifest update."""
+
+    def files(name):
+        return _stamp(store.root / name), _stamp(store.root / (name + "-wal"))
+
+    return generation(db), files("index.sqlite"), files("title_vectors.sqlite")
+
+
+def _counts(store, runtime):
+    # Cache only this runtime's aggregate counts. Neither authentication nor
+    # decisions to send titles ever consult this cache.
+    with runtime.title_status_lock, store.connect() as db:
+        version = _revision(store, db)
+        cached = runtime.title_status
+        if cached and cached[0] == version:
+            if cached[1] is None:
+                raise Unavailable("invalid_title")
+            return cached[1].copy()
+        try:
+            _, _, counts = scan(store, db, runtime.settings)
+        except Unavailable as exc:
+            if str(exc) == "invalid_title":
+                runtime.title_status = (version, None)
+            raise
+        current = _revision(store, db)
+        if current[:2] != version[:2]:
+            raise Unavailable("catalog_changed")
+        # A batch completing during status is normal. The vector read was
+        # consistent, but don't reuse that count for the following request.
+        if current == version:
+            runtime.title_status = (version, counts.copy())
+        return counts
 
 
 def status(store, runtime):
@@ -177,8 +250,7 @@ def status(store, runtime):
     }
     try:
         output["usage"] = runtime.usage.today()
-        with store.connect() as db:
-            _, _, output["titles"] = scan(store, db, settings)
+        output["titles"] = _counts(store, runtime)
         if settings.enabled:
             settings.authorization()
             output["state"] = (
@@ -196,7 +268,7 @@ def refresh(store, runtime, *, max_batches=None):
     settings = runtime.settings
     if not settings.embedding or not settings.enabled:
         raise Unavailable("disabled")
-    with store.connect() as db:
+    with model_slot(store.root, "title-refresh"), store.connect() as db:
         start, pending, counts = scan(store, db, settings, verify=True)
 
         def check_source():
@@ -231,13 +303,18 @@ def maintain(store):
         while True:
             try:
                 with store.connect() as db:
-                    seen = generation(db)
+                    seen = _revision(store, db)
                 if seen != last:
                     report = refresh(store, rt, max_batches=8)
                     if not report["pending"]:
-                        last = seen
+                        # Changes to the cache during a rebuild are normal.
+                        # Keep the starting catalog stamp so a concurrent
+                        # source update schedules another pass.
+                        with store.connect() as db:
+                            _, _, cache = _revision(store, db)
+                        last = (*seen[:2], cache)
                     print(json.dumps(report), flush=True)
-            except (Unavailable, sqlite3.Error, OSError):
+            except (Unavailable, sqlite3.Error, OSError, HTTPException):
                 print("Title encoding paused; local retrieval remains available.", flush=True)
             time.sleep(30)
     finally:

@@ -12,7 +12,7 @@ import stat
 import threading
 import time
 from collections import OrderedDict
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +36,41 @@ JEV_VERSION = re.compile(r"(?:typesafe/)?jev-(?:latest|\d{1,3}(?:\.\d{1,3}){1,3}
 
 class Unavailable(Exception):
     """Safe local cause. Upstream errors and user text must never reach clients or logs."""
+
+
+@contextmanager
+def model_slot(root, name, limit=1):
+    """Nonblocking admission shared by CLI, web and watch for this KB_HOME.
+
+    Never unlink a lock path. The kernel releases the open-file lock even
+    after a forced exit. No SQLite transaction spans provider I/O.
+    """
+    import fcntl
+
+    for n in range(limit):
+        try:
+            fd = os.open(
+                root / f".{name}.{n}.lock",
+                os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                0o600,
+            )
+        except OSError:
+            raise Unavailable("meter") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise Unavailable("meter")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            except OSError:
+                raise Unavailable("meter") from None
+            yield
+            return
+        finally:
+            os.close(fd)
+    raise Unavailable("busy")
 
 
 @dataclass(frozen=True)
@@ -291,7 +326,8 @@ class Runtime:
         self.settings = settings
         self.usage = Usage(root, settings)
         self.lock = threading.Lock()
-        self.slots = threading.BoundedSemaphore(settings.concurrency)
+        self.title_status_lock = threading.Lock()
+        self.title_status = None
         self.cache = OrderedDict()
         self.pending = {}
         self.errors = {}
@@ -356,18 +392,15 @@ class Runtime:
             raise Unavailable("disabled")
         if self.cooling(route):
             raise Unavailable("cooldown")
-        if not self.slots.acquire(blocking=False):
-            raise Unavailable("busy")
         try:
-            return self._send(route, operation, payload, deadline, parse, before_send)
+            with model_slot(self.root, "provider", self.settings.concurrency):
+                return self._send(route, operation, payload, deadline, parse, before_send)
         except Unavailable as exc:
             if str(exc) in {"timeout", "provider", "invalid_response"}:
                 with self.lock:
                     count = self.errors.get(route, (0, 0))[0] + 1
                     self.errors[route] = (count, time.monotonic() + 30 if count >= 3 else 0)
             raise
-        finally:
-            self.slots.release()
 
     def _send(self, route, operation, payload, deadline, parse, before_send):
         raw = canonical(payload).encode()
