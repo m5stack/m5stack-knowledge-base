@@ -1,0 +1,587 @@
+{
+  "version": 1,
+  "source_rev": "02795adc4af91c8f95ecc7624988a67a9d25ca06",
+  "pages": 4360,
+  "paths_and_digests_sha256": "c7a1bbe597c51ba64f7601ba0797fd44546060c0827211cea060d1126d8057e6",
+  "cases": [
+    {
+      "lang": "zh_CN",
+      "category": "service",
+      "q": "EzData2 用 WebSocket 连上之后怎么保活？心跳包带哪些字段，消息体填什么？",
+      "path": "static/zh_CN/guide/ezdata2/api.md",
+      "lines": [
+        135,
+        136
+      ],
+      "summary": "心跳带设备令牌，body 固定为 ping。",
+      "evidence_sha256": "ed6fe710259f26b03894c553581a169bda3df5d2aec6a86448834fd9a4d45f3f"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "service",
+      "q": "在 AiFlow 桌面端做了个带图片和音效的界面，推程序时怎么让这些素材一起到板子上？",
+      "path": "static/zh_CN/aiflow/desktop.md",
+      "lines": [
+        155,
+        157
+      ],
+      "summary": "把素材传到本地列表，从代码引用资源，推送时随程序下发。",
+      "evidence_sha256": "e68bc3984c28271b3cbb801fb17d5d794a0c678f606ee738b05af3930322071f"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "service",
+      "q": "M5Burner 里固件已经上传了，哪个按钮管公开状态，怎么让同事用分享码烧录？",
+      "path": "static/zh_CN/uiflow/m5burner/publish.md",
+      "lines": [
+        21,
+        23
+      ],
+      "summary": "Publish 改变可见性，Share 获取分享码，接收方使用 Share Burn。",
+      "evidence_sha256": "0753a1222e72eb88e6189c541967c448a71d1f606aac34f16395b489efc8b353"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "service",
+      "q": "UiFlow2 里想用积木读写 EzData 云端数据，设备怎么连，去哪里拿访问凭据？",
+      "path": "static/zh_CN/uiflow2/blockly/ezdata/ezdata_manager.md",
+      "lines": [
+        41,
+        43
+      ],
+      "summary": "设备用 Wi-Fi 连到 WebIDE，从 EzData Manager 取得设备令牌，再运行积木。",
+      "evidence_sha256": "e9ecd7892657f01cd41762807d0170a4c98b539ab792828ace7d2cb9b3314a48"
+    },
+    {
+      "lang": "en",
+      "category": "service",
+      "q": "I'm backing up a board with M5Burner on my Mac. Both usbmodem and wchusbserial show up. Which one should I use for the export?",
+      "path": "static/en/uiflow/m5burner/export.md",
+      "lines": [
+        11,
+        11
+      ],
+      "summary": "Use the wchusbserial entry when both ports appear.",
+      "evidence_sha256": "8638e4e4290a6e7a8ea0ce47a6bea7c4493b1ea99606e20d068f0f0e0ee03566"
+    },
+    {
+      "lang": "en",
+      "category": "service",
+      "q": "For StackFlow's OpenAI-compatible transcription, can I send an MP3 filename and ask for a plain text response?",
+      "path": "static/en/stackflow/openai_api/speech_to_text.md",
+      "lines": [
+        51,
+        54
+      ],
+      "summary": "Pass the opened audio file. The documented response format is JSON only.",
+      "evidence_sha256": "150d2945f9b9c5e83e4d2268dc7537dd9f9c2f24065b036e62b9acc5250a04ba"
+    },
+    {
+      "lang": "en",
+      "category": "service",
+      "q": "I'm porting the Core2 touch-button example to AWS IoT Core in Arduino. Which MQTT and JSON libraries did the example use?",
+      "path": "static/en/arduino/iot_cloud/aws/aws_arduino.md",
+      "lines": [
+        31,
+        32
+      ],
+      "summary": "The dependency list includes arduino-mqtt and ArduinoJson.",
+      "evidence_sha256": "34c3a57771d10ee2cbf96302e47f86c28b856045a0c09e2377bd1c9c9ca099ed"
+    },
+    {
+      "lang": "en",
+      "category": "service",
+      "q": "I just unzipped the old UIFlow Desktop IDE. Does it install a USB driver for me, and what mode should my M5Core be in?",
+      "path": "static/en/uiflow/uiflow_desktop.md",
+      "lines": [
+        21,
+        25
+      ],
+      "summary": "The IDE checks for CP210X and offers installation. Run UIFlow firmware in USB programming mode.",
+      "evidence_sha256": "12ad0025722abc1d43d0e76e6aa934b3a4e760be13516375088f30a800e94f0c"
+    },
+    {
+      "lang": "ja",
+      "category": "service",
+      "q": "StickS3 に書き込んだ後、AiFlow のブラウザ版とペアリングしたいです。どのボタンでコードを表示して、どこに入力しますか？",
+      "path": "static/ja/aiflow/web.md",
+      "lines": [
+        51,
+        55
+      ],
+      "summary": "中央ボタンで接続を待ち、表示されたコードを Web 側の Pair device に入力する。",
+      "evidence_sha256": "ad92ab96d0dbe8266a5cbec8845667c1e449b992cff284a462cf1f8f692f59e9"
+    },
+    {
+      "lang": "ja",
+      "category": "service",
+      "q": "StackFlow の OpenAI 互換チャットを使っています。音声で返事を受け取ったり、関数を呼び出したりできますか？",
+      "path": "static/ja/stackflow/openai_api/chat_completions.md",
+      "lines": [
+        50,
+        51
+      ],
+      "summary": "このチャット API の表では、音声出力と関数呼び出しはともに未対応。",
+      "evidence_sha256": "23fd361120dcaabb966efe4792dd2eac68c612e7b878faa5c3c8f0793ed1ef46"
+    },
+    {
+      "lang": "ja",
+      "category": "service",
+      "q": "UIFlow の Blynk IoT で接続状態を数字で表示しています。接続中と接続済みはどう見分けますか？",
+      "path": "static/ja/uiflow/blockly/iot_cloud/blynk_iot.md",
+      "lines": [
+        104,
+        105
+      ],
+      "summary": "クライアントの state で 1 は接続処理中、2 は接続完了。",
+      "evidence_sha256": "e17b72a1f6b08d4a5a584854c25d510570860997ddfc30c8d08e51a1f6530752"
+    },
+    {
+      "lang": "ja",
+      "category": "service",
+      "q": "UiFlow2 の Web IDE を初めて使います。書き込みツールの入手からボードをつなぐまで、どういう順番で進めますか？",
+      "path": "static/ja/uiflow2/uiflow_web.md",
+      "lines": [
+        20,
+        23
+      ],
+      "summary": "M5Burner 導入後、機種別ガイドに沿って書き込みと設定を行い、アクセスコードまたは USB で接続する。",
+      "evidence_sha256": "f0f272c41d4dede331be0f5804f0073bcb2150ffc09bba85a80b6390afa8f8f0"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "guide",
+      "q": "用 EasyLoader Packer 给同一块板打包几个 bin，在哪填烧录地址，第二个文件怎么加？",
+      "path": "static/zh_CN/guide/tools/easyloader_packer.md",
+      "lines": [
+        17,
+        20
+      ],
+      "summary": "进入 Burn Settings，在 File 设置起始地址并选文件，用 Add 增加固件。",
+      "evidence_sha256": "ec9c9e8d45eccdc0f95fb232977fd1de92efe3ba2c1e70cc9df021d6a10c0bdd"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "guide",
+      "q": "Tab5 上负责 Wi-Fi 的 C6 要单独重刷，板子上接哪个接口？有线序匹配的转接板吗？",
+      "path": "static/zh_CN/guide/tab5/c6_wifi_restore.md",
+      "lines": [
+        13,
+        13
+      ],
+      "summary": "走 PCB 上预留的 ESP32-C6 烧录口，示例用 ESP32 Downloader 作 USB 转 TTL。",
+      "evidence_sha256": "db4a04ce222cd25cd1f04055c3235412d68f87bd53488c86b42149c2e220300e"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "guide",
+      "q": "CoreMP135 接上网线还没拿到地址，怎么从命令行启用 eth0 再用 DHCP 获取地址？",
+      "path": "static/zh_CN/compute/coremp135/network.md",
+      "lines": [
+        100,
+        103
+      ],
+      "summary": "先用 ifconfig 拉起 eth0，再在该接口上运行 dhclient。",
+      "evidence_sha256": "a893b5f730cba59f59eedb6d74ce1cd9529f3efa73b1a2eb9b505123311595ce"
+    },
+    {
+      "lang": "en",
+      "category": "guide",
+      "q": "I've copied Test.vlw to a microSD card. How does the M5GFX font example check for it and load it onto the display?",
+      "path": "static/en/guide/tools/vlw_font_creator.md",
+      "lines": [
+        52,
+        58
+      ],
+      "summary": "Open the file on SD for reading, then pass SD and the file path to the display's loadFont method.",
+      "evidence_sha256": "8ba988f04f65d9a978c76b0a1b794c90d102b5390e03bc5752f7020732526699"
+    },
+    {
+      "lang": "en",
+      "category": "guide",
+      "q": "On AI Pyramid I already created the swapfile and its systemd unit. How do I get the extra memory back automatically after a reboot?",
+      "path": "static/en/compute/ai_pyramid/increase_virtual_ram.md",
+      "lines": [
+        46,
+        47
+      ],
+      "summary": "Reload systemd units and enable enable-swapfile.service.",
+      "evidence_sha256": "412432cfe8a7eca282dcc3eaa9d7dd7f84e87d1424cce51499072683e166483c"
+    },
+    {
+      "lang": "en",
+      "category": "guide",
+      "q": "In the Roller485 encoder calibration sketch, what do I poll before updating the angle calibration?",
+      "path": "static/en/guide/unit_roller485/calibration.md",
+      "lines": [
+        61,
+        64
+      ],
+      "summary": "Wait for getCalBusyStatus to clear, then call updateAngleCal.",
+      "evidence_sha256": "05d5776d94f484439afc2621aee52bcac70d7cf3d94958da847a06d838d91242"
+    },
+    {
+      "lang": "ja",
+      "category": "guide",
+      "q": "Core2 を DAPLink として使います。microSD から取り込むときに、書き込みアルゴリズムと bin をどこに置けばいいですか？",
+      "path": "static/ja/guide/tools/daplink.md",
+      "lines": [
+        65,
+        67
+      ],
+      "summary": "Core2 では展開したアルゴリズムをカードへコピーし、ルート直下の program にファームウェアを配置する。",
+      "evidence_sha256": "0f2aa905e4c3d81602e8daccdf15eeb345a81e18e865d6222d27568d0b8bc07a"
+    },
+    {
+      "lang": "ja",
+      "category": "guide",
+      "q": "LLM-8850 の Windows 用 AXCL ドライバを入れて再起動しました。デバイスマネージャーのどこに何が出れば成功ですか？",
+      "path": "static/ja/compute/llm_8850_card/m5_llm_8850_windows_install.md",
+      "lines": [
+        49,
+        50
+      ],
+      "summary": "システム デバイスに Axera NPU Accelerator Device があるか確認する。",
+      "evidence_sha256": "90cf242b3268e4ae31374c2674faf6958c437ffc7719dcf5299749004751a6af"
+    },
+    {
+      "lang": "ja",
+      "category": "guide",
+      "q": "Cardputer-Adv を工場出荷状態に戻したいです。書き込み待ちにするには電源スイッチと G0 をどの順で操作しますか？",
+      "path": "static/ja/guide/cardputer_adv/restore_factory.md",
+      "lines": [
+        13,
+        13
+      ],
+      "summary": "スイッチを OFF にして G0 を押したまま背面から給電し、その後ボタンを離す。",
+      "evidence_sha256": "e1c2954876966e8ec4826971927aaf420a0ced5763c8e109e555faef214e3d40"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "tutorial",
+      "q": "Arduino IDE 下载 M5Stack 开发板包总失败，Mac 上手动装的话，压缩包解到哪个目录？",
+      "path": "static/zh_CN/arduino/arduino_board.md",
+      "lines": [
+        57,
+        60
+      ],
+      "summary": "解压到当前用户资源库下的 Arduino15/packages，替换路径里的用户名。",
+      "evidence_sha256": "c0673ce53d0bb69840b019f59ede91ff795966aeec75ee2d11cb89d1d11887b1"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "tutorial",
+      "q": "给 ESPHome 面板绑灯，Home Assistant 的状态页实体太多了，怎么只看灯并复制要绑的 ID？",
+      "path": "static/zh_CN/homeassistant/esphome/entity_lookup_binding.md",
+      "lines": [
+        19,
+        27
+      ],
+      "summary": "在 States 里按带点号的 light. 筛选，在 Entity 列选中对应 ID 后复制。",
+      "evidence_sha256": "11b8c3299471a64091dbc9a651f007c230a7810830f7e8db35d7d6e7c8c48f69"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "tutorial",
+      "q": "是外接的 Unit Gateway H2，主控 CoreS3。用 ESP-IDF 搭 Thread 边界路由器时要切到哪个分支、设什么 target？",
+      "path": "static/zh_CN/esp_idf/thread/unit_gateway_h2/thread_border_router.md",
+      "lines": [
+        71,
+        74
+      ],
+      "summary": "选 demo_for_unit_coreS3，进入凭据共享示例目录后将目标设为 esp32s3。",
+      "evidence_sha256": "c3ab80692863baecc141e910b0472130a770ed9e6c83276c39e4aa90d6ae5b5e"
+    },
+    {
+      "lang": "en",
+      "category": "tutorial",
+      "q": "I'm setting up UIFlow2 for a Core2 on macOS. Which driver download goes with a CP2104, and which one is for a CH9102?",
+      "path": "static/en/uiflow2/m5core2/program.md",
+      "lines": [
+        10,
+        13
+      ],
+      "summary": "CP2104 uses the CP210x VCP macOS package. CH9102 uses the serial VCP macOS v1.7 package.",
+      "evidence_sha256": "696febd0684b1287c7a66cdf1e24b73c8cf9da85a4f91202aef5fc2e8ec2185f"
+    },
+    {
+      "lang": "en",
+      "category": "tutorial",
+      "q": "In the CoreS3 Arduino camera sketch, does the GC0308 need anything released before esp_camera_init?",
+      "path": "static/en/arduino/m5cores3/camera.md",
+      "lines": [
+        62,
+        63
+      ],
+      "summary": "Release M5.In_I2C immediately before initializing the camera.",
+      "evidence_sha256": "c8d9227f53570d65d8d22014e88ee975c3f21166a9d2af15f90150b621ecd4db"
+    },
+    {
+      "lang": "en",
+      "category": "tutorial",
+      "q": "I've cloned the Tab5 factory demo. How do I pull its components and where do I activate ESP-IDF before building?",
+      "path": "static/en/esp_idf/m5tab5/userdemo.md",
+      "lines": [
+        36,
+        44
+      ],
+      "summary": "Run fetch_repos.py from the demo root, then source the IDF export script from platforms/tab5.",
+      "evidence_sha256": "652f1357f0920db6282b829c06f7298e236b46d51e77dd5782072ebfb931e8a9"
+    },
+    {
+      "lang": "ja",
+      "category": "tutorial",
+      "q": "Cardputer の Arduino スケッチで、キーを押したときも離したときも検出したいです。どのメソッドを見ればいいですか？",
+      "path": "static/ja/arduino/m5cardputer/keyboard.md",
+      "lines": [
+        110,
+        115
+      ],
+      "summary": "isChange は押下時と解放時のどちらでも反応する。",
+      "evidence_sha256": "1179f9dfdf9e79aa5c5d703d10772b36c179c347dbc2a6ad3188511befa89709"
+    },
+    {
+      "lang": "ja",
+      "category": "tutorial",
+      "q": "ESPHome のデバイスはオンラインなのに Home Assistant に追加できません。手動で登録する方法と通信の確認箇所を教えてください。",
+      "path": "static/ja/homeassistant/esphome/web_flash.md",
+      "lines": [
+        100,
+        103
+      ],
+      "summary": "相互疎通と API ポートを確認し、ルーターかログで調べた IP を統合の追加時に指定する。",
+      "evidence_sha256": "10334c50c69afcd392d4ef3fd779cb174a523342c3d94421fe0a0364c02c4f41"
+    },
+    {
+      "lang": "ja",
+      "category": "tutorial",
+      "q": "StickC-Plus2 を UiFlow2 で USB 接続する場合、どこからシリアルポートを選びますか？ 成功したときの表示も知りたいです。",
+      "path": "static/ja/uiflow2/m5stickcplus2/program.md",
+      "lines": [
+        95,
+        99
+      ],
+      "summary": "WebTerminal で対象ポートへ接続し、Connected to Serial Port! の表示を確認する。",
+      "evidence_sha256": "5c8a72ce73239a7f6e13df97a835cfece9458ecf355a26b91716e0ef4fdc2774"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "example",
+      "q": "UiFlow2 里把设备的 MAC 发给同事了，昨天能用今天又不行，设备主人改了哪项权限会让分享失效？",
+      "path": "static/zh_CN/uiflow2/projects/device_share.md",
+      "lines": [
+        21,
+        31
+      ],
+      "summary": "按 MAC 分享需要 Public，切回私有会禁用已有分享。",
+      "evidence_sha256": "15cdf20cbc82b1d84df73ebf50676b6c7d74eb7af4cdf57aebd7eeb989cc9e23"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "example",
+      "q": "照 Arduino 例程给 Unit Fingerprint2 做自动录入，指纹编号和每次采样次数分别能填多大？",
+      "path": "static/zh_CN/arduino/projects/unit/unit_fingerprint2.md",
+      "lines": [
+        293,
+        294
+      ],
+      "summary": "编号从 0 到 99，每次录入允许采集 1 到 6 个样本。",
+      "evidence_sha256": "b0ab244539687ba4d058a1129073956414c5ac2e439c634ae6ccb848e3b1391c"
+    },
+    {
+      "lang": "en",
+      "category": "example",
+      "q": "I'm using a USB camera with Module LLM. In the YOLO11n example, how do I feed the camera task into the detector?",
+      "path": "static/en/stackflow/applications/cv/yolo11n_detection.md",
+      "lines": [
+        208,
+        215
+      ],
+      "summary": "Keep the camera setup work ID and use it as the input when setting up YOLO.",
+      "evidence_sha256": "6c1a0bd0599f62fea6627b372a93723f25f2c4014422f92a9a07ad02aeb302e7"
+    },
+    {
+      "lang": "en",
+      "category": "example",
+      "q": "My Tab5 dashboard shows the lights but can't switch them. Where do I grant it permission to perform Home Assistant actions?",
+      "path": "static/en/homeassistant/applications/dashboard/tab5_ha_hmi.md",
+      "lines": [
+        330,
+        335
+      ],
+      "summary": "Open Tab5 under ESPHome integration settings, enable permission to perform actions and submit.",
+      "evidence_sha256": "10529d9c463bfda0d912f1ad27ae7ae169d257b997b32460413cf9c6eb626d22"
+    },
+    {
+      "lang": "ja",
+      "category": "example",
+      "q": "UiFlow2 のカスタムフォントが容量を食います。固定ラベルに使う文字だけ取り込めますか？ 入れ忘れた文字は使えますか？",
+      "path": "static/ja/uiflow2/projects/font.md",
+      "lines": [
+        49,
+        51
+      ],
+      "summary": "Symbols に表示する文字を直接入力する。使う可能性のある文字はすべて含めておく。",
+      "evidence_sha256": "28cc964568ac9c44655808a4767d3445ec3f683f0f595f667781f1ab7b67a765"
+    },
+    {
+      "lang": "ja",
+      "category": "example",
+      "q": "Arduino の Chain IMU の例で加速度、角速度、温度のイベントを同時に使うとき、サンプルのしきい値はいくつですか？",
+      "path": "static/ja/arduino/projects/chain/chain_imu.md",
+      "lines": [
+        177,
+        177
+      ],
+      "summary": "加速度は 40 mg、角速度は 40 dps、温度範囲は 0〜30 ℃。",
+      "evidence_sha256": "4f88b6868fdbb977f72286ce4677b4fd51da9e9ada2f16e55bdb3beec0157e63"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "protocol",
+      "q": "SwitchC6 用 ESP-NOW，主机换了 Wi-Fi 信道后命令里哪一项也要改？按键广播只发一个信道吗？",
+      "path": "static/zh_CN/protocol/K140/ESP-NOW.md",
+      "lines": [
+        258,
+        260
+      ],
+      "summary": "同步修改 ch，主机与设备需要同信道。按键时会依次向 1 到 14 信道各发一包。",
+      "evidence_sha256": "827732c54a7356291f01dd87d441734dca2060688a22fbd38320e76319cc710f"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "protocol",
+      "q": "给 PbHub v1.1 写 I2C 驱动，ch5 是接着 ch4 从 0x90 排吗？最后一路的地址范围到底是多少？",
+      "path": "static/zh_CN/protocol/U041-B/I2C.md",
+      "lines": [
+        36,
+        36
+      ],
+      "summary": "ch5 使用 0xA0 至 0xAF，跳过 0x90 至 0x9F。",
+      "evidence_sha256": "a131826f38ca66392dd6c9171d6eb1fe0373ebb21c28ee1911dd1300d2c2b3fe"
+    },
+    {
+      "lang": "en",
+      "category": "protocol",
+      "q": "I'm parsing the Unit MQTT serial output. Which unsolicited AT messages distinguish lost network from a disconnected broker?",
+      "path": "static/en/protocol/U129/AT.md",
+      "lines": [
+        72,
+        73
+      ],
+      "summary": "NETUNCONNECT indicates network loss and MQUNCONNECT indicates a broker disconnect.",
+      "evidence_sha256": "347605673e47a953b88a7687e30a3d97304434576d69625475d553377967658b"
+    },
+    {
+      "lang": "en",
+      "category": "protocol",
+      "q": "For RoverC-Pro servo 2, which I2C registers hold the high and low bytes of the pulse width? I don't want to set an angle.",
+      "path": "static/en/protocol/K036-B/I2C.md",
+      "lines": [
+        107,
+        108
+      ],
+      "summary": "For servo 2 the high byte is at 0x22 and the low byte at 0x23.",
+      "evidence_sha256": "9254cdb2fd2bfa3cefc1cec6162bcb5573efd617dbe64d20913661323d15a511"
+    },
+    {
+      "lang": "ja",
+      "category": "protocol",
+      "q": "Unit ASR で left と turn left を区別したいです。UART に出てくるフレームのどこが変わりますか？",
+      "path": "static/ja/protocol/U194/UART.md",
+      "lines": [
+        37,
+        38
+      ],
+      "summary": "5 バイト中の中央が left では 03、turn left では 04。",
+      "evidence_sha256": "c02444e4a5838eb762600d00332ba086e695897c1322783f3fb1b0e5feb140e8"
+    },
+    {
+      "lang": "ja",
+      "category": "protocol",
+      "q": "CardKB2 のファームウェアのバージョンを I2C で確認したいです。デバイスとレジスタのアドレスはそれぞれいくつですか？",
+      "path": "static/ja/protocol/U215/I2C.md",
+      "lines": [
+        54,
+        54
+      ],
+      "summary": "デバイス 0x5F のレジスタ 0xF1 を読む。",
+      "evidence_sha256": "2ae36475eb2fa7deb5cfe1ba475123324576e5994826b0f839afe512c60aa3aa"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "download",
+      "q": "M1 的 Mac 上要装 CH9102 串口驱动，下载列表中哪个入口是给苹果芯片的？",
+      "path": "static/json/download.json",
+      "lines": [
+        96,
+        97
+      ],
+      "summary": "选择单列的 CH9102 MacOS (M1 Silicon) 链接。",
+      "evidence_sha256": "6d7d93cbc358d29a3d626134e9bac335f60916573a684a52c215e84569e4d64c"
+    },
+    {
+      "lang": "en",
+      "category": "download",
+      "q": "I want to run a local UIFlow 1 server on CM4Stack. Which Linux archive should I download for ARM?",
+      "path": "static/json/download.json",
+      "lines": [
+        48,
+        49
+      ],
+      "summary": "Choose the Linux arm Local Server tarball, which lists CM4Stack support.",
+      "evidence_sha256": "00b7ebf91a822c771fc06bb4b6c24219a643e3360584526f937bdf1d6bccd9cb"
+    },
+    {
+      "lang": "ja",
+      "category": "download",
+      "q": "TimerCAM を Android スマホから使いたいです。パソコン用のカメラツールと別に、アプリを入手できる場所はありますか？",
+      "path": "static/json/download.json",
+      "lines": [
+        152,
+        153
+      ],
+      "summary": "CameraTools 内の TimerCAM App Android に取得先がある。",
+      "evidence_sha256": "e195f1b4c07cdfd257cc72f86209a82560cccb0267fd2e64b230ce9954b8ed45"
+    },
+    {
+      "lang": "zh_CN",
+      "category": "negative",
+      "q": "EzData2 设备接入要改走 AMQP，官方给的交换机名和队列绑定规则是什么？",
+      "path": "static/zh_CN/guide/ezdata2/api.md",
+      "lines": [
+        5,
+        5
+      ],
+      "summary": "接入概述列出 MQTT 和 WebSocket。此快照没有 AMQP 标识，不能据此提供配置。",
+      "absent": "AMQP",
+      "evidence_sha256": "1e1ef3ebe022ae3181b6396508c90843815bb0eb734df440028b1db131da25e8"
+    },
+    {
+      "lang": "en",
+      "category": "negative",
+      "q": "Where can I download a native FreeBSD package of M5Burner? I need to install it without a compatibility layer.",
+      "path": "static/json/download.json",
+      "lines": [
+        59,
+        69
+      ],
+      "summary": "The download entries cover Windows, macOS and Linux. There is no FreeBSD reference in the snapshot.",
+      "absent": "FreeBSD",
+      "evidence_sha256": "e1d4df8770fb28a3bee9fa0c25b03dd0b01a95f60036eed802c75df00958bdd2"
+    },
+    {
+      "lang": "ja",
+      "category": "negative",
+      "q": "CardKB2 単体で MIDI 2.0 のノートを送るモードに切り替えたいです。設定用のレジスタはどれですか？",
+      "path": "static/ja/protocol/U215/I2C.md",
+      "lines": [
+        9,
+        13
+      ],
+      "summary": "基本表はキーの ASCII 読み取りを説明する。この資料群では MIDI 2.0 の設定を裏付けられない。",
+      "absent": "MIDI 2.0",
+      "evidence_sha256": "f2f883b3cd85c376bbf3350c3ec86380d2b6ceb4898bdecad15d0db855e2f0c0"
+    }
+  ]
+}
