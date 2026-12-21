@@ -1,0 +1,99 @@
+{
+  "by_query": {
+    "no_ocr_tokens": {
+      "first": 43,
+      "mrr": 0.48751,
+      "n": 121,
+      "top3": 70,
+      "top5": 75
+    },
+    "ocr_tokens": {
+      "first": 367,
+      "mrr": 0.78759,
+      "n": 535,
+      "top3": 468,
+      "top5": 484
+    },
+    "target_label_not_read": {
+      "first": 387,
+      "mrr": 0.72624,
+      "n": 627,
+      "top3": 512,
+      "top5": 531
+    },
+    "target_label_read": {
+      "first": 23,
+      "mrr": 0.86191,
+      "n": 29,
+      "top3": 26,
+      "top5": 28
+    }
+  },
+  "by_query_known_series": {
+    "no_ocr_tokens": {
+      "first": 59,
+      "mrr": 0.64319,
+      "n": 121,
+      "top3": 90,
+      "top5": 100
+    },
+    "ocr_tokens": {
+      "first": 398,
+      "mrr": 0.83712,
+      "n": 535,
+      "top3": 493,
+      "top5": 509
+    }
+  },
+  "dimensions": 768,
+  "gallery_sha256": "47acee1c453b0aaab98d086ad1987855c06d7018febb204449ffe3d53bba6d58",
+  "label_decisions": {
+    "ambiguous": 8,
+    "correct": 28,
+    "unknown": 585,
+    "wrong": 35
+  },
+  "methods": {
+    "image": {
+      "first": 410,
+      "gained_first": 0,
+      "lost_first": 0,
+      "mrr": 0.73224,
+      "n": 656,
+      "top3": 538,
+      "top5": 559
+    },
+    "label_then_image": {
+      "first": 395,
+      "gained_first": 6,
+      "lost_first": 21,
+      "mrr": 0.72065,
+      "n": 656,
+      "top3": 538,
+      "top5": 560
+    },
+    "ocr": {
+      "first": 256,
+      "gained_first": 43,
+      "lost_first": 197,
+      "mrr": 0.4702,
+      "n": 656,
+      "top3": 341,
+      "top5": 373
+    },
+    "rrf": {
+      "first": 342,
+      "gained_first": 30,
+      "lost_first": 98,
+      "mrr": 0.65505,
+      "n": 656,
+      "top3": 491,
+      "top5": 537
+    }
+  },
+  "model": "gemini-embedding-2",
+  "ocr": "Vision revision 3, accurate, en-US, no language correction",
+  "ocr_sha256": "151f17fd0404ce81fac712ac64005bbb5b25a296763c58e75d7207e76326c958",
+  "series_sha256": "b9747879229295dc29333bb6a23e661b1da4d8f987a363f70b02eae88ffdf136",
+  "unique_images": 1310
+}
