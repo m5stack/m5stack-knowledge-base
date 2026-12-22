@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import defaultdict
 
 from . import catalog, identity, knowledge, parsers, product_languages, titles
@@ -431,18 +432,14 @@ def table_rows(db, asset):
     """,
         (asset["asset_id"],),
     )
-    blocked = None
+    # Inspect all separators once, including those that lack a header
+    # association because a later table has a different number of columns.
+    dividers = list(product_languages.table_dividers(db, asset["asset_id"]))
     for row in rows:
-        # A second divider without a blank line is indexed as a data row.
-        # Nothing after it can borrow the first table's column labels.
-        if row[1] == blocked:
-            continue
-        if (cells := parsers.reference_cells(row[2])) and all(
-            parsers._DIVIDER.fullmatch(c) for c in cells
-        ):
-            blocked = row[1]
-            continue
-        yield row
+        line, header = row[:2]
+        i = bisect_left(dividers, header + 2)
+        if i == len(dividers) or dividers[i] > line + 1:
+            yield row
 
 
 def _column(db, asset, result, field, key, *, lines=None):
