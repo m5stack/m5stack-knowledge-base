@@ -246,6 +246,9 @@ Example | Value
     "q,bus,line",
     [
         ("M992 Set Speed", "UART", 7),
+        ("M992 UART 协议 Set Speed 0x61", "UART", 7),
+        ("M992 指令 Set Speed X mm 0x61", "UART", 7),
+        ("M992 UART 协议的 Mode 表里 Set I2C Address 0x30", "UART", 8),
         ("ProbePad 的 Mode 表里，Set Speed X mm 要怎么写？", "UART", 7),
         ("M992 UART Set I2C Address", "UART", 8),
         ("M992 UART 协议的 Mode 表里 Set I2C Address", "UART", 8),
@@ -280,6 +283,12 @@ def test_only_a_printed_command_with_its_own_parameters(commands, q, bus, line):
     "q",
     [
         "M992 AT+STEP 等待时间能设多少秒？",
+        "M992 UART 协议 Set Speed 0x6",
+        "M992 UART 协议 Set Speed 0x61 0x30",
+        "M992 I2C 协议 Set Speed 0x61",
+        "M992 UART 协议 寄存器 Set Speed 0x61",
+        "M992 UART 协议 指令 设置 RGB 值 77V",
+        "M992 UART 协议 寄存器 上传图像缓冲区数据",
         "M992 AT+STEPXYZ",
         "M992 CAN Set Speed",
         "M992 I2C Set I2C Address",

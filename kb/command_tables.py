@@ -212,7 +212,10 @@ def _labels(header, snippet):
             yield name.partition("(")[0].strip()
 
 
-def _rows(db, asset, phrases, foreign, section, declared):
+_TRAILING_OPCODE = re.compile(r"\s+(0x[a-f0-9]{1,8})\s*[?.。]?$", _FLAGS)
+
+
+def _rows(db, asset, phrases, foreign, section, declared, *, qualified=None):
     for line, _, text, header, heading in protocols.table_rows(db, asset):
         if section and re.sub(r"^[\d.]+\s+", "", fold(heading)) != section:
             continue
@@ -222,8 +225,16 @@ def _rows(db, asset, phrases, foreign, section, declared):
         cells = parsers.reference_cells(text)
         paired = protocols.paired_registers(headers, cells)
         labels = map(fold, cells[1::2]) if paired else _labels(header, text)
+        accepted = phrases
+        if qualified and not paired and not _REGISTER.intersection(headers):
+            # The entire printed opcode must match. A parameter, substring of
+            # a packet or value in a neighbouring register is not a command.
+            code, names = qualified
+            columns = [i for i, h in enumerate(headers) if h in _OPCODES and h != "数据 1"]
+            if len(columns) == 1 and len(cells) == len(headers) and fold(cells[columns[0]]) == code:
+                accepted = phrases | names
         for name in labels:
-            if name not in phrases or not foreign <= protocols._buses(name):
+            if name not in accepted or not foreign <= protocols._buses(name):
                 continue
             if titles.public_text(header):
                 yield line, name if paired else None
@@ -318,6 +329,7 @@ def lookup(store, assets, body):
                 product_languages._table_context(db, hit)
             return {**empty, "outcome": "found", "total": total, "results": hits}
         matches = {}
+        trailing = _TRAILING_OPCODE.search(rest)
         for asset in candidates:
             host = protocols._buses(fold(asset.get("title", "") + " " + asset["filename"]))
             # The transport before a section is mandatory even if its name
@@ -326,7 +338,13 @@ def lookup(store, assets, body):
                 continue
             foreign = buses - host
             labels = _phrases(rest, buses & host) if foreign else phrases
-            matches[asset["asset_id"]] = dict(_rows(db, asset, labels, foreign, section, declared))
+            qualified = None
+            if trailing:
+                head = rest[: trailing.start()]
+                qualified = (trailing[1], _phrases(head, buses & host))
+            matches[asset["asset_id"]] = dict(
+                _rows(db, asset, labels, foreign, section, declared, qualified=qualified)
+            )
         found = {a["asset_id"]: a for a in candidates if matches.get(a["asset_id"])}
         if not found:
             return empty if strict else None
