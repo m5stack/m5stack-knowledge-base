@@ -197,6 +197,10 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.pilot --preview -
 
 公开产品教程见[服务、教程和示例](CENTER-SYNC.md)。`python -m ops.center_sync` 负责准备、预览、审核后增量发布。首次导入完成且索引就绪后，可将 `docs-center` 追加到已开放的内网集合。已颁发的密钥保留原授权。升级后要同时运行新版 API 和解析 worker，确保教程进入独立的页面与段落索引。验证时先看 `kb center`，再运行[逐页清点与回读](../benchmarks/README.md#公开产品教程复验)。
 
+## 更新嵌软手册
+
+按[嵌软手册更新步骤](EMBEDDED-HANDBOOK.md)采集现行条款、复核脱敏副本和附件、核对在库手册。通过预览和固定摘要发布后，再开启 `embedded-handbook` 的读权限。可在 API 环境单独配置 `KB_HANDBOOK_ORIGIN` 指向内网原站，以便读者从未脱敏的公开条目回到对应章节。内网地址、审批材料和原件不进仓库。不要将本集合加入外部模型来源。
+
 ## 持续更新产品、UIFlow2 和附件
 
 同一批次先处理[产品页](PRODUCT-SYNC.md)，再从同一提交准备[内嵌协议、原图和 PDF](PRODUCT-MEDIA.md)。[UIFlow2 文档、Python 示例和积木工程](UIFLOW-SYNC.md)单独按版本维护。三条链路都要审核预览差异和预期摘要，发布后等解析任务完成，逐项核验并重跑预览。对删除、改名、同地址换文件、原来有文字的新 PDF 变为不可读等情况逐一复核。保持最后一次可用快照，禁止用不完整的扫描覆盖已有目录。

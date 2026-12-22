@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v3.5.2 · 内部试点**　[英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v3.6.0 · 内部试点**　[嵌软手册与规范](docs/EMBEDDED-HANDBOOK.md) · [英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
@@ -32,6 +32,7 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | 登录后只看到文件 | 点击右上角身份查看权限。个人密钥需要有对应集合的 `search` 才能查内容。点「管理」可切换管理员身份 |
 | 管理员 | 用管理密钥访问 `/#keys` 创建、轮换或撤销访问密钥。在 `/#retrieval` 查看模型、标题索引和 UTC 当日用量 |
 | 查内部服务和使用指南 | 访问 `/#center`，选择内部文档，按工具、任务或栏目查找，点「读正文」核对完整步骤 |
+| 核对设计流程和测试规范 | 访问 [嵌软手册](docs/EMBEDDED-HANDBOOK.md) 的 `/#handbook` 入口。按分类、审核状态和重点标记筛选，点开条款核对判定标准、原文行和适用范围 |
 | 查产品教程 | 访问 `/#tutorials`，按语言、用途和栏目查驱动、通信协议和示例 |
 | 对照英文和日文产品页 | 访问 `/#languages`，选择语言和系列。可用型号、原文关键词或完整文件路径定位 |
 | 接入 Agent | 访问 `/#agents` 检查当前工具、下载 Skill 和查看客户端配置。只读工具可独立找原件、读正文、查规格和检索知识 |

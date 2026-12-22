@@ -1,0 +1,91 @@
+# 嵌软手册与规范
+
+网页打开 `/#handbook`。先选流程与规范、测试标准、芯片与方案、参考资料、芯片手册或附图，再按关键词缩小范围。只想知道一条测试如何验收时，选「测试标准」，查看判定标准、适用范围、审核状态和原文。遇到同名测试、同一编号下的不同功能或不同芯片后缀，先确认对象。
+
+## Agent 如何核对一条规范
+
+用 [统一查询](QUERY.md) 的 HTTP 或 MCP 入口。全部例子都使用 `POST /api/v1/search` 或工具 `search`。
+
+| 任务 | 查询参数 |
+|---|---|
+| 查交接流程 | `{"q":"产测固件如何命名","collections":["embedded-handbook"],"filters":{"role":"procedure"},"retrieval":"local"}` |
+| 查一条已确认的判定标准 | `{"q":"触摸屏四角","criteria":{"status":"confirmed"},"context_chars":800}` |
+| 列重点测试项 | `{"criteria":{"important":true},"limit":100}` |
+| 核对某颗芯片的手册状态 | `{"q":"BMI270","collections":["embedded-handbook"],"filters":{"role":"chip"}}` |
+| 查看文档数、条款数与可用分类 | `{"mode":"catalog","collections":["embedded-handbook"]}` |
+
+- 审核状态沿用原站测试分类的标记。`confirmed` 表示已确认，`review` 表示待确认，`unreviewed` 表示待核对。后两种必须提示复核。重点标记属于单条测试项，`false` 只取非重点，省略时不限制。条件冲突时不能自行改查相反条件。
+- `criteria={}` 表示限定测试条款，保留全部状态。它只用于当前正文查询。指定集合时只填 `embedded-handbook`。不要和文件、规格事实或历史回读混用。返回的 `total` 可能大于所取条数。按 `catalog.facets.family` 分组，把具体值传给 `filters.family`，核对各组总数。跨组汇总前检查目录和索引版本。
+- 查看每条 `results[].citation` 中的 `doc_id`、`revision`、`asset_id`、`sha256`、`line_start` 与 `line_end`，连同 `handbook.test_id`、`handbook.status`、`handbook.important` 引用。条款顺序和简称都可能重复或变化。使用 `context_chars` 或按引用[回读原文](AGENT-SETUP.md)，别把相邻条款当成该项的条件。
+- 芯片记录里的 `handbook.manuals` 说明待补、型号不符、待复核或复用情况。只有看到 `handbook.attachments` 的具体绑定才可按授权取件。复用手册时保留目标集合和原件身份，`alias=true` 表示原站导出文件与库中原件字节不同。下载后检查目标摘要。附图若标为截断，请核对完整操作步骤。
+- `distribution_notice=intranet_only` 仅供内部查阅。`media.method=restricted` 不提供正文。只有当前文件明确声明 `pdf_preview`，才可按[物理页](PDF-PREVIEWS.md)取图。特定条款、附件信息和内部原文不发送给外部模型。请在处理内部问题时明确指定本地检索，不把答案、图片或凭据转发到外部。
+
+## 管理员如何准备更新
+
+采集和发布分开进行。以下示例从匹配服务版本的源代码目录运行。采集工作站需安装开发依赖，发布端使用服务的虚拟环境和同一套 `KB_HOME`、复核策略及来源配置。所有目录和摘要均由操作者从受控材料中指定。每一轮使用新的私有目录，原始副本、比较材料、审核文件、发布包和日志不得提交代码仓库。
+
+```sh
+umask 077
+python -m kb.handbook_source --origin "$KB_HANDBOOK_ORIGIN" --output "$ACQUISITION"
+```
+
+源地址只接受私网 IPv4 的 HTTP 或 HTTPS 站点根地址。采集器只读取约定的公开路径，先核对现行目录、启用状态和字段，再生成可审阅的 `handbook.json` 和内容对象。保留命令返回的 `sha256`。若源站正在更新，等目录稳定后在新目录重复采集并核对差异。原始工作表、外部链接和归档包不作为可下载附件发布。已退出目录的历史测试项不参与检索。
+
+在服务端执行下条命令，将输出的私有清单带回工作站。每次准备更新前重新导出，不能把此前的文件数或标题当成去重证据。
+
+```sh
+python -m ops.handbook_sync inventory > "$INVENTORY"
+```
+
+### 复核手册、插图和正文
+
+1. 核对型号、修订、原件摘要、分发许可及文件自身限制。相同字节优先复用授权目录中的现行原件。多处引用同一摘要时只选一个所有者。未知摘要、换版或无法证明等效的另存版本先停下复核。标题相同不能证明内容等同。
+2. 手册决定文件为 JSON 数组。每个摘要只有一条记录，字段为 `key`、`sha256`、`action`。字段取自当前采集清单。`new` 指定本次收录原件的唯一来源键，`revoke` 禁止该摘要继续作为来源或目标。`reference` 另需 `target_sha256` 和 `evidence`。后者的 `new`、`old` 分别来自 [fingerprint](../kb/manual_identity.py) 对新文件与拟复用原件的完整比对凭据。核对每个打印页、可复制正文、批注、权限和版本。证据不匹配时不建立别名。待补或型号不符的链接只能保留说明。
+3. 逐图解码核对内容和尺寸，注意截断、个人信息与访问配置。图片决定文件包含 `"decision":"lan_only"` 和按 SHA-256 索引的 `images`。每条含 `sha256`、`bytes`、`size`（宽高数组）、`status="approved"`、`scope="lan_only"` 和布尔值 `truncated`。两份审核文件的摘要放在包外，独立校验。
+4. 首次构建省略 `--previous`。后续更新从当前目录的 `catalog.source_rev` 取得上一版摘要。构建后人工复核将要发布的每个变更，逐行对照正文、表格、标题和附件，检查脱敏副本保留原文行号。自动筛查不能替代人工判断。
+
+```sh
+python -m ops.handbook_sync prepare "$ACQUISITION" "$BUNDLE" \
+  --acquisition "$ACQUISITION_SHA256" \
+  --approvals "$DECISIONS" --approval-sha256 "$DECISIONS_SHA256" \
+  --images "$IMAGES" --image-sha256 "$IMAGES_SHA256" \
+  --inventory "$INVENTORY" --previous "$PREVIOUS"
+```
+
+### 发布、验证与撤回
+
+向服务端转移已复核的发布包和手册决定文件。核对包的 `target`，保持采集原件与服务端隔离。新 PDF 逐份追加到现有审核清单，原有条目保持不变。按[复核策略](OPERATIONS.md)核对并绑定新策略。复核记录仅在同意对相应读者开放时才可标为 `approved` 或 `intranet_only`。不满足条件的文件暂不发布。先在恢复副本执行下列步骤。
+
+```sh
+python -m ops.handbook_sync preview "$BUNDLE" \
+  --approvals "$DECISIONS" --approval-sha256 "$DECISIONS_SHA256"
+```
+
+检查 `target`、`previous`、`changes`、`blocked`、角色数量和依赖摘要。用审核通过的那一轮 `preview_sha256` 执行发布。目标修订、当前手册、正文凭据和已审依赖任一变化都要重新核对。若有撤回，逐条确认后才可显式增加 `--allow-withdrawals`。正文、附件、来源引用、撤回和索引任务在同一事务中提交。读取索引由工作进程随后完成。
+
+```sh
+python -m ops.handbook_sync apply "$BUNDLE" \
+  --approvals "$DECISIONS" --approval-sha256 "$DECISIONS_SHA256" \
+  --expect "$PREVIEW_SHA256"
+python -m ops.handbook_sync preview "$BUNDLE" \
+  --approvals "$DECISIONS" --approval-sha256 "$DECISIONS_SHA256"
+```
+
+再次预览应无变更。没有常驻索引进程的恢复副本可执行 `python -m kb.cli worker --once`。核对目录版本、角色数量、审核状态和条款总数，逐项回读测试条件及附件。正文未获准的 PDF 和图片不会计入可检索正文数。核对完成后按需把 `embedded-handbook` 追加到 `KB_LAN_COLLECTIONS`。仅向已授权读者开放，重启相关服务后再次以真实读者身份检查。需要原站链接时，单独在 API 环境设置 `KB_HANDBOOK_ORIGIN`。脱敏条目不返回原站直达链接。
+
+如需预览，在有 PDF 渲染依赖的工作站将此版本附加到已核对的**纯产品**预览库。早期混合库不能作为下一次的产品基线。
+
+```sh
+python -m ops.pdf_previews handbook "$BUNDLE" "$COMBINED" \
+  --target "$TARGET" --review-file "$KB_PDF_REVIEW_FILE" \
+  --products "$PRODUCT_PREVIEWS" --products-sha256 "$PRODUCT_PREVIEWS_SHA256"
+python -m ops.pdf_previews verify "$COMBINED/previews.json" --sha256 "$COMBINED_SHA256"
+```
+
+按[预览部署流程](PDF-PREVIEWS.md)一起切换清单和摘要，检查产品与手册两条读取路径。禁止用旧图补新修订缺失的页面。
+
+### 产品文档后来收录了同一原件
+
+产品附件预览出现 `handbook_original` 时，先确定是否真的需要变更原件归属。仅重复提供下载时保留已有入口。若经审核要改由产品库管理，先把该摘要的决定改为 `handoff`，重建手册包并明确复核撤回。交接期间条目暂为待补，原件不能从该入口取用。产品侧重新预览并发布同一摘要后，再取最新清单重建手册包。引用会指向新的现行原件，仍需目标集合的独立权限。核对正文凭据、旧引用、页面预览和授权。
+
+`handbook_reexport` 表示将要发布的文件已通过逐页比对指向另一份现行原件。先核对已审别名、原站版本与目标记录，避免把重新导出当成更新。内容有变化时重新复核，保留历史修订。回退正文也要走新的预览与审核，不能回退当前授权清单或直接覆盖数据库。

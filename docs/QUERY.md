@@ -11,6 +11,9 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 查规格和说明 | `{"q":"CoreS3 的 Flash 多大"}` |
 | 查内部教程，顺便取上下文 | `{"q":"如何申请 API Key","collections":["internal-docs"],"context_chars":2400,"retrieval":"local"}` |
 | 查看内网快照、收录数及分类 | `{"mode":"catalog","collections":["internal-docs"]}` |
+| [查流程与规范](EMBEDDED-HANDBOOK.md) | `{"q":"产测固件如何命名","collections":["embedded-handbook"],"filters":{"role":"procedure"},"retrieval":"local"}` |
+| 查看已确认的测试条款 | `{"q":"触摸屏四角","criteria":{"status":"confirmed"},"context_chars":800}` |
+| 列出非重点项 | `{"criteria":{"important":false},"limit":100}` |
 | 从头浏览内部文档 | `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}` |
 | 查公开产品教程 | `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}` |
 | 核对[英日产品页](PRODUCT-LANGUAGES.md) | `{"q":"U153 英文和日文产品页"}` |
@@ -32,6 +35,12 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 - 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`。翻页时把 `files.next_cursor` 传给 `cursor`，保留原问题和所有限制。目录变更后如遇 409，重新搜索。
 - 同次请求中的 `files` 可带独立的 `collections`、`filters` 和 `limit`。省略集合与上限时沿用外层值。文件过滤条件独立填写。两个分支必须都获授权，任何分支被拒时整次调用失败。旧接口和独立工具继续可用。
 - 内部文档、公开产品教程、文件和固定修订回读都走本地。混合产品问题中出现可见的内部应用名称时，也会尽量在本机处理。名称识别不能代替保密判断。涉及内部信息时主动指定 `retrieval="local"` 并选择对应集合。目录和引用里的链接属于资料，不能将密钥或 Cookie 随链接发送。
+
+## 核对嵌软规范
+
+一般问题直接提问。要限定来源，用 `collections=["embedded-handbook"]`。只查测试条款时传 `criteria={}`，无需填写 `q`。审核状态属于测试分类，重点标记属于单条测试项。两项约束必须落到同一条证据。`confirmed`、`review`、`unreviewed` 分别表示已确认、待确认、待核对。指定状态不会自动放宽到其他状态。没有合适条款时，请保留空结果或澄清提示。
+
+用 `{"mode":"catalog","collections":["embedded-handbook"]}` 查看文档数和条款数。若 `total` 超过返回条数，按 `catalog.facets.family` 中的分类填写 `filters.family` 分组查询。引用请保留 `citation.handbook.test_id`、版本与原文行，不能仅凭可能重名的编号判断。对照 [来源、状态和附件权限](EMBEDDED-HANDBOOK.md) 后再用作验收依据。
 
 ## 回读附件和示例
 
@@ -128,6 +137,9 @@ uv run kb query 'K128 原理图'
 uv run kb query 'CoreS3 的 Flash 多大，再给我 K128 的原理图'
 uv run kb query '如何申请 API Key' --collection internal-docs --retrieval local
 uv run kb center --internal --mcp
+uv run kb center --handbook --mcp
+uv run kb query '触摸屏四角' --criteria-status confirmed --retrieval local
+uv run kb query --criteria --important --limit 20 --mcp
 ```
 
 ```sh
