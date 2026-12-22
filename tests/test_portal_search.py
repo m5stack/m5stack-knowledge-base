@@ -1040,6 +1040,72 @@ def test_existing_item_guides_excerpt_selection_without_adding_unrelated_tools(d
     assert not portal.search(db, [doc], q.replace("StagePad", "BirchPad"), 3)["results"]
 
 
+def test_equal_coverage_prefers_the_task_over_repeating_the_application(db):
+    app = add(
+        db,
+        "order.md",
+        "CloudSlate 报表导出",
+        "CloudSlate 报表 issueCount 值列于配置。\n\n导出 issueCount 时，循环不能立即重试。",
+    )
+    q = "CloudSlate 报表导出，issueCount 会让循环停止吗？"
+    _paired_excerpt(db, [app], q, app, 5)
+    _paired_excerpt(db, [app], "CloudSlate 报表导出 issueCount", app, 3)
+    assert not portal.search(db, [app], q.replace("issueCount", "jobCount"), 1)["results"]
+
+
+@pytest.mark.parametrize("host", ["笔记本", "电脑"])
+def test_host_dependency_is_distinct_from_the_paired_client(db, host):
+    setup = "手机配对之后，OrbitRelay 在手机显示图标。"
+    instruction = f"OrbitRelay 在{host}保持运行时才会转发提醒消息。"
+    app = add(db, "relay.md", "OrbitRelay 消息", setup + "\n\n" + instruction)
+    mobile = add(db, "mobile.md", "OrbitRelay 手机", setup)
+    q = f"手机已经完成 OrbitRelay 配对，办公{host}休眠后为什么没有提醒消息？"
+    _paired_excerpt(db, [app], q, app, 5)
+    assert not portal.search(db, [mobile], q, 1)["results"]
+    _paired_excerpt(db, [app], "OrbitRelay 手机配对后会显示图标吗？", app, 3)
+    unrelated = add(
+        db,
+        "other.md",
+        "OrbitRelay 消息",
+        setup + f"\n\nOrbitRelay 在办公{host}运行时可开启控制台。",
+    )
+    assert not portal.search(db, [unrelated], q, 1)["results"]
+
+
+def test_host_state_cannot_be_substituted_for_a_hardware_question(db):
+    page = add(
+        db,
+        "host.md",
+        "OrbitRelay 消息",
+        "OrbitRelay 在电脑运行，CoreS3 只能转发消息。",
+    )
+    q = "手机已经完成 OrbitRelay 配对，办公电脑关机时 CoreS3 消息寄存器地址？"
+    assert not _with_passages(db, [page], q)
+    assert not portal.search(db, [page], q, 1)["results"]
+
+
+def test_a_request_for_permission_prefers_instructions_about_that_action(db):
+    app = add(
+        db,
+        "release.md",
+        "InkDesk 项目出图",
+        "## 提交成果\n\n提交成果时，列出项目、出图和底稿。"
+        "\n\n不要把项目底稿作为交付物，先生成最终版本。",
+        aliases=["底稿"],
+    )
+    q = "InkDesk 提交成果时用项目底稿可行吗？"
+    _paired_excerpt(db, [app], q, app, 7)
+    _paired_excerpt(db, [app], "InkDesk 提交成果要列出什么？", app, 5)
+    other = add(
+        db,
+        "extra.md",
+        "InkDesk 项目出图",
+        "## 提交成果\n\n提交成果时，列出项目、出图和底稿。\n\n归档项目底稿。不要上传个人照片。",
+        aliases=["底稿"],
+    )
+    _paired_excerpt(db, [other], q, other, 5)
+
+
 def test_reusable_workflow_ends_with_its_verification_section(db):
     app = add(
         db,

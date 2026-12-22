@@ -193,6 +193,13 @@ _SHARED = frozenset(
 )
 _IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII)
 _CLIENTS = {"桌面", "网页", "手机", "命令行"}
+_RUNTIME = {"运行", "开机", "关机", "在线", "离线", "休眠", "断开", "重启", "退出", "断网"}
+_HOST_STATE = re.compile(
+    r"(电脑|笔记本|主机|服务器|\bpc\b).{0,6}?(?:" + "|".join(sorted(_RUNTIME)) + r")(?:以后|后|时)?",
+    re.ASCII,
+)
+_ADVICE = re.compile(r"(?:可行|合适|允许|妥当|可以)[吗么][?。]?$|是否(?:可以|合适|允许)")
+_RESTRICTIONS = {"不要", "不得", "禁止", "不能", "不可", "避免", "必须"}
 _SYSTEMS = {"macos", "windows", "linux", "android", "ios"}
 _INTERFACES = {"api", "mcp", "sdk", "http", "https"}
 _COPIES = {"离线", "镜像", "同步", "缓存", "快照", "备份", "副本"}
@@ -721,6 +728,7 @@ class _Query:
         self.anchor = set()
         self.context = {part for group in _CONTEXT.findall(self.raw) for part in group if part}
         clauses = re.split(r"[,。;?]\s*", self.raw.rstrip("。?"))
+        self.advice = bool(_ADVICE.search(clauses[-1]))
         self.checks = set(_CHECKS.findall(clauses[-1]))
         self.list_item = m[1].strip() if (m := _LIST_ITEM.search(self.raw)) else ""
         # Units and decimal fragments aren't additional applications. The
@@ -796,8 +804,24 @@ class _Query:
             self.required.add("知识库")
         self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
         variants = self.words
+        # A paired client can be the premise while the question concerns
+        # the host. Require its state and the affected action together.
+        self.host = None
+        if (
+            self.names
+            and len(clauses) > 1
+            and "手机" in variants
+            and (host := _HOST_STATE.search(clauses[-1]))
+            and not _terms(clauses[-1]) & _CLIENTS
+            and not (_HARDWARE.search(self.raw) or center_search._INTERFACE.search(self.raw))
+            and not any(center_search._BOARD.fullmatch(w) for w in self.names)
+        ):
+            effect = _terms(_NOISE.sub(" ", clauses[-1][host.end() :])) - _COMMON - self.names
+            if effect:
+                self.host = (_terms(host[1]), effect)
+                variants = variants - {"手机"}
         if _WEB_OBJECT.search(text) and "网页" not in _terms(_WEB_OBJECT.sub(" ", text)):
-            variants = self.words - {"网页"}
+            variants = variants - {"网页"}
         self.variants = [
             (variants & group, group - variants) for group in (_CLIENTS, _SYSTEMS) if variants & group
         ]
@@ -839,6 +863,10 @@ class _Query:
             return None
         if self.provider and not _PROVIDER.search(fold(page.asset.get("title"))):
             return None
+        if self.host:
+            device, effect = self.host
+            if not (device <= body and self.names & body and _RUNTIME & body and effect & body):
+                return None
         matched = self.words & evidence
         missing = self.required - evidence
         if not matched:
@@ -1428,7 +1456,24 @@ def _rank(db, query):
         tail = not bare, weight, -start
         best[sid] = max(best.get(sid, ()), (*score, *tail))
         literal = query.fields and query.fields.intersection(fields)
-        focus = bool(literal or query.context & body)
+        rule = False
+        if (
+            query.advice
+            and not (query.fields or query.context)
+            and query.names & page.names
+            and _RESTRICTIONS & body
+            and len((query.actions & body) - heading) >= 2
+        ):
+            # A warning about another action elsewhere in a checklist does
+            # not answer whether the user should perform this one.
+            if isinstance(row, Hit):
+                row = row.read(db, page.asset)
+            rule = any(
+                _RESTRICTIONS & (words := _terms(sentence))
+                and len((query.actions & words) - heading) >= 2
+                for sentence in re.split(r"[。;；?!！？\n]", row["snippet"])
+            )
+        focus = bool(literal or query.context & body or rule)
         # Prefer the actual command, contact or scope over a paragraph which
         # merely repeats the section heading, and avoid a footer of links.
         action = bool(
@@ -1466,6 +1511,7 @@ def _rank(db, query):
             bool(item),
             score[1] + 2 * focus + instruction + 6 * action - 4 * (query.library and hints.links),
             *score[2:],
+            len(query.names) > 1 and bool((query.actions & body) - page.labels),
             len(query.names) > 1 and query.names <= body,
             query.library and not bare,
             -start if query.library else 0,
