@@ -116,6 +116,35 @@ def _feature_question(q):
     )
 
 
+_WIRE_FIELD = re.compile(
+    r"(?:串口|数据|应答|响应|返回|回复|接收|发送|协议|上报|指令)(?:数据)?(?:包|帧)|"
+    r"寄存器|字节|回包|帧头|帧尾|返回码|指令码|0x[\da-f]+|at\+|"
+    r"\b(?:packet|payload|frame|byte|register|opcode)\b",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _visible_packet(store, db, allowed, body):
+    # Phrases like “怎么判断” and “check” can describe decoding a packet.
+    # Only a specific visible protocol can take precedence over this weak cue.
+    from . import media, protocol_context
+    from .files import by_collection
+    from .retrieval import ready
+
+    if (
+        media.PROTOCOLS not in allowed
+        or body.include_history
+        or not _WIRE_FIELD.search(body.q)
+        or re.search(
+            r"测试|抽检|怎么测|检查项|复测|\btest(?:s|ing)?\b", body.q, re.IGNORECASE | re.ASCII
+        )
+        or not protocol_context.possible(body.q)
+    ):
+        return False
+    pages = by_collection(store, db, [media.PROTOCOLS], indexed=True)
+    return protocol_context.subject([p for p in pages if ready(p)], body.q) is not None
+
+
 def preferred(store, db, allowed, body):
     """Weak 'check' hints must not displace an authorized, named product."""
     if HANDBOOK not in allowed:
@@ -157,8 +186,11 @@ def preferred(store, db, allowed, body):
         or body.filters
         or (private(body.q) and not _feature_question(body.q))
         or _EXPLICIT.search(body.q)
-        or "products-docs" not in allowed
     ):
+        return True
+    if _visible_packet(store, db, allowed, body):
+        return False
+    if "products-docs" not in allowed:
         return True
     from .catalog import names_in_query
     from .files import by_collection

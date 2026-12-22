@@ -326,9 +326,17 @@ def _mode_definition(text, available, selected):
         return
 
 
-def lookup(store, current, body):
-    target = protocol_identity.resolve(current, body.q)
+def subject(current, text):
+    """Resolve the scope of a passage question before inspecting any protocol text."""
+    target = protocol_identity.resolve(current, text)
     if not target or not _specific(target.rest) or len(target.assets) > 6:
+        return None
+    return target
+
+
+def lookup(store, current, body):
+    target = subject(current, body.q)
+    if not target:
         return None
     filters = {**target.filters, **body.filters}
     if any(not catalog._equal(k, filters[k], v) for k, v in target.filters.items()):
