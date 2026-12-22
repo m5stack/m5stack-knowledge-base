@@ -37,6 +37,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 
 - 查测试条款用 `{"q":"触摸屏四角","criteria":{"status":"confirmed"},"context_chars":800}`。用 `criteria={}` 包含全部状态。只看重点用 `important=true`，明确排除用 `false`。条件须在同一条款成立。浏览分类可用 `{"mode":"catalog","collections":["embedded-handbook"]}`，从 `catalog.facets.family` 选分类，传入 `filters.family` 分别查询，注意 `total` 和返回条数。
 - 核实 `citation.handbook` 的 `scope`、`test_id`、`revision`、`important` 和 `status`。审核状态表示测试分类的确认进度。标明 `confirmed` 已确认、`review` 待确认或 `unreviewed` 待核对。不能据此断言某产品、样机或批次通过了测试。引用标准时保留前置条件、动作、数值、单位、例外和判定依据。回读整页时只采用该引用行范围内的判定标准。
+- 合读多条依据时用 `limit=5` 起查，例如 `{"q":"Grove 两个供电方向分别怎么验","criteria":{},"limit":5,"retrieval":"local"}`。输入和输出、检测事件和反复操作、装配前后各自引用。核对字段、方向、单位和不等号。条件按项目确认书执行时，缺确认书就标明缺失。不要把示例或建议值写成门限。
 - 同一代号可能有多个适用范围。遇到歧义先列候选再核对差异。待补、错配、待复核的手册不能用于补全参数。核对附件用 `handbook.attachments` 的资产和版本，复用手册按目标原件的 SHA-256 查验。`intranet_only` 内容仅供内网查阅，`truncated` 图片可能缺失步骤。
 - 原站没有原件时，`handbook.catalog_matches` 提供产品库中按文件名或型号找到的候选。须核对原件、型号后缀和修订版，保留待复核提示及独立引用。即使名称一致也不能认定两份文件相同。功耗台架的工具说明属参考资料，默认门限不能代替产品验收标准。
 

@@ -43,6 +43,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 一般问题直接提问。要限定来源，用 `collections=["embedded-handbook"]`。只查测试条款时传 `criteria={}`，无需填写 `q`。审核状态属于测试分类，重点标记属于单条测试项。两项约束必须落到同一条证据。`confirmed`、`review`、`unreviewed` 分别表示已确认、待确认、待核对。指定状态不会自动放宽到其他状态。没有合适条款时，请保留空结果或澄清提示。
 
+复合问题可用 `{"q":"Grove 两个供电方向分别怎么验","criteria":{},"limit":5,"retrieval":"local"}`。检查每个方向的依据，缺少一项就把它标为证据不足。若 `outcome="ambiguous"`，先读 `clarification` 并确认适用对象。详见[怎样核对数值和范围](EMBEDDED-HANDBOOK.md#核对两个操作和数值条件)。
+
 用 `{"mode":"catalog","collections":["embedded-handbook"]}` 查看文档数和条款数。若 `total` 超过返回条数，按 `catalog.facets.family` 中的分类填写 `filters.family` 分组查询。引用请保留 `citation.handbook.test_id`、版本与原文行，不能仅凭可能重名的编号判断。对照 [来源、状态和附件权限](EMBEDDED-HANDBOOK.md) 后再用作验收依据。
 
 ## 回读附件和示例
