@@ -716,15 +716,16 @@ def operation_focus(db, assets, q):
         a["collection"] == "uiflow2-docs" or a.get("role") == "license" for a in assets.values()
     ):
         return None
-    if not _VERSION.search(q) and not re.search(r"[\u3400-\u9fff]", q):
+    # An explicitly restricted API collection is already unambiguous. The
+    # cross-collection router still requires the UIFlow2 marker in explicit().
+    marker = _VERSION.search(q)
+    named = marker or (
+        not _RELEASE.search(q) and all(a["collection"] == "uiflow2-docs" for a in assets.values())
+    )
+    if not marker and not re.search(r"[\u3400-\u9fff]", q) and not (named and uiflow_lookup.intent(q)):
         return None
     text = _VERSION.sub(" ", q)
     op = _operation(text)
-    # An explicitly restricted API collection is already unambiguous. The
-    # cross-collection router still requires the UIFlow2 marker in explicit().
-    named = _VERSION.search(q) or (
-        not _RELEASE.search(q) and all(a["collection"] == "uiflow2-docs" for a in assets.values())
-    )
     if named and not _CALL.fullmatch(_wrapper(text.strip().rstrip("?。!"))):
         req = uiflow_methods.request(text)
         hardware = op and (op.actions or op.literal or op.key) and not (req and req.family == "m5ui")

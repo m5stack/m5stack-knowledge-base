@@ -15,6 +15,7 @@ from .uiflow_methods import _EXCLUDE, _HEADING, _WIDGET, _WIDGETS, MethodFocus
 
 _NAME = re.compile(r"[a-z0-9]+(?:[_.+-][a-z0-9]+)*\+*", re.ASCII)
 _ACCESSORIES = {"unit", "module", "hat", "base", "cap", "chain", "stamp"}
+_EDITIONS = {"pro", "plus", "mini", "adv", "lite", "max", "+"}
 _EXTENSION = re.compile(
     r"\b(?:unit|module|hat|base|cap|chain|stamp)\b|(?<=[a-z0-9])(?:unit|module|hat|base|cap|chain)\b"
     r"|\b(?:unit|module|hat|base|cap|chain|stamp)(?=[a-z0-9_])",
@@ -25,7 +26,10 @@ _BLOCK = re.compile(
     r"数据表|说明书|使用说明|上手|用途|有什么用|工程|例子|画册|尺寸图|实物图|配图|产品图|下载|示例|"
     r"服务(?:端|器)?(?:的)?(?:地址|端口|网址|链接)|"
     r"普通版|标准版|加强版|旧版|新版|增强版|专业版|改进版|"
-    r"\b(?:examples?|files?|support|supported|installation|downloads?|tutorials?|schematics?)\b|"
+    r"\b(?:examples?|files?|support|supported|installation|downloads?|tutorials?|schematics?|external|"
+    r"guides?|get(?:ting)? started|docs?|documentation|pinouts?|compatible|wiring|specifications?|"
+    r"datasheets?|dimensions?|prices?|product (?:pictures?|photos?|images?)|diagrams?|pcb|3d models?|"
+    r"portal|credentials?|api keys?|website|service (?:url|address|port))\b|"
     r"\.[a-z_]\w*\s*\(|\.(?:pdf|step|stp|dwg|png|gif|jpg|webp|zip|json|bin|h|cpp)\b",
     re.ASCII,
 )
@@ -49,18 +53,23 @@ _CONTROLS = {name for name, _ in (*_WIDGETS, *_WIDGET_NAMES)}
 
 
 def intent(text):
-    """Only mixed-language questions with a name and an operation are eligible."""
-    if not 2 <= len(text) <= 180 or not re.search(r"[\u3400-\u9fff]", text):
+    """Require an operation question. The caller supplies the explicit UIFlow scope."""
+    if not 2 <= len(text) <= 180:
+        return False
+    english = not re.search(r"[\u3400-\u9fff]", text)
+    if english and not terms.english_request(text, component=component(text)):
         return False
     text = fold(text)
     safe = text.replace("服务器", "").replace("服务端", "").replace("固件版本", "")
+    if english:
+        safe = re.sub(r"\b(?:firmware version|sample rate)\b", "", safe, flags=re.ASCII)
     if (
         _BLOCK.search(text)
         or _EXCLUDE.search(safe)
         or (re.search("开机|关机", text) and not component(text))
     ):
         return False
-    return bool(terms.asked(text) and re.search(r"[a-z][\w.+-]+", text, re.ASCII))
+    return bool((english or terms.asked(text)) and re.search(r"[a-z][\w.+-]+", text, re.ASCII))
 
 
 def component(text):
@@ -122,7 +131,7 @@ def _spans(text):
             yield _compact(value.replace("的", "")), a.start(), b.end()
 
 
-def _by_class(db, allowed, text, min_length):
+def _by_class(db, allowed, text, min_length, exact):
     """For names different from the page's title, require the actual class in a heading."""
     names = {
         m[0]
@@ -130,6 +139,10 @@ def _by_class(db, allowed, text, min_length):
         if len(_compact(m[0])) > min_length and re.fullmatch(r"[a-z][\w.]{2,64}", m[0], re.ASCII)
     }
     names -= {"uiflow", "api", "m5ui", "micropython", "m5stack", "lvgl", *_ACCESSORIES}
+    if names & exact:
+        names &= exact
+    if len(names) > 4:
+        names = terms.class_terms(names)
     if not 1 <= len(names) <= 4:
         return []
     tokens = {re.sub(r"[._]+", " ", word) for word in names}
@@ -151,8 +164,10 @@ def _by_class(db, allowed, text, min_length):
     return sorted(hits)
 
 
-def _targets(db, assets, text):
-    names = {v: (start, end) for v, start, end in _spans(text)}
+def _targets(db, assets, text, exact=frozenset()):
+    names = defaultdict(list)
+    for name, start, end in _spans(text):
+        names[name].append((start, end))
     widget = _WIDGET.search(text)
     allowed = {
         sid: a
@@ -171,14 +186,17 @@ def _targets(db, assets, text):
                 by_title[name].append(sid)
 
     def without(name):
-        start, end = names[name]
-        return re.sub(r"\bclass\s+$", "", text[:start], flags=re.ASCII) + " " + text[end:]
+        rest = text
+        for start, end in reversed(names[name]):
+            prefix = re.sub(r"\bclass\s+$", "", rest[:start], flags=re.ASCII)
+            rest = prefix + " " + rest[end:]
+        return rest
 
     # A bus in the question can also be the title of an unrelated hardware
     # page. Give a longer, explicitly declared class the chance to disambiguate.
     best = max(map(len, by_title), default=0)
     result = []
-    for sid, owner in _by_class(db, allowed, text, best):
+    for sid, owner in _by_class(db, allowed, text, best, exact):
         result.append((sid, owner, without(_compact(owner))))
     if result:
         return result
@@ -189,7 +207,24 @@ def _targets(db, assets, text):
     return [(sid, "", without(name)) for sid in by_title[name]]
 
 
-def _declared_driver(asset, rows):
+def _page_title(asset, rows):
+    # A code comment can begin with "# " too. Only accept the title when
+    # the parser set that very heading, not a comment under another section.
+    headings = [
+        r["heading"]
+        for r in rows
+        if r["snippet"].startswith("# ") and r["snippet"].partition("\n")[0][2:] == r["heading"]
+    ]
+    if len(headings) != 1:
+        return ""
+    title = re.split(r"\s+·", asset.get("subject") or "")[0]
+    label = headings[0]
+    if asset.get("locale") == "zh_CN":
+        label = label.removesuffix(" · 中文译文摘录")
+    return title if fold(label) == fold(title) else ""
+
+
+def _declared_driver(asset, rows, title):
     """One published product page can use a differently named driver.
 
     Never export that association as a new searchable product alias. Require
@@ -197,15 +232,11 @@ def _declared_driver(asset, rows):
     identical title words and numbers within this page.
     """
     family = asset.get("family")
-    if family not in _ACCESSORIES:
+    if not title:
         return ""
-    title = re.split(r"\s+·", asset.get("subject") or "")[0]
-    headings = [r["heading"] for r in rows if r["snippet"].startswith("# ")]
-    if len(headings) != 1:
-        return ""
-    translated = asset.get("locale") == "zh_CN" and headings[0].endswith(" · 中文译文摘录")
-    if fold(headings[0].removesuffix(" · 中文译文摘录") if translated else headings[0]) != fold(title):
-        return ""
+    translated = asset.get("locale") == "zh_CN" and any(
+        r["snippet"].startswith("# ") and r["heading"].endswith(" · 中文译文摘录") for r in rows
+    )
     owners = {
         m[1]
         for r in rows
@@ -220,18 +251,23 @@ def _declared_driver(asset, rows):
     # Only compare the source page and its own class spelling. Never use
     # this normalization to match a requested hardware version.
     title = re.sub(r"(?i)(v\d+)\.0\b", r"\1", title)
+    version = re.search(r"v\d+\.\d", title, re.IGNORECASE)
+    title = re.sub(r"(?<=\d)\.(?=\d)", "", title)
     actual, requested = terms.name_parts(owner), terms.name_parts(title)
-    if {owner, "class " + owner}.intersection(labels) and sorted(actual) == sorted(requested):
+    if (
+        not version
+        and {owner, "class " + owner}.intersection(labels)
+        and sorted(actual) == sorted(requested)
+    ):
         return owner
     if (not translated and "class " + owner not in labels) or family not in actual:
         return ""
-    editions = {"pro", "plus", "mini", "adv", "lite", "max", "+"}
-    if set(actual) & editions != set(requested) & editions:
+    if set(actual) & _EDITIONS != set(requested) & _EDITIONS:
         return ""
-    common = (set(actual) & set(requested)) - editions - _ACCESSORIES
+    common = (set(actual) & set(requested)) - _EDITIONS - _ACCESSORIES
     if not any(part.isalpha() and len(part) >= 3 for part in common):
         return ""
-    model = re.findall(r"\d+", re.sub(r"(?<=\d)\.(?=\d)", "", title))
+    model = re.findall(r"\d+", title)
     if model and model != re.findall(r"\d+", owner):
         return ""
     if bool(re.search(r"v\d", owner, re.IGNORECASE)) != bool(re.search(r"v\d", title, re.IGNORECASE)):
@@ -245,6 +281,46 @@ def _declared_driver(asset, rows):
     if constructors == {owner}:
         return owner
     return ""
+
+
+def _introduced(owner, asset, classes, intro):
+    """A cross-reference or a compatible device is not a driver declaration."""
+    family = asset.get("family")
+    label = _compact(fold(owner))
+    title = asset["subject"]
+    parts, driver = set(terms.name_parts(title)), set(terms.name_parts(owner))
+    if parts & _EDITIONS != driver & _EDITIONS or re.findall(r"\d+", title) != re.findall(
+        r"\d+", owner
+    ):
+        return False
+    if re.search(r"\b(?:not|unsupported|instead)\b|不支持|不兼容", intro, re.ASCII):
+        return False
+    if classes == {label} and label.startswith(family):
+        title_words = set(_NAME.findall(fold(title)))
+        for paragraph in intro.splitlines():
+            introduction = _NAME.findall(paragraph)
+            if introduction and introduction[0] == label and title_words <= set(introduction[1:]):
+                return True
+    if not label.endswith(family) or not any(
+        word in label.removesuffix(family) for word in parts - _ACCESSORIES if len(word) >= 3
+    ):
+        return False
+    identifiers = {w for w in driver if w.isalpha() and len(w) > 1} - _ACCESSORIES
+    for name, start, end in _spans(intro):
+        if name != label:
+            continue
+        before, after = intro[:start].strip(), intro[end:].strip()
+        if (
+            before in {"", "the"}
+            and identifiers <= parts
+            and re.match(r"(?:类|class\b)", after, re.ASCII)
+        ):
+            return True
+        if re.fullmatch(r"(?:this is the )?driver(?: library)? (?:of|for)", before):
+            return True
+        if before == "这是" and re.match("的驱动(?:程序)?库", after):
+            return True
+    return False
 
 
 def _scope(owner, asset, named, rest, classes, intro):
@@ -271,20 +347,18 @@ def _scope(owner, asset, named, rest, classes, intro):
         return rest[:start] + " " + rest[end:]
     if family not in _ACCESSORIES:
         return rest
-    if label in aliases or label.removesuffix(family) in aliases:
+    if (
+        label in aliases
+        or label.removesuffix(family) in aliases
+        or (len(label) >= 3 and label + family in aliases)
+    ):
         return rest
     # A versioned heading may document an unversioned class; only this
     # exact version can use it. Never derive another product from its name.
     for name in aliases:
         if re.sub(r"v\d+(?:\.\d+)*", "", name) == label:
             return rest
-    if label in classes and len(classes) == 1 and label.startswith(family):
-        title_words = set(_NAME.findall(fold(asset["subject"])))
-        for paragraph in intro.splitlines():
-            introduction = _NAME.findall(paragraph)
-            if introduction and introduction[0] == label and title_words <= set(introduction[1:]):
-                return rest
-    if label.endswith(family) and label in {name for name, _, _ in _spans(intro)}:
+    if _introduced(owner, asset, classes, intro):
         return rest
     return None
 
@@ -306,13 +380,36 @@ def _declarations(db, sid, asset, named, rest):
     classes = {
         _compact(fold(m[1])) for r in rows if (m := re.match(r"^class (\w+)\b", r["heading"], re.ASCII))
     }
-    driver = "" if named else _declared_driver(asset, rows)
+    family = asset.get("family")
+    title = _page_title(asset, rows) if not named and family in _ACCESSORIES else ""
+    driver = _declared_driver(asset, rows, title)
+    # Some product references explicitly document an inherited API. Only a
+    # direct, single-base declaration on the requested product page can link
+    # those sections. A shared stem or another page cannot provide the link.
+    inherited = set()
+    overridden = set()
+    if title:
+        labels = _titles(family, title)
+        bases = {r["heading"] for r in rows if r["snippet"].startswith("## ")}
+        parents = {
+            (m[1], m[2])
+            for heading in bases
+            if (m := re.fullmatch(r"class (\w+)\((\w+)\)", heading, re.ASCII))
+            and {fold(m[1]), fold(m[1]) + family} & labels
+            and "class " + m[2] in bases
+        }
+        if len(parents) == 1:
+            child, parent = parents.pop()
+            inherited.add(parent)
+            overridden = {m[2] for r in rows if (m := _HEADING.match(r["heading"])) and m[1] == child}
     needs = {}
     for heading, section in groupby(rows, key=lambda r: r["heading"]):
         title, *body = section
         if not title["snippet"].startswith("### ") or not (decl := _HEADING.match(heading)):
             continue
         owner, leaf = decl.groups()
+        if owner in inherited and leaf in overridden:
+            continue
         if leaf.startswith("_") or leaf.isupper() or leaf.istitle():
             continue
         if not owner:
@@ -321,7 +418,7 @@ def _declarations(db, sid, asset, named, rest):
             owner = ""
         if owner not in needs:
             question = _scope(owner, asset, named, rest, classes, intro)
-            if question is None and driver and owner == driver:
+            if question is None and ((driver and owner == driver) or owner in inherited):
                 question = rest
             needs[owner] = terms.need(question) if question is not None else None
         if not (need := needs[owner]):
@@ -339,6 +436,19 @@ def _declarations(db, sid, asset, named, rest):
         strength = None
         if not re.search(r"placeholder|not implemented|not supported|不支持|未实现", fold(prose)):
             strength = terms.score(need, leaf, prose, owner, intro)
+            if strength is None and need.verb == "get" and not terms.conflict(leaf, prose):
+                # A declared return can specify the representation omitted
+                # from the opening prose. Cite that very line, never a sample.
+                for detail in body:
+                    if re.match(
+                        r"^-\s*(?:returns?|rtype|返回值?)(?:\s+type)?\s*[:：]",
+                        detail["snippet"],
+                        re.IGNORECASE,
+                    ):
+                        strength = terms.score(need, leaf, prose, owner, intro, detail["snippet"])
+                        if strength is not None:
+                            explanation = detail
+                            break
         yield strength, (owner + "." if owner else "") + leaf, title, explanation
 
 
@@ -346,7 +456,15 @@ def bind(db, assets, text):
     """Search only the authorized current page(s), abstaining on ties."""
     missing = MethodFocus({}, "", {})
     plain = _widget(fold(text))
-    targets = _targets(db, assets, plain)
+    # Avoid treating the auxiliary in "how can I" as a bus name. For a
+    # bounded heading search, prefer identifiers over ordinary prose terms.
+    plain = re.sub(r"\b(?:how )?(?:can|could|would|should|do) i\b", " ", plain, flags=re.ASCII)
+    exact = {
+        word.casefold()
+        for word in re.findall(r"\b[a-zA-Z][\w.]+", text, re.ASCII)
+        if re.search(r"[A-Z0-9_.]", word[1:])
+    }
+    targets = _targets(db, assets, plain, exact)
     if not targets:
         if re.search(r"\b[a-z_]\w*\.[a-z_]\w*", plain, re.ASCII):
             return None
@@ -373,7 +491,10 @@ def bind(db, assets, text):
     if len(selected) != 1:
         return missing
     method = selected[0]
+    if any(name != method and terms.name_parts(name) == terms.name_parts(method) for name in hits):
+        return missing
     evidence = hits[method]
+    preferred = "zh_CN" if re.search(r"[\u3400-\u9fff]", text) else "en"
     coverage = max(weight[-1] for weight, _, _, _ in evidence)
     if len({assets[sid].get("locale") for _, sid, _, _ in evidence}) != len(evidence):
         return missing
@@ -387,7 +508,7 @@ def bind(db, assets, text):
                 rows[sid, row["line_start"]] = (
                     row is not desc,
                     weight[-1] != coverage,
-                    a.get("locale") != "zh_CN",
+                    a.get("locale") != preferred,
                     weight != best[method],
                 )
     return MethodFocus(pages, method, rows)
