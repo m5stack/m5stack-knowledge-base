@@ -80,6 +80,7 @@ def create_app(store: Store | None = None):
         return True
 
     ready = check_access()
+    audit_batch_size = request_audit.batch_size()
     if store.models is None:
         store = replace(store, models=models.Runtime(store.root, models.Settings.from_env()))
 
@@ -98,8 +99,8 @@ def create_app(store: Store | None = None):
             except sqlite3.Error:
                 # Optional optimization only. Leave health checks on the live path.
                 idle.close()
-            with request_audit.replay(store):
-                yield
+            with request_audit.replay(store), request_audit.group(store, audit_batch_size) as writer:
+                yield {"audit_writer": writer} if writer else None
 
     app = FastAPI(
         title="M5Stack Knowledge Base",
@@ -231,17 +232,14 @@ def create_app(store: Store | None = None):
             route = getattr(request.scope.get("route"), "path", "auth")
             action = getattr(request.state, "operation", request.method + " " + route)
             awaiting_audit = time.perf_counter()
-            try:
-                await run_in_threadpool(
-                    request_audit.record,
-                    store,
-                    getattr(request.state, "actor", actor),
-                    action,
-                    getattr(request.state, "result", response.status_code),
-                    request.state.audit,
-                )
-            except (sqlite3.Error, OSError) as exc:
-                request_audit.log_failure(exc)
+            if not await request_audit.dispatch(
+                getattr(request.state, "audit_writer", None),
+                store,
+                getattr(request.state, "actor", actor),
+                action,
+                getattr(request.state, "result", response.status_code),
+                request.state.audit,
+            ):
                 response = JSONResponse(
                     {"detail": "Audit unavailable. Check state before repeating a change."},
                     status_code=503,

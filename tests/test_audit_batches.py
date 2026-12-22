@@ -1,0 +1,231 @@
+"""Exercise grouped HTTP observations with real SQLite commits and in-process ASGI."""
+
+import asyncio
+import sqlite3
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import replace
+from unittest.mock import Mock
+
+import pytest
+
+from kb import recovery
+from kb import request_audit as journal
+from kb.app import create_app
+from kb.db import transaction
+from tests.test_lan import ME, session
+from tests.test_request_audit import events, held, queued
+
+
+def until(check):
+    deadline = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize("size", ["", "-1", "0", "65", "1.5"])
+def test_invalid_batch_size_fails_at_startup(store, admin, monkeypatch, size):
+    monkeypatch.setenv("KB_AUDIT_BATCH_SIZE", size)
+    with pytest.raises(ValueError):
+        create_app(store)
+
+
+def test_legacy_writer_is_default_and_fallback(store, admin, monkeypatch):
+    record = Mock(wraps=journal.record)
+    monkeypatch.setattr(journal, "record", record)
+    monkeypatch.delenv("KB_AUDIT_BATCH_SIZE", raising=False)
+    with session(create_app(store)) as http:
+        assert "audit_writer" not in http.app_state
+        assert http.get(ME, headers=admin).status_code == 200
+    monkeypatch.setenv("KB_AUDIT_BATCH_SIZE", "64")
+    with closing(session(create_app(store))) as no_lifespan:
+        assert no_lifespan.get(ME, headers=admin).status_code == 200
+    with journal.group(store, 4) as writer:
+        assert asyncio.run(journal.dispatch(writer, replace(store), "test", "read", 200, {}))
+        writer.pid += 1
+        assert asyncio.run(journal.dispatch(writer, store, "test", "read", 200, {}))
+    assert record.call_count == 4
+
+
+@pytest.mark.parametrize("target", ["manifest", "queue"])
+@pytest.mark.parametrize("fault", [None, "insert", "commit"])
+def test_no_http_reply_before_full_commit(store, admin, monkeypatch, caplog, target, fault):
+    monkeypatch.setenv("KB_AUDIT_BATCH_SIZE", "8")
+    monkeypatch.setattr(journal, "WAIT_MS", 2)
+    entered = threading.Event()
+    release = threading.Event()
+    batches = []
+    connect = sqlite3.connect
+    expect_manifest = target == "manifest"
+
+    class Monitor(sqlite3.Connection):
+        writes = 0
+
+        def execute(self, sql, *args):
+            result = super().execute(sql, *args)
+            if threading.current_thread().name == "request-audit-writer" and (
+                sql == journal.AUDIT_INSERT or sql.startswith("INSERT INTO pending")
+            ):
+                assert (sql == journal.AUDIT_INSERT) == expect_manifest
+                assert self.in_transaction
+                assert super().execute("PRAGMA synchronous").fetchone()[0] >= 2
+                self.writes += 1
+                if fault == "insert" and self.writes == 2:
+                    raise sqlite3.OperationalError("private-data")
+            return result
+
+        def commit(self):
+            if self.writes:
+                batches.append(self.writes)
+                if len(batches) == 1:
+                    entered.set()
+                    assert release.wait(8)
+            super().commit()
+            if self.writes > 1 and fault == "commit":
+                # Indeterminate outcome. A retry here would duplicate the whole group.
+                raise sqlite3.OperationalError("private-data")
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Monitor, **kw))
+    with session(create_app(store)) as http, store.connect() as db, ThreadPoolExecutor(4) as pool:
+        n = len(events(db))
+        if target == "queue":
+            held(db)
+        first = pool.submit(http.get, ME, headers=admin)
+        try:
+            assert entered.wait(5)
+            tail = [
+                pool.submit(http.get, ME, headers=admin),
+                pool.submit(http.get, ME, headers={"Authorization": "Bearer private-data"}),
+                pool.submit(http.get, "/api/v1/admin/audit", headers=admin),
+            ]
+            until(lambda: http.app_state["audit_writer"].pending.qsize() == len(tail))
+            assert not any(f.done() for f in [first, *tail])
+            assert len(events(db)) == n
+            assert http.get("/healthz").status_code == 200
+        finally:
+            release.set()
+        assert first.result(timeout=5).status_code == 200
+        responses = [f.result(timeout=5) for f in tail]
+        assert [r.status_code for r in responses] == ([503] * 3 if fault else [200, 401, 200])
+        assert batches == ([1] if fault == "insert" else [1, 3])
+        if fault:
+            assert f"stage={target}_{fault}" in caplog.text
+            assert all("Audit unavailable" in r.text for r in responses)
+        expected = 1 if fault == "insert" else 4
+        if target == "queue":
+            assert len(events(db)) == n
+            assert len(queued(store)) == expected
+            assert "private-data" not in str(queued(store))
+            db.rollback()
+            until(lambda: not queued(store))  # No new HTTP traffic to trigger replay.
+            expect_manifest = True
+        assert queued(store) == []
+        results = sorted(r["result"] for r in events(db)[n:])
+        assert results == ([200] if fault == "insert" else [200, 200, 200, 401])
+        assert "private-data" not in caplog.text
+        healthy = http.get(ME, headers=admin)
+        assert healthy.status_code == 200
+        assert len(events(db)) == n + expected + 1
+
+
+def test_grouped_pending_is_in_backup_before_replay(store, admin, monkeypatch, tmp_path):
+    monkeypatch.setattr(journal, "WAIT_MS", 1)
+    folder = tmp_path / "snapshot"
+    values = [str(i) for i in range(16)]
+    query = "SELECT asset_id FROM audit WHERE actor='test' ORDER BY id"
+    with store.connect() as db:
+        with transaction(db), journal.group(store, 8) as writer:
+            done = [
+                writer.submit("test", "read", 200, {"asset_id": i, "body": "private-data"})
+                for i in values
+            ]
+        assert all(f.result(timeout=0) for f in done)
+        assert "private-data" not in str(queued(store))
+        receipt = recovery.backup(store, folder)
+        assert recovery.verify_backup(folder, expected=receipt["manifest_sha256"])["pinned"]
+        assert len(queued(store)) == len(values) and not db.execute(query).fetchall()
+        snapshot = (folder / "snapshot.sqlite").as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(snapshot, uri=True)) as saved:
+            assert [r[0] for r in saved.execute(query)] == values
+        assert journal.drain(store) == len(values)
+        assert journal.drain(store) == 0
+        assert [r[0] for r in db.execute(query)] == values
+
+
+def test_missing_observation_fails_closed_without_retrying_mutation(store, admin, monkeypatch):
+    monkeypatch.setenv("KB_AUDIT_BATCH_SIZE", "4")
+    with session(create_app(store)) as http, store.connect() as db:
+        n = len(events(db))
+        db.execute(
+            "CREATE TRIGGER skip_observation BEFORE INSERT ON audit "
+            "WHEN NEW.action LIKE 'POST %' BEGIN SELECT RAISE(IGNORE); END"
+        )
+        reply = http.post("/api/v1/admin/keys", headers=admin, json={"name": "sample", "scopes": []})
+        assert reply.status_code == 503
+        assert "Audit unavailable" in reply.text and "token" not in reply.text
+        rows = events(db)[n:]
+        assert len(rows) == 1 and rows[0]["action"].startswith("key.issue:")
+        assert rows[0]["result"] == 201
+        assert db.execute("SELECT count(*) FROM api_keys").fetchone()[0] == 2
+        assert not queued(store)
+
+
+def test_skipped_replay_insert_does_not_ack_or_partial_commit(store, admin, monkeypatch):
+    monkeypatch.setattr(journal, "WAIT_MS", 1)
+    with store.connect() as db:
+        n = len(events(db))
+        with transaction(db), journal.group(store, 4) as writer:
+            done = [writer.submit("test", "read", 200, {"asset_id": str(i)}) for i in range(3)]
+        assert all(f.result(timeout=0) for f in done)
+        db.execute(
+            "CREATE TRIGGER skip_one BEFORE INSERT ON audit "
+            "WHEN NEW.asset_id='1' BEGIN SELECT RAISE(IGNORE); END"
+        )
+        with pytest.raises(sqlite3.DatabaseError, match="Incomplete audit replay"):
+            journal.drain(store)
+        assert len(queued(store)) == 3 and len(events(db)) == n
+        db.execute("DROP TRIGGER skip_one")
+        assert journal.drain(store) == 3 and len(events(db)) == n + 3
+
+
+def test_disconnect_and_shutdown_keep_admitted_rows(store, admin, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    commit = journal._commit
+    sizes = []
+
+    def gated(store, rows):
+        sizes.append(len(rows))
+        if len(sizes) == 1:
+            entered.set()
+            assert release.wait(8)
+        commit(store, rows)
+
+    async def disconnected():
+        task = asyncio.create_task(journal.dispatch(writer, store, "test", "read", 200, {}))
+        assert await asyncio.to_thread(entered.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    monkeypatch.setattr(journal, "_commit", gated)
+    with ThreadPoolExecutor(1) as pool, journal.group(store, 2) as writer:
+        try:
+            asyncio.run(disconnected())  # Original request loop closes before the commit.
+            done = [writer.submit("test", "read", 200, {}) for _ in range(2)]
+            assert writer.pending.full()
+            assert not done[0].cancel()
+            blocked = pool.submit(writer.submit, "test", "read", 200, {})
+            until(writer.admission.locked)
+            assert not blocked.done()
+        finally:
+            release.set()
+    assert all(f.result(timeout=0) for f in [*done, blocked.result()])
+    assert sizes == [1, 2, 1]
+    with pytest.raises(OSError):
+        writer.submit("test", "read", 200, {})
+    with store.connect() as db:
+        assert db.execute("SELECT count(*) FROM audit WHERE actor='test'").fetchone()[0] == 4

@@ -7,15 +7,20 @@ the same manifest transaction as its entries, before acknowledging the queue.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import queue
 import re
 import sqlite3
 import stat
 import threading
 import time
+from concurrent.futures import Future
 from contextlib import ExitStack, closing, contextmanager, nullcontext
+
+from starlette.concurrency import run_in_threadpool
 
 from .db import AUDIT_INSERT, audit_values, busy, canonical, transaction, uid
 
@@ -152,6 +157,8 @@ def _pending(store, *, create=False, timeout=None):
 def _manifest(store, wait_ms):
     with store.connect() as db:
         db.execute(f"PRAGMA busy_timeout={wait_ms}")
+        if db.execute("PRAGMA synchronous").fetchone()[0] < 2:
+            db.execute("PRAGMA synchronous=FULL")
         with transaction(db):
             if wait_ms != WAIT_MS:
                 db.execute(f"PRAGMA busy_timeout={WAIT_MS}")
@@ -197,7 +204,10 @@ def _writer(store, stack):
 
 
 def record(store, actor, action, code, fields):
-    event = audit_values(actor, action, code, **fields)
+    _commit(store, [audit_values(actor, action, code, **fields)])
+
+
+def _commit(store, events):
     start = time.monotonic()
     stage = "queue_begin"
     try:
@@ -205,10 +215,13 @@ def record(store, actor, action, code, fields):
             db, target = _writer(store, stack)
             acquired = time.monotonic()
             stage = target + "_insert"
-            if target == "manifest":
-                db.execute(AUDIT_INSERT, event)
-            else:
-                db.execute("INSERT INTO pending(event) VALUES(?)", (canonical(event),))
+            for event in events:
+                if target == "manifest":
+                    result = db.execute(AUDIT_INSERT, event)
+                else:
+                    result = db.execute("INSERT INTO pending(event) VALUES(?)", (canonical(event),))
+                if result.rowcount != 1:
+                    raise sqlite3.DatabaseError("Incomplete request audit")
             stage = target + "_commit"
     except (sqlite3.Error, OSError) as exc:
         exc.audit_stage = getattr(exc, "audit_stage", stage)
@@ -226,6 +239,98 @@ def record(store, actor, action, code, fields):
         )
 
 
+def batch_size():
+    size = int(os.environ.get("KB_AUDIT_BATCH_SIZE", "1"))
+    if not 1 <= size <= 64:
+        raise ValueError("KB_AUDIT_BATCH_SIZE must be between 1 and 64")
+    return size
+
+
+class _Group:
+    """One writer per service lifespan. Only whitelisted event tuples cross threads."""
+
+    def __init__(self, store, size):
+        self.store = store
+        self.pid = os.getpid()
+        self.pending = queue.Queue(maxsize=size)
+        self.admission = threading.Lock()
+        self.closed = False
+
+    def submit(self, actor, action, code, fields):
+        event = audit_values(actor, action, code, **fields)
+        done = Future()
+        # A disconnected client must not cancel an admitted database write.
+        done.set_running_or_notify_cancel()
+        with self.admission:
+            if self.closed:
+                raise OSError("Request audit shut down")
+            self.pending.put((event, done))
+        return done
+
+    def run(self):
+        while (item := self.pending.get()) is not None:
+            # Take only requests already waiting. Never wait for a batch to fill.
+            rows = [item]
+            while len(rows) < self.pending.maxsize:
+                try:
+                    item = self.pending.get_nowait()
+                except queue.Empty:
+                    break
+                if item is None:
+                    break
+                rows.append(item)
+            self._flush(rows)
+            if item is None:
+                break
+            del rows, item
+        self.pending.task_done()  # Stop marker.
+
+    def _flush(self, rows):
+        try:
+            _commit(self.store, [event for event, _ in rows])
+        except Exception as exc:  # noqa: BLE001 - fail all waiters and keep the writer alive
+            # Never retry a batch, even if the COMMIT result is ambiguous.
+            log_failure(exc)
+            success = False
+        else:
+            success = True
+        for _, done in rows:
+            done.set_result(success)
+            self.pending.task_done()
+
+
+@contextmanager
+def group(store, size):
+    if size == 1:
+        yield None
+        return
+    writer = _Group(store, size)
+    thread = threading.Thread(target=writer.run, name="request-audit-writer", daemon=True)
+    thread.start()
+    try:
+        yield writer
+    finally:
+        # Keep the stop marker after all admissions, including blocked producers.
+        with writer.admission:
+            writer.closed = True
+            writer.pending.put(None)
+        thread.join()
+
+
+async def dispatch(writer, store, actor, action, code, fields):
+    """Await a durable result on this request's own loop, even on the grouped path."""
+    try:
+        if writer is None or writer.pid != os.getpid() or writer.store is not store:
+            await run_in_threadpool(record, store, actor, action, code, fields)
+            return True
+        # Admission can block on a full queue. Waiting for fsync consumes no pool slot.
+        done = await run_in_threadpool(writer.submit, actor, action, code, fields)
+        return await asyncio.wrap_future(done)
+    except (sqlite3.Error, OSError) as exc:
+        log_failure(exc)
+        return False
+
+
 def _merge(db, key, rows):
     if not rows:
         return
@@ -238,7 +343,8 @@ def _merge(db, key, rows):
             event = json.loads(body)
             if not isinstance(event, list) or len(event) != 11:
                 raise sqlite3.DatabaseError("Invalid pending audit")
-            db.execute(AUDIT_INSERT, event)
+            if db.execute(AUDIT_INSERT, event).rowcount != 1:
+                raise sqlite3.DatabaseError("Incomplete audit replay")
     db.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)", (key, str(rows[-1][0])))
 
 
@@ -265,10 +371,8 @@ def drain(store):
         rows = queue.execute("SELECT seq,event FROM pending ORDER BY seq LIMIT ?", (BATCH,)).fetchall()
     if not rows:
         return 0
-    with store.connect() as db:
-        db.execute(f"PRAGMA busy_timeout={WAIT_MS}")
-        with transaction(db):
-            _merge(db, key, rows)
+    with _manifest(store, WAIT_MS) as db:
+        _merge(db, key, rows)
     # Duplicate drainers or a crash here are harmless. A restarted queue
     # is never acknowledged on behalf of an older queue with another ID.
     with _pending(store, create=True) as (queue, current):
