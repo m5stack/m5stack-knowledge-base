@@ -60,7 +60,16 @@ kb verify
 
 ## 可选的同主题示例导航
 
-为 `prepare` 添加 `--topic-examples` 后，准备报告会列出 `example_topics`。复核 `uiflow.json` 的 `topic_examples`、整包摘要和预览的 `topic_examples_changed`。只有同一提交的 RST 明写 `literalinclude` 且路径准确指向已收录的 Python 示例，才建立关联。积木还须在 RST 明写文件名、与脚本同目录同名且文件名唯一，并通过相同的收录审核。另见[取件与证据范围](QUERY.md#回读附件和示例)。
+为 `prepare` 添加 `--topic-examples` 后，准备报告会列出 `example_topics`。复核 `uiflow.json` 的 `topic_examples`、整包摘要和预览的 `topic_examples_changed`。导航只说明示例与本页同主题，具体方法及机型仍需看原文和脚本。另见[取件与证据范围](QUERY.md#回读附件和示例)。
+
+开启后，先按同一提交的 RST 中 `literalinclude` 的完整相对路径关联已收录的 Python 示例。积木还须在 RST 明写文件名、与脚本同目录同名且文件名唯一，并通过相同的收录审核。
+
+缺少上述指令时，只有 [`_REVIEWED`](../ops/uiflow_navigation.py) 登记的原文和脚本可补充 Python 入口。准备时在同一 Git 快照内复核双方路径、完整 SHA-256、引用行和收录状态。无关页面更新不影响关联，改名、内容变化或撤下会使相应登记失效。
+
+- `hardware/usbhost` 的鼠标示例与同目录配套脚本须同时通过，配套文件名须唯一。相机示例单独核对。
+- `module/ain4`、`module/hmi`、`module/plus` 和 `unit/tmos` 通过完整内嵌程序与独立脚本的比对登记，存在重复脚本时暂缓关联。
+
+更新登记前，回到同一固定提交复核正文中明确的文件路径和配套关系。对内嵌示例，按登记的首末行提取整段并去除公共缩进，离线核对其 `ast.dump(ast.parse(...))` 与整份脚本一致。记录双方原始字节的 SHA-256，`rst_line` 指向正文引用行或完整程序首行。准备与检索不会为导航导入、运行示例或按相似名称扩展关联。
 
 同一上游提交、页面内容和清单覆盖范围未变时，可以重新预览并批准导航变更。仅变更导航时 `published=0`、`snapshot_changed=true`，正文、行号、原件和索引任务保持不变。更新后重新备份，恢复时仍核对快照。复用旧格式候选或下次准备省略 `--topic-examples` 会在批准发布时清除导航，即使来源提交相同。需要保留时每次准备都带此选项。失效、未授权或已撤下的示例不会随检索返回。
 

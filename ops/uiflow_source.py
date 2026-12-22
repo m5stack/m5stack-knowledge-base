@@ -244,7 +244,7 @@ class Bundle(Model):
             if page.edition == "supplement" and _route(page.input_path, False, "rst") not in paths:
                 raise ValueError("Missing primary rendered page")
         if self.topic_examples is not None:
-            nav.validate(self.topic_examples, self.pages)
+            nav.validate(self.topic_examples, self.pages, self.duplicates)
         for alias, target in self.duplicates.items():
             if (
                 not _approved(alias)
@@ -443,7 +443,7 @@ def prepare(output: Path, repo: Path, target: str, parents=(), *, topic_examples
         duplicates=duplicates,
         pages=sorted(pages, key=lambda p: p.path),
         skipped=dict(skipped),
-        topic_examples=nav.collect(files, pages) if topic_examples else None,
+        topic_examples=nav.collect(files, pages, duplicates) if topic_examples else None,
     )
     for source, sha in NOTICES.values():
         blobs[sha] = files[source]

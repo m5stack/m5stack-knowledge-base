@@ -313,3 +313,144 @@ def test_bounded_results_and_repeated_paths(release, store, client, key):
         "more_0.py",
         "more_1.py",
     ]
+
+
+HELPER = "examples/unit/probe/transport.py"
+INLINE = "examples/unit/probe/standalone.py"
+
+
+@pytest.fixture
+def reviewed(monkeypatch):
+    files = {
+        RST: f"""Probe
+=====
+
+Copy ``{SCRIPT}`` and
+``transport.py`` to the device.
+
+Micropython Example::
+
+    value = 2
+    print(value)
+
+See |read_example.m5f2|.
+
+.. class:: Probe()
+
+.. method:: readInt()
+
+    Take a measurement.
+""".encode(),
+        SCRIPT: b"from transport import value\nprint(value)\n",
+        HELPER: b"value = 1\n",
+        INLINE: b"value=2\nprint(value)\n",
+    }
+
+    def sha(path):
+        return hashlib.sha256(files[path]).hexdigest()
+
+    monkeypatch.setitem(
+        nav._REVIEWED,
+        (RST, sha(RST)),
+        (
+            (nav._Pin(SCRIPT, 4, sha(SCRIPT)), nav._Pin(HELPER, 5, sha(HELPER))),
+            *nav._inline(INLINE, 9, 10, sha(INLINE)),
+        ),
+    )
+    return files
+
+
+def test_reviewed_pairs_upgrade_and_follow_unchanged_inputs_only(
+    reviewed, release, store, client, key, monkeypatch
+):
+    allow(store, client, key)
+    with monkeypatch.context() as prior:
+        prior.setattr(nav, "_REVIEWED", {})
+        old = release("prior", changes=reviewed)
+    assert not source.load_bundle(old).topic_examples
+    apply(store, old)
+    worker.run(store, once=True)
+    before = answer(client)
+    latest = release("updated", changes=reviewed)
+    updated = apply(store, latest)
+    assert updated["topic_examples_changed"] and not updated["changes"]
+    row = answer(client)
+    card = row.pop("topic_examples")
+    assert row == before and card["scope"] == "topic_only"
+    assert [(v["path"], v["rst_line"]) for v in card["items"]] == [
+        (SCRIPT, 4),
+        (HELPER, 5),
+        (INLINE, 9),
+    ]
+    for item in card["items"]:
+        assert (
+            client.get(item["links"]["original"]).raise_for_status().content == reviewed[item["path"]]
+        )
+    unrelated = {**reviewed, "examples/module/probe/standalone.py": b"print(4)\n"}
+    apply(store, release("unrelated", B, A, changes=unrelated))
+    next_card = answer(client)["topic_examples"]
+    assert next_card["source"]["commit"] == B and next_card["items"] == card["items"]
+    changed = {**unrelated, HELPER: b"value = 3\n"}
+    apply(store, release("changed", C, B, changes=changed))
+    assert [item["path"] for item in answer(client)["topic_examples"]["items"]] == [INLINE]
+
+
+def test_reviewed_groups_never_guess_or_bypass_screening(reviewed, release, monkeypatch):
+    def paths(name, edits):
+        folder = release(name, changes={**reviewed, **edits})
+        topic = source.load_bundle(folder).topic_examples.get(RST)
+        return [v.path for v in topic.examples] if topic else []
+
+    assert paths("drift", {RST: reviewed[RST] + b"\n"}) == []
+    changed = {**reviewed, RST: None, "docs/source/module/probe.rst": reviewed[RST]}
+    assert not source.load_bundle(release("moved_rst", changes=changed)).topic_examples
+    with monkeypatch.context() as patch:
+        patch.setitem(source._MISLABELED, HELPER, hashlib.sha256(reviewed[HELPER]).hexdigest())
+        assert paths("review_hold", {}) == [INLINE]
+    assert paths("missing", {SCRIPT: None}) == [INLINE]
+    assert paths("withheld", {HELPER: b"def broken(\n"}) == [INLINE]
+    assert paths("ambiguous", {"examples/unit/other/transport.py": b"pass\n"}) == [INLINE]
+    assert paths("same_name_alias", {"examples/unit/z/transport.py": reviewed[HELPER]}) == [INLINE]
+    assert paths("changed", {INLINE: reviewed[INLINE] + b"\n"}) == [SCRIPT, HELPER]
+    assert paths("duplicate", {"examples/unit/z/alias.py": reviewed[INLINE]}) == [SCRIPT, HELPER]
+    assert paths("moved", {INLINE: None, "examples/unit/z/standalone.py": reviewed[INLINE]}) == [
+        SCRIPT,
+        HELPER,
+    ]
+    explicit = reviewed[RST] + f"\n.. literalinclude:: ../../../{SCRIPT}\n".encode()
+    folder = release("directive", changes={**reviewed, RST: explicit})
+    (item,) = source.load_bundle(folder).topic_examples[RST].examples
+    assert item.path == SCRIPT and item.block_line == 12
+
+
+def test_reviewed_references_and_bundle_replay_are_checked(reviewed, release, monkeypatch):
+    folder = release("reviewed", changes=reviewed)
+    bundle = source.load_bundle(folder)
+    topic = bundle.topic_examples[RST]
+    group, (program,) = nav._REVIEWED[(RST, topic.sha256)]
+    for bad, groups in (
+        ("wrong_line", ((group[0]._replace(line=3), group[1]),)),
+        ("wrong_name", ((group[0], group[1]._replace(line=4)),)),
+        ("partial", ((program._replace(inline_end=9),),)),
+        ("past_end", ((program._replace(inline_end=300),),)),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setitem(nav._REVIEWED, (RST, topic.sha256), groups)
+            assert not source.load_bundle(release(bad, changes=reviewed)).topic_examples
+
+    one, two, three = (e.model_dump() for e in topic.examples)
+    for altered in (
+        [one, three],
+        [two, three],
+        [dict(three, line=10)],
+        [dict(one, block_line=12), two],
+    ):
+        data = bundle.model_dump()
+        data["topic_examples"][RST]["examples"] = altered
+        with pytest.raises(ValueError, match="Unverified UIFlow2 example group"):
+            source.Bundle.model_validate(data)
+    changed = release("different_file", changes={**reviewed, SCRIPT: b"print(5)\n"})
+    data = source.load_bundle(changed).model_dump()
+    data["topic_examples"] = bundle.model_dump()["topic_examples"]
+    with pytest.raises(ValueError, match="Unverified UIFlow2 example group"):
+        source.Bundle.model_validate(data)
