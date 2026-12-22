@@ -50,3 +50,41 @@ def test_explicit_filename_and_named_page_remain_one_request(store, key, tmp_pat
         assert not {"source_citation", "source_citations", "evidence_line", "evidence_path"} & set(item)
         for changed in (q.replace("board.png", "Chip7.PDF"), q.replace("Point", "Point Plus")):
             assert not ask(http, q=changed, mode="files")["files"]["results"]
+
+
+def test_schematic_preview_can_only_use_the_permitted_drawing(store, admin, tmp_path, monkeypatch):
+    text = (
+        "# Point\n## 原理图\n[主板原理图 PDF](sheet1.pdf)\n[底板原理图 PDF](sheet2.pdf)\n"
+        "![sheet1.png](sheet1.png)\n![sheet2.png](sheet2.png)\n"
+    )
+    directory = fixtures.bundle(tmp_path, monkeypatch, text)
+    fixtures.sync_products(store, directory)
+    fixtures.pack(
+        directory,
+        {
+            "sheet1.png": fixtures.png(),
+            "sheet2.png": fixtures.png(2),
+            "sheet1.pdf": fixtures.pdf("P1"),
+            "sheet2.pdf": fixtures.pdf("P2"),
+        },
+    )
+    fixtures.apply(store, directory)
+    assert {item["role"] for item in fixtures.current(store, media.DRAWINGS)} == {
+        "mainboard",
+        "accessory",
+    }
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{media.PRODUCTS},{media.DRAWINGS},{media.IMAGES}")
+    with session(create_app(store)) as http:
+        for board, blob, line in [("主板", fixtures.png(), 5), ("底板", fixtures.png(2), 6)]:
+            q = f"给我 Point 的{board}原理图图片"
+            [item] = ask(http, q=q)["files"]["results"]
+            assert item["collection"] == media.IMAGES
+            assert item["source_citation"]["line_start"] == line
+            assert http.get(item["links"]["original"]).content == blob
+            for opt in [{"collections": [media.IMAGES]}, {"evidence_collections": [media.PRODUCTS]}]:
+                assert not ask(http, q=q, **opt)["files"]["results"]
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{media.PRODUCTS},{media.IMAGES}")
+    with session(create_app(store)) as http:
+        assert not ask(http, q="给我 Point 的主板原理图图片")["files"]["results"]

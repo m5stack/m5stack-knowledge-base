@@ -12,7 +12,7 @@ from .linked_attachments import _owner
 from .originals import blob_path
 
 _FLAGS = re.ASCII | re.IGNORECASE
-_LABEL = r"(?P<bus>i[2²]c|i[2²]s|uart|spi|rs[- ]?485|rs[- ]?232|can)"
+_LABEL = r"(?P<bus>i[2²]c|i[2²]s|uart|usb|spi|rs[- ]?485|rs[- ]?232|can)"
 _OWNER = r"(?P<owner>.{1,150}?)"
 _REQUESTS = [
     re.compile(form, _FLAGS)

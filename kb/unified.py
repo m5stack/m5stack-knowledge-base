@@ -38,6 +38,7 @@ from .files import (
     inventory_target,
     named_attachment,
     named_file,
+    resolve_attachment,
 )
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers_facts import fold, requested_keys
@@ -412,7 +413,9 @@ def _plan(store, db, user, body):
                 resolver is page_filename
                 or names_in_query(visible, q)
                 or body.filters.keys() & {"product", "sku"}
-                or (resolver.select(visible, body) or {}).get("results")
+                or (
+                    resolve_attachment(store, db, resolver, visible, body, scope or readable) or {}
+                ).get("results")
             )
         if (
             center.HANDBOOK in search

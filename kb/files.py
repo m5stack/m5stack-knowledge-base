@@ -742,6 +742,19 @@ def attachment_target(allowed, query):
     return None
 
 
+def resolve_attachment(store, db, resolver, assets, query, allowed):
+    """Permit an image to use PDF role evidence only inside the file grant."""
+    if (
+        resolver is picture_requests
+        and media.DRAWINGS in allowed
+        and (not query.evidence_collections or media.DRAWINGS in query.evidence_collections)
+        and picture_requests.needs_drawings(query.q)
+    ):
+        drawings = by_collection(store, db, [media.DRAWINGS], indexed=True)
+        return resolver.select(assets, query, drawings=drawings)
+    return resolver.select(assets, query)
+
+
 def named_attachment(store, db, allowed, query):
     """A visible product and explicit file request can override an incidental guide hint."""
     if (
@@ -808,7 +821,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             specific = resolver.select(attachment_view, query, verified=verified)
         elif resolver is page_filename or not (literal or protocol):
             attachment_view = by_collection(store, db, names, indexed=True)
-            specific = resolver.select(attachment_view, query)
+            specific = resolve_attachment(store, db, resolver, attachment_view, query, allowed)
     installer = (
         not (literal or example or handbook or protocol or specific)
         and not (query.collections and set(query.collections) & center.GUIDES)

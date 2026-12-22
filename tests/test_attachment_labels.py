@@ -103,6 +103,8 @@ def test_no_unmentioned_revisions_or_ambiguous_selection():
 def test_other_page_labels_and_formats():
     base = "请给我 Unit Sky7 产品页面上标题含 "
     assert match(row(label="UART Controller"), q=base + "UART 的数据手册 PDF")["results"]
+    assert match(row(label="Controller USB"), q=base + "USB 的数据手册")["results"]
+    assert not match(row(label="Controller USB3"), q=base + "USB 的数据手册")["results"]
     assert match(row(label="RS-485"), q=base + "RS485 的数据手册")["results"]
     assert match(row(label="I²C"), q=base + "I2C 的数据手册")["results"]
     img = row(label="Knob-I2C", collection=media.IMAGES, kind="image", role="illustration", ext="jpg")

@@ -145,6 +145,10 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 有权回读产品页时，结构文件的 `source_citation` 指向文件行。若返回 `source_references`，可从 `purpose="design_directory"` 的条目取 `citation` 回读同一版本的目录行。两者的 `doc_id`、`asset_id`、版本和摘要应一致。目录只用于核对出处。要领取其他零件，需分别查询和确认。
 
+想看原理图时，请把具体部件、版次和文件格式写在一起。例如「请发我 Atom VoiceS3R 的主板原理图 PDF，只要 v0.4.1」和「给我 Atom VoiceS3R 的底板原理图图片」查的是不同部件。原理图预览可借助同一页、同一版、同一文件名主体的 PDF 标注区分主板和底板。若限制为只查图片，这条辅助依据就不可用。
+
+版本、SKU 或格式也可以放在逗号后面。若约束矛盾或无法确认版本，先核对 `files.clarification`。Agent 已知精确值时可直接发 `{"q":"Atom VoiceS3R 主板原理图","filters":{"version":"v0.4.1","ext":"pdf"}}`。硬件版请用 `hardware_version`。查询时请保留完整的产品名、代次和后缀。
+
 已知完整文件名和产品页时，可以直接问「给我某产品页上的某个文件原件」，把产品名和带扩展名的文件名填全。文件名中的型号不会替代产品页的归属。若同名文件有多个不同版本，请先核对清单再下载。
 
 要按页面上的附件标题查接口，可试 `{"q":"请给我 Unit RollerCAN 页面上标题含 CAN 的协议 PDF","selection":"list"}`。当 `files.match_scope="attachment_label"` 时，接口名称来自该页的附件标注。产品名中的 RollerCAN 不能让 I²C 手册命中 CAN。协议区的用户手册、产品对比图等可能包含其他型号。遇到 `review_required=true`，请核对原件中的适用版本和接口。
