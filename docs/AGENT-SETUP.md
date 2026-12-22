@@ -2,7 +2,9 @@
 
 知识库的 **MCP** 端点是网页根地址后的 `/mcp`。**Skill** 教 Agent 选择工具、回读引用、处理歧义和核验下载。两者可分开使用。网页顶栏的 **MCP / Skill**（窄屏显示“接入”）可从 `/#agents` 直达。复制当前地址，并通过“检查当前工具”查看当前网页身份能调用的工具。
 
-**先接一个工具就能查资料。** 调用 `search` 时传 `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}`。看 `results` 里的证据和 `files.results` 里的文件。HTTP 应用可将同样的参数提交给 `POST /api/v1/search`。查内网文档见[查服务和教程](#从文档中心查服务和教程)。
+**连接前先确认工具结果会发到哪里。** 如果客户端会把结果提交给外部模型，请用只授权可对外资料的独立密钥，不要接入免登录身份。同一集合可能同时包含公开和仅限内部的资料。无法确认范围时，请在内网网页核对。`retrieval="local"` 让知识库本地检索，`--search-only` 限制可用工具，两者都不会阻止客户端转发结果。
+
+**先接一个工具就能查资料。** 有检索和文件权限时，调用 `search` 传 `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}`。看 `results` 里的证据和 `files.results` 里的文件，分别核对 `outcome` 和 `files.outcome`。没有文件权限时，命中的正文不代表找到了原件。HTTP 应用可将同样的参数提交给 `POST /api/v1/search`。查内网文档见[查服务和教程](#从文档中心查服务和教程)。
 
 | 你使用的客户端 | 建议路径 |
 |---|---|
@@ -19,8 +21,8 @@
 ### 使用个人密钥
 
 1. 在网页进入“管理”→“创建密钥”。若管理入口带锁，检查当前身份，使用“切换身份”登录有 `admin.write` 权限的密钥，或请管理员代为创建。管理身份与日常读者分开使用。
-2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查内部服务和教程给 `internal-docs` 检索和读正文权限，查公开产品教程另选 `docs-center`。对照英日产品页给 `product-languages` 检索和正文权限。需要下载才给原件权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
-3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 另选身份，权限不随网页切换。
+2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查内部服务和教程给 `internal-docs` 检索和读正文权限，查公开产品教程另选 `docs-center`。对照英日产品页给 `product-languages` 检索和正文权限。查找、浏览或下载文件都需要目标集合的“取原件”权限，例如原理图选 `schematics`。结构文件和许可分别属于 `design-sources` 和 `licenses`。无需写入时保持关闭。
+3. 明文密钥只显示一次。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。在 `/#keys` 查看已发放的密钥列表需 `admin.read`，从列表轮换或撤销其他密钥还需 `admin.write`。网页会话与独立客户端、MCP 各自选择身份，权限不随网页切换。
 
 | 工具 | 对应授权 |
 |---|---|
@@ -40,6 +42,8 @@
 
 保留 `review_required` 和 `citation.language_notices`。当 `outcome` 为 `ambiguous`，按用户指定的产品全名填入 `filters.product` 重查。可用时，将 `citation.zh_reference` 中的 `doc_id`、`asset_id` 和 `revision` 放入 `search` 的 `read`，核对返回的 SHA-256。它定位到中文页开头，规格须另查准确字段。各语言须分别引用行号。`reference_match` 为 `catalog` 或 `candidate` 时显示首段，`passage` 表示有原文关键词命中。
 
+对照表有同名列时，按 `table_header` 和可选的 `table_skus` 核对 `snippet`。用 `citation.header_line`、`citation.sku_line` 和 `citation.line_start` 定位相应原文行。遇到 `table_notice=verify_columns` 请先回读表格，无法确认列与型号的对应关系时保留疑问。
+
 ### 回读 PDF 和查原图
 
 使用同一个 `search` 工具或 `POST /api/v1/search`。例如 `{"q":"CoreS3 K128-V1B 原理图"}`、`{"q":"CoreS3 产品图","selection":"list"}`。`files.results` 给出文件版本、摘要及来源，`media.filename` 是原链接中的文件名，存储路径按实际图像格式确定。用确切 SKU 区分不同硬件。可通过 `collections` 限定 `schematics`、`datasheets`、`product-pdfs`、`product-images` 或 `product-protocols`。
@@ -57,11 +61,9 @@ kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在
   kb read --lan-readonly --mcp --from-query 1 --page-image ./humidity.webp
 ```
 
-`kb read` 同时要求正文与文件读取权限。已确认文件和页码时，可只用 `kb get --lan-readonly --asset-id "$asset_id" --sha256 "$sha256" --pdf-page 1 --output ./page.webp`，仅需文件权限。指定新路径，核对输出的 `original_sha256` 和 `page_sha256`。二进制内容经已配置的同一 HTTPS 服务按需取回。MCP 查询本身不下载图片，禁止自动转发外部模型。
+按正文引用运行 `kb read` 需要 `text.read`。上例额外取页图，`--page-image` 还需该文件的 `files.read`。已确认文件和页码时，可只用 `kb get --lan-readonly --asset-id "$asset_id" --sha256 "$sha256" --pdf-page 1 --output ./page.webp`，仅需文件权限。指定新路径，核对输出的 `original_sha256` 和 `page_sha256`。二进制内容经已配置的同一 HTTPS 服务按需取回。MCP 查询本身不下载图片，禁止自动转发外部模型。
 
 确认 `availability` 与 `distribution_notice`。`reference_only` 只提供来源，`source_only` 表示原件的使用范围待确认。此时可以回读产品页的 `source_citation`，不提供原件下载或正文。`intranet_only` 仅供公司内部查阅，勿外传或交给外部模型。文件的复制权限与上述范围分别检查。
-
-**在连接 Agent 前先确认工具结果会发到哪里。** 如果客户端会把工具返回的内容提交给外部模型，请使用仅授权可对外资料的独立密钥，禁止客户端切换到免登录模式。无法确认时，直接在内网网页核对受限资料。使用 `retrieval=local` 能让知识库在本地完成本次检索，客户端的数据流向仍由接入方控制。
 
 手册的完整文件名可能含空格、括号和版本号，请保留原样。例如 `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}`。若 `files.distinct_originals=1`，多条出处对应同一版字节，可任选一份已授权原件核验下载。回答适用型号时要回读具体出处。产品页和内嵌协议可以共享同一份附件。
 
@@ -227,18 +229,18 @@ printf '%s\n' '{"collections":["internal-docs"],"filters":{"source":"internal-do
 
 ## 先查再读最后领取
 
-安装 Skill 后，支持 MCP 的 Agent 可以直接使用工具。也能在刚才的终端用 `call` 验证。以下示例适用于两种配置。临时使用内网免登录时，将 `--profile "$profile"` 整段替换成 `--lan-readonly`。工具参数以一个 JSON 对象从标准输入传入。返回内容和引用属于该身份可见的资料，请勿将其直接发到外部日志。
+安装 Skill 和运行 `check` 都不会注册 MCP。完成[本地桥接注册](#4-注册本地桥接)或[直接接入](#直接接入-mcp)后，在新会话里检查工具。也能在刚才的终端用 `call` 验证。以下示例适用于两种配置。临时使用内网免登录时，将 `--profile "$profile"` 整段替换成 `--lan-readonly`。工具参数以一个 JSON 对象从标准输入传入。返回内容和引用属于该身份可见的资料，请勿将其直接发到外部日志。
 
 ```sh
 printf '%s\n' '{"q":"CoreS3 的 Flash 多大"}' |
   python3 -I "$client" --profile "$profile" call search
-printf '%s\n' '{"q":"找一下 K128 的原理图","collections":["schematics"]}' |
+printf '%s\n' '{"mode":"files","q":"找一下 K128 的原理图","collections":["schematics"]}' |
   python3 -I "$client" --profile "$profile" call search
 ```
 
 - 用 `mode="facts"` 限定规格，`mode="files"` 限定文件，`mode="search"` 限定内容。只找文件时看 `files.outcome` 和 `files.total`。`search` 和原有的 `facts` 都支持 `retrieval`，可选 `auto`、`local`、`semantic`。默认按需调用模型，`local` 只查本地，`semantic` 请求语义检索，仍受授权、索引和可用性限制。响应的 `retrieval.route`、`retrieval.reason`、`retrieval.embedding` 与 `retrieval.judge` 解释实际路径、决策和模型使用情况。
 - 每条的 `title` 是层级标题。`title_source` 可追溯文档标题、章节、字段及适用的原文行。`scores.title` 与 `scores.content` 分别表示标题与正文的查询词覆盖率，范围为 0 到 1。全文检索可另有 `bm25_title`、`bm25_content`。语义检索可另有标题向量余弦相似度 `title_cosine`、融合分 `rrf` 与判断分 `jev`。不同分数的量纲不同，不能相加解读成真实性概率。判断能否作答仍需检查 `outcome`、`coverage`、`degraded` 和 `review_required`。
-- 从所选证据的 `citation` 取 `doc_id`、`asset_id`、`revision` 与 `line_start`，调用 `read` 时将起始行传给 `line`。`review_required` 的摘录须核对原文和工况。缺证或来源冲突时保留状态。
+- 回读正文仍可用 `search`，单独传 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"line":15}}`。所有值都换成同一条 `citation` 的值，`line` 取自 `line_start`。PDF 按物理页读时把 `line` 换成 `page`。回读时不携带原来的 `q`、`collections` 或 `retrieval`。`review_required` 的摘录须核对原文和工况。缺证或来源冲突时保留状态。
 - `files.outcome` 或独立工具 `find_files` 出现 `ambiguous` 时先确认用途及版次。`reference_only` 只指向来源，`unavailable` 表示当前不可取。选定 `available` 那一项后，从同一行取得 `asset_id` 和完整的 `sha256`。以下命令要求输入的是**资产标识和摘要**。
 
 ```sh
