@@ -84,6 +84,16 @@ python -m ops.pdf_previews verify "$COMBINED/previews.json" --sha256 "$COMBINED_
 
 按[预览部署流程](PDF-PREVIEWS.md)一起切换清单和摘要，检查产品与手册两条读取路径。禁止用旧图补新修订缺失的页面。
 
+在持有审核包的工作站上，设置读者入口 `BASE_URL` 与验证服务证书的 `KB_CA_FILE`。使用源代码中的验收工具按普通局域网读者权限核对当前版本。
+
+```sh
+python -m benchmarks.check_handbook_inventory \
+  --snapshot "$BUNDLE" --target "$TARGET" --lan-readonly --qps 10 \
+  --previews "$COMBINED/previews.json" --previews-sha256 "$COMBINED_SHA256"
+```
+
+工具逐项核对目录、原件摘要、可读段落及条款行号，并单独统计复用的原件与不可用的预览。预览清单须使用规范化绝对路径。省略最后两个参数时，仅校验可见预览的响应摘要、尺寸和格式。请求失败或版本变化时应保留失败记录，确认当前发布目标后完整重跑。不要把私有快照或逐条响应提交到仓库。
+
 ### 产品文档后来收录了同一原件
 
 产品附件预览出现 `handbook_original` 时，先确定是否真的需要变更原件归属。仅重复提供下载时保留已有入口。若经审核要改由产品库管理，先把该摘要的决定改为 `handoff`，重建手册包并明确复核撤回。交接期间条目暂为待补，原件不能从该入口取用。产品侧重新预览并发布同一摘要后，再取最新清单重建手册包。引用会指向新的现行原件，仍需目标集合的独立权限。核对正文凭据、旧引用、页面预览和授权。
