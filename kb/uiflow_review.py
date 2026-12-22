@@ -1,0 +1,53 @@
+"""Visible review flags for specific UIFlow2 declarations, keyed by served bytes.
+
+Keep only the warning and line range from the authorized file. Never project
+a counterpart's text, path, asset identity, or an inferred replacement value.
+"""
+
+# File SHA-256 -> (method, declaration, last supporting line, review category)
+_REVIEWED = {
+    "4f9c11b330fd7d503c41b86f15b322d75ca9a64e333b01f8c12865e83b2d0330": (
+        ("ATOMGPSBase.get_latitude", 134, 137, "conflict"),
+        ("ATOMGPSBase.get_longitude", 144, 147, "conflict"),
+    ),
+    "3a87cbc3a6d50e932bc3753a035a89b63376bdd4cddc11b861e040ddc64948db": (
+        ("M5Line.set_line_color", 108, 112, "conflict"),
+    ),
+    "3f8586d5e2e6e6e2c98c4f79eb87d8952df380ebba57270661ed799b3d03149f": (
+        ("M5Chart.set_style_border_width", 290, 294, "omitted_qualifier"),
+    ),
+    "7badbb952cedc060cada2662421f57784d88ff5003155289ec38e78b6bae57c8": (
+        ("M5Slider.set_bg_grad_color", 229, 233, "omitted_qualifier"),
+    ),
+    "fe7d0cfc185557bcc6f7c9451f5b3bc8edc16fd1b10b33a67feab7e17381bd39": (
+        ("LoRa.set_freq", 169, 173, "omitted_range"),
+    ),
+    "c0646bfe4c7effe10d18f6da8b9915c369ecf77ab8e02622eb46c52a84589bbd": (
+        ("LoRa868V12Module.set_freq", 140, 144, "omitted_range"),
+    ),
+    "8037a3a46403942d33175e81401b36ddd465eb49219e9c267f78bb298a932d23": (
+        ("AtomicQRCodeBase.set_decode_continuous", 369, 372, "uncertain_rendering"),
+    ),
+    "1ecaee9829e5e3ce51af025581bebe7c768bfb04e2e891e12f3d15c9af138886": (
+        ("AtomicQRCodeBase.set_decode_continuous", 369, 372, "uncertain_rendering"),
+    ),
+}
+
+
+def annotate(item, asset):
+    if (
+        asset.get("collection") != "uiflow2-docs"
+        or asset.get("role") != "api_reference"
+        or asset.get("availability") != "available"
+    ):
+        return
+    entries = _REVIEWED.get(asset.get("sha256"))
+    if not entries:
+        return
+    warnings = [
+        {"method": method, "line_start": first, "line_end": last, "reason": reason}
+        for method, first, last, reason in entries
+        if first <= item.get("line_end", last) and last >= item.get("line_start", first)
+    ]
+    if warnings:
+        item.update(method_notices=warnings, review_required=True)

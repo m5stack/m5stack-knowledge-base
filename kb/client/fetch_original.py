@@ -233,10 +233,46 @@ def design_fields(row):
     return {"shared_design_bytes": True}
 
 
+def _method_notices(row):
+    items = row["method_notices"]
+    sha = row.get("sha256")
+    low, high = row.get("line_start", 1), row.get("line_end", 16777216)
+    if (
+        row.get("collection") != "uiflow2-docs"
+        or row.get("review_required") is not True
+        or not isinstance(sha, str)
+        or not SHA.fullmatch(sha)
+        or not isinstance(items, list)
+        or not 1 <= len(items) <= 64
+        or type(low) is not int
+        or type(high) is not int
+        or not 1 <= low <= high <= 16777216
+    ):
+        raise Failure("invalid_response")
+    for item in items:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"method", "line_start", "line_end", "reason"}
+            or not isinstance(item["method"], str)
+            or not re.fullmatch(r"[A-Za-z_]\w{0,95}\.[A-Za-z_]\w{0,95}", item["method"], re.ASCII)
+            or item["reason"]
+            not in ("conflict", "omitted_range", "omitted_qualifier", "uncertain_rendering")
+            or type(item["line_start"]) is not int
+            or type(item["line_end"]) is not int
+            or not 1 <= item["line_start"] <= item["line_end"] <= 16777216
+            or item["line_start"] > high
+            or item["line_end"] < low
+        ):
+            raise Failure("invalid_response")
+    return {"method_notices": items, "review_required": True, "sha256": sha}
+
+
 def guide_fields(row):
     """Validate a manual link as metadata only. Never fetch it or forward credentials."""
     from ..center import GUIDES, INTERNAL, portal_url, source_url
 
+    if "method_notices" in row:
+        return _method_notices(row)
     if row.get("collection") == "products-docs" and "guide_notice" in row:
         if row["guide_notice"] != "wrong_link":
             raise Failure("invalid_response")

@@ -43,6 +43,17 @@ export function sourceReview(item) {
     ? '原件待复核，仅供追溯文档出处，请勿用作规格依据。' : '';
 }
 export function guideNotice(item) {
+  if (item?.collection === 'uiflow2-docs' && item.method_notices?.length) {
+    const reasons = {
+      conflict: '中文摘录与方法声明不符，请核对英文原文。',
+      omitted_range: '中文摘录未列出完整取值范围，请核对英文参数说明。',
+      omitted_qualifier: '中文说明省略了限定条件，请核对英文方法和参数。',
+      uncertain_rendering: '原文的数值范围排版存疑，请先核对对应版本的实现。'
+    };
+    return item.method_notices.map(n =>
+      `${n.method}（第 ${n.line_start}–${n.line_end} 行）${reasons[n.reason] || '需核对原文。'}`
+    ).join(' ');
+  }
   switch (item?.guide_notice) {
     case 'wrong_link': return '文内链接与产品或页面路径不符，请按型号核对产品页，勿直接照链接操作。';
     case 'check_revision': return '标题或链接可能混用了其他版次，请按正文核对实际版本。';

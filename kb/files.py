@@ -12,7 +12,16 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center, dimensions, guide_review, media, pdf_previews, protocol_files, uiflow_examples
+from . import (
+    center,
+    dimensions,
+    guide_review,
+    media,
+    pdf_previews,
+    protocol_files,
+    uiflow_examples,
+    uiflow_review,
+)
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import (
     CatalogView,
@@ -354,6 +363,7 @@ def _language_reference(store, db, asset, proof):
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None, evidence_collections=None):
     item = {k: v for k, v in asset.items() if k not in {"indexed_version", "_published_owners"}}
+    uiflow_review.annotate(item, asset)
     # Several separately cited product paths may contain the very same
     # export. Keep their IDs and citations separate. Only report equality
     # inside the authorized collection, without disclosing sibling names.

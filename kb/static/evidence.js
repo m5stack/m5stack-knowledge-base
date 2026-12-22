@@ -168,7 +168,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     if (c.extraction === 'ocr') body.append(el('p', 'sub', '数值、引脚号和单位请与 PDF 原页核对。'));
   }
   const review = result.review_required === true;
-  if (review) {
+  if (review && !c.method_notices?.length) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
       c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
         : c.collection === 'component-notes' ? '请核对原表位置、芯片型号和工作模式。不能据此判定板卡兼容性。'

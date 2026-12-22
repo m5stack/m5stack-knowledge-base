@@ -24,6 +24,7 @@ from . import (
     semantic,
     titles,
     uiflow,
+    uiflow_review,
     variants,
 )
 from .access import Collection, Model, Short
@@ -76,6 +77,7 @@ class IndexRequest(Model):
 
 
 def enrich(db, user, citation, asset):
+    uiflow_review.annotate(citation, asset)
     for key in ("source_rev", "sha256", "version", "hardware_version", "repo", "commit", "sku"):
         if asset.get(key):
             citation[key] = asset[key]
@@ -473,6 +475,8 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             verify_index_source(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
+        if cite.get("method_notices"):
+            row["review_required"] = True
         dimensions.annotate(store, db, user, cite, asset, body.q)
         if (
             row.get("key") == "dimensions" or result["retrieval"].get("reason") == "dimension_drawing"
