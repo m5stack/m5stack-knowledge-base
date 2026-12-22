@@ -7,6 +7,11 @@ the admitted file bytes over HTTP, without following upstream links or saving
 copies. Use --internal for a screened staff snapshot and the unified search
 surface. The request budget is shared across all calls, including guest lookup.
 
+By default every page must be readable and no undeclared tutorial decisions
+are accepted. For docs-center only, --guide-review and --guide-review-sha256
+bind expected holds and notices to a separately approved local decision file.
+Never infer a decision from the service or the ambient review configuration.
+
 The directory source_rev identifies the publication. A file's source_rev
 identifies its last change and can predate even the bundle's direct parents.
 Verify the latter against the citation on every read and report the difference
@@ -29,6 +34,7 @@ from pathlib import Path
 import httpx
 from fastapi import HTTPException
 
+from kb import guide_review as guides
 from kb.center import INTERNAL, portal_url
 from kb.client.center import directory
 from kb.client.fetch_original import (
@@ -45,13 +51,46 @@ from kb.client.fetch_original import (
     verify_reader,
 )
 from kb.db import canonical, digest
+from kb.importer import read_local
 from ops import portal_source
-from ops.center_source import COLLECTION, load_bundle, read_page
+from ops.center_source import COLLECTION, LIMIT, load_bundle, read_page
 
 BATCH = 100
 CHUNK = 16_000
 REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+SHA = re.compile("[a-f0-9]{64}")
 FACETS = ("locale", "family", "role")
+HELD_FIELDS = frozenset(
+    [
+        "asset_id",
+        "availability",
+        "collection",
+        "created_at",
+        "current_revision",
+        "doc_id",
+        "doc_key",
+        "ext",
+        "family",
+        "filename",
+        "guide_review",
+        "kind",
+        "locale",
+        "mime",
+        "parse_status",
+        "path",
+        "path_in_repo",
+        "redacted",
+        "repo",
+        "review_required",
+        "revision",
+        "role",
+        "sha256",
+        "size_bytes",
+        "source",
+        "source_rev",
+        "title",
+    ]
+)
 
 
 class Mismatch(Exception):
@@ -66,6 +105,64 @@ def require(condition, label):
 def match(data, expected, label):
     # Compare typed JSON, so e.g. a boolean cannot stand in for a count.
     require(canonical({key: data[key] for key in expected}) == canonical(expected), label)
+
+
+def reviewed_pages(bundle, path, pin, counts):
+    """Parse only the pinned bytes. A stale rule must fail, even if the service calls it 'changed'."""
+    require(
+        not isinstance(bundle, portal_source.Bundle)
+        and path is not None
+        and isinstance(pin, str)
+        and SHA.fullmatch(pin),
+        "invalid_review_arguments",
+    )
+    path = Path(path)
+    raw = read_local(path.parent, path.name, LIMIT)
+    require(hashlib.sha256(raw).hexdigest() == pin, "review_digest")
+    data = json.loads(raw, object_pairs_hook=guides._unique)
+    require(isinstance(data, dict) and data, "invalid_review")
+    pages = {p.path: p.sha256 for p in bundle.pages}
+    current = {}
+    historical = other = 0
+    for key, decisions in data.items():
+        # Same syntax and decision vocabulary as GuideReview.from_env, without
+        # opening its environment-selected path or rewriting process state.
+        product = key.startswith("static/zh_CN/")
+        allowed = (
+            {"approved", "wrong_link"} if product else guides.REASONS | guides.NOTICES | {"approved"}
+        )
+        require(
+            (product or key.startswith(("zh_CN/", "en/", "ja/")))
+            and key.endswith(".md")
+            and key.isprintable()
+            and not any(c in key for c in "\\%?#")
+            and not any(part in ("", ".", "..") for part in key.split("/"))
+            and isinstance(decisions, dict)
+            and decisions
+            and all(
+                SHA.fullmatch(sha) and isinstance(code, str) and code in allowed
+                for sha, code in decisions.items()
+            ),
+            "invalid_review",
+        )
+        if product:
+            other += len(decisions)
+            continue
+        require(key in pages, "review_path_missing")
+        require(pages[key] in decisions, "review_revision_missing")
+        current[key] = decisions[pages[key]]
+        historical += len(decisions) - 1
+    require(current, "missing_center_decisions")
+    counts.update(
+        reviewed_paths=len(current),
+        historical_decisions=historical,
+        other_collection_decisions=other,
+        held_for_review=sum(code in guides.REASONS for code in current.values()),
+        with_notices=sum(code in guides.NOTICES for code in current.values()),
+        held_verified=0,
+        notices_read=0,
+    )
+    return current
 
 
 class Pace:
@@ -95,8 +192,35 @@ class Pin:
     def original(self):
         return f"{FILES}/{self.asset_id}/original"
 
+    @property
+    def identity(self):
+        return {"doc_id": self.doc_id, "asset_id": self.asset_id, "revision": self.revision}
 
-def pair(http, tool, args, *, internal=False):
+
+def review_rpc(http, tool, args, expected, *, error=False):
+    # A withheld page must not leak through the MCP text mirror. The usual
+    # client reads only structuredContent and collapses failures into codes.
+    envelope = {"jsonrpc": "2.0", "id": 1}
+    response = checked(
+        http.post(
+            "/mcp",
+            headers={"Accept": "application/json, text/event-stream"},
+            json={**envelope, "method": "tools/call", "params": {"name": tool, "arguments": args}},
+        )
+    )
+    result = {
+        "isError": error,
+        "structuredContent": expected,
+        "content": [{"type": "text", "text": canonical(expected)}],
+    }
+    require(
+        canonical(response.json(object_pairs_hook=guides._unique))
+        == canonical({**envelope, "result": result}),
+        "http_mcp_disagree",
+    )
+
+
+def pair(http, tool, args, *, internal=False, reviewed=False):
     if internal:
         if tool == "docs_center":
             query, key = {"mode": "catalog", "collections": [INTERNAL]}, "catalog"
@@ -110,21 +234,26 @@ def pair(http, tool, args, *, internal=False):
         return body[key]
     if tool == "docs_center":
         body = checked(http.get("/api/v1/center")).json()
-    elif tool == "find_files":
+    elif tool in ("find_files", "get_original_file"):
         body = metadata(http, False, tool, args)
+    elif tool == "search":
+        body = checked(http.post("/api/v1/search", json=args)).json()
     else:
         url = f"/api/v1/docs/{args['doc_id']}/revisions/{args['revision']}/text"
         params = {k: v for k, v in args.items() if k not in ("doc_id", "revision")}
         body = checked(http.get(url, params=params)).json()
-    other = metadata(http, True, tool, args)
-    require(canonical(body) == canonical(other), "http_mcp_disagree")
+    if reviewed:
+        review_rpc(http, tool, args, body)
+    else:
+        other = metadata(http, True, tool, args)
+        require(canonical(body) == canonical(other), "http_mcp_disagree")
     return body
 
 
-def overview(http, bundle):
+def overview(http, bundle, decisions):
     internal = isinstance(bundle, portal_source.Bundle)
     name = INTERNAL if internal else COLLECTION
-    data = directory(pair(http, "docs_center", {}, internal=internal), name)
+    data = directory(pair(http, "docs_center", {}, internal=internal, reviewed=bool(decisions)), name)
     facets = {name: Counter(getattr(page, name) for page in bundle.pages) for name in FACETS}
     expected = {
         "collection": name,
@@ -135,20 +264,39 @@ def overview(http, bundle):
         "redacted": sum(page.original_sha256 is not None for page in bundle.pages),
         "facets": facets,
     }
+    if not internal:
+        held = sum(reason in guides.REASONS for reason in decisions.values())
+        expected["indexed"] -= held
+        if decisions or "held_for_review" in data:
+            expected["held_for_review"] = held
+        if decisions or "with_notices" in data:
+            expected["with_notices"] = sum(reason in guides.NOTICES for reason in decisions.values())
     match(data, expected, "center_mismatch")
     return data
 
 
-def check_public(data, page, path):
+def check_public(data, page, path, decision):
     internal = isinstance(page, portal_source.Page)
     name = INTERNAL if internal else COLLECTION
     expected = {"collection": name, "path": path, "sha256": page.sha256, "title": page.title}
     expected.update({k: getattr(page, k) for k in FACETS})
+    held = decision in guides.REASONS
+    if held:
+        expected.update(guide_review=decision, review_required=True)
+    elif decision in guides.NOTICES:
+        expected.update(guide_notice=decision, review_required=True)
+    elif not internal:
+        require(
+            not {"guide_review", "guide_notice", "review_required"}.intersection(data),
+            "undeclared_review",
+        )
+    if held or decision in guides.HIDE_ALIASES:
+        require(not {"aliases", "related_products"}.intersection(data), "hidden_aliases")
     match({"collection": data["collection"], **guide_fields(data)}, expected, "page_mismatch")
     redacted = page.original_sha256 is not None
     require(data.get("redacted", False) is redacted, "redaction_mismatch")
     require("original_sha256" not in data, "private_metadata")
-    if redacted:
+    if redacted or held:
         require("source_url" not in data, "private_metadata")
     elif internal:
         if origin := os.getenv("KB_PORTAL_ORIGIN"):
@@ -158,8 +306,9 @@ def check_public(data, page, path):
         require(data["source_url"] == page.source_url, "source_link_mismatch")
 
 
-def pin_file(row, page):
-    check_public(row, page, page.path)
+def pin_file(row, page, decision):
+    check_public(row, page, page.path, decision)
+    held = decision in guides.REASONS
     internal = isinstance(page, portal_source.Page)
     pin = Pin(row["doc_id"], row["asset_id"], row["revision"], row["source_rev"], row["size_bytes"])
     require(ID.fullmatch(pin.doc_id) and ID.fullmatch(pin.asset_id), "invalid_identifier")
@@ -173,16 +322,32 @@ def pin_file(row, page):
             "source": INTERNAL if internal else COLLECTION,
             "kind": "document",
             "current_revision": pin.revision,
-            "availability": "available",
-            "parse_status": "ready",
+            "availability": "reference_only" if held else "available",
+            "parse_status": "skipped" if held else "ready",
         },
         "file_mismatch",
     )
-    require(row["links"]["original"] == pin.original, "invalid_original_link")
+    if decision:
+        match(
+            row,
+            {
+                "repo": "nuxt-m5-docs",
+                "filename": page.path.rsplit("/", 1)[-1],
+                "ext": "md",
+                "mime": "text/markdown",
+            },
+            "review_metadata",
+        )
+    if held:
+        # Reject any extra channel (including embedded bytes or snippets)
+        # in the metadata-only record of a held tutorial.
+        require(row.keys() <= HELD_FIELDS, "unexpected_held_metadata")
+    else:
+        require(row["links"]["original"] == pin.original, "invalid_original_link")
     return pin
 
 
-def enumerate_files(http, bundle, generation, counts):
+def enumerate_files(http, bundle, generation, counts, decisions):
     internal = isinstance(bundle, portal_source.Bundle)
     expected = {page.path: page for page in bundle.pages}
     pins = {}
@@ -194,7 +359,7 @@ def enumerate_files(http, bundle, generation, counts):
         "limit": BATCH,
     }
     while True:
-        data = pair(http, "find_files", query, internal=internal)
+        data = pair(http, "find_files", query, internal=internal, reviewed=bool(decisions))
         match(
             data,
             {"outcome": "found", "total": len(expected), "catalog_generation": generation},
@@ -206,7 +371,11 @@ def enumerate_files(http, bundle, generation, counts):
         for row in rows:
             path = row["path"]
             require(path in expected and path not in pins, "unexpected_or_duplicate_path")
-            pin = pin_file(row, expected[path])
+            decision = decisions.get(path)
+            pin = pin_file(row, expected[path], decision)
+            if decision:
+                detail = pair(http, "get_original_file", {"asset_id": pin.asset_id}, reviewed=True)
+                require(canonical(detail) == canonical(row), "review_detail_mismatch")
             require(pin.doc_id not in docs and pin.asset_id not in assets, "duplicate_identifier")
             pins[path] = pin
             docs.add(pin.doc_id)
@@ -232,16 +401,103 @@ def enumerate_files(http, bundle, generation, counts):
         query["cursor"] = cursor
 
 
-def verify_text(http, page, pin, raw, counts):
+def verify_search(http, page, pin, decision, generation):
+    """An explicit path may open a cautionary example, never a held page."""
+    filters = {"path": page.path}
+    body = pair(
+        http,
+        "search",
+        {
+            "mode": "search",
+            "collections": [COLLECTION],
+            "filters": filters,
+            "limit": 1,
+            "retrieval": "local",
+        },
+        reviewed=True,
+    )
+    require(body.get("degraded", False) is False, "review_search_degraded")
+    held = decision in guides.REASONS
+    expected = {
+        "index_generation": generation,
+        "resolved_filters": filters,
+        "index_status": {"reference_only": 1} if held else {"ready": 1},
+        "outcome": "not_found" if held else "found",
+        "total": 0 if held else 1,
+        "retrieval": {
+            "requested": "local",
+            "route": "local",
+            "reason": "docs_center",
+            "embedding": False,
+            "judge": False,
+        },
+    }
+    if "degraded" in body:
+        expected["degraded"] = False
+    if held:
+        require(canonical(body) == canonical({**expected, "results": []}), "held_search_visible")
+        return
+    match(body, expected, "review_search")
+    require(isinstance(body["results"], list) and len(body["results"]) == 1, "review_search_missing")
+    hit = body["results"][0]
+    require(
+        hit["type"] == "passage" and hit.get("review_required", False) is (decision in guides.NOTICES),
+        "review_search_notice",
+    )
+    citation = hit["citation"]
+    check_public(citation, page, "static/" + page.path, decision)
+    match(citation, {**pin.identity, "source_rev": pin.source_rev}, "review_search_citation")
+    require(citation["links"]["original"] == pin.original, "invalid_original_link")
+
+
+def denial(http, method, url, status, expected, **kwargs):
+    # Do not consume a successful original, or accept a login failure, stale
+    # citation, generic 409, or an error carrying additional response data.
+    with http.stream(method, url, **kwargs) as response:
+        require(
+            response.status_code == status
+            and "Location" not in response.headers
+            and "Content-Disposition" not in response.headers,
+            "denial_status",
+        )
+        data = bytearray()
+        for part in response.iter_bytes():
+            require(len(data) + len(part) <= 4096, "denial_size")
+            data.extend(part)
+        require(
+            canonical(json.loads(data, object_pairs_hook=guides._unique)) == canonical(expected),
+            "denial_body",
+        )
+
+
+def verify_held(http, pin):
+    detail = {"detail": "Text unavailable for this revision"}
+    url = f"/api/v1/docs/{pin.doc_id}/revisions/{pin.revision}/text"
+    denial(http, "GET", url, 409, detail, params={"asset_id": pin.asset_id})
+    denial(http, "POST", "/api/v1/search", 409, detail, json={"read": pin.identity})
+    error = {"status": 409, **detail}
+    for name, args in (("read", pin.identity), ("search", {"read": pin.identity})):
+        review_rpc(http, name, args, error, error=True)
+    denial(http, "GET", pin.original, 410, {"detail": "Original not available"})
+
+
+def verify_text(http, page, pin, raw, counts, decision, generation):
     internal = isinstance(page, portal_source.Page)
     # Text offsets count Unicode characters after BOM and newline normalization.
     # The file and citation hashes still refer to the admitted raw byte stream.
     text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     require(text, "empty_text")
-    identity = {"doc_id": pin.doc_id, "revision": pin.revision, "asset_id": pin.asset_id}
     offset, line = 0, 1
     while offset < len(text):
-        data = pair(http, "read", {**identity, "offset": offset, "limit": CHUNK}, internal=internal)
+        args = {**pin.identity, "offset": offset, "limit": CHUNK}
+        data = pair(http, "read", args, internal=internal, reviewed=bool(decision))
+        if decision in guides.NOTICES:
+            other = pair(http, "search", {"read": args}, reviewed=True)
+            match(
+                other,
+                {"outcome": "found", "total": 1, "read": data, "index_generation": generation},
+                "review_text_mismatch",
+            )
         part = text[offset : offset + CHUNK]
         stop = offset + len(part)
         match(
@@ -256,11 +512,11 @@ def verify_text(http, page, pin, raw, counts):
         )
         require(data["text"] == part, "text_mismatch")
         cite = data["citation"]
-        check_public(cite, page, ("doc/" if internal else "static/") + page.path)
+        check_public(cite, page, ("doc/" if internal else "static/") + page.path, decision)
         match(
             cite,
             {
-                **identity,
+                **pin.identity,
                 "source_rev": pin.source_rev,
                 "line_start": line,
                 "line_end": line + part[:-1].count("\n"),
@@ -289,7 +545,17 @@ def verify_original(http, page, pin):
     require(size == pin.size_bytes and sha.hexdigest() == page.sha256, "original_mismatch")
 
 
-def inspect_center(http, folder, *, lan_readonly, originals, qps, internal=False):
+def inspect_center(
+    http,
+    folder,
+    *,
+    lan_readonly,
+    originals,
+    qps,
+    internal=False,
+    guide_review=None,
+    guide_review_sha256=None,
+):
     counts = {
         "overview_pairs": 0,
         "find_pairs": 0,
@@ -311,14 +577,19 @@ def inspect_center(http, folder, *, lan_readonly, originals, qps, internal=False
     try:
         bundle = portal_source.load_bundle(folder) if internal else load_bundle(folder)
         counts["expected"] = len(bundle.pages)
+        decisions = {}
+        if guide_review is not None or guide_review_sha256 is not None:
+            stage = "review"
+            decisions = reviewed_pages(bundle, guide_review, guide_review_sha256, counts)
+            result["guide_review_sha256"] = guide_review_sha256
         if lan_readonly:
             stage = "identity"
             verify_reader(http)
         stage = "center"
-        start = overview(http, bundle)
+        start = overview(http, bundle, decisions)
         counts["overview_pairs"] += 1
         stage = "catalog"
-        pins = enumerate_files(http, bundle, start["catalog_generation"], counts)
+        pins = enumerate_files(http, bundle, start["catalog_generation"], counts, decisions)
         for page in bundle.pages:
             stage = "source"
             pin = pins[page.path]
@@ -326,14 +597,25 @@ def inspect_center(http, folder, *, lan_readonly, originals, qps, internal=False
             require(len(raw) == pin.size_bytes, "file_size_mismatch")
             counts["raw_bytes"] += len(raw)
             counts["redacted"] += int(page.original_sha256 is not None)
+            decision = decisions.get(page.path)
+            if decision:
+                stage = "review_search"
+                verify_search(http, page, pin, decision, start["index_generation"])
+                if decision in guides.REASONS:
+                    stage = "held"
+                    verify_held(http, pin)
+                    counts["held_verified"] += 1
+                    continue
             stage = "read"
-            verify_text(http, page, pin, raw, counts)
+            verify_text(http, page, pin, raw, counts, decision, start["index_generation"])
+            if decision in guides.NOTICES:
+                counts["notices_read"] += 1
             if originals:
                 stage = "original"
                 verify_original(http, page, pin)
                 counts["originals_checked"] += 1
         stage = "recheck"
-        end = overview(http, bundle)
+        end = overview(http, bundle, decisions)
         require(canonical(start) == canonical(end), "publication_changed")
         counts["overview_pairs"] += 1
         result["status"] = "pass"
@@ -378,10 +660,16 @@ def main(argv=None):
     parser.add_argument(
         "--internal", action="store_true", help="Check internal-docs via unified search"
     )
+    parser.add_argument("--guide-review", type=Path, help="Explicit docs-center review JSON")
+    parser.add_argument("--guide-review-sha256", help="Independent SHA-256 of the raw review file")
     lan_option(parser)
     args = parser.parse_args(argv)
     if not math.isfinite(args.qps) or args.qps <= 0 or not math.isfinite(1 / args.qps):
         parser.error("Expected a positive finite request rate")
+    if (args.guide_review is not None or args.guide_review_sha256 is not None) and (
+        args.internal or args.guide_review is None or not SHA.fullmatch(args.guide_review_sha256 or "")
+    ):
+        parser.error("Expected a paired tutorial review file and digest")
     try:
         http = client(lan_readonly=args.lan_readonly)
     except (KeyError, ValueError, OSError, httpx.InvalidURL):
@@ -395,6 +683,8 @@ def main(argv=None):
                 internal=args.internal,
                 originals=args.originals,
                 qps=args.qps,
+                guide_review=args.guide_review,
+                guide_review_sha256=args.guide_review_sha256,
             )
     except KeyboardInterrupt:
         print('{"status":"interrupted"}', file=sys.stderr)

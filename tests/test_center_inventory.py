@@ -5,11 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from benchmarks import check_center_inventory as inv
+from kb import worker
+from kb.app import create_app
+from kb.guide_review import GuideReview
+from ops.center_sync import refresh
+from tests.test_lan import HOST, session
 
 TARGET, OLDER = "a" * 40, "b" * 40
 CURSOR = "untrusted_opaque_cursor"
@@ -212,9 +218,11 @@ class Peer:
     def client(self):
         return httpx.Client(transport=httpx.MockTransport(self.reply), base_url="https://invalid.test")
 
-    def run(self, *, lan=False, originals=False):
+    def run(self, *, lan=False, originals=False, **options):
         with self.client() as http:
-            result = inv.inspect_center(http, self.root, lan_readonly=lan, originals=originals, qps=50)
+            result = inv.inspect_center(
+                http, self.root, lan_readonly=lan, originals=originals, qps=50, **options
+            )
             assert not http.event_hooks["request"]
         for sensitive in (
             HIDDEN,
@@ -469,3 +477,259 @@ def test_cli_uses_real_client_configuration_over_synthetic_transport(peer, monke
     assert json.loads(captured.out)["status"] == "pass" and HIDDEN not in captured.out
     assert not captured.err
     assert [t for t, _ in peer.calls] == pytest.approx([n / 25 for n in range(len(peer.calls))])
+
+
+def decisions(peer):
+    a, b = peer.rows
+    return {
+        a["path"]: {a["sha256"]: "wrong_product", "d" * 64: "approved"},
+        b["path"]: {b["sha256"]: "check_revision"},
+        "static/zh_CN/core/Example.md": {"e" * 64: "wrong_link"},
+    }
+
+
+def policy(peer, value):
+    raw = (value if isinstance(value, str) else json.dumps(value)).encode()
+    path = peer.root / "private-review.json"
+    path.write_bytes(raw)
+    return {"guide_review": path, "guide_review_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "wrong_pin",
+        "no_pin",
+        "no_file",
+        "symlink",
+        "empty",
+        "duplicate_path",
+        "duplicate_hash",
+        "wrong_path",
+        "obsolete",
+        "prescreen",
+        "invalid_code",
+        "invalid_prior",
+        "product_hold",
+        "traversal",
+        "only_product",
+        "unknown_collection",
+    ],
+)
+def test_invalid_reviews_stop_before_network(peer, fault):
+    a, b = peer.rows
+    data = decisions(peer)
+    if fault == "wrong_path":
+        data["ja/guide/other.md"] = data.pop(b["path"])
+    elif fault == "obsolete":
+        del data[a["path"]][a["sha256"]]
+    elif fault == "prescreen":
+        # The redacted publication has a different SHA from its private source.
+        data[b["path"]] = {"c" * 64: "approved"}
+    elif fault == "invalid_code":
+        data[b["path"]][b["sha256"]] = "changed"
+    elif fault == "invalid_prior":
+        data[a["path"]]["d" * 64] = HIDDEN
+    elif fault == "product_hold":
+        data["static/zh_CN/core/Example.md"] = {"e" * 64: "wrong_title"}
+    elif fault == "traversal":
+        data["static/zh_CN/../../" + HIDDEN + ".md"] = {"e" * 64: "wrong_link"}
+    elif fault == "only_product":
+        data = {p: v for p, v in data.items() if p.startswith("static/")}
+    elif fault == "unknown_collection":
+        data["static/ja/core/Example.md"] = {"e" * 64: "approved"}
+    elif fault == "empty":
+        data = {}
+    elif fault == "duplicate_path":
+        data = "{" + (json.dumps(a["path"]) + ":{},") + json.dumps(data)[1:]
+    elif fault == "duplicate_hash":
+        sha = json.dumps(a["sha256"])
+        data = json.dumps(data).replace(sha, sha + ':"approved",' + sha)
+    args = policy(peer, data)
+    if fault == "wrong_pin":
+        args["guide_review"].write_bytes(args["guide_review"].read_bytes() + b"\n")
+    elif fault == "symlink":
+        link = peer.root / "symlink"
+        link.symlink_to(args["guide_review"])
+        args["guide_review"] = link
+    elif fault == "no_pin":
+        args.pop("guide_review_sha256")
+    elif fault == "no_file":
+        args.pop("guide_review")
+    result = peer.run(lan=True, **args)
+    assert result["stage"] == "review" and result["status"] == "fail" and not peer.calls
+
+
+@pytest.fixture
+def reviewed(peer, store, admin, monkeypatch):
+    # Exercise actual publication, indexing, authorization, HTTP and MCP, with
+    # a held guide and a separate screened, readable example carrying a notice.
+    approval = refresh(store, peer.root)["preview_sha256"]
+    refresh(store, peer.root, expected=approval)
+    assert worker.run(store, once=True) == {"ready": 2}
+    opts = policy(peer, decisions(peer))
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", inv.COLLECTION)
+    monkeypatch.setenv("KB_GUIDE_REVIEW_FILE", str(opts["guide_review"]))
+    return create_app(replace(store, guide_review=GuideReview.from_env())), opts
+
+
+@pytest.mark.parametrize("originals", [False, True])
+def test_held_not_downloadable_and_notice_fully_read(peer, reviewed, monkeypatch, capsys, originals):
+    app, options = reviewed
+    monkeypatch.setattr(inv, "client", lambda *, lan_readonly: session(app))
+    args = ["--snapshot", str(peer.root), "--lan-readonly"]
+    # Ambient server policy cannot silently change the default gate.
+    assert inv.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["stage"] == "center"
+    args += [
+        "--guide-review",
+        str(options["guide_review"]),
+        "--guide-review-sha256",
+        options["guide_review_sha256"],
+    ]
+    assert inv.main(args + (["--originals"] if originals else [])) == 0
+    capture = capsys.readouterr()
+    assert not capture.err and not any(
+        name in capture.out for name in ("Demo first", "wrong_product", str(peer.root))
+    )
+    result = json.loads(capture.out)
+    assert (
+        result["status"] == "pass" and result["guide_review_sha256"] == options["guide_review_sha256"]
+    )
+    counts = result["counts"]
+    assert counts["files"] == counts["reviewed_paths"] == 2
+    assert counts["historical_decisions"] == counts["other_collection_decisions"] == 1
+    assert counts["held_for_review"] == counts["held_verified"] == 1
+    assert counts["with_notices"] == counts["notices_read"] == counts["pages_read"] == 1
+    assert counts["characters"] == len(peer.text[1]) and counts["read_pairs"] == 4
+    assert counts["originals_checked"] == int(originals)
+    assert counts["requests"] == 38 + int(originals)
+
+
+@pytest.mark.parametrize("bad", ["sha", "file", "unpaired", "internal"])
+def test_review_cli_errors_do_not_echo_inputs(peer, bad, monkeypatch, capsys):
+    monkeypatch.setattr(inv, "client", lambda **kw: pytest.fail("unexpected client"))
+    args = ["--snapshot", str(peer.root)]
+    if bad != "file":
+        args += ["--guide-review", HIDDEN]
+    if bad != "unpaired":
+        args += ["--guide-review-sha256", HIDDEN if bad == "sha" else "a" * 64]
+    if bad == "internal":
+        args.append("--internal")
+    with pytest.raises(SystemExit) as exc:
+        inv.main(args)
+    capture = capsys.readouterr()
+    assert exc.value.code == 2 and not capture.out and HIDDEN not in capture.err
+
+
+def test_unexpected_notice_fails_even_on_a_readable_document(peer):
+    peer.rows[0].update(guide_notice="check_claim", review_required=True)
+    assert peer.run()["stage"] == "catalog"
+
+
+def test_mismatched_current_decision_not_authorized_by_matching_counts(peer, reviewed, monkeypatch):
+    app, _ = reviewed
+    rules = decisions(peer)
+    a = peer.rows[0]
+    rules[a["path"]][a["sha256"]] = "wrong_title"
+    monkeypatch.setattr(peer, "client", lambda: session(app))
+    result = peer.run(lan=True, **policy(peer, rules))
+    assert result["stage"] == "catalog" and result["error"] == "page_mismatch"
+
+
+def test_local_held_bytes_are_still_verified(peer, reviewed, monkeypatch):
+    app, opts = reviewed
+    (peer.root / "pages" / peer.rows[0]["path"]).write_text(HIDDEN)
+    monkeypatch.setattr(peer, "client", lambda: session(app))
+    result = peer.run(lan=True, **opts)
+    assert result["stage"] == "source" and result["counts"]["held_verified"] == 0
+
+
+def _response_part(request, response, packet):
+    """Locate an independently generated server response to corrupt in transit."""
+    rpc = request.url.path == "/mcp"
+    if response.status_code == 410:
+        return "download", packet
+    if response.status_code == 409:
+        return ("http_read" if request.method == "GET" else "http_unified"), packet
+    if rpc and packet["result"]["isError"]:
+        tool = json.loads(request.content)["params"]["name"]
+        return "mcp_" + tool, packet["result"]
+    body = packet["result"]["structuredContent"] if rpc else packet
+    if "held_for_review" in body:
+        return "catalog", body
+    if body.get("guide_review"):
+        return ("mcp_detail", packet["result"]) if rpc else ("detail", body)
+    if "index_status" in body:
+        if not body["results"]:
+            return "held_search", body
+        return "notice_search", body["results"][0]["citation"]
+    if body.get("results"):
+        row = body["results"][0]
+        return ("held_file" if row.get("guide_review") else "notice_file"), row
+    if body.get("offset"):
+        return "notice_text", body["citation"]
+    if body.get("read", {}).get("offset"):
+        return "notice_unified", body["read"]
+    return None, None
+
+
+@pytest.mark.parametrize(
+    "target, change, stage",
+    [
+        ("catalog", lambda row: row.pop("with_notices"), "center"),
+        ("held_file", lambda row: row.update(links={"original": HIDDEN}), "catalog"),
+        ("held_file", lambda row: row.update(snippet=HIDDEN), "catalog"),
+        ("notice_file", lambda row: row.update(aliases=[HIDDEN]), "catalog"),
+        ("detail", lambda row: row.update(related_products=[HIDDEN]), "catalog"),
+        ("mcp_detail", lambda row: row["content"][0].update(text=HIDDEN), "catalog"),
+        ("held_search", lambda row: row.update(results=[{"snippet": HIDDEN}]), "review_search"),
+        ("held_search", lambda row: row.update(index_status={}), "review_search"),
+        ("held_search", lambda row: row.update(resolved_filters={}), "review_search"),
+        ("http_read", lambda row: row.update(detail="Citation mismatch"), "held"),
+        ("http_unified", lambda row: row.update(text=HIDDEN), "held"),
+        ("mcp_read", lambda row: row.update(isError=False), "held"),
+        ("mcp_search", lambda row: row["content"][0].update(text=HIDDEN), "held"),
+        ("download", lambda row: row.update(status=200), "held"),
+        ("download", lambda row: row.update(status=403), "held"),
+        ("download", lambda row: row.update(detail=HIDDEN), "held"),
+        ("notice_search", lambda row: row.update(guide_notice="wrong_link"), "review_search"),
+        ("notice_text", lambda row: row.pop("guide_notice"), "read"),
+        ("notice_unified", lambda row: row.update(text=HIDDEN), "read"),
+    ],
+)
+def test_bad_review_responses_fail_without_echo(peer, reviewed, monkeypatch, target, change, stage):
+    app, options = reviewed
+    changes = 0
+
+    def corrupt(request):
+        nonlocal changes
+        response = backend.request(
+            request.method,
+            request.url.raw_path.decode(),
+            content=request.content,
+            headers={"Content-Type": "application/json"},
+        )
+        packet = response.json()
+        name, row = _response_part(request, response, packet)
+        status = response.status_code
+        if name == target:
+            changes += 1
+            change(row)
+            if name == "download":
+                status = row.pop("status", status)
+            if request.url.path == "/mcp" and not name.startswith("mcp_"):
+                # Keep both transports consistent to exercise the independent expectation.
+                result = packet["result"]
+                result["content"][0]["text"] = inv.canonical(result["structuredContent"])
+        return httpx.Response(status, json=packet)
+
+    def connection():
+        return httpx.Client(base_url="https://invalid.test", transport=httpx.MockTransport(corrupt))
+
+    with session(app) as backend:
+        monkeypatch.setattr(peer, "client", connection)
+        report = peer.run(lan=True, **options)
+    assert changes and report["status"] == "fail" and report["stage"] == stage

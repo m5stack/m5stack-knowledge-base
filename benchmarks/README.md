@@ -90,10 +90,19 @@ uv run python -m benchmarks.check_center_refresh "$PREVIOUS_BUNDLE" "$NEXT_BUNDL
 # 实站两种协议，设置 BASE_URL、必要的 KB_CA_FILE，清除 KB_TOKEN_FILE
 uv run python -m benchmarks.check_center_inventory --snapshot "$SOURCE" \
   --lan-readonly --qps 50 --originals
+
+# 有人工审阅结论时，改用独立保管的审阅文件和批准时的 SHA-256
+uv run python -m benchmarks.check_center_inventory --snapshot "$SOURCE" \
+  --lan-readonly --qps 50 --originals \
+  --guide-review "$GUIDE_REVIEW" --guide-review-sha256 "$GUIDE_REVIEW_SHA256"
 ```
 
 - 增量回放在全新的临时库运行，检查前后原文、修订与哈希、改名和撤文行为、重跑零写入，以及变化页的索引任务。不会修改现有服务。
 - 逐页清点需要该集合的文件、检索和正文授权。它对照快照，从 HTTP 和 MCP 枚举相同可见文件，按偏移连续回读固定修订并比较规范化文本。`--originals` 另行流式核对下载字节。`--qps` 是两个协议共用的速率。升级中索引、游标或来源变化时要在稳定版本重跑。个人密钥模式移除 `--lan-readonly` 并按[接入说明](../docs/AGENT-SETUP.md)设置密钥。
+- 默认要求全部公开教程已索引、可读且没有未声明的提醒。工具不会从服务器或 `KB_GUIDE_REVIEW_FILE` 推断预期。两项审阅参数必须同时传入，不能与 `--internal` 合用。用独立批准记录中的 SHA-256 核对审阅 JSON 文件的原始字节，摘要应为 64 个小写十六进制字符。请勿用待核文件现场生成自己的批准摘要。
+- 工具按 `center.json` 中的相对路径和 `sha256` 核对审阅结论。脱敏页用已准入副本的摘要。教程路径缺失、无匹配版本、判断未知、记录重复或回执不符都会失败。旧版判断只计入 `historical_decisions`。产品集合 `static/zh_CN/` 的有效判断单列 `other_collection_decisions`，本次不验证该集合。
+- 每篇拦截页都要保留来源元数据。限定路径检索必须无正文，直接回读和统一 `search` 回读均须明确返回正文不可用的 409 错误。即使省略 `--originals`，也会核验拦截页的下载请求返回 410。带提醒的页仍需保留提醒、逐段读完。
+- 使用审阅清单验收成功时，`held_verified` 与 `held_for_review` 相等，`notices_read` 与 `with_notices` 相等，`pages_read` 加 `held_verified` 等于总页数。启用 `--originals` 时 `originals_checked` 与 `pages_read` 相等。
 - [48 题独立快照](center-cases.json)绑定特定修订，三种语言各含 15 道正题与 1 道缺证题。先冻结题组，再在检索服务上记录汇总。若已切换新来源，历史题组需在对应旧快照的独立环境执行。不要改动题目来迁就当前服务。
 
 ```sh
