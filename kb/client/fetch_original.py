@@ -109,7 +109,12 @@ def client(*, lan_readonly=False):
 
 def checked(response):
     if response.status_code != 200:
-        raise Failure("http_error", response.status_code)
+        problem = Failure("http_error", response.status_code)
+        if response.status_code == 429:
+            delay = response.headers.get("Retry-After", "")
+            if re.fullmatch(r"[1-9]|[1-5][0-9]|60", delay):
+                problem.report["retry_after_seconds"] = int(delay)
+        raise problem
     return response
 
 

@@ -18,6 +18,17 @@ from kb.db import Store, transaction
 from kb.originals import blob_path
 
 
+@pytest.mark.parametrize("hint", ["1", "7", "60", "0", "61", "-3", "012", "7, 7", "secret", "9" * 400])
+@pytest.mark.parametrize("status", [429, 503])
+def test_retry_delay_only_accepts_the_numeric_budget_window(hint, status):
+    with pytest.raises(cli.Failure) as caught:
+        cli.checked(httpx.Response(status, headers={"Retry-After": hint}, text="private message"))
+    report = {"error": "http_error", "status": status}
+    if status == 429 and hint in {"1", "7", "60"}:
+        report["retry_after_seconds"] = int(hint)
+    assert caught.value.report == report
+
+
 @pytest.fixture
 def live(tmp_path, monkeypatch):
     store = Store(tmp_path / "isolated")

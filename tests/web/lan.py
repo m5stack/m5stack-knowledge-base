@@ -176,6 +176,26 @@ def journey(browser, base, auth, asset, width, output):
             finally:
                 event.value.delete()
             assert "#file" not in shared.url
+        # A throttled read must not turn into a login prompt or an automatic replay.
+        attempts = []
+
+        def limit(route):
+            attempts.append(route.request.method)
+            route.fulfill(
+                status=429, headers={"Retry-After": "13"}, json={"detail": "unverified marker"}
+            )
+
+        url = base + "/api/v1/search"
+        page.route(url, limit)
+        box = page.locator(".query:visible").get_by_role("searchbox")
+        box.fill("CoreS3")
+        box.press("Enter")
+        expect(page.get_by_text("请求过于频繁，请等待 13 秒后再试。", exact=True)).to_be_visible()
+        expect(page.get_by_text("unverified marker")).to_have_count(0)
+        assert attempts == ["POST"]
+        guest_view(page)
+        capture("rate-hint")
+        page.unroute(url, limit)
         result = search(page, base, profile)
         assert result["read"] == "verified"
         with closing(context.new_page()) as agents:

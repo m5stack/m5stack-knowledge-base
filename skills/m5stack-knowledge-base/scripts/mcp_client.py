@@ -237,7 +237,12 @@ class Client:
             conn.request("GET" if body is None else "POST", path, body=body, headers=headers)
             with conn.getresponse() as response:
                 if response.status not in (200, 202):
-                    raise Failure("http_error", response.status)
+                    problem = Failure("http_error", response.status)
+                    if response.status == 429:
+                        delay = response.getheader("Retry-After", "")
+                        if re.fullmatch(r"[1-9]|[1-5][0-9]|60", delay):
+                            problem.report["retry_after_seconds"] = int(delay)
+                    raise problem
                 yield response
         except ssl.SSLCertVerificationError:
             raise Failure("certificate_verification_failed") from None

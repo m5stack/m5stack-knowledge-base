@@ -1,5 +1,8 @@
 """A direct peer may read the selected sync sources. All other grants are explicit."""
 
+import time
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -195,7 +198,38 @@ def test_separate_peer_budgets_without_persisting_addresses(config, store, monke
     monkeypatch.setenv("KB_REQUESTS_PER_MINUTE", "1")
     app = create_app(store)
     with session(app) as a, session(app, "fd00:ab:cd::2") as b:
-        assert a.get(ME).status_code == 200 and a.get(ME).status_code == 429
+        assert a.get(ME).status_code == 200
+        limited = a.get(ME)
+        assert limited.status_code == 429
+        assert 1 <= int(limited.headers["Retry-After"]) <= 60
         assert b.get(ME).status_code == 200
     with store.connect() as db:
         assert all("fd00" not in str(tuple(r)) for r in db.execute("SELECT * FROM audit"))
+
+
+def test_rate_window_rounds_up_and_denials_do_not_extend_it(config, store, monkeypatch):
+    tick = 300.0
+    monkeypatch.setenv("KB_REQUESTS_PER_MINUTE", "2")
+    monkeypatch.setattr(
+        "kb.app.time", SimpleNamespace(monotonic=lambda: tick, perf_counter=time.perf_counter)
+    )
+    with session(create_app(store)) as client:
+        assert client.get(ME).status_code == 200
+        tick = 307.5
+        assert client.get(ME).status_code == 200
+        for tick, seconds in ((308.25, 52), (359.875, 1)):
+            limited = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            assert limited.status_code == 429 and limited.headers["Retry-After"] == str(seconds)
+            assert limited.json() == {"detail": "Request budget exhausted"}
+            assert "no-store" in limited.headers["Cache-Control"]
+        tick = 360.0
+        response = client.get(ME)
+        assert response.status_code == 200 and "Retry-After" not in response.headers
+        assert client.get(ME).headers["Retry-After"] == "8"
+
+
+def test_no_false_wait_time_for_zero_quota(config, store, monkeypatch):
+    monkeypatch.setenv("KB_REQUESTS_PER_MINUTE", "0")
+    with session(create_app(store)) as client:
+        r = client.get(ME)
+        assert r.status_code == 429 and "Retry-After" not in r.headers

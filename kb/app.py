@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 import time
@@ -187,7 +188,15 @@ def create_app(store: Store | None = None):
                 bucket = buckets.setdefault((actor, peer) if peer is not None else actor, deque())
                 while bucket and bucket[0] <= ts - 60:
                     bucket.popleft()
-                check(len(bucket) < quota, 429, "Request budget exhausted")
+                if len(bucket) >= quota:
+                    # Denials do not occupy a slot. The first slot expires
+                    # with the oldest admitted request, not with this one.
+                    delay = max(1, math.ceil(60 - (ts - bucket[0]))) if bucket else None
+                    raise HTTPException(
+                        429,
+                        "Request budget exhausted",
+                        headers={"Retry-After": str(delay)} if delay else None,
+                    )
                 bucket.append(ts)
                 if request.method in ("POST", "PUT", "PATCH"):
                     cap = 1024 * 1024
@@ -202,7 +211,11 @@ def create_app(store: Store | None = None):
                 raise
             response = JSONResponse({"detail": "Library busy"}, status_code=503)
         except HTTPException as exc:
-            response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+            response = JSONResponse(
+                {"detail": exc.detail},
+                status_code=exc.status_code,
+                headers=exc.headers if exc.status_code == 429 else None,
+            )
             if (
                 exc.status_code == 401
                 and network

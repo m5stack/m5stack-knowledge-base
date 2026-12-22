@@ -41,6 +41,7 @@ def lan(tmp_path, monkeypatch):
     trial = Trial(tmp_path)
     trial.profile = tmp_path / "lan-readonly.json"
     trial.seen = []
+    trial.wait_header = None
     trial.policy = None
     trial.extra_tool = False
     with socket.socket() as sock:
@@ -59,6 +60,10 @@ def lan(tmp_path, monkeypatch):
             credentials = any(h in request.headers for h in ("authorization", "cookie", "x-api-key"))
             trial.seen.append((path, credentials, MARKER.encode() in body))
             # Only the negative test overrides replies. Never add a server-side key.
+            if trial.wait_header is not None and path == "/mcp":
+                return JSONResponse(
+                    {"detail": MARKER}, status_code=429, headers={"Retry-After": trial.wait_header}
+                )
             if trial.policy is not None and path == "/api/v1/me":
                 return JSONResponse(trial.policy)
             if trial.extra_tool and path == "/mcp" and body:
@@ -155,6 +160,18 @@ def test_no_implicit_downgrade_or_mixed_profile(lan):
     assert lan.seen == [("/mcp", True, False)]
     personal = lan.invoke("check", env=lan.env("editor"))
     assert "guest" not in personal and "write_document" in personal["tools"]
+
+
+def test_rate_hint_is_numeric_and_does_not_replay_a_request(lan, from_zip):
+    for hint in ("3", "60", "61", MARKER, "7, 4", "-1"):
+        lan.wait_header = hint
+        lan.seen.clear()
+        failure = lan.invoke(LAN, "check", env=lan.env(), code=1)
+        expected = {"error": "http_error", "status": 429}
+        if hint in ("3", "60"):
+            expected["retry_after_seconds"] = int(hint)
+        assert failure == expected
+        assert [entry[0] for entry in lan.seen].count("/mcp") == 1
 
 
 def test_lan_tls_server_identity_and_tool_contract_fail_closed(lan):

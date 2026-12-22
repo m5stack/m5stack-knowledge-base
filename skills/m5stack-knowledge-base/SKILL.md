@@ -9,6 +9,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 
 **公司内网**免登录读者只能读取服务端明确开放的同步资料。查内部报告、规则或协作写入需要另行授权的个人身份。密钥失效或操作被拒绝时应停止，不能改用其他身份重试。
 
+收到 429 时，减少并发，按 `Retry-After` 或 `retry_after_seconds` 提示的秒数等待，再重试读取。没有给出时间时稍后再试。不要切换身份或自动重放写入。
+
 ## 首先用 search
 
 直接把问题放在 `q`。例如 `{"q":"CoreS3 的 Flash 有多大，再给我 K128 的原理图"}`。看 `results` 和 `files.results`，分别检查 `outcome` 与 `files.outcome`。只找文件时 `results` 为空。明确指定两种范围时可用 `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}`。
@@ -30,6 +32,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 用 `search` 查 `{"q":"U153 英文和日文产品页"}`。查具体字段可传 `{"collections":["product-languages"],"filters":{"locale":"en"},"q":"K128 Flash"}`。保留语言、型号、修订和 `language_notices`。遇到共用 SKU，先从 `candidate_products` 确认全名，再加 `filters.product` 重查。
 
 `reference_match=catalog` 或 `candidate` 仅给出首段，不能据此推算规格。核对中文时，可用 `citation.zh_reference` 的 `doc_id`、`asset_id` 和 `revision` 调用 `search` 的 `read`，核对摘要，再查中文规格字段。各语言须分别引用行号。若来源有冲突，列明差异和版本。
+
+对照表中可能有重名列。将 `table_header`、可选的 `table_skus` 与 `snippet` 对齐，用 `citation.header_line`、`sku_line` 和 `line_start` 核对原表。看到 `table_notice=verify_columns` 时先回读正文，避免按列序推断型号。
 
 ## 查规格和原文
 

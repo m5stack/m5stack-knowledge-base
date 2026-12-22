@@ -149,6 +149,12 @@ export async function apiResponse(path, { method = 'GET', body, headers = {}, si
     throw new Error('无法连接服务，请检查网络后重试。');
   }
   if (!response.ok) {
+    if (response.status === 429) {
+      const wait = response.headers.get('Retry-After') || '';
+      const label = /^([1-9]|[1-5][0-9]|60)$/.test(wait)
+        ? '请求过于频繁，请等待 ' + wait + ' 秒后再试。' : errors[429];
+      throw Object.assign(new Error(label), { status: 429 });
+    }
     if (response.status === 401 && person.scopes && path !== '/session') {
       window.dispatchEvent(new Event('kb-expired'));
     }
