@@ -9,6 +9,7 @@ import { readPdf } from './pdf.js';
 import { attachmentLabel, attachmentNote, canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
   contextLabel, designNotice, distributionNotice, guideNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
 import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, languageNotice, onlinePage } from './center.js';
+import { HANDBOOK, handbookAttachments, handbookNotice } from './handbook.js';
 
 export const availability = {
   available: '可下载', reference_only: '尚未归档', unavailable: '暂不可用',
@@ -41,7 +42,8 @@ export function stateLabel(asset) {
   if (distributionNotice(asset) && state === 'available') return el('span', 'state reference', icon('alert'), '仅限内部');
   if (isCopy(asset) && state === 'available') {
     return Object.assign(el('span', 'state reference', '脱敏副本'), {
-      title: '疑似密钥已替换，大小与 SHA-256 均以副本为准。',
+      title: asset.collection === HANDBOOK ? '敏感信息已替换，大小与 SHA-256 均以副本为准。'
+        : '疑似密钥已替换，大小与 SHA-256 均以副本为准。',
     });
   }
   const style = state === 'available' ? 'ok' : state === 'reference_only' ? 'reference' : 'problem';
@@ -60,7 +62,8 @@ function preview(asset) {
   const { content, signal } = dialog(isCopy(asset) ? '预览副本' : '预览原件', 'reader');
   const message = status();
   const body = el('pre', 'reading preview');
-  if (isCopy(asset)) content.append(copyNotice());
+  if (isCopy(asset)) content.append(copyNotice(asset));
+  if (asset.collection === HANDBOOK) content.append(handbookNotice(asset));
   content.append(el('p', 'sub', compact([asset.filename, `修订 ${asset.revision}`, bytes(asset.size_bytes)])), message, body);
   async function load() {
     notify(message, isCopy(asset) ? '正在核对副本…' : '正在核对原件…');
@@ -202,6 +205,7 @@ export function openAsset(id, navigate, selection, expected) {
         ['硬件版本', asset.hardware_version || (center || linked || uiFlow ? '' : '未标明')],
         ['资料版本', asset.version || (center || linked || uiFlow ? '' : '未标明')],
         ['内部修订', asset.revision], ['更新日期', dateTime(asset.created_at)],
+        ['原站修订', asset.collection === HANDBOOK && asset.handbook?.revision || ''],
         ['来源', center ? '' : asset.source === 'upload' ? '授权上传' : linked ? '产品文档同步' : asset.source],
         ['快照', asset.source_rev !== asset.commit && asset.source_rev || ''],
         ['引用页快照', asset.source_citation?.source_rev !== asset.source_rev ? asset.source_citation?.source_rev : null],
@@ -281,8 +285,11 @@ export function openAsset(id, navigate, selection, expected) {
         distributionNotice(asset) && el('p', 'media-note', distributionNotice(asset)),
         designNotice(asset) && el('p', 'media-note', designNotice(asset)),
         guideNotice(asset) && el('p', 'media-note', guideNotice(asset)),
-        catalogNotice(asset) || '', languageNotice(asset) || '', redacted ? copyNotice() : '',
-        note && el('p', review ? 'media-note' : 'sub', note), actions, message, productSources(asset, selection) || '', meta,
+        catalogNotice(asset) || '', languageNotice(asset) || '', handbookNotice(asset) || '',
+        redacted ? copyNotice(asset) : '',
+        note && el('p', review ? 'media-note' : 'sub', note), actions, message,
+        handbookAttachments(asset, (id, selection, pin) => openAsset(id, navigate, selection, pin)) || '',
+        productSources(asset, selection) || '', meta,
       );
     } catch (error) {
       if (signal.aborted) return;

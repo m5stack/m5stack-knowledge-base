@@ -1,5 +1,8 @@
 import { api, button, collectionName, compact, dateTime, dialog, el, field, heading, icon, info, input,
   notify, select, setBusy, status } from './core.js';
+import { HANDBOOK, criteriaControls, criteriaTotals, handbookRoles, validCriteria } from './handbook.js';
+
+export const guideSources = ['internal-docs', HANDBOOK, 'docs-center', 'product-languages'];
 
 const roles = { service: '服务', tutorial: '教程', reference: '参考资料', guide: '使用指南', example: '示例' };
 const locales = { zh_CN: '简体中文', en: 'English', ja: '日本語', multi: '多语言' };
@@ -15,6 +18,9 @@ const display = (labels, value) => Object.hasOwn(labels, value) ? labels[value] 
 const number = count => count.toLocaleString('zh-CN');
 
 export function centerLabel(asset, browse = false) {
+  if (asset.collection === HANDBOOK) {
+    return compact([browse ? '' : collectionName(HANDBOOK), asset.family, display(handbookRoles, asset.role)]);
+  }
   if (asset.collection === 'product-languages') {
     return compact([display(locales, asset.locale), asset.series, asset.product, asset.sku]);
   }
@@ -24,7 +30,7 @@ export function centerLabel(asset, browse = false) {
   return compact(Object.entries(groups).map(([key, [, labels]]) => display(labels, asset[key])));
 }
 
-export const isPage = asset => ['docs-center', 'internal-docs', 'product-languages'].includes(asset.collection);
+export const isPage = asset => guideSources.includes(asset.collection);
 const languageNotes = {
   mixed_language: '文中混有其他语言。', catalog_sku_only: 'SKU 取自产品目录。',
   sku_shorthand: '原文缩写了 SKU。', grouped_sku: '此页涵盖多个 SKU，请核对具体版本。',
@@ -40,7 +46,9 @@ export function languageNotice(asset) {
 export const isCopy = asset => (isPage(asset) && asset.redacted === true) ||
   (asset.collection === 'uiflow2-docs' && (asset.redacted === true ||
     (typeof asset.source === 'string' && asset.source.endsWith(' / screened copy'))));
-export function copyNotice() {
+export function copyNotice(asset) {
+  if (asset?.collection === HANDBOOK) return el('p', 'copy-note', el('strong', '', '脱敏副本'),
+    '敏感信息已替换。引用行号、大小与 SHA-256 均以副本为准。');
   return el('p', 'copy-note', el('strong', '', '脱敏副本'), '疑似密钥已替换，保留原行号。大小与 SHA-256 均以副本为准。');
 }
 
@@ -63,11 +71,13 @@ export function catalogNotice(asset) {
 // snippet as HTML or a URL, or use a live page in place of a cited revision.
 export function onlinePage(asset) {
   if (!isPage(asset) || isCopy(asset) || typeof asset.source_url !== 'string') return;
-  if (asset.collection === 'internal-docs') {
+  if (asset.collection === 'internal-docs' || asset.collection === HANDBOOK) {
     const raw = asset.source_url;
     // Require an explicit authority. URL() alone repairs malformed slashes,
     // strips control characters and accepts credentials in HTTP(S) links.
     if (!/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(raw) || /[\s\\\x00-\x1f\x7f]|%0[ad]/i.test(raw)) return;
+    if (asset.collection === HANDBOOK
+        && !/^https?:\/\/[a-z0-9.\-:\[\]]+\/(?:[\w-]+\/)*(?:#[\w-]+)?$/i.test(raw)) return;
     try {
       const url = new URL(raw);
       if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return;
@@ -96,15 +106,19 @@ export function onlinePage(asset) {
 
 function showVersion(data) {
   const { content } = dialog(collectionName(data.collection) + '版本');
+  const handbook = data.collection === HANDBOOK;
+  const unit = handbook ? ' 份' : ' 篇';
   content.append(info([
-    ['收录文档', number(data.total) + ' 篇'],
-    ['已索引', number(data.indexed) + ' 篇'],
+    [handbook ? '收录资料' : '收录文档', number(data.total) + unit],
+    ['已索引', number(data.indexed) + unit],
+    ['测试标准', handbook ? number(data.criteria.total) + ' 条，其中重点项 ' + number(data.criteria.important) + ' 条' : ''],
+    ['原站分类审核', handbook ? criteriaTotals(data.criteria) : ''],
     ['待复核', data.held_for_review ? number(data.held_for_review) + ' 篇' : ''],
     [data.collection === 'product-languages' ? '含来源提示' : '含链接提醒',
       data.with_notices ? number(data.with_notices) + ' 篇' : ''],
     ['其中脱敏副本', Number.isSafeInteger(data.redacted) ? number(data.redacted) + ' 篇' : ''],
     ['发布时间（上海）', dateTime(data.published_at)],
-    ['来源提交', data.source_rev && el('code', '', data.source_rev)],
+    [handbook ? '来源快照' : '来源提交', data.source_rev && el('code', '', data.source_rev)],
     ['收录清单 SHA-256', data.coverage_sha256 && el('code', '', data.coverage_sha256)],
   ]), el('p', 'sub', '需要复现某一步时，请核对引用的修订与行号。在线版可能已更新。'));
 }
@@ -113,9 +127,9 @@ function showVersion(data) {
 // collection does not fetch the other collection, even for a dual grant.
 export function documentCenter(sources, create) {
   const internal = sources.includes('internal-docs');
-  const title = sources.includes('product-languages')
-    ? (sources.length > 1 ? heading('文档中心', '选择资料来源，按栏目浏览或检索原文。')
-      : heading('英日产品页', '选择语言和系列，核对产品文档中的原文。'))
+  const title = sources.length > 1 ? heading('文档中心', '选择资料来源，按栏目浏览或检索原文。')
+    : sources[0] === HANDBOOK ? heading('嵌软规范', '查找开发要求、测试标准与芯片手册。')
+    : sources[0] === 'product-languages' ? heading('英日产品页', '选择语言和系列，核对产品文档中的原文。')
     : internal ? heading('文档中心', '按栏目浏览，或在本地搜索教程和服务说明。')
     : heading('产品教程与服务', '在本地检索服务说明、开发步骤与示例代码，或选择分类后直接查询。');
   const switcher = el('nav', 'subnav');
@@ -154,9 +168,13 @@ export function documentCenter(sources, create) {
 export function centerQuery(source, search, reset) {
   const internal = source === 'internal-docs';
   const languages = source === 'product-languages';
-  const categories = languages ? { locale: groups.locale, series: ['系列', {}] }
+  const handbook = source === HANDBOOK;
+  const unified = internal || languages || handbook;
+  const categories = handbook ? { family: ['分类', {}], role: ['类型', handbookRoles] }
+    : languages ? { locale: groups.locale, series: ['系列', {}] }
     : internal ? { family: ['栏目', {}], role: groups.role } : groups;
-  const q = input('q', languages ? '产品名、SKU 或原文关键词' : internal ? '标题、工具名或问题' : '服务名、型号或问题', 'search');
+  const q = input('q', handbook ? '按键测试规范' : languages ? '产品名、SKU 或原文关键词'
+    : internal ? '标题、工具名或问题' : '服务名、型号或问题', 'search');
   q.setAttribute('aria-label', '搜索' + collectionName(source));
   q.maxLength = 2048;
   const submit = button('查询', null, 'primary');
@@ -170,6 +188,7 @@ export function centerQuery(source, search, reset) {
   reload.setAttribute('aria-label', reload.title);
   version.hidden = reload.hidden = true;
   const catalog = el('div', 'actions center-catalog', summary, version, reload);
+  if (handbook) catalog.classList.add('handbook-catalog');
   const form = el('form', 'query center-query',
     el('div', 'search-box', el('div', 'query-line', icon('search'), q), submit), filters);
   // A shared SKU can refer to several products. Keep the selected owner
@@ -199,25 +218,29 @@ export function centerQuery(source, search, reset) {
   for (const [key, [label]] of Object.entries(categories)) {
     const control = controls[key] = select(key, [], '全部' + label);
     control.disabled = true;
-    if (internal || languages) control.setAttribute('aria-label', label);
-    filters.append(internal || languages ? control : field(label, control));
+    if (unified) control.setAttribute('aria-label', label);
+    filters.append(unified ? control : field(label, control));
   }
-  filters.append(button('重置', () => {
+  const criteria = handbook ? criteriaControls(controls.role, filters) : null;
+  const clear = button('重置', () => {
     form.reset();
     reset();
-  }, 'quiet'));
+  }, 'quiet');
+  if (handbook) form.querySelector('.search-box').append(clear);
+  else filters.append(clear);
 
   async function load() {
     if (reload.getAttribute('aria-busy') === 'true') return;
     setBusy(reload, true);
     notify(summary, '正在读取文档目录…');
     try {
-      const data = internal || languages
+      const data = unified
         ? (await api('/search', { method: 'POST', body: { mode: 'catalog', collections: [source] } })).catalog
         : await api('/center');
       const valid = n => Number.isSafeInteger(n) && n >= 0;
       const facets = data?.facets;
       if (data?.collection !== source || !valid(data.total) || !valid(data.indexed)
+          || (handbook && !validCriteria(data, valid))
           || data.indexed > data.total || ('held_for_review' in data
             && (!valid(data.held_for_review) || data.indexed + data.held_for_review > data.total))
           || ('with_notices' in data && (!valid(data.with_notices)
@@ -233,11 +256,13 @@ export function centerQuery(source, search, reset) {
         if (selected && !Object.hasOwn(facets[key], selected)) choices.push([selected, 0]);
         control.options.length = 1;
         for (const [id, count] of choices) {
-          control.add(new Option(display(labels, id) + ' · ' + number(count), id));
+          const suffix = handbook && count ? '' : ' · ' + number(count);
+          control.add(new Option(display(labels, id) + suffix, id));
         }
         control.value = selected;
         control.disabled = !choices.length;
       }
+      criteria?.update(data.criteria);
       const changed = current && ['source_rev', 'coverage_sha256', 'indexed', 'total',
         'held_for_review', 'with_notices'].some(key => current[key] !== data[key]);
       if (denied || changed) {
@@ -250,7 +275,9 @@ export function centerQuery(source, search, reset) {
       const indexed = data.indexed === data.total ? '' : '已索引 ' + number(data.indexed) + ' 篇';
       version.hidden = reload.hidden = false;
       const held = data.held_for_review ? '待复核 ' + number(data.held_for_review) + ' 篇' : '';
-      notify(summary, compact([collectionName(source), count, indexed, held]));
+      notify(summary, handbook
+        ? compact([number(data.total) + ' 份资料', number(data.criteria.total) + ' 条测试标准'])
+        : compact([collectionName(source), count, indexed, held]));
     } catch (error) {
       if (error.status === 403) {
         denied = true;
@@ -258,6 +285,7 @@ export function centerQuery(source, search, reset) {
         reset(false);
         current = null;
         version.hidden = reload.hidden = true;
+        criteria?.update(null);
         for (const field of Object.values(controls)) {
           field.options.length = 1;
           field.disabled = true;
@@ -283,9 +311,10 @@ export function centerQuery(source, search, reset) {
     }
     // The search contract requires a question or filter. Scope an empty
     // query to this source to get one authorized introduction per page.
-    if ((internal || languages) && !q.value.trim() && !Object.keys(filters).length) filters.source = source;
     const body = { q: q.value.trim(), filters, collections: [source], retrieval: 'local', limit: 20 };
-    if (internal || languages) body.mode = 'search';
+    criteria?.apply(body);
+    if (unified && !body.q && !Object.keys(filters).length) filters.source = source;
+    if (unified) body.mode = 'search';
     return body;
   }
   form.addEventListener('submit', event => {

@@ -5,6 +5,7 @@ import { canDownload } from './transfer.js';
 import { designNotice, distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
 import { readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, languageNotice, onlinePage } from './center.js';
+import { HANDBOOK, handbookAttachments, handbookNotice } from './handbook.js';
 
 function position(citation) {
   const c = citation;
@@ -187,7 +188,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   const owner = path && result.product && !path.includes(result.product) ? result.product : '';
   const context = declaration?.document || centerLabel(c, browse) || owner;
   const copy = isCopy(c);
-  const preview = browse && c.collection === 'internal-docs';
+  const handbook = c.collection === HANDBOOK;
+  const preview = browse && (c.collection === 'internal-docs' || handbook);
   const label = context && el('p', 'sub', context);
   const name = el('h3', '', declaration?.method || title || '原文证据');
   const body = preview ? el('article', 'evidence guide-preview', el('header', '', name, label))
@@ -195,7 +197,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   const matched = result.match_scope === 'sku' && !result.review_required && Array.isArray(result.matched_skus)
     ? result.matched_skus.join(' / ') : '';
   if (matched) body.append(el('p', 'sub', '原文对应型号　' + matched));
-  if (copy) body.append(copyNotice());
+  if (copy) body.append(copyNotice(c));
   const warning = guideNotice(c) || sourceReview(c) || sourceReview(result) || distributionNotice(c) || distributionNotice(result);
   if (warning) body.append(el('p', 'media-note', warning));
   if (designNotice(c)) {
@@ -216,7 +218,9 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     if (c.extraction === 'ocr') body.append(el('p', 'sub', '数值、引脚号和单位请与 PDF 原页核对。'));
   }
   const review = result.review_required === true;
-  if (c.collection === 'product-languages') {
+  if (handbook) {
+    body.append(handbookNotice(c, review));
+  } else if (c.collection === 'product-languages') {
     if (result.reference_match === 'catalog' || result.reference_match === 'candidate') {
       const basis = result.reference_match === 'candidate'
         ? '共用 SKU 的候选产品 · 显示来源首段，请选择具体型号。'
@@ -260,11 +264,17 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   }
   const examples = !browse && topicExamples(result, openAsset);
   if (examples) body.append(examples);
+  const attachments = handbookAttachments(c, openAsset);
+  if (attachments && preview) {
+    const summary = el('div', '', ...body.childNodes);
+    body.append(el('div', 'handbook-preview', summary, attachments));
+  } else if (attachments) body.append(attachments);
   const scores = !browse && scoreDetails(result);
   if (scores) body.append(scores);
   if (c.doc_id) {
     const actions = el('div', 'actions');
-    if (!pdf && canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
+    const textPage = !handbook || !['manual', 'illustration'].includes(c.role);
+    if (!pdf && textPage && canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
     const zh = c.zh_reference;
     if (c.collection === 'product-languages' && zh?.collection === 'products-docs'
       && zh.locale === 'zh_CN' && zh.asset_id && zh.doc_id && /^[a-f0-9]{64}$/.test(zh.sha256)
@@ -295,6 +305,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     const details = el('details', 'citation', el('summary', '', preview ? '引用' : summary), info([
       ['出处', preview ? summary : ''],
       ['完整标题', declaration ? title : ''],
+      ['原站测试项', handbook && c.handbook?.test_id || ''],
+      ['原站修订', handbook && c.handbook?.revision || ''],
       ['文档标识', c.doc_id], [copy ? '副本标识' : '原件标识', c.asset_id], ['SHA-256', c.sha256],
       ['规格原文', result.type === 'fact' ? result.snippet : null],
       [matched || result.page_skus ? '产品页登记 SKU' : 'SKU', c.sku],
@@ -339,7 +351,8 @@ export function readText(citation, productLabel = '') {
   content.append(el('p', 'sub', compact([productLabel || citation.path || citation.filename || citation.doc_id,
     `修订 ${citation.revision}`, position(citation)])),
     controls, message, notice, text);
-  if (isCopy(citation)) controls.before(copyNotice());
+  if (isCopy(citation)) controls.before(copyNotice(citation));
+  if (citation.collection === HANDBOOK) controls.before(handbookNotice(citation));
   if (citation.collection === 'product-languages') controls.before(languageNotice(citation));
 
   async function load(offset, direction) {
@@ -362,13 +375,18 @@ export function readText(citation, productLabel = '') {
       const page = await api(path + '?' + params.toString(), { signal });
       if (page.citation?.doc_id !== citation.doc_id || page.citation?.revision !== citation.revision
           || (citation.asset_id && page.citation?.asset_id !== citation.asset_id)
-          || (['uiflow2-docs', 'product-languages', 'products-docs'].includes(citation.collection)
+          || (citation.collection === HANDBOOK && (page.citation?.collection !== HANDBOOK
+            || (citation.source_rev && page.citation?.source_rev !== citation.source_rev)))
+          || (['uiflow2-docs', 'product-languages', 'products-docs', HANDBOOK].includes(citation.collection)
             && citation.sha256 && page.citation?.sha256 !== citation.sha256)
           || (direction === 'locate' && !(page.citation.line_start <= ref && page.citation.line_end >= ref))) {
         throw new Error('正文与当前引用不一致，请重新查询。');
       }
       current = page;
-      if (isCopy(page.citation) && !content.querySelector('.copy-note')) controls.before(copyNotice());
+      if (isCopy(page.citation) && !content.querySelector('.copy-note')) controls.before(copyNotice(page.citation));
+      if (page.citation.collection === HANDBOOK && !content.querySelector('.handbook-note')) {
+        controls.before(handbookNotice(page.citation));
+      }
       if (page.citation.collection === 'product-languages' && !content.querySelector('.language-note')) {
         controls.before(languageNotice(page.citation));
       }

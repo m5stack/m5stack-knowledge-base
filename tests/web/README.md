@@ -34,16 +34,20 @@ uv run --no-sync --with playwright==1.64.1 python -m tests.web.media
 - 超大图纸和大幅动图只允许显式下载。网页预览限制为 16 MiB、6400 万像素、单边 32768 像素，GIF 另限 8 MiB。需要能使用 Web Crypto 的安全上下文，且服务仅在 `img-src` 中允许 `blob:` 图片。
 - 从 OCR 引用直达对应物理页，按页切换、跳转或回到引用页，检查空页、超长页的 Unicode 偏移量和重试。正文和文件分别授权。限制复制的原件不显示读正文入口，待复核引用只保留来源提示。网页显示已提取文字，下载原件后可用 PDF 阅读器核对版面。
 
-## 内部文档与公开产品教程
+## 内部文档、嵌软规范与公开产品教程
 
 ```sh
 uv run --no-sync --with playwright==1.64.1 python -m tests.web.center
 uv run --no-sync --with playwright==1.64.1 python -m tests.web.unified
+uv run --no-sync --with playwright==1.64.1 python -m tests.web.handbook
 ```
 
-在隔离的回环服务中运行 Chromium、Firefox 和 WebKit，默认各测上述五种宽度。可用 `--browser chromium --width 320` 单测，用 `--screenshots tests/web/.artifacts/center` 保存截图。用合成页面检查目录版本与刷新、按语言和栏目筛选、正文检索与定位、分页、在线版链接、服务入口目录、脱敏副本下载及不同身份的可见范围。只对请求失败、伪造链接和分类下线模拟响应。测试不访问外站或模型。
+`center` 在隔离的回环服务中运行 Chromium、Firefox 和 WebKit，默认各测上述五种宽度。可用 `--browser chromium --width 320` 单测，用 `--screenshots tests/web/.artifacts/center` 保存截图。用合成页面检查目录版本与刷新、按语言和栏目筛选、正文检索与定位、分页、在线版链接、服务入口目录、脱敏副本下载及不同身份的可见范围。只对请求失败、伪造链接和分类下线模拟响应。测试不访问外站或模型。
 
-`unified` 另测一句话同时查规格、原件与内部文档，检查正文授权、集合切换、过时响应和分页。两套测试都用虚构文档，不需要生产凭据。
+`unified` 和 `handbook` 在本机拦截请求，用合成响应检查交互。实际检索质量与收录的资料需另行核验。
+
+- `unified` 测试一句话同时查规格、原件与内部文档，检查正文授权、集合切换、过时响应和分页。可用 `--browser chromium` 单测，默认覆盖五种宽度。
+- `handbook` 从 `#handbook` 打开嵌软规范，核对原站分类审核状态、重点项、引用、共用手册、PDF 页码和附图。复测筛选条件不符、正文或附件摘要变化、权限撤回以及重试。支持与 `center` 相同的浏览器和宽度选项。
 
 ## 身份、密钥与 Agent 接入
 

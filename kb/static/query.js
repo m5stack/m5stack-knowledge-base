@@ -1,5 +1,6 @@
 import { button, collectionName, el, field, has, icon, input, kinds, person, select } from './core.js';
 import { retrievalControl, retrievalMode } from './scores.js';
+import { HANDBOOK } from './handbook.js';
 
 export const labels = {
   sku: 'SKU', product: '产品型号', kind: '资料类型', version: '资料版本', hardware_version: '硬件版本',
@@ -74,10 +75,23 @@ export function makeQuery(mode, collections, search, reset) {
   form.addEventListener('input', countExtra);
   compact.addEventListener('change', countExtra);
   drawer.addEventListener('invalid', () => toggle(true), true);
+  const fixedLocal = () => unified && range.value === HANDBOOK;
+  const requestMode = () => fixedLocal() ? 'local' : retrievalMode();
+  const routing = unified && retrievalControl(mode, reset);
+  const guide = unified && collections.includes(HANDBOOK) && el('div', 'routing',
+    el('p', 'sub', '嵌软规范仅在本地检索。'),
+    person.search_collections.includes(HANDBOOK)
+      && Object.assign(el('a', 'guide-link', '按分类和审核状态筛选'), { href: '#handbook' }));
+  if (guide) guide.hidden = true;
   function updateRange() {
     const daily = range.value === 'daily-reports';
     controls.author.required = controls.doc_date.required = daily;
     if (daily) toggle(true);
+    if (guide && routing.hidden !== fixedLocal()) {
+      routing.hidden = fixedLocal();
+      guide.hidden = !routing.hidden;
+      reset();
+    }
   }
   range.addEventListener('change', updateRange);
   function resetFields(collection = '') {
@@ -93,7 +107,7 @@ export function makeQuery(mode, collections, search, reset) {
   }, 'quiet');
   if (unified) {
     form.append(el('div', 'search-tools',
-      el('div', 'actions', range, more, clear), retrievalControl(mode, reset)));
+      el('div', 'actions', range, more, clear), routing, guide));
   } else {
     filters.append(el('div', 'actions', more, clear));
     form.append(filters);
@@ -113,7 +127,7 @@ export function makeQuery(mode, collections, search, reset) {
     // Omit the default so the catalog can also infer an explicit list request from q.
     if (files && list.checked) body.selection = 'list';
     if (facts && controls.attribute.value.trim()) body.attribute = controls.attribute.value.trim();
-    if (!files && retrievalMode() !== 'auto') body.retrieval = retrievalMode();
+    if (!files && requestMode() !== 'auto') body.retrieval = requestMode();
     return body;
   }
   form.addEventListener('submit', event => {
@@ -121,7 +135,7 @@ export function makeQuery(mode, collections, search, reset) {
     search(request());
   });
   return {
-    form, q, submit, request,
+    form, q, submit, request, requestMode,
     example(question, collection) {
       resetFields(collection);
       q.value = question;

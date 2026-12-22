@@ -1,6 +1,7 @@
 import { button, bytes, collectionName, compact, dialog, el, input, notify, status } from './core.js';
 import { canDownload, getBytes, requestDownload } from './original.js';
 import { copyNotice, isCatalog, isCopy } from './center.js';
+import { HANDBOOK } from './handbook.js';
 
 const maxItems = 20;
 const maxBytes = 64 * 1024 * 1024;
@@ -34,7 +35,7 @@ function reviewBatch(assets, onDenied) {
   stop.hidden = true;
   const copies = assets.some(isCopy);
   content.append(el('strong', '', `共 ${assets.length} 份${copies ? '文件' : '原件'}，合计 ${bytes(size(assets))}`),
-    copies ? copyNotice() : '',
+    copies ? copyNotice(assets.find(asset => isCopy(asset) && asset.collection === HANDBOOK)) : '',
     el('p', 'sub', '确认后将按清单顺序核对权限、字节数和 SHA-256，再逐件发起下载。请在浏览器中核对保存结果。若连续下载被拦截，可按行单独下载。'),
     list, el('div', 'batch-footer', summary, el('div', 'actions', confirm, stop, back)));
 

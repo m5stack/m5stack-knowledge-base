@@ -1,7 +1,8 @@
 import { $, afterDialogClose, api, button, collectionName, dateTime, dialog, el, has, heading, icon, info, person,
   run, scopes, status } from './core.js';
 import { explorer } from './explorer.js';
-import { documentCenter } from './center.js';
+import { documentCenter, guideSources } from './center.js';
+import { HANDBOOK } from './handbook.js';
 import { openAsset } from './original.js';
 import { readerForm } from './evidence.js';
 import { workspace } from './write.js';
@@ -182,6 +183,9 @@ function shortcut(hash = location.hash) {
     if (hash === '#languages' && person.search_collections.includes('product-languages')) {
       return ['center', { source: 'product-languages' }];
     }
+    if (hash === '#handbook' && person.search_collections.includes(HANDBOOK)) {
+      return ['center', { source: HANDBOOK }];
+    }
   }
   for (const id of ['search', 'files', 'facts']) {
     if (hash === '#' + id && pages.has(id)) return [id];
@@ -235,10 +239,10 @@ function start(me) {
   if (searchable) addPage('search', '搜索', () => explorer('search', navigate));
   if (has('files.read')) addPage('files', '文件', () => explorer('files', navigate));
   if (searchable) {
-    const guides = ['internal-docs', 'docs-center', 'product-languages'].filter(id => person.search_collections.includes(id));
+    const guides = guideSources.filter(id => person.search_collections.includes(id));
     if (guides.length) {
       const central = guides[0] === 'internal-docs' || guides.length > 1;
-      const label = central ? '文档中心' : guides[0] === 'product-languages' ? '英日产品页' : '产品教程';
+      const label = central ? '文档中心' : collectionName(guides[0]);
       const center = addPage('center', label, () =>
         documentCenter(guides, source => explorer('center', navigate, source)));
       center.classList.add('center-tab');

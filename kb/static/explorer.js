@@ -7,9 +7,10 @@ import { attachmentLabel, attachmentNote, canPreviewImage, contextLabel, context
 import { evidence, readText, relatedPassage } from './evidence.js';
 import { canPreviewPdf } from './pdf-preview.js';
 import { readPdf } from './pdf.js';
-import { retrievalMode, retrievalReport } from './scores.js';
+import { retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
-import { centerLabel, centerQuery, isCopy, isPage } from './center.js';
+import { centerLabel, centerQuery, guideSources, isCopy, isPage } from './center.js';
+import { HANDBOOK, matchesCriteria } from './handbook.js';
 
 const titles = { files: '文件库', search: '搜索知识库', facts: '规格查询' };
 const attributes = new Map(Object.entries({
@@ -42,6 +43,7 @@ function suggestions(form) {
   const examples = [];
   const collections = person.search_collections;
   if (collections.includes('internal-docs')) examples.push(['book', '内部文档', '如何申请 API Key？', 'internal-docs']);
+  if (collections.includes(HANDBOOK)) examples.push(['book', '嵌软规范', '按键测试规范', HANDBOOK]);
   if (collections.includes('products-docs')) examples.push(['chip', '产品规格', 'CoreS3 的 Flash 有多大？', 'products-docs']);
   if (collections.includes('docs-center')) examples.push(['code', '产品教程', '如何用 M5Burner 烧录固件？', 'docs-center']);
   if (canReadFile('schematics')) examples.push(['file', '查找文件', '找一下 CoreS3 的原理图', 'schematics']);
@@ -69,7 +71,7 @@ function directoryTree(collections, browse) {
     const glyph = id === 'product-images' ? 'picture' : id.startsWith('code:') ? 'code'
       : ['schematics', 'firmware', 'design-sources'].includes(id) ? 'chip'
       : ['products-docs', 'datasheets', 'product-protocols', 'component-notes', 'product-pdfs', 'uiflow2-docs',
-        'docs-center', 'internal-docs', 'product-languages'].includes(id) ? 'book' : 'file';
+        ...guideSources].includes(id) ? 'book' : 'file';
     const entry = button(collectionName(id), () => {
       if (narrow.matches) {
         tree.open = false;
@@ -169,7 +171,7 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
   const version = asset.version ? '资料 ' + asset.version : '';
   const revision = asset.commit || (center && asset.source_rev);
-  const source = revision ? '提交 ' + revision.slice(0, 9) : '';
+  const source = revision ? (asset.collection === HANDBOOK ? '快照 ' : '提交 ') + revision.slice(0, 9) : '';
   const media = mediaSummary(asset);
   const actions = el('div', 'actions');
   if (!ambiguous && canDownload(asset)) {
@@ -394,11 +396,11 @@ export function explorer(mode, navigate, source) {
   const withFiles = unified && has('files.read') && person.files_collections.length > 0;
   let allowed = files ? person.files_collections : person.search_collections;
   if (withFiles) allowed = unique([...allowed, ...person.files_collections]);
-  if (mode === 'facts') allowed = allowed.filter(id => !['docs-center', 'internal-docs', 'product-languages', 'rules'].includes(id));
+  if (mode === 'facts') allowed = allowed.filter(id => !guideSources.includes(id) && id !== 'rules');
   const upload = files && writable().length > 0
     && button('上传原件', () => navigate('write', { tab: 'upload' }), 'outline', 'upload');
   const center = mode === 'center';
-  const internal = source === 'internal-docs';
+  const directorySource = source === 'internal-docs' || source === HANDBOOK;
   const title = !center && heading(titles[mode], instructions[mode], upload);
   const root = el('section', 'explorer ' + (source || mode), title);
   if (!allowed.length) {
@@ -538,7 +540,7 @@ export function explorer(mode, navigate, source) {
       body.replaceChildren(suggestions(form));
       return;
     }
-    if (internal) {
+    if (directorySource) {
       body.replaceChildren();
       if (browseGuides) load({ request: form.request() });
       return;
@@ -601,7 +603,8 @@ export function explorer(mode, navigate, source) {
       breadcrumb.replaceChildren(breadcrumbs(target, browse));
       directory.highlight(target, data.directories);
     } else {
-      const title = !browsing ? '查询结果' : target.request.filters.source ? '全部文档' : '分类浏览';
+      const title = !browsing ? '查询结果' : target.request.criteria ? '测试标准'
+        : target.request.filters.source ? '全部文档' : '分类浏览';
       breadcrumb.replaceChildren(el('strong', '', clarify ? '请补充查询条件' : title));
       if (files) {
         directory.highlight();
@@ -648,8 +651,9 @@ export function explorer(mode, navigate, source) {
       if (data.degraded === 'index_unavailable') note.push('内容索引暂不可用，请稍后重试。');
       else if (data.degraded) note.push('已使用基础检索，部分辅助查询不可用。');
       if (center && data.total > 100) {
-        note.push('最多显示前 100 项。可按类型或栏目缩小范围。');
-        if (canReadFile(source)) note.push('浏览全部文档请前往「文件」中的「' + collectionName(source) + '」。');
+        note.push(target.request.criteria ? '最多显示前 100 项。可按分类、状态或关键词筛选。'
+          : '最多显示前 100 项。可按类型或栏目缩小范围。');
+        if (!target.request.criteria && canReadFile(source)) note.push('浏览全部文档请前往「文件」中的「' + collectionName(source) + '」。');
       } else if (!files && count === 100 && data.total > count) note.push('已显示前 100 项，可缩小范围继续查询。');
       const explanation = clarify || center ? '' : searchInfo(data, hasGaps);
       const actions = clarify ? [refineQuery(form, data)] : [];
@@ -661,7 +665,7 @@ export function explorer(mode, navigate, source) {
     if (!target) return;
     // Refresh, retries and pagination retain their original body. Never replay
     // a previous mode after the user has opted into local-only matching.
-    if (!files && !center && (target.request.retrieval || 'auto') !== retrievalMode()) return;
+    if (!files && !center && (target.request.retrieval || 'auto') !== form.requestMode()) return;
     const signature = JSON.stringify([target, cursor, fileCursor]);
     if (loading === signature) return;
     clearReview?.();
@@ -713,6 +717,10 @@ export function explorer(mode, navigate, source) {
       if (!data) throw new Error('未收到文件查询结果，请重新查询。');
       if (center && (!Array.isArray(data.results) || data.results.some(item => item?.citation?.collection !== source))) {
         throw new Error('无法核对文档来源，请重新查询。');
+      }
+      if (source === HANDBOOK && target.request.criteria
+          && data.results.some(item => !matchesCriteria(item.citation, target.request.criteria))) {
+        throw Object.assign(new Error('测试项与筛选条件不一致，请重新查询。'), { status: 409 });
       }
       if (!cursor || !files) {
         rows.clear();

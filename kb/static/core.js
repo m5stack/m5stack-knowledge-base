@@ -3,7 +3,7 @@ export const person = {};
 export const has = scope => person.scopes?.includes(scope);
 export const collections = {
   'products-docs': '产品文档', 'docs-center': '产品教程', 'internal-docs': '内部文档',
-  'product-languages': '英日产品页',
+  'product-languages': '英日产品页', 'embedded-handbook': '嵌软规范',
   'product-images': '产品附图', 'product-pdfs': '产品 PDF', 'product-protocols': '通信协议',
   'component-notes': '芯片与寄存器参考',
   schematics: '原理图', 'schematic-desc': '原理图说明',

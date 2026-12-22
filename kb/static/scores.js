@@ -66,6 +66,7 @@ const reasons = {
   product_page: '已按产品页登记型号、原文标题和规格行查找',
   pdf_pages: '按原件和物理页码检索 PDF',
   internal_docs: '检索内部文档的标题、路径和正文',
+  handbook: '在本地检索嵌软规范与测试标准',
   product_languages: '按产品名、语言与原文关键词检索产品页',
   requested: '已选择仅本地', disabled: '服务未启用模型', scope: '按当前检索方式和范围在本地查找',
   clarification: '需要先核对型号或条件', multiple_products: '涉及多个型号，需分别核对',

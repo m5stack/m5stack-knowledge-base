@@ -175,6 +175,10 @@ export function agentGuide(navigate) {
               '。只看目录信息可用 ', el('code', '', '{"mode":"catalog","collections":["internal-docs"]}'), '。'),
           search && person.search_collections.includes('docs-center') &&
             el('p', '', '只查公开产品教程时，在 search 中限定 docs-center。'),
+          search && person.search_collections.includes('embedded-handbook') &&
+            el('p', '', '查嵌软规范时，可用 ',
+              el('code', '', '{"q":"按键测试规范","collections":["embedded-handbook"],"criteria":{"status":"confirmed"}}'),
+              '。筛选状态来自原站分类审核。请同时核对适用范围、原文和修订。'),
           search && person.search_collections.includes('product-languages') &&
             el('p', '', '核对英文和日文产品页时，可用 ', el('code', '', '{"q":"U153 英文和日文产品页"}'),
               '。要限定单一语言，在 product-languages 集合中指定 filters.locale。规格另查中文产品页。'),

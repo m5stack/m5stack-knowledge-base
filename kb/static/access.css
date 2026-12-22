@@ -27,6 +27,16 @@
 }
 :is(.internal-docs, .product-languages) .center-filters { grid-template-columns: repeat(2, minmax(0, 200px)) auto; justify-content: start; }
 :is(.internal-docs, .product-languages) .center-filters button { justify-self: start; }
+.embedded-handbook .center-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.center .handbook-catalog .notice { min-width: 0; flex: 1 1 0; }
+.handbook-catalog .notice span { text-wrap: balance; }
+.handbook-note { overflow-wrap: anywhere; }
+.handbook-note strong { display: inline-block; margin-right: 8px; }
+.handbook-note ul { margin: 4px 0 0; padding-left: 16px; }
+.handbook-attachments li > div { min-width: 0; }
+.handbook-attachments .text { max-width: 100%; }
+.handbook-attachments .text span { font-family: inherit; }
+.handbook-attachments .media-note { margin: 0 6px 6px; }
 /* Keep descriptions and per-document actions together in the directory. */
 .guide-preview { display: flex; flex-direction: column; padding-block: 16px 8px; }
 .guide-preview header { display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; }
@@ -36,14 +46,31 @@
 .guide-preview .citation[open] { width: 100%; }
 .guide-preview .actions { margin-left: auto; }
 @media (min-width: 960px) {
-  .internal-docs .matches:has(.guide-preview) {
+  :is(.internal-docs, .embedded-handbook) .matches:has(.guide-preview):not(:has(.handbook-attachments)) {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .guide-preview:nth-child(even) { border-left: 1px solid var(--m5-line); }
+  .matches:not(:has(.handbook-attachments)) .guide-preview:nth-child(even) {
+    border-left: 1px solid var(--m5-line);
+  }
+  .handbook-preview {
+    display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); column-gap: 24px;
+  }
   :is(.internal-docs, .product-languages) .query {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 36%); gap: 24px; align-items: center;
   }
   :is(.internal-docs, .product-languages) .center-filters { margin: 0; gap: 12px; }
+}
+@media (min-width: 1200px) {
+  .embedded-handbook .query {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(580px, 52%); gap: 20px; align-items: center;
+  }
+  .embedded-handbook .center-filters { margin: 0; gap: 10px; }
+}
+@media (max-width: 720px) {
+  .embedded-handbook .center-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .embedded-handbook .search-box { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+  .embedded-handbook .search-box .quiet { padding-inline: 4px; }
+  .center .subnav:has(> :nth-child(4)) .section-button { white-space: nowrap; }
 }
 @media (max-width: 420px) {
   .guide-preview .source .actions { gap: 4px; }

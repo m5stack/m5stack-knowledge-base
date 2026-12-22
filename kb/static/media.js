@@ -1,5 +1,6 @@
 import { button, bytes, compact, dialog, el, notify, status } from './core.js';
 import { canDownload, downloadButton, getBytes, pinnedFile } from './transfer.js';
+import { HANDBOOK, handbookNotice } from './handbook.js';
 
 const formats = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
@@ -12,12 +13,13 @@ export const mediaRoles = {
   module: '模块', other: '其他资料',
 };
 const positive = n => Number.isSafeInteger(n) && n > 0;
-const synced = file => file.source === 'product-media' && file.media;
-export const productImage = file => file.collection === 'product-images' && file.kind === 'image'
-  && synced(file)?.method === 'image';
-export const productPdf = file => pdfCollections.includes(file.collection) && file.ext === 'pdf'
-  && positive(synced(file)?.pages);
-export const pageCitation = c => pdfCollections.includes(c.collection) && positive(c.pages)
+const handbookFile = (file, role) => file.collection === HANDBOOK && file.source === HANDBOOK && file.role === role;
+export const productImage = file => file.kind === 'image' && file.media?.method === 'image'
+  && ((file.collection === 'product-images' && file.source === 'product-media') || handbookFile(file, 'illustration'));
+export const productPdf = file => file.ext === 'pdf' && positive(file.media?.pages)
+  && ((pdfCollections.includes(file.collection) && file.source === 'product-media') || handbookFile(file, 'manual'));
+export const pageCitation = c => (pdfCollections.includes(c.collection) || (c.collection === HANDBOOK && c.role === 'manual'))
+  && positive(c.pages)
   && positive(c.page) && c.page <= c.pages && ['ocr', 'text'].includes(c.extraction);
 export function designNotice(item) {
   if (typeof item?.dimension_note === 'string') {
@@ -187,7 +189,7 @@ export function previewImage(pin) {
   const caption = el('div', 'media-caption', name,
     el('p', 'sub', compact([pin.sku, mediaSummary(pin), bytes(pin.size_bytes), `修订 ${pin.revision}`])),
     versionNote(pin.media), attachmentNote(pin) && el('p', 'media-note', attachmentNote(pin)),
-    designNotice(pin) && el('p', 'media-note', designNotice(pin)));
+    designNotice(pin) && el('p', 'media-note', designNotice(pin)), handbookNotice(pin));
   const img = el('img');
   img.alt = compact([name.textContent, pin.media.label || pin.media.filename || pin.filename]);
   img.draggable = false;
