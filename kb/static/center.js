@@ -172,6 +172,30 @@ export function centerQuery(source, search, reset) {
   const catalog = el('div', 'actions center-catalog', summary, version, reload);
   const form = el('form', 'query center-query',
     el('div', 'search-box', el('div', 'query-line', icon('search'), q), submit), filters);
+  // A shared SKU can refer to several products. Keep the selected owner
+  // visible and scoped to the question that returned the candidates.
+  let selected;
+  const scope = el('div', 'actions product-scope');
+  function clearProduct() {
+    selected = undefined;
+    scope.hidden = true;
+    scope.replaceChildren();
+  }
+  function chooseProduct(name) {
+    selected = { name, question: q.value.trim() };
+    const clear = button('清除型号', () => {
+      clearProduct();
+      form.requestSubmit();
+    }, 'text');
+    scope.replaceChildren(el('span', '', '已选型号　' + name), clear);
+    scope.hidden = false;
+  }
+  if (languages) {
+    clearProduct();
+    form.append(scope);
+    q.addEventListener('input', clearProduct);
+    form.addEventListener('reset', clearProduct);
+  }
   for (const [key, [label]] of Object.entries(categories)) {
     const control = controls[key] = select(key, [], '全部' + label);
     control.disabled = true;
@@ -216,7 +240,10 @@ export function centerQuery(source, search, reset) {
       }
       const changed = current && ['source_rev', 'coverage_sha256', 'indexed', 'total',
         'held_for_review', 'with_notices'].some(key => current[key] !== data[key]);
-      if (denied || changed) reset();
+      if (denied || changed) {
+        clearProduct();
+        reset();
+      }
       denied = false;
       current = data;
       const count = number(data.total) + ' 篇';
@@ -227,6 +254,7 @@ export function centerQuery(source, search, reset) {
     } catch (error) {
       if (error.status === 403) {
         denied = true;
+        clearProduct();
         reset(false);
         current = null;
         version.hidden = reload.hidden = true;
@@ -248,6 +276,8 @@ export function centerQuery(source, search, reset) {
 
   function request() {
     const filters = {};
+    if (selected && q.value.trim() !== selected.question) clearProduct();
+    if (selected) filters.product = selected.name;
     for (const [key, control] of Object.entries(controls)) {
       if (control.value) filters[key] = control.value;
     }
@@ -262,5 +292,5 @@ export function centerQuery(source, search, reset) {
     event.preventDefault();
     search(request());
   });
-  return { form, q, submit, request, catalog };
+  return { form, q, submit, request, catalog, chooseProduct: languages ? chooseProduct : null };
 }

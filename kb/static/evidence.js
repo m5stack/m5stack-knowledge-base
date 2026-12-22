@@ -178,6 +178,12 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   }
   const review = result.review_required === true;
   if (c.collection === 'product-languages') {
+    if (result.reference_match === 'catalog' || result.reference_match === 'candidate') {
+      const basis = result.reference_match === 'candidate'
+        ? '共用 SKU 的候选产品 · 显示来源首段，请选择具体型号。'
+        : '按产品目录定位 · 显示来源首段，词语覆盖率仅反映标题和原文。';
+      body.append(el('p', 'sub reference-match', basis));
+    }
     body.append(languageNotice(c));
   } else if (review && !c.method_notices?.length) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),

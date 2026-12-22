@@ -169,6 +169,7 @@ def search(db, assets, q, limit):
         return missing
     for row in items:
         row["review_required"] = True
+        row["reference_match"] = "candidate" if ambiguous else "passage" if rest else "catalog"
     result = {"results": items, "total": count, "outcome": "found"}
     if ambiguous:
         result.update(

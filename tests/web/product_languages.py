@@ -49,11 +49,30 @@ def prepare(store):
                 values["original_sha256"] = "e" * 64
             blob = stage(store, path, ("# " + title + "\n\n" + text + "\n").encode())
             publish(db, LANGUAGES, "languages-" + loc, values, blob)
+            if loc == "en":
+                other = "en/unit/Entry Two.md"
+                name = "Second Module"
+                blob = stage(store, other, b"# Second Module\n\nRefer to the adapter voltage label.\n")
+                publish(
+                    db,
+                    LANGUAGES,
+                    "second-en",
+                    values
+                    | {
+                        "path": other,
+                        "path_in_repo": "static/" + other,
+                        "title": name,
+                        "product": name,
+                        "sku": "T902",
+                        "language_notices": ["shared_sku"],
+                    },
+                    blob,
+                )
         db.execute(
             "INSERT INTO snapshots VALUES(?,?,?,?,?,?,?,?,?)",
-            ("language-pages", LANGUAGES, LANGUAGES, "a" * 40, "directory", "c" * 64, 2, 1, now()),
+            ("language-pages", LANGUAGES, LANGUAGES, "a" * 40, "directory", "c" * 64, 3, 1, now()),
         )
-    assert run(store, once=True) == {"ready": 2}
+    assert run(store, once=True) == {"ready": 3}
 
 
 def visit(browser, origin, width, output):
@@ -86,7 +105,7 @@ def visit(browser, origin, width, output):
         tab = btn(center, "英日产品页")
         expect(tab).to_have_attribute("aria-current", "location")
         area = center.locator("section.product-languages")
-        expect(center.locator(".heading")).to_contain_text("2 篇")
+        expect(center.locator(".heading")).to_contain_text("3 篇")
         lang = area.get_by_role("combobox", name="语言")
         series = area.get_by_role("combobox", name="系列")
         expect(lang).to_be_enabled()
@@ -100,7 +119,22 @@ def visit(browser, origin, width, output):
             q.press("Enter")
         assert req.value.request.post_data_json["filters"] == {"locale": "en", "series": "Module"}
         articles = area.locator("article.evidence")
+        expect(articles).to_have_count(2)
+        expect(articles.first.locator(".reference-match")).to_contain_text("候选产品")
+        choice = area.get_by_role("combobox", name="候选型号")
+        choice.select_option("Sample Module")
+        capture("clarify")
+        with page.expect_response(origin + "/api/v1/search") as narrowed:
+            btn(area, "按型号查询").click()
+            assert not errors, errors
+        assert narrowed.value.request.post_data_json["filters"] == {
+            "locale": "en",
+            "series": "Module",
+            "product": "Sample Module",
+        }
         expect(articles).to_have_count(1)
+        expect(area.locator(".product-scope")).to_contain_text("Sample Module")
+        expect(articles.locator(".reference-match")).to_have_count(0)
         expect(articles).to_contain_text("English")
         expect(articles).to_contain_text("supply voltage")
         expect(articles.locator(".language-note")).to_contain_text("多个 SKU")
@@ -117,10 +151,18 @@ def visit(browser, origin, width, output):
         capture("reader")
         page.keyboard.press("Escape")
         expect(modal).to_have_count(0)
+        btn(area, "清除型号").click()
+        expect(articles).to_have_count(2)
+        choice.select_option("Second Module")
+        btn(area, "按型号查询").click()
+        expect(articles).to_have_count(1)
+        expect(articles).to_contain_text("adapter voltage")
         lang.select_option("ja")
         q.fill("T901")
+        expect(area.locator(".product-scope")).to_be_hidden()
         q.press("Enter")
         expect(articles).to_contain_text("日本語")
+        expect(articles.locator(".reference-match")).to_contain_text("按产品目录定位")
         expect(articles.get_by_role("link")).to_have_count(0)
         expect(articles.locator(".copy-note")).to_be_visible()
         btn(articles, "查看副本").click()

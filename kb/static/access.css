@@ -19,6 +19,8 @@
 .center .center-catalog .icon { display: inline-block; }
 .center-catalog .notice, .center-catalog .notice span { flex: 1 1 auto; }
 .center-query .query-line .icon { margin-left: 14px; }
+.center-query .product-scope { grid-column: 1 / -1; flex-wrap: wrap; font-size: 14px; }
+.center-query .product-scope span { min-width: 0; overflow-wrap: anywhere; }
 .center-filters {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
   align-items: end; gap: 12px 20px; margin-top: 14px;

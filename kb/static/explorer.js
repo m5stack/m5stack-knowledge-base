@@ -362,12 +362,16 @@ function refineQuery(form, data) {
   const candidates = data.candidate_products ?? (data.results || []).map(item => item.product);
   const names = [...new Set(candidates.filter(name => typeof name === 'string' && name))];
   if (names.length < 2) return edit;
+  const product = form.form.elements.namedItem('product');
+  if (!product && !form.chooseProduct) return edit;
   const choices = select('candidate', names.map(name => [name, name]), '选择型号');
   choices.setAttribute('aria-label', '候选型号');
   const apply = button('按型号查询', () => {
-    const product = form.form.elements.namedItem('product');
-    product.value = choices.value;
-    product.dispatchEvent(new Event('input', { bubbles: true }));
+    if (form.chooseProduct) form.chooseProduct(choices.value);
+    else {
+      product.value = choices.value;
+      product.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     form.form.requestSubmit();
   });
   apply.disabled = true;

@@ -184,6 +184,9 @@ def test_localized_passages_with_exact_identity_and_no_facts(live, store):
         cite = entry["citation"]
         assert entry["type"] == "passage" and entry["review_required"]
         assert query.evidence(entry)["review_required"] is True
+        assert query.evidence(entry)["reference_match"] == (
+            "passage" if "電源" in q or "labelled" in q else "catalog"
+        )
         assert cite["path"] == "static/" + expected and cite["collection"] == LANGUAGES
         assert (cite["product"], cite["sku"]) == ("Sample One", "Q7")
         assert cite["locale"] == expected.split("/")[0] and cite["review_required"]
@@ -304,6 +307,7 @@ def test_scoped_title_and_shared_sku_do_not_hide_independent_owners(monkeypatch)
         result = search(None, scope, q, 2)
         assert len(result["results"]) == result["total"] == 2
         assert all(item["review_required"] for item in result["results"])
+        assert all(item["reference_match"] == "candidate" for item in result["results"])
         assert result["outcome"] == "ambiguous" and result["candidate_products"] == [
             "Adapter",
             "Adapter Plus",

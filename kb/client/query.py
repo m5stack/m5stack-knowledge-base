@@ -87,6 +87,10 @@ def numeric(value, minimum=0, maximum=1):
 
 def explanation(row):
     details = strings(row, ("title", "matched_title", "table_header"))
+    if "reference_match" in row:
+        if row["reference_match"] not in ("catalog", "passage", "candidate"):
+            raise Failure("invalid_response")
+        details["reference_match"] = row["reference_match"]
     if "title_source" in row:
         raw = row["title_source"]
         source = strings(raw, ("document", "section", "field", "source"))
