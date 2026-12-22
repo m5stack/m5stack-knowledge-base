@@ -993,7 +993,7 @@ def _service_labels(asset, compact):
             if short in aliases:
                 for name in (short, key):
                     if name in compact:
-                        yield name, [name]
+                        yield key, [name]
         if key not in compact or not key.isascii() or not key.isalpha():
             continue
         parts = [p.lower() for p in _COMPOUND.findall(alias)]
@@ -1007,15 +1007,16 @@ def _service_labels(asset, compact):
             yield label, parts
 
 
-def _service_mentions(pages, raw):
+def _service_mentions(assets, raw):
     """Protect whole names before stop-word removal. Only simple lookups pin a guide."""
     compact = re.sub(r"[\s-]", "", raw)
     navigation = set()
     name = ""
     services = {}
+    expansions = {}
     text = raw
-    for page in pages:
-        for label, parts in _service_labels(page.asset, compact):
+    for asset in assets:
+        for label, parts in _service_labels(asset, compact):
             pattern = r"[\s-]*".join(map(re.escape, parts))
             if parts[0].isascii():
                 pattern = r"(?<![a-z0-9_])" + pattern
@@ -1023,7 +1024,10 @@ def _service_mentions(pages, raw):
                 pattern += r"(?![a-z0-9_])"
             if not (match := re.search(pattern, raw)):
                 continue
-            sid = page.asset["asset_id"]
+            sid = asset["asset_id"]
+            if len(parts) == 1 and parts[0] != label:
+                expansions.setdefault(parts[0], set()).add(label)
+                label = parts[0]
             if len(label) > len(services.get(sid, "")):
                 services[sid] = label
             text = re.sub(pattern, label, text)
@@ -1031,7 +1035,21 @@ def _service_mentions(pages, raw):
             if _NAVIGATION.fullmatch(_NOISE.sub(" ", _LOCAL.sub(" ", rest))):
                 navigation.add(sid)
                 name = label
+    # Other articles may give the same service's full name in a task step.
+    # Never expand a shorthand shared by two guides or two distinct names.
+    if len(services) == 1 and expansions:
+        sid, short = next(iter(services.items()))
+        if len(names := expansions.get(short, ())) == 1:
+            services[sid] = full = next(iter(names))
+            if name == short:
+                name = full
+            text = text.replace(short, full)
     return services, navigation, name or text
+
+
+def service_navigation(assets, q):
+    """A declared service name plus optional navigation words, without a file request."""
+    return bool(_service_mentions(_visible(assets), fold(q))[1])
 
 
 class _Query:
@@ -1047,7 +1065,9 @@ class _Query:
         self.phrase = _phrase(q)
         self.absent = m[1] if (m := _ABSENT.search(self.raw.rstrip("?。!"))) else ""
         self.options = _options(q) if _VIEW_HELP.search(self.raw) else frozenset()
-        self.services, self.navigation, text = _service_mentions(self.pages, self.raw)
+        self.services, self.navigation, text = _service_mentions(
+            (p.asset for p in self.pages), self.raw
+        )
         text = _NOISE.sub(" ", _LOCAL.sub(" ", text))
         self.directory = self.raw == "文档中心" or bool(
             _LOCAL.search(self.raw)
@@ -1635,7 +1655,7 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     if (
         hits & {"配音", "生图", "抓取", "培训", "课件", "知识库"}
         or "技能" in hits
-        and "技能" in query.raw
+        and not re.fullmatch(r"skills?[?.!。]*", query.raw)
     ):
         return True
     if "密钥" in query.words and query.words & {"复制", "注册", "分发", "切换", "api"}:

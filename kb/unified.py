@@ -135,6 +135,8 @@ def _implicit_file(store, db, user, scope, body):
             if center.manual(store, db, allowed, body, search_text=True) == center.INTERNAL:
                 return False
         pages = by_collection(store, db, [center.INTERNAL])
+        if not (body.filters or body.include_history) and portal.service_navigation(pages, q):
+            return False
         title = fold(q)
         if any(fold(p.get("title")) == title for p in pages):
             return False

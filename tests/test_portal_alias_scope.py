@@ -104,6 +104,40 @@ def test_shared_words_and_product_names_do_not_establish_a_service(manuals):
         assert not portal.preferred(docs, f"CoreS3 在 {name} 中显示的电压是多少？")
 
 
+def test_skill_with_an_action_can_find_instructions_without_a_named_client(manuals):
+    db, docs = manuals
+    guide = add(db, "install.md", "下载和安装 Skill", "安装 Skill 时先打开管理菜单。")
+    assets = [*docs, guide]
+    assert not portal.preferred(assets, "Skill")
+    assert portal.preferred(assets, "Skill 怎么用？")
+    for q in ("怎么安装 Skill？", "How do I install a skill?"):
+        assert portal.preferred(assets, q)
+        first = portal.search(db, assets, q, 3)["results"][0]
+        assert first["citation"]["asset_id"] == guide["asset_id"]
+
+
+def test_declared_short_name_can_find_a_reference_under_the_full_name(manuals):
+    db, docs = manuals
+    guide = add(db, "project.md", "整理项目报告", "使用星辰协作整理项目报告并发送给同事。")
+    wrong = add(db, "other.md", "发布项目报告", "先整理项目报告，然后发给主管。")
+    assets = [*docs, guide, wrong]
+    full = portal.search(db, assets, "怎么使用星辰协作整理项目报告？", 5)["results"]
+    short = portal.search(db, assets, "怎么使用星协整理项目报告？", 5)["results"]
+    assert full and full[0]["citation"]["asset_id"] == guide["asset_id"]
+    assert [r["citation"] for r in short] == [r["citation"] for r in full]
+    assert not any(r["citation"]["asset_id"] == wrong["asset_id"] for r in short)
+    assert not portal.mentions_service([guide, wrong], "怎么使用星协整理项目报告？")
+
+
+def test_shared_or_undeclared_shorthand_never_selects_a_long_form(manuals):
+    _, docs = manuals
+    other = dict(docs[0], title="星图协同", aliases=["星图协同", "星协"])
+    for visible in ([docs[4], other], [dict(docs[4], aliases=["星辰协作"])]):
+        query = portal._Query(visible, "用星协更新项目")
+        assert "星辰" not in query.words and "星图" not in query.words
+        assert not set(query.services.values()) & {"星辰协作", "星图协同"}
+
+
 @pytest.mark.parametrize("label", ["CoreDepot2", "M5Lab2", "TabDiagnostics2", "CoreS3", "A371"])
 def test_declared_service_label_cannot_be_cleared_by_board_spelling(manuals, label):
     _, docs = manuals

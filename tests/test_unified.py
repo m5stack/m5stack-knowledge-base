@@ -120,6 +120,36 @@ def test_full_tool_names_route_using_only_readable_current_guides(site, store):
     assert not ask(site, q=name, mode="files", collections=[INTERNAL])["files"]["results"]
 
 
+def test_service_navigation_is_not_an_implicit_firmware_delivery(site, store):
+    label = "固件模拟器"
+    path = "Orbit/simulator.md"
+    meta = {
+        "source": INTERNAL,
+        "repo": INTERNAL,
+        "path_in_repo": "doc/" + path,
+        "family": "Orbit",
+        "source_rev": "d" * 40,
+        "path": path,
+        "role": "guide",
+        "title": "浏览器预览与测试",
+        "aliases": [label],
+        "locale": "zh_CN",
+    }
+    data = "# 浏览器预览与测试\n\n选择固件模拟器打开预览工作区。".encode()
+    with store.connect() as db, transaction(db):
+        publish(db, INTERNAL, "preview", meta, stage(store, path, data))
+    assert worker.run(store, once=True) == {"ready": 1}
+    for suffix in ("", " 入口", " 接入说明", "教程"):
+        reply = ask(site, q=label + suffix)
+        assert reply["retrieval"]["reason"] == "internal_docs" and "files" not in reply
+        assert reply["results"][0]["citation"]["path"] == meta["path_in_repo"]
+    for q in ("下载固件模拟器.bin", "固件模拟器 原件", "Magnolia 固件"):
+        assert "files" in ask(site, q=q)
+    assert "files" in ask(site, q=label, mode="files")
+    for options in ({"collections": ["products-docs"]}, {"filters": {"locale": "en"}}):
+        assert ask(site, q=label, **options)["retrieval"]["reason"] != "internal_docs"
+
+
 def test_search_preamble_keeps_scope_and_delivery_intent(site, monkeypatch):
     q = "Magnolia 的产品重量是多少？"
     for intro in ("请在知识库里搜索一下", "用企业知识库查", "帮我通过内部知识库查询"):
