@@ -54,6 +54,108 @@ _CONTROLS = {name for name, _ in (*_WIDGETS, *_WIDGET_NAMES)}
 _CONTROL = re.compile(r"\bm5[ _-]?(?:" + "|".join(sorted(_CONTROLS)) + r")\b", re.ASCII)
 
 
+# Hard constraints are matched within the selected declaration only. In
+# particular, a class name, a different method or an example showing a unit
+# conversion cannot establish the units returned by a method.
+_NUMBER = r"(?:0x[0-9a-f]+|[-+]?\d+(?:\.\d+)?)"
+_BOUNDS = re.compile(
+    rf"(?<![\w.])({_NUMBER})\s*(?:到|至|to|through|\.\.|[-~–])\s*({_NUMBER})(?!\w|\.\d)",
+    re.ASCII,
+)
+_BETWEEN = re.compile(rf"\bbetween ({_NUMBER}) and ({_NUMBER})(?!\w|\.\d)", re.ASCII)
+_DOUBLE = re.compile(r"\b(?:exactly )?(?:two|2) clicks?\b", re.ASCII)
+_QUALIFIERS = tuple(
+    re.compile(pattern, re.ASCII)
+    for pattern in (
+        r"摄氏|°\s*c\b|\bcelsius\b",
+        r"华氏|°\s*f\b|\bfahrenheit\b",
+        r"开[尔氏](?:文|度)?|\bkelvin\b",
+        r"英寸|\binch(?:es)?\b",
+        r"厘米|公分|\b(?:cm|centimet(?:er|re)s?)\b",
+        r"毫米|\b(?:mm|millimet(?:er|re)s?)\b",
+        r"微米|\b(?:um|μm|micromet(?:er|re)s?)\b",
+        r"(?<![毫厘微纳千公])米(?:为单位|数)|\b(?:in m|met(?:er|re)s)\b",
+        r"百帕|\b(?:hpa|hectopascals?)\b",
+        r"\bpsi\b|磅每平方英寸",
+        r"\bmph\b|英里每小时",
+        r"分贝|\b(?:db|decibels?)\b",
+        r"绝对|\babsolute\b",
+        r"相对|\brelative\b",
+        r"无符号|\bunsigned\b",
+        r"有符号|\bsigned\b",
+        r"负数|负值|\bnegative\b",
+        r"中位数|\bmedian\b",
+        r"平均|\b(?:average|mean)\b",
+        r"最[大高]|(?<![a-z0-9])max(?:imum)?(?![a-z0-9])",
+        r"最[小低]|(?<![a-z0-9])min(?:imum)?(?![a-z0-9])",
+        r"求和|相加|总和|\b(?:summed|sum)\b",
+        r"(?:多|两|不同)个?(?:不同)?(?:地址|设备|器件|传感器)|\b(?:multiple|two|different) (?:devices|addresses|sensors)\b",
+        r"同时|\b(?:simultaneously|concurrently)\b",
+        r"自动|\bautomatic(?:ally)?\b",
+        r"过零|零点交叉|\bzero[ -]crossing\b",
+        r"每个任务|\b(?:per|every|each) task\b",
+        r"历史|以前|之前的|曾经|过去|\b(?:history|historical|past)\b",
+        r"上(?:一)?次|\b(?:previous|last)\b",
+        r"持续时间|时长|\bduration\b",
+        r"定时|每隔|\b(?:timed|every|periodic(?:ally)?)\b",
+        r"城市|城镇|\b(?:city|cities|town)\b",
+        r"地理位置|所在地|所在位置|\b(?:location|geolocation)\b",
+        r"经度|经纬度|\blongitude\b",
+        r"纬度|\blatitude\b",
+        r"室内|\bindoor",
+        r"室外|\boutdoor",
+    )
+)
+_COUNT = r"[零一二两三四五六七八九十百千\d]+"
+_EXACT = re.compile(
+    r"(?:上|前|下)(?:一|个|一个)?(?:周|月|年|天|星期|小时|分钟)|昨天|昨日|明年|去年|"
+    r"(?:上午|下午|凌晨|中午|晚上)|(?:每|按)(?:秒|分钟|小时|天|周|月)|"
+    r"(?:左|右)(?:上|下)角|指定(?:地址|区域|高度|房间)|街道|"
+    rf"第\s*{_COUNT}\s*(?:个|路|号|组|行|列|排|帧|项|条|台)|"
+    rf"{_COUNT}\s*(?:毫秒|秒钟?|分钟|小时|天|周|个月|位(?:数据|采样)?|点钟)|"
+    r"[二两三四五六七八九十百千\d]+(?:次|下)(?!一)|"
+    r"\b(?:last|previous|next) (?:time|hour|week|month|day|year|minute)\b|"
+    r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ -]*"
+    r"(?:bits?|milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|clicks?)\b",
+    re.ASCII,
+)
+_PLACE = re.compile(
+    r"(?:设置|获取|查询|读取|修改|来自|位于)(?!设备|本地|当前|系统|内部|传感器)"
+    r"([\u3400-\u9fff]{2,12})的(?:本地|当地)?(?:时区|天气|当地时间)"
+)
+_EXAMPLE = re.compile(r"例如|举例|示例|\b(?:example|for instance|e\.g\.)|~~~|```", re.ASCII)
+_NEGATIVE = re.compile(
+    r"(?:不支持|并非|不(?:会|能|可|是)|仅限|需(?:要)?(?:自行|手动)?换算)|"
+    r"\b(?:cannot|doesn't|never|not|unsupported|instead of|rather than|manually convert|conversion required)\b",
+    re.ASCII,
+)
+
+
+def without_operands(text):
+    """Remove recognized operands from board matching only, retaining model suffixes."""
+    return _DOUBLE.sub("double click", _BOUNDS.sub(" ", _BETWEEN.sub(" ", text)))
+
+
+def qualifiers(text):
+    text = fold(text)
+    return (
+        {p for p in _QUALIFIERS if p.search(text)}
+        | set(_BOUNDS.findall(text))
+        | set(_BETWEEN.findall(text))
+        | set(_PLACE.findall(text))
+        | {re.sub(r"[ -]", "", term) for term in _EXACT.findall(text)}
+    )
+
+
+def qualifiers_supported(question, evidence_text):
+    """Check explicit constraints against one selected declaration and its own prose."""
+    required = qualifiers(question) if isinstance(question, str) else question
+    if not required:
+        return True
+    prose = _EXAMPLE.split(fold(evidence_text), 1)[0]
+    return not _NEGATIVE.search(prose) and required <= qualifiers(prose)
+
+
 def intent(text, *, scoped=False):
     """Require an operation question. The caller supplies the explicit UIFlow scope."""
     if not 2 <= len(text) <= 180:
@@ -72,6 +174,9 @@ def intent(text, *, scoped=False):
         )
         # Raw sensor samples can be the object of a read. Example programs
         # still belong to ordinary source search, including "sample code".
+        safe = re.sub(
+            r"\b\d+[ -]*bit samples?\b(?! (?:code|program|project)\b)", "", safe, flags=re.ASCII
+        )
         if terms.raw_samples(text):
             safe = re.sub(r"\bsamples\b", "", safe, flags=re.ASCII)
     else:
@@ -280,7 +385,6 @@ _EN_RANGE = re.compile(
     + _TARGET,
     re.ASCII,
 )
-_NUMBER = r"(?:0x[0-9a-f]+|[-+]?\d+(?:\.\d+)?)"
 _RANGE = re.compile(
     rf"({_NUMBER})\s*(?:~|到|至|to|\.\.|-|–)\s*({_NUMBER})|"
     rf"\[\s*({_NUMBER})\s*,\s*({_NUMBER})\s*\]|"
@@ -782,6 +886,7 @@ def bind(db, assets, text):
     if len(targets) > 6:
         return missing
     hits = defaultdict(list)
+    required = qualifiers(text)
     # A class can have separate pages for additional methods. Conversely,
     # conflicting descriptions of the same method in independent references
     # cannot be resolved just by accepting whichever prose scored higher.
@@ -791,7 +896,9 @@ def bind(db, assets, text):
         source = _source(a)
         for weight, method, title, desc in _declarations(db, sid, a, named, rest):
             sources[method].add((source, title["line_start"] if a.get("path_in_repo") else None))
-            if weight is not None:
+            if weight is not None and qualifiers_supported(
+                required, title["heading"] + " " + (desc["snippet"] if desc else "")
+            ):
                 hits[method].append((weight, sid, title, desc))
     if not hits:
         return missing

@@ -58,7 +58,7 @@ _PROSE = frozenset(
     short long held hold holding down release released up callback callbacks register remove not
     cancel add confirmed confirm confirming unregister data type enabled detected present available
     acceleration accelerometer gyro gyroscope angular velocity magnetometer magnetic field
-    volume level percentage master sound playing playback stop audio record recording sampling
+    volume level ratio percentage master sound playing playback stop audio record recording sampling
     sample rate utc time date local zone timezone string text draw rectangle filled fill outline
     rotation rotate clear width height horizontal vertical resolution count number points point touch coordinate coordinates scan
     addresses address devices device bus write initialize initialization main loop update poll refresh""".split()  # noqa: SIM905
@@ -328,7 +328,7 @@ def _action(subject, phrase):
                 if has(r"移除|取消|删除|注销|\b(?:remove|cancel|unregister|detach)\b")
                 else "callback"
             )
-        if has(r"双击|连按两次|\b(?:double|twice)\b"):
+        if has(r"双击|连按两次|\b(?:double|twice|(?:two|2) clicks?)\b"):
             return "double"
         if has(r"单击|点击一次|单次点击|\bsingle\b"):
             return "single"
@@ -374,7 +374,7 @@ def _action(subject, phrase):
         if has(r"通道|声道|频道|\bchannel"):
             return None
         if has(r"音量|\bvolume\b"):
-            scale = " percentage" if has(r"百分比|百分之|比例|percentage") else ""
+            scale = " percentage" if has(r"百分比|百分之|比例|比值|percentage|\bratio\b") else ""
             return ("volume" if read else "set volume") + scale
         if has(r"停止|\bstop\b"):
             return "stop"
@@ -461,7 +461,7 @@ def _controller(text, topic):
         text = re.sub(r"\bepd\b", " ", text, flags=re.ASCII)
     if topic == "touch":
         text = re.sub(_TOPICS["display"] + r"|\b[xy]\b", " ", text, flags=re.ASCII)
-    words = re.findall(r"[a-z0-9]+", text)
+    words = re.findall(r"[a-z0-9]+", uiflow_lookup.without_operands(text))
     model = []
     previous = -2
     for i, word in enumerate(words):
@@ -660,6 +660,7 @@ class OperationFocus:
     pages: dict
     op: Operation
     evidence: tuple | None
+    required: frozenset = frozenset()
 
     @property
     def method(self):
@@ -690,6 +691,8 @@ class OperationFocus:
 
     def matches(self, row, owner=None):
         op = self.op
+        if self.required and not uiflow_lookup.qualifiers_supported(self.required, row["snippet"]):
+            return False
         if self.limitation(row):
             return True
         if self.support(row):
@@ -735,6 +738,29 @@ class OperationFocus:
         )
 
 
+@dataclass(frozen=True)
+class _QualifiedMethod(uiflow_methods.MethodFocus):
+    required: frozenset
+
+    def matches(self, row, owner=None):
+        return super().matches(row, owner) and uiflow_lookup.qualifiers_supported(
+            self.required, row["heading"] + " " + row["snippet"]
+        )
+
+
+def _declared_method(db, assets, req, text):
+    """Keep explicit qualifiers on the platform, widget and return-type paths."""
+    guide = uiflow_methods.bind(db, assets, req)
+    # The dedicated TX→RX trigger route already requires a declaration
+    # for reception after transmission. Keep any additional timing clause.
+    if "after" in req.terms:
+        text = re.sub(r"后自动(?=接收|收包)", "后", text)
+    required = uiflow_lookup.qualifiers(text)
+    if required and guide.pages:
+        return _QualifiedMethod(guide.pages, guide.method, guide.rows, frozenset(required))
+    return guide
+
+
 def operation_focus(db, assets, q):
     """Bind explicit actions to published hardware references after authorization."""
     q = unicodedata.normalize("NFKC", q)
@@ -768,7 +794,7 @@ def operation_focus(db, assets, q):
         )
         accessory = uiflow_lookup.component(text) and not (op and op.key)
         if req and (req.conditions or req.family == "advanced" or "after" in req.terms):
-            return uiflow_methods.bind(db, assets, req)
+            return _declared_method(db, assets, req, text)
         if req and req.family == "system" and req.board and not accessory:
             # An explicit class can own an energy or battery reading. Require
             # the entire name in the matched declaration before taking it
@@ -784,7 +810,7 @@ def operation_focus(db, assets, q):
                 return reading
             if "累计" in text:
                 return uiflow_methods.MethodFocus({}, "", {})
-            return uiflow_methods.bind(db, assets, req)
+            return _declared_method(db, assets, req, text)
         # A GPIO qualifier on a method must not erase the operation (or
         # the number). Give the board route only actual board-table questions.
         if (accessory or not hardware) and uiflow_lookup.intent(text, scoped=True):
@@ -794,7 +820,7 @@ def operation_focus(db, assets, q):
             ):
                 return guide
         if req and not (hardware and op.subject == "button" and (op.key or op.board)):
-            return uiflow_methods.bind(db, assets, req)
+            return _declared_method(db, assets, req, text)
     if (_KEY.search(q) or re.search(_TOPICS["button"], fold(q), re.ASCII)) and _RATING.search(fold(q)):
         return OperationFocus({}, Operation("button"), None)
     if not op:
@@ -809,10 +835,10 @@ def operation_focus(db, assets, q):
     }
     if not pages and not (op.key or op.board):
         return None
-    if not op.actions and not op.literal:
+    if (not op.actions and not op.literal) or uiflow_terms.compound_request(text):
         return OperationFocus({}, op, None)
     pages, evidence = _supporting_row(db, pages, op)
-    return OperationFocus(pages, op, evidence)
+    return OperationFocus(pages, op, evidence, frozenset(uiflow_lookup.qualifiers(text)))
 
 
 def focus(assets, text, required):

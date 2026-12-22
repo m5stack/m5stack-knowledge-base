@@ -907,7 +907,7 @@ _EN_ACT.update({"pick": "select", "picks": "select", "inspect": "get", "inspects
 _EN_STOP = frozenset(
     """a an the this that on off how why when which what where who do does can could would
     should i my you your we me if whether want need please is are was were be been being has have
-    any just as and to of into at with in from by for using use without than it its makes
+    any just simply directly as and to of into at with in from by for using use without than it its makes
     method methods function functions call calls let lets api widget ui m5ui lvgl
     micropython m5stack currently now still then""".split()  # noqa: SIM905
 )
@@ -1316,6 +1316,18 @@ def _english_need(text):
         _quantities(text, fields),
         verbatim=bool(literal),
         simple_save=verb != "save" or not re.search(r"\b(?:just|if|then|only|before|after)\b", text),
+    )
+
+
+def compound_request(text):
+    """Do not let a single hardware action satisfy a second operation."""
+    return (
+        _COMBINED.search(text)
+        or _ALTERNATIVE.search(text)
+        or re.search(
+            r"(?:并且?|之后|然后|后|同时|顺便)(?:怎么|怎样|如何)?(?:返回|清理|清空|重启|写入|设置|读取|保存|触发|发送)",
+            text,
+        )
     )
 
 
@@ -1788,9 +1800,14 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         # An indefinite article can accompany a singular identifier.
         # Do not infer an explicit "single" or "all" operation this way.
         for marker, noun in need.quantities - evidence:
+            addressed = noun in name.split() and re.search(
+                rf"\bthe {re.escape(noun)} at (?:the )?specified (?:coordinates?|position|address)\b",
+                first,
+                re.ASCII | re.IGNORECASE,
+            )
             if (
                 marker != "single"
-                or "single" in need.fields
+                or ("single" in need.fields and not addressed)
                 or (
                     noun not in name.split()
                     and not re.search(rf"\ban? {re.escape(noun)}\b", first, re.ASCII | re.IGNORECASE)
