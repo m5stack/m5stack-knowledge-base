@@ -489,7 +489,7 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             and body.read is not None
             and body.model_fields_set <= {"read", "mode"},
             400,
-            "Pass a fixed read request on its own",
+            "Pass a fixed read request on its own. Omit q, retrieval, filters and other search options.",
         )
         section = read(store, db, user, body.read)
         return {

@@ -56,6 +56,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 4. 产品页、协议、附图和 PDF 独立更新。用 `source_citation` 或 `source_citations` 回读对应产品页，不能把共用附件当作兼容性证明。`product-images` 提供图片及其用途，检索依赖标题、说明和绑定关系。没有按像素推断产品型号。
 5. UIFlow2 编程接口、Python 示例、积木工程在 `uiflow2-docs`，操作教程在 `docs-center`。同名示例应补全路径。下载后核对摘要及许可。能定位某份示例只证明该修订收录了它，运行效果还需按设备环境另验。
 
+查整机结构文件时可以用完整产品名加 `.stl`，例如 `{"q":"Unit 8Servos.stl","retrieval":"local"}`。先按文件原名查找。如果没有命中，只有在完整型号相符、将空格换成下划线后与结构原件的文件名一致时，才返回 `Unit_8Servos.stl`。如须逐字查文件名，请用 `{"mode":"files","filters":{"filename":"Unit_8Servos.stl"}}`。同一写法不会补齐缺失的版本号或零件名。固定回读时只传 `read`。
+
 结构文件可按产品名或 SKU 查找。例如 `{"q":"U031-B 底壳 STL"}`、`{"q":"K036-B 夹爪的左臂结构文件"}`。型号确定后，底壳、中框、侧键和左右臂等部件名称可以匹配英文文件名。请按完整型号查询，不能用旧版 SKU 代替新版。一个产品分成多个零件时，先用 `selection="list"` 查看清单，再用完整文件名查具体部件。`shared_design_bytes=true` 说明同一设计集合的另一条现行记录具有相同的文件摘要。仍须保留各自的 `asset_id`、修订、产品页和许可，不能据此判断零件通用性、尺寸公差或适配版本。
 
 芯片对照表单独放在 `component-notes`。例如 `{"q":"FT6336U 寄存器 0x02"}` 可能有不止一个工作模式，`outcome=ambiguous` 时请按模式区分。已知符号时，可查 `{"q":"工厂模式 Work_Mode","collections":["component-notes"]}`。这里的摘录保留 `review_required=true`，要核对表头、模式和原表位置，不能作为板卡工作电压、型号兼容或写入步骤的证据。若原始链接名和工作簿文件名存在差异，按说明保留两种拼写，不自动互换。协议原文仍查 `product-protocols`。

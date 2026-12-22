@@ -231,6 +231,7 @@ def test_structures_on_guest_http_and_mcp(edition, store, monkeypatch):
             f"装到面板上前想确认一下干涉，可以给我 {NAME} 的 STL 文件吗？",
             f"Can you share the {NAME} STL file for a fit check?",
             f"{NAME} の STL ファイルはどこですか？",
+            f"{NAME}.stl",
         ):
             files = ask(http, q=q)["files"]
             assert files["outcome"] == "found"
@@ -257,6 +258,10 @@ def test_structures_on_guest_http_and_mcp(edition, store, monkeypatch):
             assert restored["source_citation"] == row["source_citation"]
             assert restored["source_references"] == row["source_references"]
         for query in [
+            {"q": f"{NAME}.stl", "filters": {"sku": "Q999"}},
+            {"q": f"{NAME}.stl", "filters": {"ext": "step"}},
+            {"q": f"{NAME}.stl", "filters": {"filename": f"{NAME}.stl"}},
+            {"q": f"{NAME}.stl", "collections": ["products-docs"]},
             {"q": f"{NAME} A 的 STL 文件"},
             {"q": f"给我 {NAME} 的左臂 STL 文件"},
             {"q": f"给我 {NAME} 的 STL 文件", "filters": {"ext": "step"}},

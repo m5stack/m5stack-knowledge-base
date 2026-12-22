@@ -156,6 +156,44 @@ def _clarify(rows):
     return catalog._clarify(rows)
 
 
+def model_filename(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
+    """Allow a complete product title plus .stl after literal lookup missed."""
+    if (
+        query.include_history
+        or (query.collections and "design-sources" not in query.collections)
+        or (query.evidence_collections and "products-docs" not in query.evidence_collections)
+    ):
+        return None
+    text = catalog._query_text(query.q)
+    if not text.endswith(".stl") or " " not in text or text in assets.files:
+        return None
+    # Only bridge a title to its own whole-model basename. Never replace
+    # spaces in paths, explicit file filters, part descriptions or editions.
+    name = text[:-4]
+    filename = text.replace(" ", "_")
+    if filename not in assets.files:
+        return None
+    matches = [
+        row
+        for row in assets.candidates(name, "")
+        if row.get("collection") == "design-sources"
+        and row.get("kind") == "design_source"
+        and row.get("role") == "mechanical"
+        and row.get("evidence_collection") == "products-docs"
+        and row.get("availability") == "available"
+        and row.get("sha256")
+        and row.get("sku")
+        and catalog._fold(row.get("product")) == name
+        and catalog._fold(catalog._value(row, "ext")) == "stl"
+        and catalog._fold(catalog._value(row, "filename")) == filename
+    ]
+    if not matches:
+        return None
+    request = query.model_dump(exclude_none=True)
+    request["q"] = catalog._value(matches[0], "filename")
+    return catalog.select_files(matches, request)
+
+
 def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
     """Match one exact product and all part qualifiers. Leave projection to files.find_files."""
     if (

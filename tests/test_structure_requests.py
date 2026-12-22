@@ -259,3 +259,95 @@ def test_only_authorized_current_mechanical_originals(change):
 def test_questions_about_models_are_not_delivery_requests(text):
     assert not structure_requests.requested(text)
     assert not choose([design()], text)
+
+
+def test_product_title_and_stl_extension_use_the_recorded_filename():
+    names = ["Orchid AC", "Orchid AC v1.3", "Orchid AC-2", "Module LLM", "Unit 8Servos"]
+    rows = [design(product=name, sku=f"U00{i}") for i, name in enumerate(names)]
+    view = catalog.CatalogView(rows)
+    for i, name in enumerate(names):
+        query = FileQuery(q=name + ".STL", filters={"sku": rows[i]["sku"]})
+        response = structure_requests.model_filename(view, query)
+        assert response["results"] == [rows[i]]
+        assert response["resolved_filters"]["filename"] == rows[i]["filename"]
+        assert response["resolved_filters"]["sku"] == rows[i]["sku"]
+        assert query.filters == {"sku": rows[i]["sku"]}
+
+
+def test_spaced_name_uses_whole_product_only_and_preserves_real_basenames():
+    shape = design()
+    view = catalog.CatalogView([shape, design(piece="Bottom_Shell")])
+    for q in (
+        "Orchid AC Bottom Shell.stl",
+        "Orchid AC v1.1.stl",
+        "Orchid_AC.stl",
+        "Orchid AC.step",
+        "Other/Orchid AC.stl",
+        "Orchid-AC.stl",
+        "AC.stl",
+        "Orchid AC.stl 旧版",
+    ):
+        assert structure_requests.model_filename(view, FileQuery(q=q)) is None
+    literal = dict(shape, filename="Orchid AC.stl", asset_id="other")
+    both = catalog.CatalogView([shape, literal])
+    query = FileQuery(q="Orchid AC.stl")
+    assert structure_requests.model_filename(both, query) is None
+    assert catalog.select_files(both, {"q": query.q})["results"] == [literal]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"product": "Orchid"},
+        {"role": "template"},
+        {"kind": "source_code"},
+        {"collection": "products-docs"},
+        {"availability": "reference_only"},
+        {"deleted": True},
+        {"revision": 1, "current_revision": 2},
+        {"evidence_collection": "product-protocols"},
+        {"sha256": None},
+        {"sku": None},
+        {"ext": "step"},
+    ],
+)
+def test_spaced_stl_declines_unverified_and_unrelated_records(change):
+    shape = dict(design(), **change)
+    assert (
+        structure_requests.model_filename(catalog.CatalogView([shape]), FileQuery(q="Orchid AC.stl"))
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"include_history": True},
+        {"evidence_collections": ["design-sources"]},
+        {"collections": ["products-docs"]},
+        {"filters": {"filename": "Orchid AC.stl"}},
+        {"filters": {"filename": "AC.stl"}},
+        {"filters": {"ext": "pdf"}},
+        {"filters": {"product": "Orchid AC Plus"}},
+        {"filters": {"sku": "Q711-C"}},
+        {"filters": {"role": "footprint"}},
+        {"filters": {"path": "wrong/Orchid_AC.stl"}},
+    ],
+)
+def test_spaced_model_does_not_relax_explicit_conditions(options):
+    result = structure_requests.model_filename(
+        catalog.CatalogView([design()]), FileQuery(q="Orchid AC.stl", **options)
+    )
+    assert not result or not result["results"]
+
+
+def test_similar_model_names_cannot_silently_choose_one_edition():
+    left = design(sku="Q707")
+    right = dict(left, sku="Q708", path="Other/Orchid_AC.stl", asset_id="right")
+    view = catalog.CatalogView([left, right])
+    match = structure_requests.model_filename(view, FileQuery(q="Orchid AC.stl"))
+    assert match["outcome"] == "ambiguous" and len(match["results"]) == 2
+    only = structure_requests.model_filename(
+        view, FileQuery(q="Orchid AC.stl", filters={"sku": "Q708"})
+    )
+    assert only["results"] == [right]

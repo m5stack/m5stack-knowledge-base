@@ -81,7 +81,8 @@ TOOLS = {
         (
             "Start here. Send just q to find specifications, manuals or files. Read results for evidence "
             "and files.results for downloads. Use context_chars for surrounding text, or pass a pinned "
-            "read object to revisit an exact revision. Cite immutable revisions. On ambiguous, ask for clarification. "
+            "read object on its own to revisit an exact revision. Omit q, retrieval and filters on read. "
+            "Cite immutable revisions. On ambiguous, ask for clarification. "
             "Respect missing evidence and conflicts. Verify any review_required result against "
             "the source, even a fact supporting a second reading. Check structured_coverage for "
             "fields still missing typed values. After missing evidence, "
@@ -91,7 +92,7 @@ TOOLS = {
             "table_header before interpreting inferred model matches and operating conditions. "
             "Use matched_skus and source_lines for model-specific evidence. A product_page match "
             "or comparison image alone cannot confirm a particular edition. "
-            "Title and content scores measure term coverage. JEV measures relevance, not correctness."
+            "Title and content scores measure term coverage. JEV estimates relevance. Check the cited source."
         ),
     ),
     "facts": (

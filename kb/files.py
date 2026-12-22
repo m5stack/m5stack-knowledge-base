@@ -899,6 +899,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             if subject:
                 assets = [a for a in assets if dimensions.current_file(store, db, user, a)]
         result = select_files(assets, raw)
+        if literal and result["outcome"] == "not_found" and "design-sources" in allowed:
+            result = structure_requests.model_filename(assets, query) or result
         if attachment:
             media.order_attachments(result, query.q)
             if attachment[1].get("role") == "dimension":
