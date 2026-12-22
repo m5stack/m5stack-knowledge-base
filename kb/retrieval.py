@@ -31,7 +31,7 @@ from .catalog import CatalogView, _spelling, filter_assets, names_in_query, sele
 from .db import canonical, check, consistent_read, digest, transaction
 from .files import FileQuery, Query, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes, verify_index_source
-from .parsers_facts import LABELS, requested_keys
+from .parsers_facts import LABELS, fold, requested_keys
 from .worker import reindex
 
 
@@ -168,15 +168,23 @@ def _guides(store, db, user, body, snapshot, collection, examined, *, instructio
     return result
 
 
-def _product_field(store, db, allowed, body):
-    """An application name or tutorial term can be part of a product or field name."""
+# Do not treat a protocol document, register, command or an extra bus
+# as a field. The entire subject must be the name on one product page.
+_PROTOCOL_FIELD = re.compile(
+    r"(?:请问\s*)?(\S(?:.*?\S)?)\s*(?:的\s*)?协议(?:标准|规范|类型|版本)"
+    r"\s*(?:是什么|是啥|有哪些|是多少)?[。?]?"
+)
+
+
+def _product_field(store, db, allowed, body, *, protocol_owner=None):
+    """A product or field name may contain a guide term or the name of a bus."""
     if "products-docs" not in allowed or body.include_history or not body.q.strip():
         return False
     pages = filter_assets(
         by_collection(store, db, ["products-docs"], indexed=True), body.filters, False
     )
     # Names such as "Guide Rail" are products as well as guide vocabulary.
-    if intro := product_pages.request(body.q):
+    if protocol_owner is None and (intro := product_pages.request(body.q)):
         if intro.possible_name and product_pages.named(pages, intro.possible_name):
             return True
         if intro.editions:
@@ -194,7 +202,7 @@ def _product_field(store, db, allowed, body):
         elif product_pages.named(pages, intro.subject):
             return True
     names = names_in_query(pages, body.q)
-    if len(names) != 1:
+    if len(names) != 1 or (protocol_owner is not None and fold(names[0]) != protocol_owner):
         return False
     owners = [p for p in pages if p.get("product") == names[0]]
     if len(owners) != 1 or not ready(owners[0]):
@@ -202,9 +210,14 @@ def _product_field(store, db, allowed, body):
     rest = knowledge._without_models(body.q, owners)
     try:
         with store.connect(index=True) as idx:
+            if protocol_owner is not None:
+                # Require a single resolvable row before overriding an
+                # explicit protocol route. A matching label alone can repeat.
+                scope = {owners[0]["asset_id"]: owners[0]}
+                return bool(literal.key(idx, scope, rest, requested_keys(rest, "")))
             return literal.names_printed_field(idx, owners[0], rest)
     except sqlite3.DatabaseError:
-        # Preserve the local guide path in the event of an index outage.
+        # Preserve the original route in the event of an index outage.
         return False
 
 
@@ -272,6 +285,9 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     protocol_eligible = lookup and media.PROTOCOLS in allowed
     inline = lookup and (protocol_eligible or media.PRODUCTS in allowed) and protocols.inline(body.q)
     protocol = protocol_eligible and protocols.explicit(body.q)
+    # A complete model name can contain the only bus mentioned.
+    if protocol and (field := _PROTOCOL_FIELD.fullmatch(fold(body.q))):
+        protocol = not _product_field(store, db, allowed, body, protocol_owner=field[1])
     if protocol_eligible and not protocol and protocols.possible_column(body.q):
         # An implicit table question must name a product in an authorized,
         # ready protocol. Never infer that grant from another collection.
