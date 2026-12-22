@@ -10,6 +10,8 @@ HTTPS test use --lan-readonly instead of KB_TOKEN_FILE. Run
 Progress is JSON Lines on stderr. The final redacted JSON goes to stdout.
 Use --profile products-v3 after the reviewed product and PDF refresh. The
 same eight requests are checked against that edition's source and file bytes.
+With products-v3 and local retrieval, --mixed-readers adds three paced readers
+to the measurement only. Their results are reported separately.
 
 Each request gets a fixed arrival deadline independent of previous responses.
 Durations use the monotonic client clock. "service" measures the entire HTTP
@@ -39,8 +41,10 @@ from typing import NamedTuple
 import httpx
 
 if __package__:
+    from . import mixed_readers as mixed
     from .check_facts import assess
 else:
+    import mixed_readers as mixed
     from check_facts import assess
 
 DATA = json.loads(Path(__file__).with_name("core-facts.json").read_text(encoding="utf-8"))
@@ -437,7 +441,9 @@ def progress(**values):
     print(json.dumps(values), file=sys.stderr, flush=True)
 
 
-async def phase(client, seconds, qps, concurrency, name, retrieval="auto", profile="pilot-v1"):
+async def phase(
+    client, seconds, qps, concurrency, name, retrieval="auto", profile="pilot-v1", *, start=None
+):
     cases = workload(retrieval)
     count = math.ceil(seconds * qps)
     # Never slow the arrival clock or silently skip arrivals on overload.
@@ -446,7 +452,8 @@ async def phase(client, seconds, qps, concurrency, name, retrieval="auto", profi
     samples = []
     dropped = Counter()
     inflight = peak = peak_queue = sent = 0
-    start = perf_counter()
+    if start is None:
+        start = perf_counter()
     stop = start + seconds
 
     async def worker():
@@ -550,7 +557,15 @@ async def phase(client, seconds, qps, concurrency, name, retrieval="auto", profi
 
 
 async def evaluate(
-    client, *, seconds=30, qps=50, concurrency=8, warmup=5, retrieval="auto", profile="pilot-v1"
+    client,
+    *,
+    seconds=30,
+    qps=50,
+    concurrency=8,
+    warmup=5,
+    retrieval="auto",
+    profile="pilot-v1",
+    mixed_readers=False,
 ):
     report = {
         "profile": profile,
@@ -563,6 +578,19 @@ async def evaluate(
     }
     if retrieval == "local":
         report["local_verified"] = False
+    if mixed_readers:
+        if (profile, retrieval) != ("products-v3", "local"):
+            raise ValueError("--mixed-readers requires --profile products-v3 --retrieval local")
+
+        async def send(protocol, seq, args):
+            return await request(client, Case("mixed", protocol, "search", args), seq)
+
+        try:
+            readers = await mixed.prepare(send, PRODUCTS["source_rev"])
+        except mixed.Failure as exc:
+            report["error"] = "mixed_preflight_failed"
+            report["mixed_readers"] = {"passed": False, "preflight_error": str(exc)}
+            return report
     if warmup:
         warm = await phase(client, warmup, qps, concurrency, "warmup", retrieval, profile)
         report["warmup"] = warm["total"]
@@ -577,7 +605,17 @@ async def evaluate(
             report["error"] = "warmup_failed"
             report["warmup_scenarios"] = warm["scenarios"]
             return report
-    result = await phase(client, seconds, qps, concurrency, "measurement", retrieval, profile)
+    if mixed_readers:
+        start = perf_counter()
+        async with asyncio.TaskGroup() as group:
+            extra = group.create_task(mixed.measure(send, readers, start, seconds, percentiles))
+            # Record the main clock at its own queue drain, before joining the readers.
+            result = await phase(
+                client, seconds, qps, concurrency, "measurement", retrieval, profile, start=start
+            )
+        report["mixed_readers"] = extra.result()
+    else:
+        result = await phase(client, seconds, qps, concurrency, "measurement", retrieval, profile)
     report.update(result)
     report["covered"] = all(s["completed"] for s in result["scenarios"].values())
     fast = result["fast"]["end_to_end_ms"]
@@ -591,6 +629,11 @@ async def evaluate(
             g["confirmed_local"] == g["requests"] for g in groups
         )
         report["passed"] = report["passed"] and report["local_verified"]
+    if mixed_readers:
+        report["local_verified"] = report["local_verified"] and all(
+            reader["local_verified"] for reader in report["mixed_readers"]["groups"].values()
+        )
+        report["passed"] = report["passed"] and report["mixed_readers"]["passed"]
     return report
 
 
@@ -619,7 +662,8 @@ async def main(args):
             raise ValueError
         headers["Authorization"] = "Bearer " + token
     tls = ssl.create_default_context(cafile=os.getenv("KB_CA_FILE") or None)
-    limits = httpx.Limits(max_connections=args.concurrency, max_keepalive_connections=args.concurrency)
+    capacity = args.concurrency + (len(mixed.RATES) if options.get("mixed_readers") else 0)
+    limits = httpx.Limits(max_connections=capacity, max_keepalive_connections=capacity)
     async with httpx.AsyncClient(
         base_url=url,
         trust_env=False,
@@ -647,11 +691,18 @@ if __name__ == "__main__":
     parser.add_argument("--lan-readonly", action="store_true")
     parser.add_argument("--profile", choices=("pilot-v1", "products-v3"), default="pilot-v1")
     parser.add_argument("--retrieval", choices=("auto", "local"), default="auto")
+    parser.add_argument(
+        "--mixed-readers",
+        action="store_true",
+        help="Add three paced search readers (requires --profile products-v3 --retrieval local)",
+    )
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--qps", type=float, default=50)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--warmup", type=float, default=5, help="warmup duration in seconds")
     options = parser.parse_args()
+    if options.mixed_readers and (options.profile, options.retrieval) != ("products-v3", "local"):
+        parser.error("--mixed-readers requires --profile products-v3 --retrieval local")
     if not all(
         math.isfinite(x) and x > 0 for x in (options.seconds, options.qps, options.concurrency)
     ) or not (math.isfinite(options.warmup) and options.warmup >= 0):

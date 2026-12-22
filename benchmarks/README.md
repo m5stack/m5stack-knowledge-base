@@ -255,6 +255,28 @@ uv run --frozen python -m benchmarks.service_load --lan-readonly --seconds 60 --
 
 每分钟进度中的 `interval_scheduler_ms` 统计计划时刻到任务入队的时间，`interval_queue_ms` 统计入队到真正发送，`interval_dispatch_ms` 是前两段合计。`interval_service_ms` 从客户端发起请求量到收到响应，含网络与客户端等待。`interval_end_to_end_ms` 从计划时刻量到收到响应。各项按本分钟完成的请求分别计算分位数，不能把两项 p99 直接相加。未能入队的请求列入 `interval_dropped` 和总错误数，最终统计还包括队列排空期间的响应。复测时保留原失败轮次，单独记录测试机和服务端的并发工作。
 
+### 并行模拟三类读者
+
+在固定的 v3 产品、UIFlow2、中英文产品页和内部文档快照上测量同时阅读的影响。先单独跑一轮主负载，再使用相同的机器和参数加入 `--mixed-readers`。此选项只接受 `--profile products-v3 --retrieval local`。示例合计目标为每秒 90 次，连接池容纳 8 个主请求和 3 个辅助请求。分开运行两轮，留意同一身份最近一分钟的限额。
+
+```sh
+uv run --frozen python -m benchmarks.service_load --lan-readonly \
+  --profile products-v3 --retrieval local --mixed-readers \
+  --seconds 60 --qps 50 --concurrency 8 >"$MIXED_REPORT" 2>"$MIXED_PROGRESS"
+```
+
+预热前，程序用 HTTP 和 MCP 分别核验 6 个 UIFlow2 方法、6 个内部文档问题、1 次英文产品页定位和 1 次固定修订的正文回读，共 28 次。检索必须明确走本地路径且两个模型都未参与。回读只传 `read`，要求引用指向已核对的同一文档、资产、修订、文件摘要及第 82 行，首行须为 Flash 16MB 表项，响应中应无检索元数据。MCP 文本也须与结构化输出一致。认证、证据或协议不合格会在加压前停止。
+
+正式计量期间，三路各自顺序交替调用 HTTP 统一检索与 MCP 的 `search` 工具。下次发送时间以该路上次实际发出时刻为准，遇到慢请求不会追发。每次都比对预检时的完整响应，包括排序、引用和索引世代。运行中更新快照会导致核验失败。报告仅保留统计和固定错误类别。
+
+| `mixed_readers.groups` 下的分组 | 请求内容 | 每秒目标数 |
+| --- | --- | ---: |
+| `uiflow` | 轮询 UIFlow2 方法并核对首条标题 | 12 |
+| `internal` | 轮询内部服务说明并核对首条出处及路由 | 10 |
+| `read` | 按预检锁定的修订和行号读回原文 | 18 |
+
+主请求的到达计划、排队、排空时间和 `total` 均独立统计。各辅助组单列实际发送数 `sent`、窗口内完成数 `completed_in_window`、协议计数、错误数及往返耗时 `service_ms` 的 p50、p95、p99 和最大值。截止后才收到的响应计入延迟和错误，不能补足窗口内的完成数。各组均须零错误，窗口内至少完成两轮全部问题且达到目标量的 90%（向上取整）。60 秒时三组最低完成数依次为 648、540 和 972。总判定 `passed` 还要求主负载通过原有检查。
+
 ## 历史实验
 
 | 材料 | 复用限制 |
