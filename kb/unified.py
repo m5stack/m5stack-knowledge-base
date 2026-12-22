@@ -205,6 +205,11 @@ def _pair(q):
     image_task = media.image_task(q)
     for match in boundaries:
         left, right = q[: match.start()].strip(" \t，,"), q[match.end() :].strip(" \t，,")
+        if re.search(r"请求(?:码|代码)$", left) and re.match(
+            r"(?:回复|响应|返回|应答)(?:码|代码)", right
+        ):
+            # The name of an image-read opcode is not an image request.
+            continue
         for question, target in ((left, right), (right, left)):
             if knowledge.PAGE_REQUEST.search(question) and re.search(
                 r"原理图|手册|schematic", target, re.IGNORECASE

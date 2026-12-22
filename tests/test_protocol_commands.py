@@ -116,6 +116,8 @@ def commands(store, client, key):
 
 - 末尾不带 ;：执行指令，不返回数据。
 - 末尾带 ;：执行指令并返回数据。
+
+### 2.3 图像读（0x45）与回复（0x49）
 """
     other = """# ProbePad AT 指令协议
 
@@ -214,12 +216,14 @@ def commands(store, client, key):
         ("ProbePad 的 UART 命令末尾带分号和不带有什么区别？", "UART", 19),
         ("M992 寄存器 Download Mode", "I2C", 7),
         ("M992 指令 上传图像缓冲区数据", "UART", 9),
+        ("M992 UART 的图像读请求码和回复码分别是什么？", "UART", 22),
     ],
 )
 def test_only_a_printed_command_with_its_own_parameters(commands, q, bus, line):
     d = commands(q, limit=1)
     assert d["outcome"] == "found"
     assert d["retrieval"]["reason"] == "product_protocol"
+    assert "files" not in d
     (hit,) = d["results"]
     cite = hit["citation"]
     assert cite["line_start"] == line
@@ -297,3 +301,11 @@ def test_repeated_field_in_two_pairs_is_ambiguous(commands):
 def test_no_inferred_command_compatibility(commands):
     data = commands("M992 Set Speed 可以在 U997 使用吗？")
     assert data["outcome"] == "ambiguous" and not data["results"]
+
+
+def test_image_read_command_is_one_question():
+    from kb.unified import _pair
+
+    q = "M992 的图像读请求码和回复码分别是什么"
+    assert _pair(q) is None
+    assert _pair(q + "，再给我 M992 的原理图") == (q, "M992 的原理图")

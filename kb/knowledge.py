@@ -844,6 +844,8 @@ def _field_owner(db, assets, catalog, names, q):
     """A part number in a whole printed field need not be a second model."""
     if db is None or not 2 <= len(names) <= 6:
         return None
+    from . import product_pages
+
     pages = defaultdict(list)
     for row in catalog:
         if row["collection"] == "products-docs" and row.get("product") in names:
@@ -857,7 +859,13 @@ def _field_owner(db, assets, catalog, names, q):
         if page.get("lifecycle") == "superseded" or page.get("is_current") is False:
             continue
         rest = _without_models(q, group)
-        if literal.names_printed_field(db, page, rest):
+        # A part manual can register the chip as another searchable product.
+        # Keep the chip in the remaining question so the host page still
+        # has to establish the exact part, bus and address in one cell.
+        part = product_pages.onboard_part(rest)
+        if (
+            len(names) == 2 and part and any(n != owner and fold(n) == part for n in names)
+        ) or literal.names_printed_field(db, page, rest):
             matches.append(owner)
     return matches[0] if len(matches) == 1 else None
 

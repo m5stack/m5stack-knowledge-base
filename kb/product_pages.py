@@ -386,6 +386,11 @@ def packed_item(db, page, target):
         return knowledge._passage(page, row, 0, {})
 
 
+def onboard_part(text):
+    if target := _PART_BUS.match(text.strip()):
+        return target["part"].casefold()
+
+
 def requested_address_chip(text, unknown):
     """Only a complete, explicitly onboard part may bind an unresolved code."""
     text = text.strip()

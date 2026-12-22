@@ -201,6 +201,34 @@ def test_product_questions_respect_collection_grants_and_hard_filters(store, cli
             assert not other["results"] and "Beacon27" not in str(other["resolved_filters"])
 
 
+def test_named_component_does_not_become_a_second_board(store, client, key):
+    host = add(store, PAGE, name="Beacon27", code="R426")
+    add(
+        store,
+        "# LC381B\n\n## 规格参数\n\n| 项目 | 参数 |\n| --- | --- |\n| I2C 地址 | 0x48 |\n",
+        name="LC381B",
+        code="R418",
+        key="chip",
+    )
+    reader = key(scopes=["search"], search_collections=["products-docs"])
+
+    def read(q, **params):
+        return (
+            client.post("/api/v1/search", headers=reader, json={"q": q, "retrieval": "local", **params})
+            .raise_for_status()
+            .json()
+        )
+
+    data = read("Beacon27 " + ADDRESS)
+    assert data["outcome"] == "found"
+    (hit,) = data["results"]
+    assert hit["citation"]["asset_id"] == host["asset_id"] and "0x16" in hit["value"]
+    assert "0x48" not in str(data)
+    assert not read("Beacon27 " + ADDRESS, filters={"sku": "R418"})["results"]
+    assert not read("Beacon27 " + ADDRESS.replace("I2C", "SPI"))["results"]
+    assert read("LC381B 的 I2C 地址是多少？")["results"][0]["value"] == "0x48"
+
+
 def test_auto_keeps_exact_answers_and_rejects_adjacent_evidence(store, key, tmp_path):
     probe = Probe()
     probe.pick = ""  # A deliberately unselective, entirely local mock judge.
