@@ -371,3 +371,183 @@ def test_a_file_filter_cannot_resolve_an_unordered_pair_on_the_same_line():
     answer = select("Aster-Deck 产品首图", rows, filters={"filename": "blue.png"})
     assert answer["results"] == [rows[1]]
     assert answer["outcome"] == "ambiguous"
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "Please share product photo number 2 for Aurora Display 3.",
+        "Could you send photo No. 2 of Aurora Display 3?",
+        "Aurora Display 3 product image #2",
+        "Can I get product picture 2 of Aurora Display 3?",
+        "Aurora Display 3 の製品写真を２枚目だけダウンロードしたいです。",
+        "Aurora Display 3 の製品画像の二枚目を見せてください。",
+        "Aurora Display 3 のギャラリーで 2 番目の写真を送ってください。",
+        "Aurora Display 3 の写真、２枚目をお願いします。",
+    ],
+)
+def test_numbered_photo_is_not_a_model_suffix_or_an_instruction_to_a_screen(ask):
+    owner = "Aurora Display 3"
+    first = image(9, product=owner, name="two.webp")
+    second = image(13, product=owner, name="one.png")
+    sibling = image(1, product="Aurora Display", sku="Z987-B")
+    only(ask, [sibling, second, first], second, filters={"sku": "Z987"})
+
+
+def test_japanese_product_images_belong_to_the_whole_exact_album():
+    a, b = image(4), image(7)
+    other = image(1, sku="Z987-V2", product="Aster-Deck v2")
+    rows = [other, b, image(2, "illustration"), a]
+    answer = select("Aster-Deck の製品画像が欲しいです。", rows)
+    assert answer["outcome"] == "found" and answer["results"] == [a, b]
+    only("Aster-Deck v2 の製品の写真を見たいです。", rows, other)
+    assert not select("Aster-Deck v2.1 の製品写真をください。", rows)["results"]
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "Aster-Deck の製品写真を２枚目だけ、PNG の原本でください。",
+        "Send the product photo #2 of Aster-Deck in original PNG format only.",
+        "Aster-Deck 相册第二张图片，只接受 PNG 原图。",
+    ],
+)
+def test_spoken_format_cannot_pick_the_next_photo(ask):
+    first, second, third = image(4), image(7, name="other.webp"), image(9)
+    rows = [first, second, third]
+    assert not select(ask, rows)["results"]
+    only(ask.replace("PNG", "WebP"), rows, second)
+    assert not select(ask.replace("PNG", "WebP"), rows, filters={"ext": "png"})["results"]
+
+
+@pytest.mark.parametrize(
+    "phrase,role",
+    [
+        ("の回路図の画像を送ってください。", "schematic"),
+        ("の外形寸法図の画像が欲しいです。", "dimension"),
+        ("の寸法図を画像でお願いします。", "dimension"),
+        ("のピン配置図を見せてください。", "pinout"),
+        ("的尺寸图图片，只要原图。", "dimension"),
+        ("的电路图的原图", "schematic"),
+        ("schematic picture", "schematic"),
+        ("dimension drawing image", "dimension"),
+    ],
+)
+def test_explicit_drawing_needs_its_own_picture_role(phrase, role):
+    q = "Aster-Deck " + phrase
+    target = image(10, role)
+    others = [image(5, r) for r in ("gallery", "pinout", "dimension", "schematic") if r != role]
+    others += [
+        image(11, role, collection=media.PDFS),
+        image(12, role, product="Aster-Deck Pro", sku="Z999"),
+    ]
+    only(q, others + [target], target)
+    assert select(q, others)["outcome"] == "not_found"
+    assert select(q, [target], filters={"role": "gallery"})["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Aster-Deck の製品写真の解像度は？",
+        "Aster-Deck の製品画像を画面に表示したいです。",
+        "製品写真をダウンロードする方法を教えてください。",
+        "Aster-Deck の製品画像を作成してください。",
+        "Aster-Deck の製品画像の形式は何ですか？",
+        "Aster-Deck の回路図をください。",
+        "Aster-Deck の寸法図の PDF",
+        "Aster-Deck 手册里的尺寸图在哪一页？",
+        "Aster-Deck 的尺寸图和原理图 PDF",
+        "What format is the second photo in the Aster-Deck gallery?",
+    ],
+)
+def test_other_document_routes_and_image_questions_are_not_reinterpreted(q):
+    assert not picture_requests.requested(q)
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "photo number 0",
+        "photo #3",
+        "photo 2.1",
+        "photo 1+",
+        "photo No. 2 and the first photo",
+        "photo #2 of the adapter",
+        "の製品写真を1枚目と2枚目だけください。",
+        "の製品写真を第３枚目だけください。",
+        "の底板の寸法図の画像をください。",
+        "の追加基板の回路図の画像をください。",
+    ],
+)
+def test_conflicting_position_or_component_is_not_ignored(phrase):
+    q = "Aster-Deck product " + phrase if phrase.isascii() else "Aster-Deck " + phrase
+    rows = [image(3), image(4), image(10, "dimension"), image(15, "schematic")]
+    assert select(q, rows)["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "field,a,b",
+    [
+        ("version", "1.0", "v2.0"),
+        ("hardware_version", "v1.0", "2.0"),
+        ("commit", "1" * 40, "2" * 40),
+    ],
+)
+def test_each_release_has_its_own_sequence_even_on_an_identical_page(field, a, b):
+    def entry(line, edition):
+        return image(line, **{field: edition})
+
+    old = [entry(10, a), entry(12, a)]
+    new = [entry(11, b), entry(14, b)]
+    rows = old + new
+    q = "Z987 相册第二张"
+    result = select(q, rows, include_history=True)
+    assert result["outcome"] == "ambiguous"
+    assert result["results"] == [old[1], new[1]]
+    for pair, edition in ((old, a), (new, b)):
+        first, second = pair
+        only(q, rows, second, filters={field: edition}, include_history=True)
+        only(q, rows, second, filters={"asset_id": second["asset_id"]})
+        only("相册第二张", rows, second, filters={"path": second["path"]})
+        for key in ("filename", "asset_id", "path"):
+            assert not select(q, rows, include_history=True, filters={key: first[key]})["results"]
+    assert not select(q, rows, filters={field: a, "asset_id": new[1]["asset_id"]})["results"]
+
+
+def test_a_release_pin_never_revives_a_withdrawn_revision_or_the_wrong_owner():
+    retired = [image(n, version="1", lifecycle="superseded") for n in (3, 7)]
+    head = [image(n, version="2") for n in (6, 10)]
+    rows = retired + head
+    q = "Aster-Deck 相册第二张"
+    only(q, rows, head[1])
+    only(q, rows, retired[1], filters={"version": "v1"})
+    only(q, rows, retired[1], filters={"asset_id": retired[1]["asset_id"]})
+    for bad in [
+        image(11, product="Aster-Deck SE", sku="Z987-SE"),
+        image(11, deleted=True),
+        image(11, revision=2, current_revision=3),
+        image(11, collection="product-languages"),
+    ]:
+        answer = select(
+            q,
+            [*rows, bad],
+            filters={"asset_id": bad["asset_id"]},
+            collections=[media.IMAGES, "product-languages"],
+            include_history=True,
+        )
+        assert not answer["results"]
+
+
+def test_sku_scope_precedes_numbering_and_one_pinned_row_cannot_break_a_tie():
+    first, second = image(10), image(12)
+    other = image(11, sku="Z987-C")
+    rows = [second, other, first]
+    q = "Aster-Deck の製品写真の２枚目をください。"
+    only(q, rows, other)
+    only(q, rows, second, filters={"sku": "Z987"})
+    assert not select(q, rows, filters={"sku": "Z987-C"})["results"]
+    tie = image(12, name="alt.webp")
+    for when in ({}, {"selection": "list"}, {"include_history": True}):
+        result = select(q, [first, second, tie], filters={"asset_id": tie["asset_id"]}, **when)
+        assert result["outcome"] == "ambiguous"
