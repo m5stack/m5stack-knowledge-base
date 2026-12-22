@@ -308,13 +308,14 @@ def test_specific_part_order_never_hides_another_edition():
     assert r["outcome"] == "ambiguous" and r["results"] == [sheet, brief]
 
 
-def test_component_with_an_sku_shaped_identifier_needs_its_own_label():
-    positive = row(label="T058 Datasheet", subject="T058")
-    q = "Please get the T058 datasheet linked from Unit Sky7."
+@pytest.mark.parametrize("part", ["T058", "K210", "MAX232", "MAX30102"])
+def test_component_shaped_like_sku_or_model_suffix_needs_its_own_label(part):
+    positive = row(label=f"{part} Datasheet", subject=part)
+    q = f"Please get the {part} datasheet linked from Unit Sky7."
     assert choose([positive], q)["results"] == [positive]
-    assert not choose([dict(positive, subject="Part for T058")], q)
-    assert not choose([dict(positive, media={"label": "T058B"})], q)
-    assert not choose([positive], q.replace("T058", "SKU T058"))
+    assert not choose([dict(positive, subject=f"Part for {part}")], q)
+    assert not choose([dict(positive, media={"label": part + "B"})], q)
+    assert not choose([positive], q.replace(part, "SKU " + part))
 
 
 @pytest.mark.parametrize(
@@ -347,7 +348,7 @@ def test_route_question_not_artifact(q):
     assert not attachment_words.requested(q)
 
 
-@pytest.mark.parametrize("term", ["T058", "U211", "K014", "Mini", "Pro", "V3", "Lite", "XL"])
+@pytest.mark.parametrize("term", ["T058", "U211", "K014", "Mini", "Pro", "V3", "Lite", "XL", "MAX232"])
 def test_caption_does_not_establish_a_new_edition(term):
     label = "Sky " + term + " board"
     a = row(
@@ -360,3 +361,4 @@ def test_caption_does_not_establish_a_new_edition(term):
         subject=label,
     )
     assert not choose([a], "求 Sky " + term + " 原理图")
+    assert not choose([a], "给我 Sky SKU " + term + " 的原理图 PDF")

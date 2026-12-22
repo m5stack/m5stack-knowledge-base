@@ -188,8 +188,6 @@ def select(assets, query, t):
     if terms is None:
         return None
     qualifiers = [term for term in terms if not _VERSION.fullmatch(term)]
-    if any(_MODEL_SUFFIX.fullmatch(term) for term in qualifiers):
-        return None
     if not qualifiers and t.family == "sheet":
         return None
     rows = [r for r in visible if _accepts(t, r) and _supported(r, terms)]
@@ -280,10 +278,11 @@ def _edition(row, term, label):
 def _supported(row, terms):
     label = _caption(row)
     for term in terms:
-        # A chip can have the shape of a device SKU. Only a separately
-        # named chip with its own printed datasheet label qualifies.
-        if _PART_CODE.fullmatch(term) and not (
-            row.get("collection") == media.MANUALS
+        # Chip names such as MAX232 and K210 resemble product variants
+        # and SKUs. Only independent, exactly labelled chips qualify.
+        if (_PART_CODE.fullmatch(term) or _MODEL_SUFFIX.fullmatch(term)) and not (
+            any(c.isdigit() for c in term)
+            and row.get("collection") == media.MANUALS
             and row.get("role") == "component"
             and catalog._fold(row.get("subject")) == term
             and catalog._word_spans(catalog._fold(row.get("media", {}).get("label")), [term])
