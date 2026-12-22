@@ -1106,6 +1106,28 @@ def test_a_request_for_permission_prefers_instructions_about_that_action(db):
     _paired_excerpt(db, [other], q, other, 5)
 
 
+def test_service_rules_only_read_the_winning_passage_from_the_compact_index(db, monkeypatch):
+    page = add(
+        db,
+        "preview.md",
+        "CanvasKit 输出",
+        "项目底稿需归档。不要上传个人照片。\n\n不得将项目底稿发给第三方。",
+    )
+    index = portal.DocumentIndex()
+    portal.search(db, [page], "CanvasKit 输出设置", 1, index=index)
+    reads = []
+    original = portal.Hit.read
+
+    def track(hit, db, asset):
+        reads.append(hit.point.line)
+        return original(hit, db, asset)
+
+    monkeypatch.setattr(portal.Hit, "read", track)
+    result = portal.search(db, [page], "CanvasKit 项目底稿发给第三方可以吗？", 1, index=index)
+    assert result["results"][0]["citation"] == knowledge._citation(page, 5, 5)
+    assert reads == [5]
+
+
 def test_reusable_workflow_ends_with_its_verification_section(db):
     app = add(
         db,
@@ -1185,6 +1207,42 @@ def test_a_named_tool_requires_the_literal_identifier_in_the_ready_guide(db):
     _paired_excerpt(db, docs, q, page, 3)
 
 
+def test_named_section_can_supply_a_tool_only_for_its_own_matching_steps(db):
+    title = "CaskDesk 插件"
+    heading = "## 开启 `render_vector`"
+    step = "\n\n刷新工具栏无效时先重启应用。"
+    q = "CaskDesk 开启 render_vector 后刷新工具栏还没反应，怎么办？"
+    for i, content in enumerate(
+        [
+            heading,
+            heading + "\n\n另见项目目录。",
+            heading + "\n\n## 另一个插件" + step,
+            "## 开启 render 与 vector" + step,
+            heading.replace("render_vector", "render_vector_v2") + step,
+        ]
+    ):
+        other = add(db, f"other{i}.md", title, content)
+        assert not _with_passages(db, [other], q)
+        assert not portal.search(db, [other], q, 1)["results"]
+    guide = add(db, "steps.md", title, heading + step)
+    assert _with_passages(db, [guide], q)
+    _paired_excerpt(db, [guide], q, guide, 5)
+    mention = add(db, "notice.md", title, heading + "\n\n工作电流另见资料。")
+    detail = "CaskDesk 插件 render_vector 的工作电流？"
+    assert not _with_passages(db, [mention], detail)
+    assert not portal.search(db, [mention], detail, 1)["results"]
+
+
+def test_a_lookup_heading_is_not_a_read_instruction(db):
+    title = "企业知识库 MCP 接入"
+    heading = "## 用 search 和 read 回读项目附件"
+    q = "MCP 怎样用 search 回读项目附件？"
+    empty = add(db, "outline.md", title, heading)
+    assert not portal.search(db, [empty], q, 1)["results"]
+    guide = add(db, "steps.md", title, heading + "\n\n用 read.line 回读原文。")
+    _paired_excerpt(db, [guide], q, guide, 5)
+
+
 def test_secondary_identifiers_and_the_operation_must_be_in_the_same_passage(db):
     app = add(
         db,
@@ -1206,6 +1264,34 @@ def test_secondary_identifiers_and_the_operation_must_be_in_the_same_passage(db)
     assert not _with_passages(db, [app], q.replace("字幕", "编码"))
     assert not _with_passages(db, [app], q.replace("Packet", "Worker"))
     assert not _with_passages(db, [app], q + "请提供寄存器地址。")
+    another = add(db, "publish.md", "CaskDesk 任务", "发布 Aurora Packet 时支持插入水印。")
+    assert _with_passages(db, [another], "CaskDesk 发布 Aurora Packet 时支持水印吗？")
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "工作电流",
+        "供电范围",
+        "工作温度范围",
+        "电池容量",
+        "按键数量",
+        "功耗",
+        "接口数据帧",
+        "图像传感器型号",
+        "装配重量",
+        "输出功率",
+        "最大发射功率",
+    ],
+)
+def test_an_unrecognized_product_detail_is_not_a_service_action(db, topic):
+    example = add(
+        db,
+        "extra.md",
+        "CaskDesk 插件",
+        f"此处用 Borne 演示如何显示字段，{topic}需再查产品资料。",
+    )
+    assert not _with_passages(db, [example], f"CaskDesk Borne 的{topic}是什么？")
 
 
 @pytest.mark.parametrize("prefix", ["CoreS3", "UIFlow2", "Arduino", "M5Stack", "Hub"])

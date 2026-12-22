@@ -216,6 +216,12 @@ _CONTEXT = re.compile(
 _CHECKS = re.compile(r"(?:需|该|如何|怎样|怎么|要).{0,4}?(检查|核对|确认|验证|验收|复测|排查)")
 _LIST_ITEM = re.compile(r"除了([^,。?;]{2,16}?)(?:以外|之外|,?\s*还)")
 _FAULT = {"超时", "启动失败", "报错", "失败", "异常", "冲突", "无效", "失效", "不符", "查不到"}
+_WORKFLOW = (
+    _FAULT
+    | {"导入", "导出", "保存", "编辑", "上传", "下载", "提交", "审核", "发布", "生成"}
+    | {"配置", "登录", "切换", "分享", "创建", "刷新", "安装", "连接", "同步"}
+    | {"import", "export", "save", "edit", "upload", "download", "submit", "publish"}
+)
 # Use a four-character CJK phrase or a complete identifier next to a bigram.
 # Match within a single visible label, never across multiple aliases.
 _TOPIC = re.compile(
@@ -532,6 +538,7 @@ def _guide_matches(request, asset, row, text):
         subject = _READBACK.search(text.rstrip(" ?。!呢"))
         return bool(
             subject
+            and not _HEADING.fullmatch(row["snippet"])
             and subject[1].replace("的", "") in passage.replace("的", "")
             and _SEARCH.search(fold(passage))
             and _READ.search(fold(row["snippet"]))
@@ -1110,9 +1117,18 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     elif (
         passages
         and unknown
+        and applications & labels
         and (query.literal_fields or query.quantity or len(applications) > 1)
         and not any(re.search("[0-9]", w) for w in unknown)
-        and not (public or boards or hardware or center_search._INTERFACE.search(query.raw))
+        and not (
+            public
+            or boards
+            or hardware
+            or center_search._INTERFACE.search(query.raw)
+            or center_search._PROTOCOL.search(query.raw)
+            or center_search._SPECIFICATION.search(_NOISE.sub(" ", query.raw))
+            or knowledge.requested_keys(query.raw, "")
+        )
     ):
         # A service name alone can be the only matching title term. An
         # exact parameter, tool or task in that guide can supply the second
@@ -1226,16 +1242,21 @@ def joint_evidence(db, query, ready, *, examined=None):
         if not ranked:
             return False
         owner, row = ranked[0]
-        if not row or query.anchor.isdisjoint(_terms(owner.get("title"))):
+        if (
+            not row
+            or _HEADING.fullmatch(row["snippet"])
+            or query.anchor.isdisjoint(_terms(owner.get("title")))
+        ):
             return False
         body = _terms(row["snippet"])
-        return bool(
-            prepared.names - prepared.labels <= body
-            and (
-                prepared.literal_fields
-                or len(prepared.actions & body) >= (1 if prepared.quantity else 2)
-            )
-        )
+        section = _terms(row["heading"]) if prepared.literal_fields else set()
+        if prepared.names - prepared.labels - body - section:
+            return False
+        if prepared.literal_fields:
+            return True
+        # Repeated specification terms in a hardware example are insufficient.
+        action = prepared.check_copy or prepared.words & body & _WORKFLOW
+        return bool(action and len(prepared.actions & body) >= (1 if prepared.quantity else 2))
     if query.names and all(center_search.intent(w) for w in query.names):
         # A public service plus "flash firmware" describes many guides.
         # Require actual task words, not the service or a hardware example.
@@ -1323,6 +1344,8 @@ class _Hints:
     contact: bool
     command: bool
     links: bool
+    section_fields: frozenset[str]
+    restrictions: tuple[frozenset[str], ...]
 
 
 def _section_excerpt(db, asset, row, paragraphs):
@@ -1379,8 +1402,12 @@ def _rank(db, query):
         section = "" if row["heading"] == assets[sid].get("title") else row["heading"]
         key = (sid, section)
         if key not in sections:
-            sections[key] = query.source_terms(sid, section), _phrase(section)
-        heading, phrase = sections[key]
+            sections[key] = (
+                query.source_terms(sid, section),
+                _phrase(section),
+                frozenset(_FIELD.findall(fold(section))),
+            )
+        heading, phrase, section_fields = sections[key]
         bare = bool(_HEADING.fullmatch(row["snippet"]))
         body = frozenset() if bare else query.source_terms(sid, row["snippet"])
         fields = frozenset(_FIELD.findall(fold(row["snippet"])))
@@ -1389,6 +1416,15 @@ def _rank(db, query):
         visitor = 0
         if _VISITOR.search(fold(row["snippet"])):
             visitor = 9 if _VISITOR_LIMIT.search(row["snippet"]) else 4
+        # Keep sentence boundaries for advice questions. A warning in a
+        # different checklist item cannot explain the requested action.
+        restrictions = ()
+        if _RESTRICTIONS & body:
+            restrictions = tuple(
+                frozenset(words)
+                for sentence in re.split(r"[。;；?!！？\n]", row["snippet"])
+                if _RESTRICTIONS & (words := query.source_terms(sid, sentence))
+            )
         return (
             heading,
             phrase,
@@ -1401,6 +1437,8 @@ def _rank(db, query):
                 bool(re.search("负责人|联系管理员|联系维护者", row["snippet"])),
                 bool(_COMMAND.search(row["snippet"])),
                 bool(_LINKS.fullmatch(row["snippet"])),
+                section_fields,
+                restrictions,
             ),
         )
 
@@ -1425,10 +1463,16 @@ def _rank(db, query):
             heading, phrase, bare, body, root, fields, hints = features(sid, row)
             weight = row["score"]
         page = scope[sid]
-        if query.literal_fields - fields or (
-            query.words.isdisjoint(heading) and query.words.isdisjoint(body)
-        ):
+        if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
             continue
+        if query.literal_fields:
+            # A section can declare the exact tool for the steps below it.
+            # Never stop at a bare title or borrow words from a sibling.
+            if bare:
+                continue
+            missing = query.literal_fields - fields
+            if missing and (missing - hints.section_fields or not query.words & body & _WORKFLOW):
+                continue
         # Only one identifier may come from the same revision's introduction.
         introduced = frozenset()
         if (
@@ -1456,23 +1500,12 @@ def _rank(db, query):
         tail = not bare, weight, -start
         best[sid] = max(best.get(sid, ()), (*score, *tail))
         literal = query.fields and query.fields.intersection(fields)
-        rule = False
-        if (
+        rule = (
             query.advice
             and not (query.fields or query.context)
             and query.names & page.names
-            and _RESTRICTIONS & body
-            and len((query.actions & body) - heading) >= 2
-        ):
-            # A warning about another action elsewhere in a checklist does
-            # not answer whether the user should perform this one.
-            if isinstance(row, Hit):
-                row = row.read(db, page.asset)
-            rule = any(
-                _RESTRICTIONS & (words := _terms(sentence))
-                and len((query.actions & words) - heading) >= 2
-                for sentence in re.split(r"[。;；?!！？\n]", row["snippet"])
-            )
+            and any(len((query.actions & words) - heading) >= 2 for words in hints.restrictions)
+        )
         focus = bool(literal or query.context & body or rule)
         # Prefer the actual command, contact or scope over a paragraph which
         # merely repeats the section heading, and avoid a footer of links.
