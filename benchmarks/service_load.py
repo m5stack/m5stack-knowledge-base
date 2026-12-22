@@ -29,7 +29,6 @@ import asyncio
 import json
 import math
 import os
-import re
 import ssl
 import sys
 from collections import Counter
@@ -43,9 +42,11 @@ import httpx
 if __package__:
     from . import mixed_readers as mixed
     from .check_facts import assess
+    from .service_timing import timing
 else:
     import mixed_readers as mixed
     from check_facts import assess
+    from service_timing import timing
 
 DATA = json.loads(Path(__file__).with_name("core-facts.json").read_text(encoding="utf-8"))
 CELLS = {case["id"]: case for case in DATA["cases"]}
@@ -358,17 +359,6 @@ class Sample(NamedTuple):
     app: float | None = None
     audit: float | None = None
     routing: Routing | None = None
-
-
-def timing(response):
-    """Optional aggregate server spans. Never copy response headers to the report."""
-    match = re.fullmatch(
-        r"app;dur=(\d{1,8}\.\d{3}), audit;dur=(\d{1,8}\.\d{3})",
-        response.headers.get("server-timing", ""),
-    )
-    if match:
-        return float(match[1]) / 1000, float(match[2]) / 1000
-    return None, None
 
 
 def percentiles(seconds):

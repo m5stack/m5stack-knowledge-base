@@ -17,6 +17,11 @@ from typing import NamedTuple
 
 import httpx
 
+if __package__:
+    from .service_timing import timing
+else:
+    from service_timing import timing
+
 UIFLOW = (
     ("UIFlow2 I2C 如何扫描总线设备的地址？", "I2C.scan"),
     ("UIFlow2 ToFUnit 怎么获取距离？", "ToFUnit.get_distance"),
@@ -179,7 +184,7 @@ async def _reader(send, name, probes, start, seconds, percentiles):
     due = start
     errors = Counter()
     protocols = Counter()
-    samples = []
+    samples, lateness, application, audit = [], [], [], []
     in_window = verified = 0
     for n in range(target):
         if due >= stop:
@@ -189,6 +194,7 @@ async def _reader(send, name, probes, start, seconds, percentiles):
         if sent >= stop:
             break
         # Rebase on the actual start. Slow responses never build up a backlog.
+        lateness.append(max(0.0, sent - due))
         due = sent + 1 / rate
         protocol = PROTOCOLS[n % 2]
         protocols[protocol] += 1
@@ -203,6 +209,10 @@ async def _reader(send, name, probes, start, seconds, percentiles):
             errors[str(exc)] += 1
         else:
             received = perf_counter()
+            app, writing = timing(response)
+            if app is not None and writing is not None:
+                application.append(app)
+                audit.append(writing)
             try:
                 body, fingerprint = _decode(response, protocol, seq)
                 if not _local(body, "read" in probe.args):
@@ -229,6 +239,19 @@ async def _reader(send, name, probes, start, seconds, percentiles):
         "failures": dict(errors),
         "local_verified": bool(samples) and verified == len(samples),
         "service_ms": percentiles(samples),
+        "start_lag_ms": percentiles(lateness),
+        "server_timed": len(application),
+        "server_app_ms": percentiles(application),
+        "server_audit_ms": percentiles(audit),
+        # One slow request delays the following start. Include every sent
+        # request, including any response arriving after the window ends.
+        "service_over_period": sum(t > 1 / rate for t in samples),
+        "service_overrun_mean_ms": (
+            round(1000 * math.fsum(max(0.0, t - 1 / rate) for t in samples) / len(samples), 3)
+            if samples
+            else None
+        ),
+        "audit_over_period": sum(t > 1 / rate for t in audit),
         "passed": in_window >= minimum and not errors,
     }
 

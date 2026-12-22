@@ -358,3 +358,44 @@ def test_connection_pool_extends_only_in_mixed_mode(monkeypatch, mixed_readers, 
     monkeypatch.setattr(load, "evaluate", measure)
     args = Namespace(lan_readonly=True, concurrency=8, mixed_readers=mixed_readers)
     assert asyncio.run(load.main(args))["passed"]
+
+
+def test_reader_timing_tracks_the_slow_tail_without_changing_the_clock(monkeypatch):
+    now = 10.0
+    total = 0
+
+    async def sleep(delay):
+        nonlocal now
+        now += delay
+
+    async def send(protocol, seq, args):
+        nonlocal now, total
+        result = response(answer(args), seq if protocol == "mcp" else None)
+        if seq == -1:
+            return result
+        total += 1
+        if total == 1:
+            result.headers["server-timing"] = "app;dur=8.125, audit;dur=172.000"
+            now += 0.19
+        elif total == 2:
+            result.headers["server-timing"] = "app;dur=2.010, audit;dur=1.001, opaque"
+            now += 0.01
+        else:
+            now += 0.01
+        return result
+
+    async def run():
+        groups = await mixed.prepare(send, load.PRODUCTS["source_rev"])
+        return await mixed._reader(send, "internal", groups["internal"], now, 2, load.percentiles)
+
+    monkeypatch.setattr(mixed, "perf_counter", lambda: now)
+    monkeypatch.setattr(mixed, "asyncio", SimpleNamespace(sleep=sleep, timeout=asyncio.timeout))
+    stats = asyncio.run(run())
+    assert stats["sent"] == stats["target"] == 20
+    assert stats["completed_in_window"] >= stats["minimum"] and stats["passed"]
+    assert stats["start_lag_ms"]["p100"] == 90
+    assert stats["server_timed"] == stats["service_over_period"] == stats["audit_over_period"] == 1
+    assert stats["server_audit_ms"]["p99"] == 172
+    assert stats["server_app_ms"]["p50"] == 8.125
+    assert stats["service_overrun_mean_ms"] == 4.5
+    assert "opaque" not in json.dumps(stats)
