@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 
 from . import knowledge, pdf_text
-from .db import Store, advance, canonical, generation, now, transaction, uid
+from .db import Store, advance, busy, canonical, generation, now, transaction, uid
 from .originals import ASSET, as_asset, extraction, indexable, lookup, queue, verified_bytes
 from .parsers import pdf_pages
 
@@ -122,21 +122,13 @@ def parse_source(store, db, item, data):
     return pdf_pages(item, pages)
 
 
-def _busy(exc):
-    # Extended SQLite result codes carry the primary result in the low byte.
-    return isinstance(exc, sqlite3.DatabaseError) and getattr(exc, "sqlite_errorcode", 0) & 0xFF in (
-        sqlite3.SQLITE_BUSY,
-        sqlite3.SQLITE_LOCKED,
-    )
-
-
 def _retry(wait, operation, /, *args):
     delay = 0.25
     while True:
         try:
             return operation(*args)
         except sqlite3.DatabaseError as exc:
-            if not wait or not _busy(exc):
+            if not wait or not busy(exc):
                 raise
         # Each operation has already left its transaction. Keep the caller's
         # SQLite timeout intact and never spin on immediate SQLITE_LOCKED.
@@ -156,7 +148,7 @@ def _prepare(store, db, job):
     except HTTPException:
         return None, "original_unavailable"
     except Exception as exc:
-        if _busy(exc):
+        if busy(exc):
             raise
         # Parsers can raise format-specific exceptions containing untrusted document data.
         return None, "parse_failed"
@@ -169,7 +161,7 @@ def process(store, db, job, *, wait=False):
     try:
         return _retry(wait, finish, store, db, job, parsed, error)
     except (sqlite3.DatabaseError, OSError) as exc:
-        if _busy(exc) or parsed is None:
+        if busy(exc) or parsed is None:
             raise
         return _retry(wait, finish, store, db, job, None, "index_unavailable")
 

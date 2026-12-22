@@ -1,3 +1,3 @@
 """M5Stack file library and knowledge retrieval."""
 
-__version__ = "3.3.0"
+__version__ = "3.3.1"

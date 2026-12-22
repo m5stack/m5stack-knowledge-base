@@ -16,7 +16,7 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext
 from itertools import combinations, groupby
 from pathlib import Path
 
-from . import knowledge, pdf_index, review_policy
+from . import knowledge, pdf_index, request_audit, review_policy
 from .db import Store, advance, audit, canonical, check, now, setting, transaction
 from .guide_review import GuideReview
 from .importer import read_local
@@ -546,7 +546,10 @@ def _backup(store, target, reuse=None):
         if reuse is not None:
             check(_live_stamp(store.root) == reuse.storage, 409, "Live storage changed")
         with store.connect() as db, out.connect(create=True) as dest:
-            db.backup(dest)
+            with request_audit.capture(store) as include:
+                db.backup(dest)
+                with transaction(dest):
+                    include(dest)
             # Browser sessions never survive a restore. Keep the published backup read-only.
             dest.execute("DELETE FROM sessions")
             dest.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -674,6 +677,13 @@ def reconcile(authority, db):
         db.executemany(
             "INSERT INTO audit VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", live.execute("SELECT * FROM audit")
         )
+        db.execute("DELETE FROM settings WHERE k GLOB 'request-audit:*'")
+        db.executemany(
+            "INSERT INTO settings(k,v) VALUES(?,?)",
+            live.execute("SELECT k,v FROM settings WHERE k GLOB 'request-audit:*'"),
+        )
+        with request_audit.capture(authority) as include:
+            include(db)
         db.execute("UPDATE settings SET v=? WHERE k='cursor_secret'", (secrets.token_hex(32),))
         for name in ("catalog_generation", "index_generation"):
             db.execute(
