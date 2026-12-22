@@ -41,7 +41,7 @@ _ID = r"(?=[a-z0-9-]{3,36}\b)(?=[a-z-]+\d{2})[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 _PART = rf"(?P<part>{_ID})"
 _PART_BUS = re.compile(
     rf"(?:请问\s*)?(?:板?上|里(?:面)?|中|内|板载)的?\s*{_PART}\s*(?:芯片)?的?\s*"
-    r"(?P<bus>i(?:2|i)c|spi|uart)\b\s*",
+    rf"(?P<bus>{technical._BUS.pattern}|esp[-_ ]?now\b)\s*",
     _FLAGS,
 )
 _PART_ADDRESS = re.compile(r"(?:通[信讯])?\s*(?:从机)?地址(?:是多少|是什么|是啥|多少)?\s*[?。!]*")

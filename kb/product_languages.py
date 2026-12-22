@@ -289,7 +289,7 @@ def _command(row):
     return None
 
 
-def _other_command(db, first, supports):
+def _other_command(db, first, supports, *, aliases=False):
     """Check the same revision even when the reader asked for only one passage."""
     if not (printed := _command(first)):
         return None
@@ -303,7 +303,7 @@ def _other_command(db, first, supports):
         (sid, line),
     )
     for row in candidates:
-        if printed[0] not in fold(row["snippet"]) or not supports(row, None):
+        if (not aliases and printed[0] not in fold(row["snippet"])) or not supports(row, None):
             continue
         number = row["line_start"]
         other = {
@@ -311,12 +311,14 @@ def _other_command(db, first, supports):
             "citation": {"asset_id": sid, "line_start": number, "line_end": number},
         }
         _table_context(db, other)
-        if (pair := _command(other)) and pair[0] == printed[0] and pair[1] != printed[1]:
+        # Exact command lookups already bound each row to the same query.
+        # "Set X" and "Set Y" may share a short label but disagree on bytes.
+        if (pair := _command(other)) and (aliases or pair[0] == printed[0]) and pair[1] != printed[1]:
             return sorted((number, line))
     return None
 
 
-def protocol_command(db, result, supports):
+def protocol_command(db, result, supports, *, aliases=False):
     """A command table may have moved from a product translation into its own protocol."""
     first = result["results"][0]
     candidate = {**first, "citation": dict(first["citation"])}
@@ -324,7 +326,7 @@ def protocol_command(db, result, supports):
     if not _command(candidate):
         return
     first.update(candidate)
-    if lines := _other_command(db, first, supports):
+    if lines := _other_command(db, first, supports, aliases=aliases):
         first["review_required"] = True
         result.update(
             outcome="ambiguous",

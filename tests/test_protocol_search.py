@@ -118,6 +118,7 @@ def protocols(store, client, key):
         ("K992 I2C 协议地址", 7, "0x27"),
         ("K991 MX20 I2C 协议地址", 7, "0x27"),
         ("K990 UART 协议波特率", 3, "115200"),
+        ("K990 UART 协议波特率 115200", 3, "115200"),
     ],
 )
 def test_field_uses_the_right_bus_and_original_line(protocols, q, line, word):
@@ -143,6 +144,10 @@ def test_field_uses_the_right_bus_and_original_line(protocols, q, line, word):
         "K991 和 K992 的 I2C 协议地址",
         "K991 与 Sensor3 的 I2C 协议地址",
         "K990 I2C 协议 不存在的型号 地址",
+        "K990 I2C 控制协议 FooChip 地址",
+        "K990 UART 协议 ProbePad 波特率",
+        "K990 UART 协议波特率 9600",
+        "K990 UART 协议 CMD_FAKE 波特率",
     ],
 )
 def test_wrong_version_bus_host_or_missing_support_is_not_a_hit(protocols, q):

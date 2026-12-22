@@ -116,6 +116,8 @@ def test_single_current_exact_owner_only(query, q):
         (CABLE, "(35 cm)", "(35 cm)\n- 1 x Link 线 (5cm)"),
         (CABLE, "(35 cm)", "(35 cm)\n- 1 x Link 连接线 (5cm)"),
         (COUNT, "包装内容", "可选配件"),
+        (COUNT, "## 规格参数", "### 旧版\n\n- 5 x 防滑胶垫\n\n## 规格参数"),
+        (COUNT, "## 包装内容", "## 包装清单（新版）\n\n- 5 x 防滑胶垫\n\n## 包装内容"),
         (COUNT, "## 包装内容", "~~~\n## 包装内容"),
         (COUNT, "3 × 防滑胶垫", "防滑胶垫"),
         (COUNT, "3 × 防滑胶垫", "3 × 防滑胶垫套件"),
@@ -153,6 +155,8 @@ def test_other_rows_and_qualifiers_cannot_supply_missing_proof(query, q, old, re
         "I2C 频率",
         "SPI 地址",
         "UART 地址",
+        "CAN 地址",
+        "I2S 地址",
     ],
 )
 def test_plain_bus_address_does_not_establish_other_properties(query, field):
@@ -166,6 +170,11 @@ def test_conflict_is_checked_before_limiting_results(query, q, row):
     result = query(q, PAGE + row, limit=1)
     assert result["outcome"] == "conflict" and result["total"] == 2
     assert len(result["results"]) == 1
+
+
+def test_analog_gain_cannot_replace_a_different_gain(query):
+    for question in ("的数字增益有哪几档？", "旧版本的传感器增益有哪几档？"):
+        assert not query(question)["results"]
 
 
 def test_equivalent_printed_values_do_not_conflict(query):

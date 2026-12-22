@@ -515,6 +515,10 @@ def label_key(item, keys, q):
             continue
         if key in SPEC_OPTIONS and option_value(key, item) is None:
             continue
+        if key == "gain":
+            selected = re.findall(r"(传感器|模拟|数字)的?增益", q)
+            if any(mode not in label for mode in selected):
+                continue
         if key == "accuracy":
             # Never replace a scoped relative or absolute metric by another.
             modes = {term for term in ("相对", "绝对") if term in q}

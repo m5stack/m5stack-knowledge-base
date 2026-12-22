@@ -118,6 +118,27 @@ def commands(store, client, key):
 - 末尾带 ;：执行指令并返回数据。
 
 ### 2.3 图像读（0x45）与回复（0x49）
+
+### 2.4 连续读（0x46）与回复（0x4A）
+
+### 2.5 连续读（0x47）与回复（0x4B）
+
+~~~md
+### 2.6 镜像读（0x55）与回复（0x56）
+~~~
+
+## Resolution
+
+| 功能 | 指令字节串 |
+| --- | --- |
+| Set Resolution X | 0x80 |
+| Set Resolution Y | 0x81 |
+| Set Voltage | |
+| Init | 0x90 |
+| 载入缓存 | 0x91 |
+| 参数名 | 示例 |
+| --- | --- |
+| Set Current | 0x82 |
 """
     other = """# ProbePad AT 指令协议
 
@@ -140,6 +161,18 @@ def commands(store, client, key):
 | 0x40 | LED1_R | 0x42 | LED3_R | 0x41 | LED2_R |
 | 0x48 | LED1_B | 0x49 | LED1_B | 0x50 | LED2_B |
 | 0x56 | LED2_G | 错误 | LED4_G | 0x58 | LED6_G |
+
+## Primary
+
+| 地址 | 字段 | 地址 | 字段 |
+| --- | --- | --- | --- |
+| 0x12 | MODE_R | 0x13 | PIN_R |
+
+## Secondary
+
+| 地址 | 字段 | 地址 | 字段 |
+| --- | --- | --- | --- |
+| 0x16 | MODE_R | 0x17 | WIDTH_R |
 """
     with store.connect() as db, transaction(db):
         db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (PROTOCOLS,))
@@ -208,6 +241,10 @@ def commands(store, client, key):
         ("M992 Set Speed", "UART", 7),
         ("ProbePad 的 Mode 表里，Set Speed X mm 要怎么写？", "UART", 7),
         ("M992 UART Set I2C Address", "UART", 8),
+        ("M992 UART 协议的 Mode 表里 Set I2C Address", "UART", 8),
+        ("M992 UART 协议的 Mode 表里 Set Speed 要怎么写？", "UART", 7),
+        ("M992 AT 协议 AT+STEP 计时间隔能设多少秒？", "AT", 5),
+        ("M992 AT 指令 AT+WAIT", "AT", 6),
         ("ProbePad 的 AT+STEP 计时间隔能设多少秒？", "AT", 5),
         ("M992 AT+WAIT", "AT", 6),
         ("M992 指令 设置服务器地址", "AT", 7),
@@ -251,11 +288,68 @@ def test_only_a_printed_command_with_its_own_parameters(commands, q, bus, line):
         "M992 AT+STEP 和 AT+WAIT",
         "M992 Set Speed 5V",
         "M992 Set Speed 硬件版本 v9",
+        "M992 Set Speed 可以在 SuperPad 使用吗？",
+        "M992 Set Speed 可以和 Set Voltage 一起使用吗？",
+        "M992 CHANNEL_INFO 占几个字节，和 SETTING_FLAG 有何区别？",
+        "M992 UART 协议指令 Set Unknown",
+        "M992 UART 协议 Set Speed 0x30",
+        "M992 UART 协议的 Print 组里 Set Speed",
+        "M992 I2C 协议的 Mode 表里 Set I2C Address",
+        "M992 I2C 寄存器 CHANNEL_INF",
+        "M992 I2C 协议 Secondary 表里 PIN_R",
+        "M992 AT 协议 AT+STEP 等待时间能设多少秒？",
+        "M992 AT 协议 AT+STEP 和 AT+WAIT",
+        "M992 AT+STEP 能设多少毫秒？",
+        "M992 AT+STEP 可以设置等待时间吗？",
+        "M992 AT+WAIT 能设多少毫秒？",
+        "M992 指令CHANNEL_INFO",
+        "M992 CHANNEL_INFO 指令",
+        "M992 寄存器Set Speed",
+        "M992 Set Speed 寄存器",
+        "M992 UART 协议 寄存器 Init",
+        "M992 UART 协议 寄存器 载入缓存",
+        "M992 指令 Set Voltage",
+        "M992 指令 Set Current",
+        "M992 UART 的镜像读请求码和回复码是什么？",
     ],
 )
 def test_no_nearest_command_or_mixing_two_tables(commands, q):
     d = commands(q)
     assert not d["results"] and d["outcome"] in {"not_found", "insufficient_evidence"}
+
+
+def test_section_is_retained_when_selecting_a_paired_address(commands):
+    for section, address in (("Primary", "0x12"), ("Secondary", "0x16")):
+        answer = commands(f"M992 I2C 协议 {section} 表里 MODE_R", limit=1)
+        assert answer["outcome"] == "found"
+        (row,) = answer["results"]
+        assert row["heading"] == section and row["table_cell"]["value"] == address
+    assert commands("M992 MODE_R", limit=1)["outcome"] == "ambiguous"
+
+
+def test_incomplete_or_conflicting_commands_are_never_guessed(commands):
+    for question in ("M992 Set Resolution", "M992 UART 的连续读请求码和回复码是什么？"):
+        assert commands(question, limit=1)["outcome"] == "ambiguous"
+    assert "0x81" in commands("M992 Set Resolution Y")["results"][0]["snippet"]
+    for q in ("M992 UART 协议 Set Unknown", "M992 UART 协议 Set Speed 0x30"):
+        assert not commands(q, include_history=True)["results"]
+
+
+def test_command_count_remains_a_product_question(commands, store):
+    from tests.test_product_pages import add
+
+    page = """# ProbePad
+
+## 规格参数
+
+| 项目 | 参数 |
+| --- | --- |
+| 语音命令数量 | 57 条 |
+"""
+    add(store, page, name="ProbePad", code="M992")
+    data = commands("M992 内置命令有多少条？")
+    (row,) = data["results"]
+    assert row["citation"]["collection"] == "products-docs" and row["value"] == "57 条"
 
 
 def test_command_observes_the_searched_collection_and_filters(commands):

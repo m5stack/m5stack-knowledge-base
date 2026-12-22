@@ -29,6 +29,11 @@ _ADDRESS = re.compile(r"地址|\b(?:address(?:es)?|addr)\b", _FLAGS)
 _REGISTER = re.compile(r"寄存器|\bregisters?\b", _FLAGS)
 _HEX = re.compile(r"\b0x[a-f0-9]{1,8}\b", _FLAGS)
 _BAUD = re.compile(r"波特率|\bbaud(?:\s*rate)?\b", _FLAGS)
+_TRANSFER = re.compile(
+    r"\b(?:(?:can|may)\s+(?:i|we|you)\s+)?(?:read|write)(?:\s+(?:from|to))?\s+"
+    r"(?=(?:the\s+)?registers?\s+0x[a-f0-9]+\b)",
+    _FLAGS,
+)
 _COMMON = re.compile(
     r"(?:数据|控制|通信|通讯)?协议|文档|文件|原文|正文|请问|的|中|查找|查看|怎么|如何|请|里的?|说明|是多少|是什么|"
     r"\b(?:a|the|what|which|is|are|in|for|of|on|it|its|does|do|using|protocols?|please|me|show|describe)\b",
@@ -273,7 +278,7 @@ def _spelling(rows, q):
     return q[:start] + fold(choices[0]) + q[end:], ()
 
 
-def _simple_lookup(text):
+def _field_rest(text):
     # A shortened model must never turn a stray version or another qualifier
     # into an FTS term, e.g. finding "2.0" in an unrelated row.
     rest = _HEX.sub(" ", text)
@@ -285,7 +290,20 @@ def _simple_lookup(text):
         rest,
         flags=_FLAGS,
     )
-    return not rest.strip(".,?: 。")
+    return rest.strip(".,?: 。")
+
+
+def _field_terms(text, asset):
+    """Unconsumed model names, setting values and IDs must occur in the evidence."""
+    part = _component(asset)
+    if _named(text, part):
+        text = text.replace(part, " ")
+    if _BAUD.search(text):
+        text = re.sub(r"\b(?:value|serial|port|speed|bps)\b", " ", text, flags=_FLAGS)
+    if _REGISTER.search(text) and not _HEX.search(text):
+        text = re.sub(r"\b(?:data|address) width\b", " ", text, flags=_FLAGS)
+    text = _field_rest(_TRANSFER.sub("", text))
+    return re.findall(r"[a-z0-9]+(?:[._+-][a-z0-9]+)*", text, _FLAGS)
 
 
 def possible_column(q):
@@ -400,23 +418,39 @@ def _options(headers, cells, field, key):
 
 def table_rows(db, asset):
     """Walk the bindings first, then use the (asset_id, line_start) indexes."""
-    return db.execute(
+    rows = db.execute(
         """
        SELECT t.line,t.header_line,c.snippet,h.snippet,c.heading
        FROM table_headers t CROSS JOIN chunks c CROSS JOIN chunks h
        WHERE t.asset_id=? AND c.asset_id=t.asset_id AND c.line_start=t.line AND c.line_end=t.line
        AND h.asset_id=t.asset_id AND h.line_start=t.header_line AND h.line_end=t.header_line
+       AND h.heading=c.heading AND t.line>=t.header_line+2
        AND NOT EXISTS (SELECT 1 FROM chunks x WHERE x.asset_id=t.asset_id
                        AND x.line_start IN (t.line,t.header_line) AND x.id NOT IN (c.id,h.id))
+       ORDER BY t.line
     """,
         (asset["asset_id"],),
     )
+    blocked = None
+    for row in rows:
+        # A second divider without a blank line is indexed as a data row.
+        # Nothing after it can borrow the first table's column labels.
+        if row[1] == blocked:
+            continue
+        if (cells := parsers.reference_cells(row[2])) and all(
+            parsers._DIVIDER.fullmatch(c) for c in cells
+        ):
+            blocked = row[1]
+            continue
+        yield row
 
 
-def _column(db, asset, result, field, key):
+def _column(db, asset, result, field, key, *, lines=None):
     """Read complete, parser-bound header/row pairs from this revision only."""
     hit = None
     for n, h, text, header, _ in table_rows(db, asset):
+        if lines is not None and n not in lines:
+            continue
         if len(header) > 140 or len(text) > parsers.MAX_SNIPPET:
             continue
         names = parsers._cells(header)
@@ -589,8 +623,11 @@ def search(db, rows, body):
     if column:
         return _column(db, candidates[0], result, *column)
     spec = _field(rest, buses)
-    if abbreviated and text.strip(".,?: 。") and (not (spec or ids) or not _simple_lookup(text)):
+    if abbreviated and text.strip(".,?: 。") and (not (spec or ids) or _field_rest(text)):
         return result
+    required = ()
+    if spec or ids or _REGISTER.search(text) or body.include_history:
+        required = _field_terms(text, candidates[0])
     words = set()
     if spec:
         text, check = spec
@@ -613,7 +650,11 @@ def search(db, rows, body):
 
     def supports(row, _):
         snippet = fold(row["snippet"])
-        return check(snippet) and set(ids).issubset(_HEX.findall(snippet))
+        return (
+            check(snippet)
+            and set(ids).issubset(_HEX.findall(snippet))
+            and all(_named(snippet, term) for term in required)
+        )
 
     hits, total = knowledge._passages(
         db,

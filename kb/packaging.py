@@ -51,7 +51,13 @@ def packing_line(text, request):
     for number, raw in enumerate(text.split("\n"), 1):
         line = unicodedata.normalize("NFKC", raw).strip().casefold()
         if line.startswith("#"):
+            # Nested conditions and parallel edition lists prevent a single
+            # unconditional answer even if the first bullet was a match.
+            if inside and line.startswith("###"):
+                return
             inside = line.startswith("## ") and line[3:].strip() in _PACKING_HEADINGS
+            if not inside and any(label in line for label in _PACKING_HEADINGS):
+                return
             if inside:
                 if heading:
                     return

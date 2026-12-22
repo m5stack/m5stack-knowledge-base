@@ -8,7 +8,9 @@ from . import catalog, knowledge, parsers, product_languages, protocols, titles
 from .parsers_facts import fold
 
 _FLAGS = re.IGNORECASE | re.ASCII
-_IDENTIFIER = re.compile(r"(?<![\w+])(?:at\+[a-z0-9_]+|[a-z]{2,12}_[a-z][a-z0-9_]+)\b", _FLAGS)
+_IDENTIFIER = re.compile(
+    r"(?<![\w+])(?:at\+[a-z0-9_]+|[a-z][a-z0-9]{1,23}_[a-z0-9][a-z0-9_]*)\b", _FLAGS
+)
 _WRITE = re.compile(r"\b(?:set|print|write)\s+[a-z]", _FLAGS)
 _ACTION = re.compile(
     r"\b(?:set|get|read|write|print|start|stop|enable|disable|reset|clear)\s+[a-z]|"
@@ -20,7 +22,8 @@ _MARKER = re.compile(
 )
 _SKIP = re.compile(
     r"产品页|英文|日文|示例|手册|教程|固件(?!版本)|脚本|附件|源码|引脚|接线|链接|\.pdf\b|"
-    r"\b(?:uiflow|micropython|arduino|sdk|example|sample|firmware(?!\s+version)|datasheet)\b",
+    r"(?:命令|指令)(?:列表|清单|一览|有哪些|总数|数量|有(?:多少|几)条)|(?:多少|几)条(?:命令|指令)|"
+    r"\b(?:uiflow|micropython|arduino|sdk|example|sample|firmware(?!\s+version)|datasheet|guides?)\b",
     _FLAGS,
 )
 _TERM = re.compile(r"\b[a-z]{2,}\s+[a-z]{2,}\b|高字节|低字节|请求码|应答码|回复码|返回码", _FLAGS)
@@ -35,7 +38,7 @@ _QUESTION = re.compile(
 # Only match complete field names in command and register tables. A field
 # repeated in a free-form parameter or example does not select a table.
 _COLUMNS = {"指令名称", "指令名", "指令", "命令", "command", "function", "機能"}
-_OPCODES = {"指令字节串", "命令码", "命令", "指令", "数据 1", "cmd", "command"}
+_OPCODES = {"指令字节串", "命令码", "命令", "指令", "数据 1", "cmd", "command", "コマンド"}
 _REGISTER = {"地址", "地址范围", "地址/地址范围", "寄存器地址", "address"}
 _SUFFIX = re.compile(r"(?:\s*:\s*[a-z].*|\s+[xyn](?:\s*mm)?)$", _FLAGS)
 
@@ -55,14 +58,23 @@ _ENDING = re.compile(
 )
 
 
-def _explanation(phrases):
+def _explanation(phrases, pairs):
     """Match an explicit request/reply pair or both sides of a terminator rule."""
     subjects = {m["subject"] for p in phrases if (m := _CODES.fullmatch(p))}
     if subjects:
 
         def pair(row, _):
-            heading = _PAIR.fullmatch(fold(row["snippet"]).strip())
-            return heading and _normalize(heading[1]) in subjects
+            text = fold(row["snippet"]).strip()
+            # A heading-shaped line in a fenced example has no such heading.
+            heading = _PAIR.fullmatch(text)
+            if (
+                heading
+                and text.lstrip("#").strip() == fold(row["heading"])
+                and _normalize(heading[1]) in subjects
+            ):
+                pairs.add(tuple(protocols._HEX.findall(text)))
+                return True
+            return False
 
         return pair
     if any(_ENDING.fullmatch(p) for p in phrases):
@@ -79,7 +91,10 @@ def _explanation(phrases):
     return None
 
 
-_DECLARED = re.compile(r'(寄存器|指令|命令|\bregisters?|\bcommands?)\s+[\w“"]', re.IGNORECASE)
+_DECLARED = re.compile(
+    r'(寄存器|指令|命令|\bregisters?\b|\bcommands?\b)(?=\s+[\w“"]|[a-z]|设置|查询|读取|上传|下载|[?。]?$)',
+    re.IGNORECASE,
+)
 
 
 def declared_label(q):
@@ -110,19 +125,27 @@ def _normalize(text):
     return re.sub(r"(?<![a-z0-9])\s+|\s+(?![a-z0-9])", "", re.sub(r"\s+", " ", text))
 
 
+_INTRO = re.compile(
+    r"^(?:\s*(?:请问|帮我|查找|查一下|的|听到|what is\b|show\b|look up\b|the\b))+", _FLAGS
+)
+_PROTOCOL = re.compile(r"(?:控制|通讯|通信)?协议|\bprotocols?\b", _FLAGS)
+
+
+def _contexts(rest, buses):
+    """Only a leading transport can be removed, never one inside a label."""
+    text = _INTRO.sub("", rest).strip()
+    for bus in sorted(buses):
+        if match := protocols._BUS[bus].match(text):
+            tail = text[match.end() :].lstrip()
+            if not tail.startswith("+"):  # Do not split AT+COMMAND.
+                yield bus, _INTRO.sub("", _PROTOCOL.sub(" ", tail)).strip()
+    yield None, _INTRO.sub("", _PROTOCOL.sub(" ", text)).strip()
+
+
 def _phrases(rest, buses):
     """A bus can be the host transport or a literal part of the requested command."""
-    text = re.sub(r"(?:控制|通讯|通信)?协议|\bprotocols?\b", " ", rest, flags=_FLAGS)
-    text = re.sub(
-        r"^(?:\s*(?:请问|帮我|查找|查一下|的|听到|what is\b|show\b|look up\b|the\b))+", "", text
-    )
-    text = text.strip()
-    variants = {text, rest.strip()}
-    # Only remove a leading transport. Removing a bus from the middle of
-    # a label could turn "Set I2C Address" into the unrelated "Set Address".
-    for bus in sorted(buses - {"AT"}):
-        if match := protocols._BUS[bus].match(text):
-            variants.add(text[match.end() :].lstrip().removeprefix("的"))
+    variants = {text for _, text in _contexts(rest, buses)}
+    variants.add(rest.strip())
     # A marker can also be part of a printed label, e.g. "System Command".
     for source in tuple(variants):
         for marker in (_MARKER, protocols._REGISTER):
@@ -135,9 +158,26 @@ def _phrases(rest, buses):
     for t in variants:
         phrases.add(_normalize(t))
         subject = _QUESTION.split(t, maxsplit=1)[0]
-        if subject != t and not knowledge.unbound_codes(t[len(subject) :], named=True):
-            phrases.add(_normalize(subject))
+        if subject != t:
+            # A second model, command or condition is not question punctuation.
+            tail = t[len(subject) :].lstrip(" ,、")
+            for bus in buses:
+                tail = protocols._BUS[bus].sub(" ", tail)
+            if not re.search(r"[a-z0-9_]|别的|其他|另一|旧版|新版", tail, _FLAGS):
+                phrases.add(_normalize(subject))
     return phrases - {""}
+
+
+def _qualifiers(rest):
+    """Keep the requested time unit and AT operation on the selected row."""
+    if unit := re.search(r"(?:多少|几)([毫微纳]?秒|分钟|小时)", rest):
+        yield re.compile(r"(?<![毫微纳])" + unit[1])
+    if not re.search(r"\bat\+", rest, _FLAGS):
+        return
+    if m := re.search(r"(?:可以|能否|能)(设置?|查询|读取?)([\u3400-\u9fff]*?)吗?[?。]?$", rest):
+        yield re.compile({"设": "设置", "读": "读取"}.get(m[1], m[1]))
+        if m[2] and not m[2].startswith(("多少", "几", "什么", "哪些", "当前参数")):
+            yield re.compile(m[2])
 
 
 def _labels(header, snippet):
@@ -147,6 +187,11 @@ def _labels(header, snippet):
     register = bool(_REGISTER.intersection(headers))
     command = bool(_OPCODES.intersection(headers))
     cells = parsers.reference_cells(snippet)
+    if any(
+        label in _OPCODES and not value.strip("-–— /")
+        for label, value in zip(headers, cells, strict=True)
+    ):
+        return
     for label, value in zip(headers, cells, strict=True):
         key = label in _COLUMNS or (label in {"功能", "名称"} and command)
         if not key and not (register and label in {"名称", "字段", "说明", "name", "field"}):
@@ -204,10 +249,12 @@ def lookup(store, assets, body):
     if not selected:
         return None
     section = None
-    if m := _SECTION.match(rest):
-        section = m["name"].strip()
-        rest = rest[m.end() :]
     buses = protocols._buses(rest)
+    for transport, context in _contexts(rest, buses):
+        if m := _SECTION.match(context):
+            section = m["name"].strip()
+            rest = context[m.end() :]
+            break
     marker = _DECLARED.search(rest)
     declared = bool(protocols._REGISTER.fullmatch(marker[1])) if marker else None
     if any(
@@ -219,11 +266,20 @@ def lookup(store, assets, body):
     # A mistyped opcode or an explicit command request must not fall back to
     # a product description just because the description mentions this bus.
     phrases = _phrases(rest, buses)
+    action = protocols._TRANSFER.sub("", rest)
     strict = bool(
         _IDENTIFIER.search(rest)
         or _MARKER.search(rest)
         or any(_CODES.fullmatch(p) for p in phrases)
-        or _WRITE.search(rest)
+        or _WRITE.search(action)
+        or (
+            declared is True
+            and not (
+                protocols._HEX.search(rest) or protocols._field(rest, buses) or protocols._request(rest)
+            )
+        )
+        or section
+        or (protocols.explicit(q) and _ACTION.search(action))
     )
     empty = {
         "resolved_filters": {**selected, **body.filters},
@@ -231,16 +287,15 @@ def lookup(store, assets, body):
         "total": 0,
         "outcome": "insufficient_evidence",
     }
-    if protocols.explicit(q) or protocols.possible_column(rest) or _other(q):
-        # An explicit protocol question already has an evidence-only route for
-        # registers, addressing and other fields outside of command tables.
+    # A column lookup verifies the whole key. General protocol search, on
+    # the other hand, may rank by a single shared word or an address alone.
+    if not section and protocols.possible_column(rest) and protocols._request(rest):
         strict = False
-    if declared is True and _WRITE.search(rest):
-        strict = True
     if not phrases or not candidates:
         return empty if strict else None
     with store.connect(index=True) as db:
-        if not section and (explain := _explanation(phrases)):
+        pairs = set()
+        if not section and (explain := _explanation(phrases, pairs)):
             scope = {
                 a["asset_id"]: a
                 for a in candidates
@@ -253,16 +308,26 @@ def lookup(store, assets, body):
             )
             if not hits:
                 return empty
+            if len(pairs) > 1:
+                return {
+                    **empty,
+                    "outcome": "ambiguous",
+                    "clarification": "多条请求和回复使用同名功能，请指定协议小节。",
+                }
             for hit in hits:
                 product_languages._table_context(db, hit)
             return {**empty, "outcome": "found", "total": total, "results": hits}
         matches = {}
         for asset in candidates:
             host = protocols._buses(fold(asset.get("title", "") + " " + asset["filename"]))
+            # The transport before a section is mandatory even if its name
+            # also occurs inside the command (e.g. "Set I2C Address").
+            if section and transport and transport not in host:
+                continue
             foreign = buses - host
             labels = _phrases(rest, buses & host) if foreign else phrases
             matches[asset["asset_id"]] = dict(_rows(db, asset, labels, foreign, section, declared))
-        found = {a["asset_id"]: a for a in candidates if matches[a["asset_id"]]}
+        found = {a["asset_id"]: a for a in candidates if matches.get(a["asset_id"])}
         if not found:
             return empty if strict else None
         if len(found) > 1:
@@ -277,10 +342,14 @@ def lookup(store, assets, body):
         if paired:
             if len(matches[sid]) != 1:
                 return {**empty, "outcome": "ambiguous", "clarification": "请指定寄存器名称和地址。"}
-            return protocols._column(db, found[sid], empty, "address", paired[0])
+            return protocols._column(db, found[sid], empty, "address", paired[0], lines=matches[sid])
+
+        qualifiers = tuple(_qualifiers(rest))
 
         def supports(row, _):
-            return row["line_start"] in matches[sid]
+            return row["line_start"] in matches[sid] and all(
+                pattern.search(row["snippet"]) for pattern in qualifiers
+            )
 
         # Prefer the first definition over an abbreviated acknowledgement table.
         hits, total = knowledge._passages(
@@ -293,5 +362,5 @@ def lookup(store, assets, body):
             if "table_header" not in hit or "table_skus" in hit:
                 return empty
         result = {**empty, "outcome": "found", "total": total, "results": hits}
-        product_languages.protocol_command(db, result, supports)
+        product_languages.protocol_command(db, result, supports, aliases=True)
         return result
