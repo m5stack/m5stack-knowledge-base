@@ -1419,7 +1419,14 @@ def query(
             "results": [],
         }
     scoped = bool(names or resolved.get("product") or resolved.get("sku"))
-    from . import operating
+    from . import operating, product_pages
+
+    def current_product():
+        if family or request.get("include_history") or resolved.keys() & {"products", "series"}:
+            return
+        page = _single_product_page(scope, assets if members is None else members, resolved)
+        if page and not product_pages._shared_page(db, page):
+            return page
 
     if (
         mode == "search"
@@ -1442,6 +1449,21 @@ def query(
                 # A partial family or another file's alias cannot bind the device.
                 page = None
         items = operating.evidence(db, page, actions)
+        return {
+            "results": items,
+            "total": len(items),
+            "outcome": "found" if items else "insufficient_evidence",
+            "resolved_filters": resolved,
+        }
+    if scoped and not (attribute or api_scope or family) and (packed := packaging.item_request(rest)):
+        items = []
+        if (
+            mode == "search"
+            and not unknown
+            and (page := current_product())
+            and (row := product_pages.packed_item(db, page, packed))
+        ):
+            items.append(row)
         return {
             "results": items,
             "total": len(items),
@@ -1541,6 +1563,33 @@ def query(
         reading = _reading_scope(scope, assets if members is None else members, resolved, request)
         if any(item["citation"]["asset_id"] not in reading for item in items):
             reading = scope
+    if items and len(keys) == 1 and keys[0] in technical.SPEC_OPTIONS:
+        # These labels do not identify an edition. Resolve the sole current
+        # owner and compare every observation before applying the result limit.
+        page = current_product()
+        if not page or any(
+            item["citation"]["asset_id"] != page["asset_id"] or item.get("matched_key") != keys[0]
+            for item in items
+        ):
+            items = []
+        elif len({technical.option_value(keys[0], item) for item in items}) > 1:
+            conflict = True
+    if (
+        mode == "search"
+        and scoped
+        and len(reading) == 1
+        and keys == ["bus_address"]
+        and not (items or conflict or exact or attribute or api_question)
+        and (part := product_pages.requested_address_chip(rest, unknown))
+        and (page := current_product())
+        and not db.execute(
+            "SELECT 1 FROM facts WHERE asset_id=? LIMIT 1 OFFSET ?",
+            (page["asset_id"], lexical._MAX_FACTS),
+        ).fetchone()
+    ):
+        rows, competing = _fact_results(db, reading, [], "")
+        if not competing and (address := product_pages.chip_address_fact(rows, part)):
+            items = [address]
     if (
         mode == "search"
         and scoped
@@ -1621,6 +1670,8 @@ def query(
             # service in Latin letters. An incidental match on "配置" alone
             # is not evidence about a tool absent from the visible sources.
             required = [fold(method)] if method else unknown
+            if scoped and unknown and not (keys or api_scope):
+                required = list(dict.fromkeys([*unknown, *product_pages.part_bus_terms(rest)]))
             if not scoped and not resolved and not api_scope and re.search(r"[\u3400-\u9fff]", rest):
                 names_in_text = re.findall(r"\b[a-z][a-z0-9]{3,}\b", fold(rest), re.ASCII)
                 required = list(dict.fromkeys([*unknown, *names_in_text]))[:32]

@@ -5,6 +5,7 @@ do not establish that a bare board or a particular accessory was weighed.
 """
 
 import re
+import unicodedata
 
 _FLAGS = re.ASCII | re.IGNORECASE
 
@@ -18,6 +19,71 @@ _BOX_HEADING = re.compile(
     r"\b(?:packag(?:e|ing) contents|includes?|in the box|packing list)\b",
     _FLAGS,
 )
+_ITEM = re.compile(
+    r"(?:请问\s*)?的?\s*(?:随[盒箱机](?:附带|附送|附|带|配)?|随附|包装(?:盒)?[里中内]|"
+    r"包装清单[中里]?|包装内容[里中]?|装箱清单[中里]?|盒子?[里中内])(?:的)?\s*"
+    r"(?:(?:一共|总共)?(?:包含|附带|附送|配|有|含|带|送)?了?\s*(?:多少|几)[个根颗条片枚只张块]\s*"
+    r"(?P<count>[\u3400-\u9fff]{2,18})|"
+    r"(?P<cable>[a-z0-9][a-z0-9 .+-]{0,26}\s*(?:连接|数据)?线|[\u3400-\u9fff]{1,12}线)"
+    r"\s*(?:有?多长|的?长度是?多少))\s*[?。!]*",
+    _FLAGS,
+)
+_PACKING_HEADINGS = {"包装内容", "包装清单", "装箱清单"}
+_BULLET = re.compile(r"[-*+]\s+[1-9]\d{0,3}\s*[x×*]\s*(.+)", _FLAGS)
+_LENGTH = re.compile(
+    r"\s*\(\s*(?:[1-9]\d*(?:\.\d+)?|0\.(?=\d*[1-9])\d+)\s*(?:mm|cm|m|毫米|厘米|米)\s*\)", _FLAGS
+)
+
+
+def item_request(text):
+    if match := _ITEM.fullmatch(" ".join(text.split())):
+        # Preserve separators inside identifiers (USB-C and USB C).
+        name = re.sub(r"\s+(?=[\u3400-\u9fff])", "", match["count"] or match["cable"])
+        return name.casefold(), bool(match["cable"])
+
+
+def packing_line(text, request):
+    """Require one complete item in a single, unconditional packing list."""
+    name, length = request
+    answer = None
+    heading = None
+    inside = False
+    for number, raw in enumerate(text.split("\n"), 1):
+        line = unicodedata.normalize("NFKC", raw).strip().casefold()
+        if line.startswith("#"):
+            inside = line.startswith("## ") and line[3:].strip() in _PACKING_HEADINGS
+            if inside:
+                if heading:
+                    return
+                heading = line[3:].strip()
+            continue
+        if not inside or not line:
+            continue
+        # Exclude edition labels, footnotes and examples. Never sum across
+        # bullets or borrow a length from a different cable.
+        if not (bullet := _BULLET.fullmatch(line)):
+            return
+        item = re.sub(r"\s+(?=[\u3400-\u9fff])", "", bullet[1])
+        label = name
+        if length:
+            item = re.sub(r"^[a-z]{1,5}\d+(?:\.\d+)?-\d+p\s+", "", item)
+            # A bare family name followed by 线 also covers its 连接线.
+            family = name.removesuffix("线")
+            if family.isascii() and item.startswith(family + "连接线"):
+                label = family + "连接线"
+        if not item.startswith(label):
+            continue
+        suffix = item.removeprefix(label)
+        if answer or (length and not _LENGTH.fullmatch(suffix)) or (not length and suffix):
+            return
+        answer = {
+            "heading": heading,
+            "line_start": number,
+            "line_end": number,
+            "page": None,
+            "snippet": raw.strip(),
+        }
+    return answer
 
 
 def asks_contents(text):

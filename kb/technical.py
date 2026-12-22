@@ -83,6 +83,14 @@ _TERMS = {
         r"(?:可编程|信号|放大)增益|(?:信号|读数).{0,5}放大.{0,12}(?:倍|档)|增益.{0,8}(?:倍|档|选择|设置)",
         r"(?:可编程|模拟|数字)?增益(?:倍率|设置)?|(?:programmable )?gain",
     ),
+    "sensor_gain_steps": (
+        r"^(?:请问\s*)?的?\s*传感器的?增益(?:有|支持|可选)?(?:哪几档|多少档|几档|哪些档位)\s*[?。!]*$",
+        r"传感器增益(?:倍率|设置)?",
+    ),
+    "io_expansion_count": (
+        r"^(?:请问\s*)?的?\s*(?:能|可以|可)?[拓扩]展\s*(?:几|多少)\s*路\s*i/?o\s*[?。!]*$",
+        r"i/?o\s*[拓扩]展(?:数量|路数)",
+    ),
     "brightness_steps": (
         r"(?:明暗|亮度|彩灯|灰度|调亮|调暗).{0,18}(?:几级|多少级|几档|多少档|级数)|灰度调节",
         r"(?:LED\s*)?(?:灯珠)?(?:灰度|亮度)(?:调节|等级|级数|级别)?",
@@ -432,6 +440,7 @@ def properties(q, keys):
         "connector": {"bus_type"},
         "snr": {"microphone", "microphone_count"},
         "sensor_temperature": {"temperature"},
+        "sensor_gain_steps": {"gain"},
         "supply": {"voltage", "current"},
         "dc_input": {"voltage"},
         "load_point": {"current", "product_weight"},
@@ -474,6 +483,28 @@ def properties(q, keys):
     return [k for k in dict.fromkeys(keys) if k not in remove]
 
 
+SPEC_OPTIONS = {"sensor_gain_steps", "io_expansion_count"}
+
+
+def option_value(key, item):
+    """Compare explicit counts and gain options without altering their printed forms."""
+    if item["origin"] != "spec" or item["condition"] or item["unit"]:
+        return
+    value = fold(item["value"])
+    if key == "io_expansion_count":
+        if count := re.fullmatch(r"([1-9][0-9]{0,3})\s*路?", value):
+            return int(count[1])
+    elif key == "sensor_gain_steps":
+        # A single default multiplier is not a list of available gains.
+        levels = set()
+        for level in re.split(r"\s*[,、/]\s*", value):
+            if not (amount := re.fullmatch(r"(\d+(?:\.\d+)?)\s*[x×倍]", level)):
+                return
+            levels.add(Decimal(amount[1]))
+        if len(levels) > 1 and min(levels) > 0:
+            return frozenset(levels)
+
+
 def label_key(item, keys, q):
     """Return a canonical request key while retaining the raw label and value."""
     label = fold(item["attribute"])
@@ -481,6 +512,8 @@ def label_key(item, keys, q):
         if key not in TERMS or not TERMS[key][1].fullmatch(label):
             continue
         if key in _MEASURED and not _measured(key, q, item):
+            continue
+        if key in SPEC_OPTIONS and option_value(key, item) is None:
             continue
         if key == "accuracy":
             # Never replace a scoped relative or absolute metric by another.

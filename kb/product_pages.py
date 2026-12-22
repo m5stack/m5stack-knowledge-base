@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import catalog, editions, identity, knowledge, technical
+from . import catalog, editions, identity, knowledge, packaging, technical
 from .parsers import PARSER_VERSION
 
 _CODE = editions.CODE
@@ -39,6 +39,17 @@ _PURPOSE = re.compile(r"what does (?:the )?(.+?) do|what can i use (?:the )?(.+?
 # Quantity, compatibility and code questions stay on their original paths.
 _ID = r"(?=[a-z0-9-]{3,36}\b)(?=[a-z-]+\d{2})[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 _PART = rf"(?P<part>{_ID})"
+_PART_BUS = re.compile(
+    rf"(?:请问\s*)?(?:板?上|里(?:面)?|中|内|板载)的?\s*{_PART}\s*(?:芯片)?的?\s*"
+    r"(?P<bus>i(?:2|i)c|spi|uart)\b\s*",
+    _FLAGS,
+)
+_PART_ADDRESS = re.compile(r"(?:通[信讯])?\s*(?:从机)?地址(?:是多少|是什么|是啥|多少)?\s*[?。!]*")
+_PART_LABEL = re.compile(
+    r"mcu|主控(?:芯片)?|(?:音频)?(?:编解码器|编解码芯片)|(?:i/?o\s*[拓扩]展|电源管理|时钟)芯片|"
+    r"(?:温湿度|温度|光照|气压)?传感器|imu|rtc",
+    _FLAGS,
+)
 _ROLE = [
     re.compile(pattern, _FLAGS)
     for pattern in (
@@ -355,6 +366,65 @@ def _paragraphs(db, page, headings):
         ):
             continue
         yield knowledge._passage(page, row, 0, {})
+
+
+def packed_item(db, page, target):
+    source = db.execute(
+        "SELECT text FROM extracted WHERE asset_id=? AND parser=? AND length(text)<=131072",
+        (page["asset_id"], PARSER_VERSION),
+    ).fetchone()
+    if (
+        source
+        and (row := packaging.packing_line(source[0], target))
+        # A quoted or fenced heading is not an actual package section.
+        and db.execute(
+            """SELECT 1 FROM chunks WHERE asset_id=? AND heading=?
+            AND ? BETWEEN line_start AND line_end AND instr(snippet,?)>0""",
+            (page["asset_id"], row["heading"], row["line_start"], row["snippet"]),
+        ).fetchone()
+    ):
+        return knowledge._passage(page, row, 0, {})
+
+
+def requested_address_chip(text, unknown):
+    """Only a complete, explicitly onboard part may bind an unresolved code."""
+    text = text.strip()
+    if (
+        (target := _PART_BUS.match(text))
+        and target["bus"].casefold() in {"i2c", "iic"}
+        and _PART_ADDRESS.fullmatch(text[target.end() :])
+        and unknown == [target["part"].casefold()]
+    ):
+        return unknown[0]
+
+
+def part_bus_terms(text):
+    """A chip name alone cannot establish its bus, pinout or address."""
+    if target := _PART_BUS.match(text.strip()):
+        return [target["bus"].casefold(), *re.findall(r"地址|引脚|速率|频率|寄存器", text)]
+    return []
+
+
+def chip_address_fact(rows, part):
+    # One specification cell must name this part, the bus and the address.
+    # A second observation, even one with another format, needs review.
+    token = re.compile(rf"(?<![\w.+/-]){re.escape(part)}(?![\w.+/-])", _FLAGS)
+    options = [row for row in rows if token.search(row["snippet"])]
+    if len(options) != 1:
+        return
+    (row,) = options
+    if (
+        row["origin"] == "spec"
+        and not (row["unit"] or row["condition"])
+        and _PART_LABEL.fullmatch(row["attribute"])
+        and re.fullmatch(
+            rf"{re.escape(part)}(?:\s*,\s*|\s+)i(?:2|i)c\s*(?:通[信讯])?\s*"
+            r"(?:@|(?:从机)?地址\s*:?)\s*0x[0-9a-f]{1,2}",
+            knowledge.fold(row["value"]),
+            _FLAGS,
+        )
+    ):
+        return {**row, "matched_key": "bus_address"}
 
 
 def _component(db, page, target, filters):
