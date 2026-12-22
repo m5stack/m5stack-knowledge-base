@@ -12,7 +12,7 @@ from kb.center import LANGUAGES
 from kb.client import fetch_original, query
 from kb.db import transaction
 from kb.originals import metadata
-from kb.product_languages import rank_files, search
+from kb.product_languages import _field_order, _support, rank_files, search
 from ops import product_language_source as source
 from ops import product_language_sync as sync
 from ops import product_sync
@@ -275,7 +275,7 @@ def test_language_files_paths_and_notices(live, store):
             fetch_original.guide_fields(row | {"redacted": True, "language_notices": invalid})
 
 
-def test_scoped_title_and_shared_sku_do_not_hide_independent_owners():
+def test_scoped_title_and_shared_sku_do_not_hide_independent_owners(monkeypatch):
     a = {
         "sku": "A123",
         "product": "Adapter",
@@ -291,9 +291,45 @@ def test_scoped_title_and_shared_sku_do_not_hide_independent_owners():
     assert rank_files([a, b, c], "A123 Adapter Plus 日文产品页") == [b]
     assert rank_files([a, b, c], "A123 Cable 日文产品页") == []
     assert rank_files([a, b, c], "Adapter V3 日文产品页") == []
+    for asset in (a, b, c):
+        asset["asset_id"] = asset["path"]
+
+    def introductions(db, assets, rest, limit, *, only_first, support, prefer_row):
+        assert only_first and not rest and support is None and prefer_row is None
+        assert set(assets) == {a["path"], b["path"]}
+        return [{"product": row["product"]} for row in assets.values()][:limit], len(assets)
+
+    monkeypatch.setattr("kb.knowledge._passages", introductions)
     for scope, q in [([a, b, c], "A123 日文产品页"), ([a, b], ""), ([a, b], "Flash")]:
-        result = search(None, scope, q, 1)
+        result = search(None, scope, q, 2)
+        assert len(result["results"]) == result["total"] == 2
+        assert all(item["review_required"] for item in result["results"])
         assert result["outcome"] == "ambiguous" and result["candidate_products"] == [
             "Adapter",
             "Adapter Plus",
         ]
+
+
+@pytest.mark.parametrize(
+    ("heading", "property_name"),
+    [
+        ("Technical Specifications", "Max Input Current"),
+        ("仕様", "温度センサー"),
+    ],
+)
+def test_prefer_printed_specification_labels_to_repeated_words(heading, property_name):
+    order = _field_order(property_name)
+    field = f"| **{property_name}** | 1 |"
+    direct = {"heading": heading, "snippet": field}
+    descriptive = {"heading": "Other", "snippet": property_name + " " + property_name}
+    other_table = {"heading": "Pin table", "snippet": field}
+    prefix = {"heading": heading, "snippet": "| " + property_name + " / MIC | CLK |"}
+    assert order(direct) < order(other_table) < order(descriptive)
+    assert order(direct) < order(prefix)
+
+
+def test_japanese_link_title_keeps_a_mixed_script_compound():
+    accepts = _support("Guide3-増設部分 回路図 PDF")
+    assert accepts({"heading": "回路図", "snippet": "Guide3-増設部分 回路図 PDF"}, None)
+    assert not accepts({"heading": "回路図", "snippet": "Guide3-Pro 増設部分 回路図 PDF"}, None)
+    assert not accepts({"heading": "回路図", "snippet": "Guide3.2 増設部分 回路図 PDF"}, None)

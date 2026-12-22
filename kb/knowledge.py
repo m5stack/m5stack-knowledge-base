@@ -532,6 +532,7 @@ def _passages(
     method=None,
     pages=False,
     preferred_literal=None,
+    prefer_row=None,
     guide=None,
 ):
     if not guide and not (only_first or support or method):
@@ -716,6 +717,8 @@ def _passages(
                     bool(direct and direct[1] != method),
                     bool(direct and asset.get("locale") == "zh_CN"),
                 )
+            elif prefer_row:
+                priority = prefer_row(row)
             elif preferred_literal:
                 priority = (not bool(preferred_literal.search(row["snippet"])),)
             elif guide:

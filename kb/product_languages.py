@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import catalog, knowledge
+from . import catalog, knowledge, parsers
 from .center import LANGUAGES
 from .parsers_facts import fold
 
@@ -26,7 +26,7 @@ _ACTION = re.compile(
 )
 _DOCUMENT = re.compile(_DOC, _FLAGS)
 _EDITION = re.compile(
-    r"(?<![\w.+-])(?:v\d+(?:\.\d+)*[a-z]?|rev(?:ision)?[ _-]*\d+|pro|plus|max|mini|lite|se|ultra)(?![\w.+-])"
+    r"(?<![\w.+-])(?:v\d+(?:\.\d+)*[a-z]?|rev(?:ision)?[ _-]*\d+|pro|plus|max(?!\s+[a-z])|mini|lite|se|ultra)(?![\w.+-])"
     r"|增强版|普通版|标准版|原版|加强版|最新版|旧版|第[一二三四五六七八九十\d]+代|\d+(?:\.\d+)*\s*版",
     _FLAGS,
 )
@@ -107,7 +107,7 @@ def _support(text):
     for term in terms:
         if term.isascii():
             patterns.append(
-                re.compile(r"(?<![a-z0-9_.+-])" + re.escape(term) + r"(?![a-z0-9_+-]|\.[a-z0-9])")
+                re.compile(r"(?<![a-z0-9_.+-])" + re.escape(term) + r"(?![a-z0-9_+]|[.-][a-z0-9])")
             )
         else:
             patterns.append(re.compile(re.escape(term)))
@@ -117,6 +117,22 @@ def _support(text):
         return all(p.search(material) for p in patterns) and all(t in material for t in phrases)
 
     return accepts
+
+
+def _field_order(text):
+    """Prefer a printed field over prose about the field. Keep its original BM25 score."""
+    label = fold(" ".join(text.strip(_QUOTE_CHARS).split()))
+
+    def order(row):
+        content = row["snippet"].strip()
+        if "|" not in content:
+            return (2,)
+        fields = parsers._cells(content)
+        if len(fields) < 2 or not fields[1] or fold(fields[0]) != label:
+            return (2,)
+        return (0 if parsers._SPEC.fullmatch(row["heading"]) else 1,)
+
+    return order
 
 
 def search(db, assets, q, limit):
@@ -134,15 +150,12 @@ def search(db, assets, q, limit):
     owners = sorted({a["product"] for a in scope})
     # An exact shared code can originate in the query or in filters.sku.
     # Resolve it before checking which of the two pages mentions a feature.
-    if len(owners) > 1 and any(
+    ambiguous = len(owners) > 1 and any(
         all(code in catalog._skus(a) for a in scope) for code in catalog._skus(scope[0])
-    ):
-        return dict(
-            missing,
-            outcome="ambiguous",
-            candidate_products=owners,
-            clarification="多个产品共用此 SKU，请指定产品全名或文档路径。",
-        )
+    )
+    # Offer an introduction for each visible owner, never a guessed spec.
+    if ambiguous:
+        rest, supports = "", None
     items, count = knowledge._passages(
         db,
         {a["asset_id"]: a for a in scope},
@@ -150,9 +163,17 @@ def search(db, assets, q, limit):
         limit,
         only_first=not rest,
         support=supports,
+        prefer_row=_field_order(rest) if rest else None,
     )
     if not items:
         return missing
     for row in items:
         row["review_required"] = True
-    return {"results": items, "total": count, "outcome": "found"}
+    result = {"results": items, "total": count, "outcome": "found"}
+    if ambiguous:
+        result.update(
+            outcome="ambiguous",
+            candidate_products=owners,
+            clarification="多个产品共用此 SKU，请指定产品全名或文档路径。",
+        )
+    return result
