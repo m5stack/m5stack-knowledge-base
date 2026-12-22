@@ -238,6 +238,24 @@ def test_structures_on_guest_http_and_mcp(edition, store, monkeypatch):
             assert row["source_references"][0]["citation"]["line_start"] == 10
             assert row["source_citation"]["line_start"] == 13
             assert http.get(row["links"]["original"]).content == mesh()
+            [scoped] = ask(
+                http,
+                mode="files",
+                collections=["design-sources"],
+                filters={"asset_id": row["asset_id"]},
+                evidence_collections=["design-sources"],
+            )["files"]["results"]
+            assert scoped["asset_id"] == row["asset_id"]
+            assert not {
+                "source_references",
+                "source_citations",
+                "source_citation",
+                "evidence_line",
+                "evidence_path",
+            } & set(scoped)
+            [restored] = ask(http, q=q, evidence_collections=["products-docs"])["files"]["results"]
+            assert restored["source_citation"] == row["source_citation"]
+            assert restored["source_references"] == row["source_references"]
         for query in [
             {"q": f"{NAME} A 的 STL 文件"},
             {"q": f"给我 {NAME} 的左臂 STL 文件"},

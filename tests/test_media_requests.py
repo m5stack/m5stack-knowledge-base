@@ -4,6 +4,7 @@ import pytest
 
 from kb import catalog, center, media, portal, unified
 from kb.app import create_app
+from kb.db import transaction
 from tests import test_media_sync as fixtures
 from tests import test_unified as mixed
 from tests.test_lan import HOST, session
@@ -300,7 +301,9 @@ def test_original_page_order_survives_name_sorting_and_filtering(store, admin, t
     fixtures.apply(store, folder)
     monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
     monkeypatch.setenv("KB_LAN_HOSTS", HOST)
-    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{media.PRODUCTS},{media.IMAGES}")
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT OR IGNORE INTO collections VALUES(?, 'sync', 1)", (center.LANGUAGES,))
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{media.PRODUCTS},{media.IMAGES},{center.LANGUAGES}")
     with session(create_app(store)) as http:
         for q in ["想要 Point 产品相册的第二张图。", "Show me the second photo in the Point album."]:
             answer = ask(http, q=q)
@@ -309,5 +312,38 @@ def test_original_page_order_survives_name_sorting_and_filtering(store, admin, t
             assert http.get(row["links"]["original"]).content == fixtures.png(2)
             for settings in [{"sku": "U2"}, {"filename": "z.png"}, {"ext": "gif"}]:
                 assert not ask(http, q=q, filters=settings)["files"]["results"]
-        for q in ["求 Point 产品相册的第三张图", "给我 Point Plus 产品相册第一张图"]:
-            assert not ask(http, q=q).get("files", {}).get("results")
+        first = "给我 Point 的第1张产品图"
+        second = row
+        for options in [
+            {},
+            {"include_history": True},
+            {"collections": [media.IMAGES, center.LANGUAGES]},
+            {"include_history": True, "collections": [media.IMAGES, center.LANGUAGES]},
+        ]:
+            [original] = ask(http, q=first, **options)["files"]["results"]
+            assert original["source_citation"]["line_start"] == 3
+            assert http.get(original["links"]["original"]).content == fixtures.png()
+            for filters in [
+                {"filename": second["filename"]},
+                {"asset_id": second["asset_id"]},
+                {"ext": "gif"},
+            ]:
+                assert not ask(http, q=first, filters=filters, **options)["files"]["results"]
+            for q in [
+                "求 Point 产品相册的第三张图",
+                "给我 Point Plus 产品相册第一张图",
+                "给我 Point 的第1张第2张产品图",
+            ]:
+                assert not ask(http, q=q, **options).get("files", {}).get("results")
+        [scoped] = ask(http, q=first, evidence_collections=[media.IMAGES])["files"]["results"]
+        assert scoped["asset_id"] == original["asset_id"]
+        assert not {
+            "source_citation",
+            "source_citations",
+            "source_references",
+            "evidence_collection",
+            "evidence_path",
+            "evidence_line",
+        } & set(scoped)
+        [full] = ask(http, q=first, evidence_collections=[media.PRODUCTS])["files"]["results"]
+        assert full["source_citation"] == original["source_citation"]

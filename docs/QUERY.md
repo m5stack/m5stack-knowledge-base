@@ -141,9 +141,13 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 结构件 | `{"q":"发我 Chain Joystick 的 STL 文件","retrieval":"local"}` | 原件详情里的「定位来源行」指向具体零件。「定位结构目录」可查看同一修订中的父目录 |
 | 贴片封装 | `{"q":"Stamp C6LoRa 贴片 KiCad 封装","retrieval":"local"}` | 核对 `role="footprint"`、封装形式和文件后缀 |
 
-相册序号按产品页的顺序计算。相同图片可以被多个型号复用，不宜据此判断型号差异。动图可能只演示一部分步骤。大幅动图可下载原件查看。未收录的 EXE 请回产品页确认发布链接。
+相册序号按产品页的顺序计算。指定文件名、格式或文件 ID 只会核对该位置的图片，不会把后面的图重新排到第一张。相同图片可以被多个型号复用，不宜据此判断型号差异。动图可能只演示一部分步骤。大幅动图可下载原件查看。未收录的 EXE 请回产品页确认发布链接。
 
 有权回读产品页时，结构文件的 `source_citation` 指向文件行。若返回 `source_references`，可从 `purpose="design_directory"` 的条目取 `citation` 回读同一版本的目录行。两者的 `doc_id`、`asset_id`、版本和摘要应一致。目录只用于核对出处。要领取其他零件，需分别查询和确认。
+
+要按页面上的附件标题查接口，可试 `{"q":"请给我 Unit RollerCAN 页面上标题含 CAN 的协议 PDF","selection":"list"}`。当 `files.match_scope="attachment_label"` 时，接口名称来自该页的附件标注。产品名中的 RollerCAN 不能让 I²C 手册命中 CAN。协议区的用户手册、产品对比图等可能包含其他型号。遇到 `review_required=true`，请核对原件中的适用版本和接口。
+
+`collections` 限定可返回的文件集合。`evidence_collections` 限定用来查找关系和返回出处的集合。例如按文件 ID 查结构件时，若只允许引用 `design-sources`，结果仍可包含结构文件，但不会附带 `products-docs` 的文件行或目录行。依赖产品页才能确认的附件可能查不到。
 
 ### 多款产品共用同一页
 

@@ -197,6 +197,10 @@ def _caption(r):
     return re.sub(r"(?:\.pdf)+(?=\s|$)", "", catalog._spelling(text).replace("_", " "))
 
 
+_DATASHEET = re.compile(r"数据手册|データシート|\bdata[ -]?sheet\b", _FLAGS)
+_REGISTERS = re.compile(r"寄存器|レジスタ|\bregisters?\b", _FLAGS)
+
+
 def select(assets, query, t):
     # The view has already been restricted by the caller's file grants.
     if not assets:
@@ -222,6 +226,10 @@ def select(assets, query, t):
     if not qualifiers and t.family == "sheet":
         return None
     rows = [r for r in visible if _accepts(t, r) and _supported(r, terms)]
+    if t.family == "sheet" and _DATASHEET.search(rest) and not _REGISTERS.search(rest):
+        # A separate register listing can bear exactly the same chip name.
+        # Never use that narrower document as the requested datasheet.
+        rows = [r for r in rows if _DATASHEET.search(_caption(r)) or not _REGISTERS.search(_caption(r))]
     if t.family in {"manual", "tutorial"} and not qualifiers:
         # A chip manual is not a substitute for the product's own
         # instructions. A component needs a separately requested part.

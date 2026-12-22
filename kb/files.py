@@ -14,6 +14,7 @@ from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
 from . import (
+    attachment_labels,
     attachment_words,
     center,
     design_directory,
@@ -476,9 +477,17 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None, evi
             }
     drawings = item.pop("drawing_sources", None)
     sources = item.pop("product_sources", None) or item.pop("protocol_sources", None) or drawings
-    if sources and "products-docs" in user.allowed("text.read"):
+    if (
+        sources
+        and "products-docs" in user.allowed("text.read")
+        and (not evidence_collections or "products-docs" in evidence_collections)
+    ):
         _shared_sources(db, {} if pages is None else pages, sources, item, filters or {})
-    if path and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read")):
+    if (
+        path
+        and (not evidence_collections or origin in evidence_collections)
+        and any(origin in user.allowed(scope) for scope in ("files.read", "search", "text.read"))
+    ):
         # Several leads often share a page. Deduplicate within this response only.
         if pages is None:
             pages = {}
@@ -522,7 +531,6 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None, evi
                     if (
                         item["collection"] == "design-sources"
                         and item["source_citation"] == cite
-                        and (not evidence_collections or origin in evidence_collections)
                         and (directory := design_directory.reference(store, asset, ref, cite))
                     ):
                         item["source_references"] = [directory]
@@ -706,22 +714,25 @@ def _page_choices(db, user, assets, query, raw, result):
     result.update(choices)
 
 
-def visual_target(allowed, query):
+def attachment_target(allowed, query):
     """Narrow the view to the requested original. General guides retain their own path."""
     q = query.q
-    if (
-        not q
-        or query.include_history
-        or query.collections
-        and set(query.collections) & center.GUIDES
-        or query.filters.keys() & {"repo", "path_in_repo", "family", "locale"}
-        or re.search(r"验收|厂测|交付|测试标准|文档中心|入门教程|guide for", q, re.IGNORECASE)
-    ):
+    if not q:
         return None
-    if "design-sources" in allowed and structure_requests.requested(q):
-        return "design-sources", structure_requests
+    if label := attachment_labels.request(q):
+        return ([label.collection] if label.collection in allowed else []), label
+    # File-level constraints are applied after establishing page order,
+    # including a historical edition or an explicitly mixed collection set.
     if media.IMAGES in allowed and picture_requests.requested(q):
-        return media.IMAGES, picture_requests
+        return [media.IMAGES], picture_requests
+    if (
+        "design-sources" in allowed
+        and not query.include_history
+        and not query.filters.keys() & {"repo", "path_in_repo", "family", "locale"}
+        and not re.search(r"验收|厂测|交付|测试标准|文档中心|入门教程|guide for", q, re.IGNORECASE)
+        and structure_requests.requested(q)
+    ):
+        return ["design-sources"], structure_requests
     return None
 
 
@@ -764,31 +775,40 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     protocol = attachment and attachment[0] != {media.MANUALS} and protocol_files.request(query.q)
     example = uiflow_examples.request(query.q)
     inventory = inventory_target(store, db, allowed, query)
-    visual = None
+    specific = None
     handbook = handbook_terms.files_only(allowed, query)
-    if not (literal or inventory or protocol or example or handbook) and (
-        target := visual_target(allowed, query)
+    if not (literal or inventory or example or handbook) and (
+        target := attachment_target(allowed, query)
     ):
-        name, resolver = target
-        visual_assets = by_collection(store, db, [name], indexed=True)
-        visual = resolver.select(visual_assets, query)
+        names, resolver = target
+        if isinstance(resolver, attachment_labels.Label):
+            attachment_view = by_collection(store, db, names, indexed=True)
+
+            def verified(row, filters):
+                item = project(store, db, user, row, links=False, filters=filters)
+                return attachment_labels.bound_label(store, row, item.get("source_citation"))
+
+            specific = resolver.select(attachment_view, query, verified=verified)
+        elif not protocol:
+            attachment_view = by_collection(store, db, names, indexed=True)
+            specific = resolver.select(attachment_view, query)
     installer = (
-        not (literal or example or handbook or protocol or visual)
+        not (literal or example or handbook or protocol or specific)
         and not (query.collections and set(query.collections) & center.GUIDES)
         and attachment_words.executable(query.q)
     )
     guide = None
     if handbook:
         guide = center.HANDBOOK
-    elif not (attachment or example or visual or installer):
+    elif not (attachment or example or specific or installer):
         if product_languages.requested(allowed, query):
             guide = center.LANGUAGES
         elif not (literal or inventory):
             guide = center.manual(store, db, allowed, query)
             if guide == center.CENTER and named_attachment(store, db, allowed, query):
                 guide = None
-    if visual is not None:
-        assets, result = visual_assets, visual
+    if specific is not None:
+        assets, result = attachment_view, specific
     elif installer and "exe" not in BINARY_TYPES:
         # EXE files are not in the archive allowlist. In particular do not
         # substitute a flash image or a similarly named document.
@@ -870,7 +890,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             _inventory_page(store, user, query, inventory, assets, result)
     if (
         result["outcome"] == "not_found"
-        and not (guide or example or inventory or literal or installer or visual)
+        and not (guide or example or inventory or literal or installer or specific)
         and (topic := linked_attachments.target(query))
     ):
         names = [c for c in requested_collections if c in topic.names]
@@ -880,7 +900,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     if (
         result["outcome"] == "not_found"
         and user.allowed("search")
-        and not (guide or example or protocol or installer or visual)
+        and not (guide or example or protocol or installer or specific)
     ):
         from .retrieval import follow_component
 
