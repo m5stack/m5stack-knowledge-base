@@ -23,7 +23,7 @@ _EXTENSION = re.compile(
     re.ASCII,
 )
 _BLOCK = re.compile(
-    r"文件|引导|入门|安装|教程|文档中心|操作系统|接线|适配|型号|量程|耗电|供电|功耗|规格|价格|"
+    r"文件|引导|入门|安装|教程|文档中心|操作系统|接线|适配|型号|量程|(?<!累计)耗电|供电|功耗|规格|价格|"
     r"数据表|说明书|使用说明|上手|用途|有什么用|工程|例子|画册|尺寸图|实物图|配图|产品图|下载|示例|"
     r"服务(?:端|器)?(?:的)?(?:地址|端口|网址|链接)|"
     r"\b(?:examples?|files?|support|supported|installation|downloads?|tutorials?|schematics?|external|"

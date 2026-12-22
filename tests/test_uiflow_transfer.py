@@ -513,3 +513,73 @@ def test_reading_phrases_require_evidence(index, question, description, unrelate
 def test_reading_phrase_does_not_mask_an_unknown_property(index, question):
     page = add(index, "meter", "### TestReader.get_sample()\n\n读取传感器的电压。")
     assert not search(index, [page], "TestReader " + question)
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("累计用了多少度电，哪个方法能查？", "energy"),
+        ("怎么读取累计电量？", "energy"),
+        ("怎样获取累计用电量？", "energy"),
+        ("哪个方法能读取累计耗电量？", "energy"),
+        ("如何读取电量？", "level"),
+        ("累计用了多少元电费，哪个方法能查？", None),
+        ("如何读取累计税费？", None),
+        ("怎么获取累计用电量的电费？", None),
+        ("怎么读取累计电量的校准批号？", None),
+        ("如何读取累计故障次数？", None),
+    ],
+)
+def test_energy_is_not_a_fee_or_battery_level(index, question, expected):
+    page = add(
+        index,
+        "supply",
+        "### SupplyMeter.get_energy()\n\nRead the accumulated energy in kWh.\n\n"
+        "### SupplyMeter.get_level()\n\nRead the battery level.",
+    )
+    assert uiflow.explicit("UIFlow2 SupplyMeter " + question)
+    hits = search(index, [page], "SupplyMeter " + question)
+    assert {h["heading"] for h in hits} == ({f"SupplyMeter.get_{expected}()"} if expected else set())
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("获取罗盘的读数用什么方法？", "compass"),
+        ("获取罗盘的标定次数用什么方法？", None),
+        ("怎样读取一行数据？", "line"),
+        ("怎么获取行数？", "rows"),
+    ],
+)
+def test_reading_phrases_preserve_word_boundaries(index, question, expected):
+    page = add(
+        index,
+        "reader",
+        "### TestReader.get_compass()\n\nRead the compass heading.\n\n"
+        "### TestReader.get_line()\n\nRead one line ending in a newline.\n\n"
+        "### TestReader.get_rows()\n\nRead the row count.",
+    )
+    hits = search(index, [page], "TestReader " + question)
+    assert {h["heading"] for h in hits} == ({f"TestReader.get_{expected}()"} if expected else set())
+
+
+def test_cumulative_measurement_needs_explicit_support(index):
+    page = add(index, "now", "### TestReader.get_energy()\n\nRead energy in kWh.")
+    total = add(index, "total", "### TestReader.get_total()\n\nRead cumulative energy in kWh.")
+    question = "TestReader 如何读取累计能量？"
+    assert not search(index, [page], question)
+    result = search(index, [page, total], question)
+    assert {r["heading"] for r in result} == {"TestReader.get_total()"}
+
+
+def test_cumulative_measurement_cannot_fall_back_to_board_battery(index):
+    power = add(
+        index,
+        "power",
+        "### Power.getBatteryLevel()\n\nOn Orchid, read the battery level.",
+        subject="Power",
+        family="system",
+    )
+    assert search(index, [power], "Orchid 如何读取电量？")
+    assert not search(index, [power], "Orchid 如何读取累计电量？")
+    assert not search(index, [power], "Orchid 如何读取累计用电量的校准批号？")

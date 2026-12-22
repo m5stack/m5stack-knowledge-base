@@ -54,6 +54,7 @@ _SAME = {
     "column": "col columns",
     "row": "rows",
     "increment": "increments",
+    "accumulated": "cumulative",
     "receive": "rx recv received receiving reception",
     "send": "tx sent sending transmit transmission",
     "done": "completed complete finished",
@@ -138,6 +139,11 @@ _GLOSS = {
     "千瓦时": "kwh",
     "度电": "kwh",
     "累计": "accumulated",
+    "累计用电量": "accumulated energy",
+    "累计耗电量": "accumulated energy",
+    "累计电量": "accumulated energy",
+    "能量": "energy",
+    "电费": "electricity cost",
     "断开连接": "disconnection",
     "断线": "disconnection",
     "完成": "done",
@@ -621,7 +627,10 @@ def words(text):
     text = re.sub(r"\balarm window\b", "alarm window threshold", text, flags=re.ASCII)
     # A line terminated by a newline is distinct from the delimiter itself.
     # Outside that context 一行 may refer to a table row.
-    if "换行符" in text and "一行" in text:
+    if "一行数据" in text and ("读" in text or "返回" in text):
+        # 行数 in 一行数据 is not a request for a row count.
+        text = text.replace("一行数据", " line data ")
+    elif "换行符" in text and "一行" in text:
         text += " line"
     text = _BATCH.sub(r"\1multiple ", text)
     text = _NUMBER_OF.sub("count", text)
@@ -1312,6 +1321,7 @@ def _english_need(text):
 
 def _untranslated_object(text, fields):
     """An incidental match on the device alone cannot prove an unknown field."""
+    text = re.sub(r"的读数用(?:什么|哪[个条])(?:方法|函数|接口)\s*[?？。!]*$", "", text)
     if fields:
         # Some of the words may only describe the owner of the property.
         # Only check a wholly untranslated possessive complement here.
@@ -1422,6 +1432,9 @@ def need(text):
         "m5ui",
         "lvgl",
     }
+    # A qualifier alone cannot name the thing being counted or metered.
+    if fields == {"accumulated"}:
+        return None
     if amount := _COUNT_ZH.search(text):
         fields |= {"count"}
         if amount["noun"] in {"行", "列"}:

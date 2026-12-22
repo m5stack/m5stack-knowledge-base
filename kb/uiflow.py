@@ -765,14 +765,23 @@ def operation_focus(db, assets, q):
             )
         )
         accessory = uiflow_lookup.component(text) and not (op and op.key)
-        if req and (
-            req.conditions
-            or req.family == "advanced"
-            or "after" in req.terms
-            or req.family == "system"
-            and req.board
-            and not accessory
-        ):
+        if req and (req.conditions or req.family == "advanced" or "after" in req.terms):
+            return uiflow_methods.bind(db, assets, req)
+        if req and req.family == "system" and req.board and not accessory:
+            # An explicit class can own an energy or battery reading. Require
+            # the entire name in the matched declaration before taking it
+            # in place of a board-specific Power note.
+            if (
+                req.identity
+                and "电量" in text
+                and uiflow_lookup.intent(text, scoped=True)
+                and (reading := uiflow_lookup.bind(db, assets, text))
+                and reading.pages
+                and fold(reading.method.rpartition(".")[0]) == req.board
+            ):
+                return reading
+            if "累计" in text:
+                return uiflow_methods.MethodFocus({}, "", {})
             return uiflow_methods.bind(db, assets, req)
         # A GPIO qualifier on a method must not erase the operation (or
         # the number). Give the board route only actual board-table questions.
