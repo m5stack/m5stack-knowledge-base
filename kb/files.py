@@ -772,17 +772,21 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         name, resolver = target
         visual_assets = by_collection(store, db, [name], indexed=True)
         visual = resolver.select(visual_assets, query)
+    installer = (
+        not (literal or example or handbook or protocol or visual)
+        and not (query.collections and set(query.collections) & center.GUIDES)
+        and attachment_words.executable(query.q)
+    )
     guide = None
     if handbook:
         guide = center.HANDBOOK
-    elif not (attachment or example or visual):
+    elif not (attachment or example or visual or installer):
         if product_languages.requested(allowed, query):
             guide = center.LANGUAGES
         elif not (literal or inventory):
             guide = center.manual(store, db, allowed, query)
             if guide == center.CENTER and named_attachment(store, db, allowed, query):
                 guide = None
-    installer = not (guide or literal or example) and attachment_words.executable(query.q)
     if visual is not None:
         assets, result = visual_assets, visual
     elif installer and "exe" not in BINARY_TYPES:

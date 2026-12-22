@@ -82,7 +82,9 @@ def _reviewed_title(row, media):
     key = row.get("sha256"), row.get("evidence_sha256"), row.get("evidence_line"), row.get("role")
     if caption := _CAPTIONS.get(key):
         return dict(
-            row, title=f"{row['product']} · {caption}", media=dict(media, reviewed_caption=caption)
+            row,
+            title=f"{row['product']} · {caption}",
+            media=dict(media, reviewed_caption=caption, caption_basis="product_page"),
         )
     return None
 

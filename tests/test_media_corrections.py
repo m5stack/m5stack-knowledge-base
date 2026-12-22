@@ -274,7 +274,9 @@ def test_activity_annotation_requires_exact_page_image_position_and_role():
         before = deepcopy(asset)
         reviewed = fixes.project(asset)
         assert asset == before and reviewed["title"] == "Scout7 · " + caption
-        assert reviewed["media"] == dict(asset["media"], reviewed_caption=caption)
+        assert reviewed["media"] == dict(
+            asset["media"], reviewed_caption=caption, caption_basis="product_page"
+        )
         assert reviewed["role"] == asset["role"]
         assert fixes.project(reviewed) == reviewed
         for edit in [

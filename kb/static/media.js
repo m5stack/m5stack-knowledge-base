@@ -106,6 +106,7 @@ export function contextLabel(media) {
 }
 
 export function contextNote(media) {
+  if (media?.caption_basis === 'product_page') return '图注依据产品页整理。不同版本可能共用配图，完整步骤请核对原文。';
   switch (media?.context) {
     case 'comparison': return '来自产品对比表，图片可能展示其他型号。请核对原表列名。';
     case 'protocol_section': return '来自通信协议章节，请核对模块与指令的适用范围。';

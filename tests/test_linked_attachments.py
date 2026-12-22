@@ -577,7 +577,14 @@ def test_separate_questions_and_documentation_are_not_binaries(q):
 def test_binary_must_not_resolve_to_a_guide_or_flash_image(admin, store, monkeypatch):
     monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
     monkeypatch.setenv("KB_LAN_HOSTS", HOST)
-    monkeypatch.setenv("KB_LAN_COLLECTIONS", "products-docs,datasheets")
+    from kb import center
+    from kb.db import transaction
+
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT OR IGNORE INTO collections VALUES(?, 'sync', 1)", (center.CENTER,))
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "products-docs,datasheets,docs-center")
+    # A matching flashing tutorial cannot satisfy a request for a binary.
+    monkeypatch.setattr(center, "manual", lambda *a, **kw: center.CENTER)
     with session(create_app(store)) as http:
         for q in ("日历应用的 EasyLoader 程序能给我一个吗？", "控制器烧录 EXE 在哪下？"):
             assert attachment_words.executable(q)
