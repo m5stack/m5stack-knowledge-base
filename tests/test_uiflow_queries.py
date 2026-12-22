@@ -198,6 +198,237 @@ def test_explicit_call_wrappers_still_prefer_the_declaration(library):
     assert not find("UIFlow2 0x38 I2C.readfrom_mem")["results"]
 
 
+def test_directed_operations_need_a_unique_current_declaration(library):
+    add, find = library
+    methods = (
+        "TXTimestamp",
+        "receive_timestamp",
+        "setRxCallback",
+        "set_tx_callback",
+        "set_rx_timeout",
+        "set_rx_after_tx_delay",
+        "getFrequency",
+        "set_frequency",
+        "send",
+        "set_output_power",
+        "startRecv",
+    )
+    body = "\n\n".join(f"### StampBeacon.{name}()\n\nExplanation." for name in methods)
+    page = add(body, family="stamp", subject="Stamp Beacon")
+    add(body, family="stamp", subject="Stamp Beacon Pro")
+    add(body, family="stamp", subject="Stamp Beacon", role="example")
+    for ask, method in (
+        ("怎么看发送时间戳", "TXTimestamp"),
+        ("怎么获取最近的接收时间戳", "receive_timestamp"),
+        ("怎么为收到的数据注册回调", "setRxCallback"),
+        ("如何注册发送回调", "set_tx_callback"),
+        ("怎样设置接收超时", "set_rx_timeout"),
+        ("设置发送后自动接收的延迟", "set_rx_after_tx_delay"),
+        ("如何读取频率", "getFrequency"),
+        ("怎么调整频率", "set_frequency"),
+        ("如何发送数据", "send"),
+        ("怎么设置发射功率", "set_output_power"),
+        ("如何开始接收", "startRecv"),
+    ):
+        q = "UIFlow2 Stamp Beacon " + ask
+        assert uiflow.explicit(q)
+        row = find(q)["results"][0]
+        assert row["citation"]["asset_id"] == page["asset_id"]
+        assert row["heading"] == f"StampBeacon.{method}()"
+    for ask in (
+        "Stamp Beacon 如何读取时间戳",
+        "Stamp Beacon Plus 如何读取接收时间戳",
+        "Stamp Beacon 如何设置接收后自动发送的延迟",
+        "Stamp Beacon 如何注册发送和接收回调",
+        "Stamp Beacon 如何设置接收超时和接收回调",
+        "Stamp Beacon 如何获取之前发送的数据",
+        "Stamp Beacon 如何读取发射功率",
+        "Stamp Beacon 怎么判断发送是否成功",
+        "Stamp Beacon 如何取消注册发送回调",
+        "Stamp Beacon 如何获取并设置频率",
+        "Stamp Beacon 如何设置带宽",
+        "Stamp Beacon V9 如何开始接收",
+    ):
+        assert not find("UIFlow2 " + ask)["results"], ask
+    query = "UIFlow2 StampBeacon 怎么获取收到的时间戳"
+    assert find(query)["results"][0]["citation"]["asset_id"] == page["asset_id"]
+    assert not find(query, allowed=[page | {"indexed_revision": 0}])["results"]
+    add("### StampBeacon.rx_timestamp()", family="stamp", subject="Stamp Beacon")
+    assert not find(query)["results"]
+    assert find(query, allowed=[page])["outcome"] == "found"
+
+
+def test_a_short_class_alias_needs_page_local_proof(library):
+    add, find = library
+    decl = "## class StampMX\n\n### StampMX.get_frequency()\n\nRead."
+    add(decl, family="stamp", subject="Stamp Monitor Plus")
+    add(
+        "# Stamp Monitor X\n\nStampMX is the driver for Stamp Monitor X.\n\n" + decl,
+        family="stamp",
+        subject="Stamp Monitor X",
+    )
+    assert not find("UIFlow2 Stamp Monitor Plus 如何获取频率")["results"]
+    assert (
+        find("UIFlow2 Stamp Monitor X 如何获取频率")["results"][0]["heading"]
+        == "StampMX.get_frequency()"
+    )
+
+
+def test_m5ui_properties_and_scope_do_not_cross_components(library):
+    add, find = library
+    slider = add(
+        "### M5Slider.set_range()\n\nBounds.\n\n### M5Slider.set_value()\n\nWrite."
+        "\n\n### M5Slider.get_value()\n\nRead.\n\n### M5Slider.get_max_value()\n\nLimit.",
+        family="m5ui",
+        subject="M5Slider",
+    )
+    add("### M5Label.get_value()\n\n设置滑块范围。", family="m5ui", subject="M5Label")
+    add("### M5Slider.get_value()\n\nCurrent value.", family="hardware", subject="M5Slider")
+    add("### M5Slider.set_value()\n\n写入。", family="m5ui", subject="M5Slider", locale="zh_CN")
+    add(
+        "### M5Dropdown.add_option()\n\nAdd.\n\n### M5Dropdown.clear_options()\n\nRemove.",
+        family="m5ui",
+        subject="M5Dropdown",
+    )
+    for q, name in (
+        ("设置滑块取值范围", "M5Slider.set_range"),
+        ("设置滑块的值", "M5Slider.set_value"),
+        ("读取滑块当前值", "M5Slider.get_value"),
+        ("读取滑块最大值", "M5Slider.get_max_value"),
+        ("下拉框如何插入选项", "M5Dropdown.add_option"),
+        ("下拉菜单怎样清空选项", "M5Dropdown.clear_options"),
+    ):
+        assert find("UIFlow2 M5UI " + q)["results"][0]["heading"] == name + "()"
+    assert not find("UIFlow2 M5UI 怎么设置标签的值")["results"]
+    assert not find("UIFlow2 M5UI 怎么设置滑块文字大小")["results"]
+    assert not find("UIFlow2 M5UI 怎么设置滑块和标签的值")["results"]
+    assert not find("UIFlow2 M5UI 滑块怎么设置范围", allowed=[])["results"]
+    assert not find("UIFlow2.1 M5UI 如何读取滑块当前值")["results"]
+    assert (
+        find("UIFlow2 M5Slider.get_value 怎么用")["results"][0]["citation"]["asset_id"]
+        == slider["asset_id"]
+    )
+
+
+def test_selection_contrasts_require_the_declared_return_type(library):
+    add, find = library
+    add(
+        "### M5Roller.get_selected()\n\nGet the selected index."
+        "\n\n### M5Roller.get_selected_str()\n\nReturn the text of the selected item.",
+        family="m5ui",
+        subject="M5Roller",
+    )
+    add("### M5Dropdown.get_selected()\n\nGet the selection.", family="m5ui", subject="M5Dropdown")
+    for ask, phrase in (
+        ("编号而不是文字", "selected index"),
+        ("文字而不是编号", "the text"),
+        ("索引而非文本", "selected index"),
+        ("字符串而非索引", "the text"),
+    ):
+        row = find(f"UIFlow2 M5UI 如何获取滚轮选中项的{ask}？")["results"][0]
+        assert phrase in row["snippet"]
+    assert not find("UIFlow2 M5UI 如何获取下拉框选中项的下标")["results"]
+    assert not find("UIFlow2 M5UI 怎么获取滚轮选中项的编号和文字")["results"]
+
+
+def test_board_scoped_functions_do_not_cross_sections_or_assume_options(library):
+    add, find = library
+    camera = add(
+        "# camera\n\n## Bloom7 and Iris XL camera\n\n### snapshot(*, into=None)\n\n"
+        "Reuses a buffer with into=frame.\n\n### capture() -> bytes\n\nRaw RGB565 bytes.\n\n"
+        "## Bloom7 Pro camera\n\n### camera.snapshot()\n\nReturns a fresh image.\n\n"
+        "### camera.capture()\n\nCompressed bytes.",
+        family="advanced",
+        subject="camera",
+    )
+    add("### camera.snapshot()\n\nBloom7", family="advanced", subject="image")
+    for q, content in (
+        ("Iris XL 摄像头怎样复用图像对象", "Reuses"),
+        ("Bloom7 相机如何获取 RGB565 原始字节", "Raw"),
+        ("Bloom7 Pro camera.snapshot()", "Returns"),
+        ("Bloom7 camera.snapshot(into=target)", "Reuses"),
+        ("Bloom7 camera.capture()", "Raw"),
+        ("Bloom7 Pro camera.capture()", "Compressed"),
+    ):
+        answer = find("UIFlow2 " + q)["results"][0]
+        assert answer["citation"]["asset_id"] == camera["asset_id"]
+        assert answer["snippet"].startswith(content)
+    for q in (
+        "Bloom7 Pro 相机如何复用旧帧",
+        "Bloom7 Pro 相机怎么读取 RGB565 原始字节",
+        "Bloom7 Pro camera.snapshot(into=target)",
+        "Bloom7 camera.snapshot(12)",
+        "Bloom7 Lite camera.snapshot()",
+        "Iris camera.capture()",
+        "Bloom7 增强版 camera.capture()",
+        "Bloom7 camera.capture 怎么复用帧",
+        "相机怎样复用旧帧",
+    ):
+        assert not find("UIFlow2 " + q)["results"], q
+    # A bare dotted identifier retains the published declaration exactly.
+    assert find("UIFlow2 camera.snapshot 怎么用")["results"][0]["snippet"] == "### camera.snapshot()"
+
+
+def test_power_and_display_prose_respect_qualifiers(library):
+    add, find = library
+    add(
+        "### Power.setChargeCurrent(ma)\n\nSet current.\n\n"
+        "On Orchid and Camellia Pro, there are fixed steps.\n\n"
+        "On Iris, this operation is not supported.",
+        family="system",
+        subject="Power",
+    )
+    add(
+        "### M5.Display.textWidth(text)\n\nPixels.\n\n### M5.Display.drawString(text)\n\nDraw."
+        "\n\n### M5.Display.fontHeight(font)\n\nHeight.",
+        subject="Display",
+    )
+    for model in ("Orchid", "Camellia Pro"):
+        row = find(f"UIFlow2 {model} 如何设置电池充电电流")["results"][0]
+        assert row["snippet"].startswith("On Orchid")
+    for model in ("Camellia", "Iris", "Orchid XS", "Orchid 高级版"):
+        assert not find(f"UIFlow2 {model} 如何设置电池充电电流")["results"]
+    for prefix in ("M5.Display", "屏幕"):
+        assert find(f"UIFlow2 {prefix} 如何测量字符串的像素宽度")["results"][0]["snippet"] == "Pixels."
+        assert find(f"UIFlow2 {prefix} 如何测量字体高度")["results"][0]["snippet"] == "Height."
+        assert not find(f"UIFlow2 {prefix} 怎么设置这段文字的宽度")["results"]
+    assert not find("UIFlow2 如何读取电池充电电流")["results"]
+
+
+def test_hardware_operation_disambiguation_survives_extension_terms(library):
+    add, find = library
+    add(button_manual(), subject="Button")
+    add(
+        "### Speaker.getVolume()\n\nRead.\n\n### Speaker.setVolume(v)\n\nChange.",
+        subject="Speaker",
+    )
+    assert (
+        find("UIFlow2 在 Unit Iris2 上如何给 BtnA 注册回调")["results"][0]["heading"]
+        == "Button.setCallback()"
+    )
+    assert find("UIFlow2 怎么读喇叭音量")["results"][0]["snippet"] == "Read."
+    assert find("UIFlow2 如何修改扬声器当前音量")["results"][0]["snippet"] == "Change."
+    assert not find("UIFlow2 怎么获取并设置扬声器音量")["results"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "如何更换电池",
+        "M5UI 下拉菜单教程",
+        "相机预览示例",
+        "M5UI 按钮文字示例文件.py",
+        "M5UI 滑块如何设置数值的积木",
+        "安装 M5UI 控件固件",
+        "Stamp Beacon 的固件下载",
+        "Unit Beacon 接线说明",
+        "电池的充电电流是多少",
+    ],
+)
+def test_unrelated_questions_do_not_take_the_method_route(query):
+    assert not uiflow.explicit("UIFlow2 " + query)
+
+
 def test_board_references_promote_the_exact_controller_cell_only(library):
     add, find = library
     fallback = add("# Intro\n\nAtomS3 GPIO 映射 AtomS3 GPIO 映射")

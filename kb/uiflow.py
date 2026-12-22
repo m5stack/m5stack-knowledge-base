@@ -6,6 +6,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from . import uiflow_methods
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers import PARSER_VERSION
 from .parsers_facts import fold
@@ -163,7 +164,11 @@ def _api_intent(query):
         r"文档中心|服务|教程|下载|文件|烧录|安装|从哪里|怎么找|找不到|https?://", query, re.IGNORECASE
     ):
         return True
-    return _operation(query) is not None or _board_reference(query) is not None
+    return (
+        _operation(query) is not None
+        or _board_reference(query) is not None
+        or uiflow_methods.request(query) is not None
+    )
 
 
 def numeric_example(text):
@@ -334,8 +339,9 @@ def _action(subject, phrase):
             return "enabled"
         if has(r"型号|类型|\btype\b"):
             return "type"
-    read = not has(r"设置|调整|调节|\b(?:set|adjust|change)\b") and has(
-        r"读取|获取|查询|查看|读出|当前|\b(?:get|read|returns?|current|check)\b"
+    write = has(r"设置|设定|调整|调节|修改|改成|写入|\b(?:set|adjust|change|write)\b")
+    read = not write and has(
+        r"读取|获取|查询|查看|读出|当前|返回|拿到|获得|[么何样想]读|\b(?:get|read|returns?|current|check)\b"
     )
     if subject == "speaker":
         if has(r"通道|\bchannel"):
@@ -355,11 +361,22 @@ def _action(subject, phrase):
         if has(r"录音|录制|\brecord\b"):
             return "record"
     if subject == "rtc":
+        if has(r"(?:用户|rtc)\s*(?:内存|存储区)|\bmemory\b"):
+            return "memory"
         if has(r"时区|\btime ?zone\b"):
             return "zone"
         if has(r"时间|日期|\b(?:time|date|datetime)\b"):
             return "local" if has(r"本地|当地|\blocal\b") else "utc"
     if subject == "display":
+        if has(r"文字|文本|字符串|标题|\b(?:text|string)\b") and has(r"宽|\bwidth\b"):
+            return "set text width" if write else "text width"
+        if has(r"字体高度|字高|\bfont height\b"):
+            return "set font height" if write else "font height"
+        if has(r"电子墨水|电子纸|墨水屏|\bepd\b"):
+            if has(r"模式|\bmode\b"):
+                return "epd mode" if read else "set epd mode"
+            if has(r"是否|是不是|判断|\bis\b"):
+                return "is epd"
         if has(r"清空|清除|清屏|\bclear\b"):
             return "clear"
         # Physical display size and pixel resolution are separate questions.
@@ -376,7 +393,7 @@ def _action(subject, phrase):
         if has(r"矩形|\brect(?:angle)?\b") and not has(r"圆角|\bround"):
             return "fill" if has(r"填充|实心|\bfill") else "outline"
         if has(r"文字|字符串|文本|\b(?:string|draw text)\b") and not has(
-            r"宽度|颜色|大小|\b(?:width|color|size)\b"
+            r"宽度|高度|颜色|大小|字号|\b(?:width|height|color|size)\b"
         ):
             return "string"
     if subject == "touch":
@@ -413,6 +430,8 @@ def _controller(text, topic):
     class's own controller matrix. X and Y are axes only for touch queries.
     """
     text = re.sub(_TOPICS[topic], " ", text.casefold(), flags=re.ASCII)
+    if topic == "display":
+        text = re.sub(r"\bepd\b", " ", text, flags=re.ASCII)
     if topic == "touch":
         text = re.sub(_TOPICS["display"] + r"|\b[xy]\b", " ", text, flags=re.ASCII)
     words = re.findall(r"[a-z0-9]+", text)
@@ -472,6 +491,8 @@ def _operation(text):
     if len(topics) != 1:
         return None
     topic = topics.pop()
+    # A class prefix in prose is a subject, not an explicit method name.
+    raw = re.sub(rf"(?<![\w.])m5\.({topic})(?![\w.(])", r"\1", raw, flags=re.ASCII | re.IGNORECASE)
     compare = topic == "button" and re.search(
         r"区别|不同|区分|比较|按下\s*(?:与|和|或|、)\s*(?:松开|释放)"
         r"|(?:单击|双击|短按|长按)\s*(?:和|或|与|、)\s*(?:单击|双击|短按|长按)"
@@ -517,6 +538,12 @@ def _operation(text):
         len(keys) > 1
         or (board and "版" in phrase)
         or re.search(r"未知(?:型号|主机|机型|开发板)", phrase)
+        or (
+            topic in {"speaker", "mic", "display", "i2c"}
+            and not literal
+            and re.search(r"读取|读出|获取|查询|读写|\b(?:get|read)\b", phrase, re.ASCII)
+            and re.search(r"设置|设定|调整|修改|写入|读写|\b(?:set|write)\b", phrase, re.ASCII)
+        )
     ):
         return Operation(topic)
     return Operation(
@@ -690,9 +717,17 @@ def operation_focus(db, assets, q):
         return None
     if not _VERSION.search(q) and not re.search(r"[\u3400-\u9fff]", q):
         return None
+    text = _VERSION.sub(" ", q)
+    op = _operation(text)
+    if (
+        _VERSION.search(q)
+        and not _CALL.fullmatch(_wrapper(text.strip().rstrip("?。!")))
+        and (req := uiflow_methods.request(text))
+        and not (op and op.subject == "button" and (op.key or op.board) and req.family != "m5ui")
+    ):
+        return uiflow_methods.bind(db, assets, req)
     if (_KEY.search(q) or re.search(_TOPICS["button"], fold(q), re.ASCII)) and _RATING.search(fold(q)):
         return OperationFocus({}, Operation("button"), None)
-    op = _operation(_VERSION.sub(" ", q))
     if not op:
         return None
     pages = {
