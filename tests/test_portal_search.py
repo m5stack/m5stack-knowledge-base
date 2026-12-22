@@ -881,6 +881,65 @@ def test_list_markers_versions_and_unrelated_limits_are_not_evidence(db, service
 
 
 @pytest.mark.parametrize(
+    "question, correct, unrelated",
+    [
+        (
+            "导出净重会保留几位小数？",
+            "导出净重保留两位小数。",
+            "导出净重时由一位同事确认，记录编码保留 8 位。",
+        ),
+        (
+            "导出结果有小数时会自动舍入到多少位？",
+            "导出结果的小数位保留 3 位。",
+            "导出结果的编号保留 3 位，小数如何舍入见业务规则。",
+        ),
+        (
+            "同一草稿最多能连续延期几次？",
+            "同一草稿最多延期两次。",
+            "同一草稿预览一次。延期需要申请，每月最多提交三次。",
+        ),
+        (
+            "每天最多可以重试多少次？",
+            "每天最多重试 3 次。",
+            "不要连续重试。每天最多可以导出一次。",
+        ),
+    ],
+)
+def test_precision_and_repetition_need_values_for_the_requested_operation(
+    db, question, correct, unrelated
+):
+    title = "飞行项目填报中心"
+    q = title + question
+    page = add(db, "submit.md", title, unrelated + "\n\n" + correct)
+    other = add(db, "draft.md", title, unrelated)
+    _paired_excerpt(db, [page, other], q, page, 5)
+    assert not portal.search(db, [other], q, 5)["results"]
+
+
+def test_limits_are_specific_to_the_field_period_and_direction(db):
+    title = "飞行项目填报中心"
+    page = add(
+        db,
+        "fields.md",
+        title,
+        "净重保留两位小数，每天最多重试 3 次。延期后每周最多提交 2 次。结果可下载一次。",
+    )
+    for q in ["每天最多能重试几次？", "每天最多几次重试？", "净重带小数时会舍入到几位？"]:
+        _paired_excerpt(db, [page], title + q, page, 3)
+    for q in [
+        "毛重带小数时会舍入到几位？",
+        "每周最多能重试几次？",
+        "每天至少要重试几次？",
+        "每天最多能延期几次？",
+        "最多能下载几次？",
+        "每天延期次数上限是多少？",
+    ]:
+        assert not portal.search(db, [page], title + q, 1)["results"]
+    labelled = add(db, "quota.md", title, "每日延期次数上限为 3。")
+    _paired_excerpt(db, [labelled], title + "每天延期次数上限是多少？", labelled, 3)
+
+
+@pytest.mark.parametrize(
     "q",
     [
         "预览工具安装失败，下载超时怎么办？",
@@ -1012,6 +1071,124 @@ def test_exact_field_in_visible_service_beats_split_tokens_in_another_step(db):
     )
     assert not portal.rank_files([app], q)
     assert portal.search(db, [app], q, 1)["results"][0]["citation"] == knowledge._citation(app, 9, 9)
+
+
+def _with_passages(db, docs, q, ready=lambda _: True):
+    return portal.preferred(docs, q, passages=lambda query: portal.joint_evidence(db, query, ready))
+
+
+@pytest.mark.parametrize("rate", ["12.5 kHz", "12.5kHz"])
+@pytest.mark.parametrize("printed", ["12.5 kHz", "12.5kHz"])
+def test_numeric_constraint_preserves_literal_quantity_and_requires_same_passage(db, rate, printed):
+    studio = add(
+        db,
+        "export.md",
+        "LarkDesk 工作台",
+        f"Aurora Packet 导出可选 5 kHz。\n\n导出 Aurora Packet 时可选 {printed}，附字幕。",
+    )
+    q = f"LarkDesk 导出 Aurora Packet 时能选 {rate} 并带字幕吗？"
+    assert not portal.preferred([studio], q)
+    assert _with_passages(db, [studio], q)
+    assert not _with_passages(db, [studio], q, lambda _: False)
+    _paired_excerpt(db, [studio], q, studio, 5)
+    for unsupported in (q.replace(rate, "2.5 kHz"), q.replace("Packet", "UnknownKit")):
+        assert not _with_passages(db, [studio], unsupported)
+        assert not portal.search(db, [studio], unsupported, 1)["results"]
+
+
+def test_a_named_tool_requires_the_literal_identifier_in_the_ready_guide(db):
+    page = add(
+        db,
+        "plugins.md",
+        "CaskDesk 插件",
+        "启用 `render_vector` 后，刷新工具栏无效时重启应用。",
+    )
+    other = add(
+        db,
+        "jobs.md",
+        "CaskDesk 任务",
+        "启用 render 之后刷新工具栏，选择 vector。",
+    )
+    q = "CaskDesk 启用 render_vector 后刷新工具栏还没反应，怎么办？"
+    docs = [page, other]
+    assert not portal.preferred(docs, q)
+    assert _with_passages(db, docs, q)
+    assert not _with_passages(db, docs, q, lambda item: item is other)
+    assert not _with_passages(db, docs, q.replace("render_vector", "vector_render"))
+    assert not portal.search(db, [other], q, 1)["results"]
+    _paired_excerpt(db, docs, q, page, 3)
+
+
+def test_secondary_identifiers_and_the_operation_must_be_in_the_same_passage(db):
+    app = add(
+        db,
+        "main.md",
+        "CaskDesk 工作台",
+        "导出 Aurora Packet 时可选字幕语言。",
+    )
+    separate = add(
+        db,
+        "other.md",
+        "CaskDesk 任务",
+        "Aurora Packet 可用于其他操作。\n\n导出完成后调整字幕。",
+    )
+    q = "CaskDesk 导出 Aurora Packet 时能带字幕吗？"
+    assert not portal.preferred([app], q)
+    assert _with_passages(db, [app], q)
+    assert not _with_passages(db, [separate], q)
+    assert not _with_passages(db, [app, separate], q, lambda doc: doc is separate)
+    assert not _with_passages(db, [app], q.replace("字幕", "编码"))
+    assert not _with_passages(db, [app], q.replace("Packet", "Worker"))
+    assert not _with_passages(db, [app], q + "请提供寄存器地址。")
+
+
+@pytest.mark.parametrize("prefix", ["CoreS3", "UIFlow2", "Arduino", "M5Stack", "Hub"])
+def test_a_parameter_or_method_in_a_public_example_is_not_a_named_service(db, prefix):
+    page = add(db, "tips.md", f"{prefix} 工具", "使用 `sample_start` 选择 Aurora Packet 12.5 kHz。")
+    for target in ("sample_start", "Aurora Packet 12.5 kHz"):
+        assert not _with_passages(db, [page], f"{prefix} 怎么使用 {target}？")
+
+
+def test_a_named_app_cannot_turn_unknown_part_numbers_or_a_device_fact_into_service_tasks(db):
+    page = add(
+        db,
+        "catalog.md",
+        "LarkDesk 工作台",
+        "控制器 LarkDesk WX989 的 Borne 系列输出 3.3 V。开启 `power_mode` 可在工具栏预览。",
+    )
+    for q in [
+        "LarkDesk WX989 输出 3.3 V 吗？",
+        "LarkDesk Borne 3.3 V",
+        "LarkDesk WX989 的 power_mode 字段怎么在工具栏预览？",
+        "LarkDesk Borne 的输出电压是 3.3 V 吗？",
+    ]:
+        assert not _with_passages(db, [page], q)
+
+
+def test_old_interface_reference_requires_a_version_warning_not_a_claim_about_the_api(db):
+    name = "PocketShelf 离线资料"
+    note = add(
+        db,
+        "sync.md",
+        name,
+        "PocketShelf 的同步目录可能保留 NimbusKit 旧文档，不能据此判断当前版本支持的功能。",
+    )
+    intro = add(db, "folder.md", name, "PocketShelf 在同步目录里整理 NimbusKit 当前版本的资料。")
+    q = "在 PocketShelf 的同步目录看到 NimbusKit 旧接口，能据此判断当前版本还支持吗？"
+    _paired_excerpt(db, [intro, note], q, note, 3)
+    assert _with_passages(db, [intro, note], q)
+    assert not portal.search(db, [intro], q, 1)["results"]
+    for unsupported in [
+        q.replace("NimbusKit", "FernSDK"),
+        q.replace("旧接口", "旧 API"),
+        q.replace("旧接口", "HTTP API"),
+        "PocketShelf 同步目录里 NimbusKit 的接口怎么调用？",
+        "PocketShelf 里 NimbusKit 的接口参数有哪些？",
+        "PocketShelf 同步目录中的 NimbusKit 当前接口说明",
+        "PocketShelf 同步目录里的 NimbusKit 旧接口，如何确认当前寄存器地址？",
+        "PocketShelf 同步目录说明了 NimbusKit 当前接口的引脚吗？",
+    ]:
+        assert not portal.search(db, [note], unsupported, 1)["results"]
 
 
 def test_a_condition_and_the_ui_location_select_the_original_instruction(db):

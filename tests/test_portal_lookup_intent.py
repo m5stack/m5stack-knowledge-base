@@ -21,6 +21,10 @@ GUIDE = """# 企业知识库的 Agent 和 MCP 操作
 ## 多个 SKU 共用产品页时如何选图
 
 从共用产品页筛选图纸时，按 SKU 和图例核对。读取 `files.next_page` 继续浏览。
+
+## 用 search 回读项目附件
+
+MCP 用 `source_citation` 定位项目附件，再用 `read` 回读原文。Agent 可取对应引用。
 """
 TABLE = """# ZX840 寄存器
 
@@ -118,6 +122,7 @@ def test_instructions_use_authorized_passage(lookup_store, monkeypatch, q, line)
         "MCP 怎么核对 ZX840 原表，普通模式 0x03 可以写入吗？",
         "EVENT_CODE 是什么意思？",
         "event_code 是什么意思？",
+        "MCP 怎么用 search 回读项目附件，ZX840 普通模式 0x03 只读吗？",
     ],
 )
 def test_device_question_keeps_register_source(lookup_store, q):
@@ -148,6 +153,48 @@ def test_no_guessed_fields_or_products(lookup_store):
         result = ask(lookup_store, q)
         assert not result["results"]
         assert portal.local_request(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "MCP 怎样用 search 回读项目附件？",
+        "Agent 如何通过 `search` 回读项目的附件？",
+        "通过 MCP 如何用 search 回读项目附件的原文？",
+    ],
+)
+def test_readback_instructions_in_an_unqualified_search(lookup_store, monkeypatch, q):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Staff guide evidence must stay local")
+
+    monkeypatch.setattr(semantic, "apply", forbidden)
+    result = ask(lookup_store, q, scope=("products-docs", CHIPS, STAFF), retrieval="semantic")
+    assert result["retrieval"] == semantic.local("semantic", "internal_docs")
+    row = result["results"][0]
+    assert row["citation"]["collection"] == STAFF
+    assert row["citation"]["line_start"] == 17
+
+
+def test_readback_requires_the_requested_subject_and_respects_the_grant(lookup_store, monkeypatch):
+    q = "MCP 如何用 search 回读项目附件？"
+    other = q.replace("项目", "安装")
+    assert not ask(lookup_store, other)["results"]
+    assert portal.local_request(other)
+    assert not portal.guide_request(q.rstrip("？") + "，并下载原件")
+    assert "files" in ask(lookup_store, q, mode="files")
+    assert not ask(lookup_store, q, filters={"subject": "ZX840"})["results"]
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Explicit scope and permissions must win before inspecting staff guides")
+
+    monkeypatch.setattr(portal, "search", forbidden)
+    monkeypatch.setattr(portal, "document_index", forbidden)
+    for opts in [
+        {"collections": [CHIPS]},
+        {"scope": ("products-docs", CHIPS, STAFF), "filters": {"subject": "ZX840"}},
+        {"scope": [CHIPS]},
+    ]:
+        assert not ask(lookup_store, q, **opts)["results"]
 
 
 def test_no_implicit_rewrite_of_an_explicit_file_request(lookup_store):

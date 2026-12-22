@@ -195,6 +195,10 @@ _IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII
 _CLIENTS = {"桌面", "网页", "手机", "命令行"}
 _SYSTEMS = {"macos", "windows", "linux", "android", "ios"}
 _INTERFACES = {"api", "mcp", "sdk", "http", "https"}
+_COPIES = {"离线", "镜像", "同步", "缓存", "快照", "备份", "副本"}
+_CURRENT = {"新版", "最新", "当前", "现行", "现在"}
+_CAUTION = {"不能", "不可", "无法", "不应", "未必", "不足", "过时", "滞后", "过期"}
+_INFER = re.compile(r"证明|代表|判断|推断|断定|表明|意味着|据此|足以说明|作为依据")
 _HEADING = re.compile(r"#{1,6}\s+[^\n]+")
 _WEB_OBJECT = re.compile(r"网页(?:的)?(?:链接|网址|地址|url|问答|搜索|抓取)")
 _FIELD = re.compile(r"\b[a-z][a-z0-9]*(?:[._][a-z0-9]+)+\b", re.ASCII)
@@ -270,7 +274,7 @@ _COMMON = frozenset(
 _UNITS = {"mm": "毫米", "cm": "厘米", "px": "像素", "s": "秒", "ms": "毫秒"}
 _CLASSIFIERS = "个份条台张项"
 _UNIT = (
-    rf"毫秒|秒|分钟|小时|天|周|个月|年|次|[{_CLASSIFIERS}]|人|毫米|厘米|像素|%|"
+    rf"毫秒|秒|分钟|小时|天|周|个月|年|次|位|[{_CLASSIFIERS}]|人|毫米|厘米|像素|%|"
     r"(?:dpi|[kmgt]b|px|mm|cm|ms|s)\b"
 )
 _ASK_VALUE = re.compile(
@@ -296,6 +300,33 @@ _QUANTIFIERS = {
     "多少",
     "处理",
 }
+_DECIMALS = re.compile(
+    r"(?:小数(?:位数?|点后)?(?:默认|最多)?(?:保留|取|为|精确到|舍入到)?|(?:四舍五入|舍入|精确)到)$"
+)
+_DECIMAL_FIELD = re.compile(
+    r"([\u3400-\u9fff]{2})(?:(?:含有?|带有?|有|出现)小数|(?:应|需|会|要|默认)?保留(?:多少|几)位小数)"
+)
+_UPPER = re.compile(r"最多|至多|上限|不(?:得|能)?超过|不得多于|只能|仅[能可]|限[为制]")
+_LOWER = re.compile(r"最少|至少|下限|不(?:得|能)?少于")
+_PERIOD = re.compile(r"每(?:个)?(秒|分钟|小时|天|日|周|月|年)")
+_COUNT_LABEL = re.compile(r"次数(?:[上下]限)?[是为]?\s*$")
+_COUNT_MODIFIERS = re.compile(
+    r"(?:次数|上限|下限|最多|至少|最少|至多|连续|总共|累计|可以|允许|不得超过|不超过|是|为|能|可|共){1,5}$"
+)
+
+
+@dataclass(frozen=True)
+class _Measure:
+    unit: str
+    noun: str = ""
+    field: str = ""
+    bound: re.Pattern | None = None
+    period: str = ""
+
+
+def _period(text):
+    m = _PERIOD.search(text)
+    return m[1].replace("日", "天") if m else ""
 
 
 def _measurement(text):
@@ -310,12 +341,30 @@ def _measurement(text):
     ):
         return None
     unit = question[1] or ("%" if question[0].endswith("百分比") else "")
+    if unit == "位":
+        # Do not turn “几位同事” into a question about numeric precision.
+        if re.search(r"小数|精度|舍入|四舍五入|有效数", text):
+            target = _DECIMAL_FIELD.search(text)
+            return _Measure(unit, field=target[1] if target and target[1] not in _COMMON else "")
+        if question[0].startswith("几"):
+            return None
+        unit = ""
+    before = text[: question.start()].rstrip()
+    if unit == "次" or not unit and _COUNT_LABEL.search(before):
+        action = re.search(r"[\u3400-\u9fff]{2}$", _COUNT_MODIFIERS.sub("", before))
+        if re.search(r"(?:最[多少]|至[多少])$", before):
+            action = re.match(r"[\u3400-\u9fff]{2}", text[question.end() :].lstrip()) or action
+        field = action[0] if action and action[0] not in _QUANTIFIERS else ""
+        bound = next((p for p in (_UPPER, _LOWER) if p.search(text)), None)
+        return _Measure("次", field=field, bound=bound, period=_period(text))
     noun = re.match(r"\s*([a-z][a-z0-9_-]+|[\u3400-\u9fff]{2})", text[question.end() :])
     # Without a unit, an explicitly requested field is the only way to
     # distinguish an adjacent number (e.g. build time vs. build quota).
-    field = None if unit else re.search(r"([\u3400-\u9fff]{2})[是为]\s*$", text[: question.start()])
+    field = None if unit else re.search(r"([\u3400-\u9fff]{2})[是为]$", before)
     required = field[1] if field and field[1] not in _QUANTIFIERS else ""
-    return _UNITS.get(unit, unit), noun[1] if unit and unit in _CLASSIFIERS and noun else "", required
+    return _Measure(
+        _UNITS.get(unit, unit), noun[1] if unit and unit in _CLASSIFIERS and noun else "", required
+    )
 
 
 def _value_supported(question, snippet, heading):
@@ -324,7 +373,34 @@ def _value_supported(question, snippet, heading):
     if _HEADING.fullmatch(snippet):
         return False
     text = re.sub(r"(?m)^\s*(?:#+\s*|\d+[.)、]\s+)|https?://\S+", "", fold(snippet))
-    unit, noun, field = question
+    unit, noun, field = question.unit, question.noun, question.field
+    if unit == "位":
+        return any(
+            m[1] == unit
+            and (field in sentence[: m.start()] or field in heading)
+            and (
+                _DECIMALS.search(sentence[: m.start()].rstrip())
+                or sentence[m.end() :].lstrip().startswith(("小数", "有效数"))
+            )
+            for sentence in re.split(r"[。;!?\n]", text)
+            for m in _VALUE.finditer(sentence)
+        )
+    if unit == "次":
+        # “预览一次” is not a retry limit. Bind the number to its operation
+        # in one clause, retaining the direction of an explicit bound.
+        for clause in re.split(r"[,。;!?\n]", text):
+            if question.bound and not question.bound.search(clause):
+                continue
+            if question.period and question.period != (_period(clause) or _period(heading)):
+                continue
+            for m in _VALUE.finditer(clause):
+                prefix = clause[: m.start()].rstrip()
+                if m[1] != unit and (m[1] or not _COUNT_LABEL.search(prefix)):
+                    continue
+                before = _COUNT_MODIFIERS.sub("", prefix)
+                if before.endswith(field) or clause[m.end() :].lstrip().startswith(field):
+                    return True
+        return False
     if field and field not in text and field not in heading:
         return False
     # In a table the unit may live in the column label, e.g. "份数 | 3–5".
@@ -396,6 +472,9 @@ _EVIDENCE = re.compile(
 )
 _MULTIPLE = re.compile(r"共用|共享|多款|同页|(?:不同|多个)(?:修订|版本|型号)|同一份?文件")
 _DOCUMENT = re.compile(r"结构(?:件|文件)|图纸|选图|同一份?文件")
+_SEARCH = re.compile(r"\bsearch\b", re.ASCII)
+_READ = re.compile(r"\bread\b", re.ASCII)
+_READBACK = re.compile(r"回读\s*([\u3400-\u9fff]{0,12}?(?:附件|原文))(?:的?原文)?$")
 _FIELD_HELP = re.compile(
     r"(?:请问\s*)?(?:(?:返回的?\s*)?(?:字段\s*)?@\s*(?:的\s*)?"
     r"(?:是什么意思|什么意思|表示什么|含义(?:是什么)?|怎么用|如何用)|什么是\s*@|what does @ mean)[?。]?"
@@ -414,6 +493,8 @@ def guide_request(q):
     method = _METHOD.search(text)
     if not method or _DELIVERY.search(text):
         return None
+    if _SEARCH.search(text) and _READBACK.search(text):
+        return "readback"
     # The object of the question must be an evidence locator or a file
     # selection. A technical question following a reference stays technical.
     target = text if method.end() < len(text) else text[: method.start()].rstrip()
@@ -438,6 +519,16 @@ def _guide_matches(request, asset, row, text):
     if not row or not any(_LIBRARY.search(fold(asset.get(key))) for key in ("title", "family")):
         return False
     passage = row["heading"] + " " + row["snippet"]
+    if request == "readback":
+        # A hit on 'attachment' is not a procedure. Require the requested
+        # object and a real read step in the same section of the guide.
+        subject = _READBACK.search(text.rstrip(" ?。!呢"))
+        return bool(
+            subject
+            and subject[1].replace("的", "") in passage.replace("的", "")
+            and _SEARCH.search(fold(passage))
+            and _READ.search(fold(row["snippet"]))
+        )
     if request == "citation":
         return set(_EVIDENCE.findall(text)) <= set(_EVIDENCE.findall(passage))
     if request == "selection":
@@ -622,12 +713,33 @@ class _Query:
 
         text = _IDENTIFIER_PAIR.sub(join, text)
         self.words = _terms(text)
+        self.quantity = bool(knowledge._QUANTITY.search(text))
         self.fields = set(_FIELD.findall(self.raw))
+        # Unknown parts of a qualified name must occur together. Matching
+        # its individual words in an unrelated paragraph isn't a declaration.
+        self.literal_fields = {f for f in self.fields if _names(_terms(f)) - self.labels}
+        self.anchor = set()
         self.context = {part for group in _CONTEXT.findall(self.raw) for part in group if part}
         clauses = re.split(r"[,。;?]\s*", self.raw.rstrip("。?"))
         self.checks = set(_CHECKS.findall(clauses[-1]))
         self.list_item = m[1].strip() if (m := _LIST_ITEM.search(self.raw)) else ""
-        self.names = _names(self.words)
+        # Units and decimal fragments aren't additional applications. The
+        # passage lookup below verifies each complete number and its unit.
+        nonnumeric = _terms(knowledge._QUANTITY.sub(" ", text)) if self.quantity else self.words
+        self.names = _names(nonnumeric)
+        self.actions = nonnumeric - self.names - _COMMON
+        # “接口” can refer to an old symbol in a local copy, not a request
+        # for API instructions. Never relax explicit protocol names.
+        self.check_copy = (
+            "api" in self.words
+            and len(self.names) >= 2
+            and _CURRENT & self.words
+            and _COPIES & self.words
+            and _INFER.search(self.raw)
+            and re.search("旧|老版|历史|过时|以前|早期", self.raw)
+            and not re.search(r"\bapi\b", self.raw, re.ASCII)
+            and not (_HARDWARE.search(self.raw) or center_search._INTERFACE.search(self.raw))
+        )
         # When a library is itself the subject, a provider's API key is a
         # different credential. Disregard "API" only in that qualified case.
         self.library = (
@@ -675,7 +787,7 @@ class _Query:
         self.catalog_task = bool(_CATALOG_TASK.search(self.raw))
         self.title_coverage = max((len(self.words & p.title) for p in self.pages), default=0)
         if self.measurement:
-            unit = self.measurement[0]
+            unit = self.measurement.unit
             # A value written as "16MB" and a question asking "多少 MB" do
             # not share an independent identifier in the full-text index.
             self.names = {w for w in self.names if _UNITS.get(w, w) != unit}
@@ -690,14 +802,10 @@ class _Query:
             (variants & group, group - variants) for group in (_CLIENTS, _SYSTEMS) if variants & group
         ]
         self.local = bool(_LOCAL.search(self.raw))
-        self.index = " ".join(
-            dict.fromkeys(
-                [
-                    *knowledge._tokens(text),
-                    *(s for w in sorted(self.words) for s in _EXPAND.get(w, [w])),
-                ]
-            )
-        )
+        # _passages tokenizes the input itself. Joining token fragments can
+        # turn "12.5 kHz" into an invented "5 kHz" constraint. Keep the
+        # original phrase and prevent expansions from forming new quantities.
+        self.index = ", ".join([text, *(s for w in sorted(self.words) for s in _EXPAND.get(w, ()))])
 
     def exact(self, page):
         return fold(page.asset.get("title")) == self.raw
@@ -732,7 +840,20 @@ class _Query:
         if self.provider and not _PROVIDER.search(fold(page.asset.get("title"))):
             return None
         matched = self.words & evidence
-        if not matched or self.required - evidence:
+        missing = self.required - evidence
+        if not matched:
+            return None
+        # Only a freshness warning naming both parties can answer that
+        # inference without the word “接口” in the text.
+        if missing and not (
+            self.check_copy
+            and missing == {"api"}
+            and self.names <= body
+            and self.names & page.names
+            and _COPIES & self.words & body
+            and _CURRENT & body
+            and _CAUTION & body
+        ):
             return None
         if (
             not self.names
@@ -955,8 +1076,22 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         )
         and any(query.words & p.title and len(query.words & p.labels) >= 2 for p in query.pages)
     )
-    if passages and (staff_topic or mixed) and passages(query):
-        return True
+    if passages and (staff_topic or mixed):
+        if passages(query):
+            return True
+    elif (
+        passages
+        and unknown
+        and (query.literal_fields or query.quantity or len(applications) > 1)
+        and not any(re.search("[0-9]", w) for w in unknown)
+        and not (public or boards or hardware or center_search._INTERFACE.search(query.raw))
+    ):
+        # A service name alone can be the only matching title term. An
+        # exact parameter, tool or task in that guide can supply the second
+        # cue, but a brand or a hardware example cannot.
+        query.anchor = {w for w in applications & labels if not knowledge._BRAND.fullmatch(w)}
+        if any(query.anchor & p.names for p in query.pages):
+            return passages(query)
     if hardware or boards and not query.local:
         return False
     # An editor setting may share a word with a display API. If the caller
@@ -1059,6 +1194,20 @@ def joint_evidence(db, query, ready, *, examined=None):
         examined[(prepared.raw, tuple(a["asset_id"] for a in usable))] = ranked
     if query.tool:
         return bool(ranked)
+    if query.anchor:
+        if not ranked:
+            return False
+        owner, row = ranked[0]
+        if not row or query.anchor.isdisjoint(_terms(owner.get("title"))):
+            return False
+        body = _terms(row["snippet"])
+        return bool(
+            prepared.names - prepared.labels <= body
+            and (
+                prepared.literal_fields
+                or len(prepared.actions & body) >= (1 if prepared.quantity else 2)
+            )
+        )
     if query.names and all(center_search.intent(w) for w in query.names):
         # A public service plus "flash firmware" describes many guides.
         # Require actual task words, not the service or a hardware example.
@@ -1191,7 +1340,9 @@ def _rank(db, query):
     introductions = {}
     sections = {}
     for sid, page in scope.items():
-        if not query.measurement and (score := query.score(page, passage=True)):
+        if not (query.measurement or query.quantity or query.literal_fields) and (
+            score := query.score(page, passage=True)
+        ):
             best[sid] = score
 
     # Retrieve only authorized passages. Suppress repeated Markdown headings
@@ -1246,7 +1397,9 @@ def _rank(db, query):
             heading, phrase, bare, body, root, fields, hints = features(sid, row)
             weight = row["score"]
         page = scope[sid]
-        if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
+        if query.literal_fields - fields or (
+            query.words.isdisjoint(heading) and query.words.isdisjoint(body)
+        ):
             continue
         # Only one identifier may come from the same revision's introduction.
         introduced = frozenset()
@@ -1357,6 +1510,10 @@ def search(
             ranked = examined.pop((query.raw, tuple(p.asset["asset_id"] for p in query.pages)), None)
         if ranked is None:
             ranked = _rank(db, query) if query.pages and query.words else []
+    # A single authorized collection or an explicit staff lookup can skip
+    # the automatic guide probe. Keep the same evidence requirement there.
+    if not instruction and "回读" in q and guide_request(q) == "readback":
+        instruction = "readback"
     if instruction:
         ranked = [(a, row) for a, row in ranked if _guide_matches(instruction, a, row, query.raw)]
     results = []
