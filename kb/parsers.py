@@ -288,29 +288,11 @@ def _table(
             add(owner, label, row[1], 2, "component", refdes=row[0])
 
 
-def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start=1, markdown=False):
-    """Group short adjacent lines. Never cross page, heading or table row boundaries."""
-    # Translations include single-dash alignment cells. Support them from
-    # this collection's first publication without changing established
-    # indexes or the extraction of authoritative product facts.
-    divider = _REFERENCE_DIVIDER if asset.get("collection") == "product-languages" else _DIVIDER
-    heading = ""
+def source_lines(lines, *, markdown=True):
+    """Preserve line numbers while sharing the parser's comment and code boundaries."""
     fence = None
     comment = False
-    header = None
-    header_line = 0
-    buf: list[str] = []
-    first = last = 0
-
-    def flush():
-        if buf:
-            parsed.passages.append(Passage(first, last, page, heading, "\n".join(buf)))
-            buf.clear()
-
-    for i, raw in enumerate(lines):
-        if start + i > MAX_LINES or len(parsed.passages) + len(parsed.facts) > MAX_CHUNKS:
-            raise ValueError("Document contains too many text records")
-        n = start + i
+    for raw in lines:
         stripped = raw.strip()
         if markdown and not fence:
             # Editorial comments can contain literal headings. Preserve line
@@ -324,42 +306,64 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
                 if "<!--" in stripped:
                     comment = True
                     stripped = stripped.partition("<!--")[0].strip()
+        if markdown and stripped:
+            marker = re.match(r"^(\x60{3,}|~{3,})", stripped)
+            if marker and (not fence or marker[1].startswith(fence)):
+                fence = None if fence else marker[1]
+                stripped = ""
+        yield raw, stripped, bool(fence)
+
+
+def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start=1, markdown=False):
+    """Group short adjacent lines. Never cross page, heading or table row boundaries."""
+    # Translations include single-dash alignment cells. Support them from
+    # this collection's first publication without changing established
+    # indexes or the extraction of authoritative product facts.
+    divider = _REFERENCE_DIVIDER if asset.get("collection") == "product-languages" else _DIVIDER
+    heading = ""
+    header = None
+    header_line = 0
+    buf: list[str] = []
+    first = last = 0
+
+    def flush():
+        if buf:
+            parsed.passages.append(Passage(first, last, page, heading, "\n".join(buf)))
+            buf.clear()
+
+    for i, (raw, stripped, fence) in enumerate(source_lines(lines, markdown=markdown)):
+        if start + i > MAX_LINES or len(parsed.passages) + len(parsed.facts) > MAX_CHUNKS:
+            raise ValueError("Document contains too many text records")
+        n = start + i
         if not stripped:
             flush()
             header = None
             continue
-        if markdown:
-            marker = re.match(r"^(\x60{3,}|~{3,})", stripped)
-            if marker and (not fence or marker[1].startswith(fence)):
+        if markdown and not fence:
+            h = None if raw.startswith(("    ", "\t")) else re.match(r"^(#{1,6})\s+(.+)$", stripped)
+            if h:
                 flush()
                 header = None
-                fence = None if fence else marker[1]
-                continue
-            if not fence:
-                h = None if raw.startswith(("    ", "\t")) else re.match(r"^(#{1,6})\s+(.+)$", stripped)
-                if h:
-                    flush()
-                    header = None
-                    heading = _plain(h[2][:8192]).strip(" #")[:150]
-                    if heading:
-                        parsed.headings.append((n, len(h[1]), heading))
-                if "|" in stripped and len(raw) < 8192:
-                    if header is None and i + 1 < len(lines):
-                        sep = lines[i + 1].strip().strip("|")
-                        if (
-                            "|" in sep
-                            and len(sep) < 8192
-                            and all(divider.fullmatch(cell) for cell in sep.split("|"))
-                        ):
-                            header = _cells(raw)
-                            header_line = n
-                    if header:
-                        if n == header_line + 1:
-                            continue
-                        if n > header_line + 1:
-                            _table(parsed, asset, heading, header, header_line, n, _cells(raw))
-                else:
-                    header = None
+                heading = _plain(h[2][:8192]).strip(" #")[:150]
+                if heading:
+                    parsed.headings.append((n, len(h[1]), heading))
+            if "|" in stripped and len(raw) < 8192:
+                if header is None and i + 1 < len(lines):
+                    sep = lines[i + 1].strip().strip("|")
+                    if (
+                        "|" in sep
+                        and len(sep) < 8192
+                        and all(divider.fullmatch(cell) for cell in sep.split("|"))
+                    ):
+                        header = _cells(raw)
+                        header_line = n
+                if header:
+                    if n == header_line + 1:
+                        continue
+                    if n > header_line + 1:
+                        _table(parsed, asset, heading, header, header_line, n, _cells(raw))
+            else:
+                header = None
         s = _plain(stripped) if markdown and not fence and len(raw) < 8192 else stripped
         if not s:
             continue
