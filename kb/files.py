@@ -19,6 +19,7 @@ from . import (
     center,
     design_directory,
     dimensions,
+    file_constraints,
     guide_review,
     handbook_terms,
     linked_attachments,
@@ -770,9 +771,21 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     requested_collections = allowed
     check(query.q.strip() or query.filters, 400, "Provide q or filters")
     generation = snapshot.catalog
-    raw = query.model_dump(exclude_none=True)
     if query.evidence_collections:
         user.restrict("search", query.evidence_collections)
+    original_query = query
+    conditions = file_constraints.parse(query.q)
+    if conditions and not (query := conditions.bind(original_query)):
+        _, cursor = page(db, user, original_query, generation, [])
+        return {
+            "outcome": "not_found",
+            "resolved_filters": original_query.filters,
+            "results": [],
+            "total": 0,
+            "next_cursor": cursor,
+            "catalog_generation": generation,
+        }
+    raw = query.model_dump(exclude_none=True)
     # A known filename, even a versioned or multilingual one, must pass
     # catalog checks. A guide merely mentioning its stems is not that file.
     literal = named_file(query.q)
@@ -909,8 +922,12 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
 
         result = follow_component(store, db, user, query, assets, result)
     rows = result["results"]
+    if conditions:
+        rows = [r for r in rows if conditions.accepts(r)]
+        if not rows:
+            result = {"outcome": "not_found", "resolved_filters": result["resolved_filters"]}
     result["total"] = len(rows)
-    rows, result["next_cursor"] = page(db, user, query, generation, rows)
+    rows, result["next_cursor"] = page(db, user, original_query, generation, rows)
     pages = {}
     result["results"] = [
         project(

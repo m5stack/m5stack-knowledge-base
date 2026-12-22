@@ -10,6 +10,7 @@ from . import (
     center,
     center_search,
     command_tables,
+    file_constraints,
     handbook_terms,
     knowledge,
     media,
@@ -208,6 +209,8 @@ def _implicit_file(store, db, user, scope, body, *, specific=False):
 
 def _pair(q):
     """One question plus one independent deliverable, in either order."""
+    if file_constraints.parse(q):
+        return None
     q = q.strip("，,；;。?？ \t\r\n")
     if (
         re.search("旧版|历史版", q)
@@ -364,6 +367,17 @@ def _plan(store, db, user, body):
         scope = set(body.collections or ())
         readable = user.allowed("files.read")
         search = user.allowed("search")
+        if (
+            readable
+            and (not scope or scope <= readable)
+            and (conditions := file_constraints.parse(q))
+            and _file_request(conditions.target)
+            and not _REFERENCE.match(q)
+            and not media.page_request(q)
+            and not portal.procedure(q)
+            and not uiflow.explicit(q)
+        ):
+            return None, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
         if (
             (not scope or scope <= readable)
             and handbook_terms.files_only(scope or readable, body)
