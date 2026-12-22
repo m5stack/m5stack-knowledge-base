@@ -18,6 +18,8 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 |---|---|
 | 列出 CoreS3 的所有资料 | `files.results` 的文件修订与来源。多页时沿用 `files.next_cursor` 续查 |
 | UIFlow2 IMU.getAccel | API 声明原文。启用[同主题示例](docs/UIFLOW-SYNC.md#可选的同主题示例导航)后，还能核对源文档所列的 Python 和积木工程 |
+| UIFlow2 ATOMGPSBase.get_latitude | 按[译文提示](docs/QUERY.md#uiflow2-方法和译文)回读同版英文声明 |
+| U153 的 I2C 时序图 | 按[来源](docs/PRODUCT-MEDIA-SUPPLEMENT.md)核对日文产品页与三页 PDF |
 | GO PLUS 2 的 B2 方向默认值是什么？ | [协议表的行、表头和列](docs/QUERY.md#回读附件和示例)。将地址、默认值和权限分开读取 |
 | FT6336U 寄存器 0x02 | 授权对照表中的不同工作模式。先确认模式，再回读原表，不据此判定板卡兼容性 |
 

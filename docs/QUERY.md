@@ -46,6 +46,18 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 若同步时启用了[示例导航](UIFLOW-SYNC.md#可选的同主题示例导航)，HTTP 和 MCP 的 `search` 首条 UIFlow2 API 结果可能带有 `results[0].topic_examples`。`scope=topic_only` 仅表示该主题的原始 RST 引用了这些示例，不能据此推断某个方法的用法。`source.commit`、`source.sha256` 与 `items[].rst_line` 标识 RST 依据，和 API 引用行分开核对。当前读者须有该集合的 `files.read` 权限。隐藏路径时仍提供文件名和版本，单次最多四个文件。按 `items[].asset_id` 回读文件详情，核对修订和 `sha256` 后取件。完整路径仅随允许展示路径的检索结果返回。`kb query` 保留身份、文件名、摘要、引用行和版本，省略下载链接及目录。网页点「同主题示例」里的文件名会重新核对版本。缺少导航时仍可按文件名查询。
 
+### UIFlow2 方法和译文
+
+开发者可直接输入 `UIFlow2 IMU 怎么读取加速度`。如果知道 API 名称，用 `UIFlow2 IMU.getAccel`。问题涉及同名硬件、示例和 API 时可限定 `"collections":["uiflow2-docs"]`。限定组件名、操作方向、版本或引脚后仍缺证时，请核实型号、库版本和方法拼写。
+
+搜索 `UIFlow2 ATOMGPSBase.get_latitude` 时，中文段落可能出现 `citation.method_notices`。每条提示含 `method`、`reason`、`line_start` 和 `line_end`，仅适用于对应修订和原文行。看到「核对英文声明」可打开英文正文。程序可从提示中的 `english` 取四个定位字段，仍然调用 `search`。
+
+```json
+{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"line":134,"limit":800}}
+```
+
+把标识和修订换成返回值，`line` 使用 `english.line_start`。确认摘要、声明、参数和返回值后再引用。缺少英文定位时不要臆测译文。[复核范围与原因](UIFLOW-SYNC.md#复核译文与方法声明)
+
 ### 多款产品共用同一页
 
 输入具体 SKU 时优先查明确标注该型号的文件。目录里没有单款依据、有权读产品页且能核对原文时，检索可能返回同一页上的相册、尺寸图、引脚图或使用手册。首轮 `files.outcome="ambiguous"`，不带原件链接。`files.match_scope="product_page"` 表示只查到了关联页面，`files.requested_sku` 保留所问编码，`files.resolved_filters.sku` 是页面列出的整组编码。

@@ -23,6 +23,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 4. 采用步骤前先核实工具、系统、协议、版本、前置条件。不同客户端的路径后缀和模型映射不可互换。命中 `redacted=true` 时注明脱敏副本，保留行号，禁止恢复或尝试凭据。脚本、链接和附件须另行核对。不要向外部服务转发内部内容、密钥或 Cookie。
 5. 引用 `citation.path`、`source_rev`、修订与行号。`catalog.source_rev` 为整库快照，未改变的页面保留各自历史修订。回答当前用法先重查，复核旧回答按固定引用回读。`source_url` 可能更新。若长问题缺证，请保留硬条件，改查工具名和关键操作。
 
+若服务名不明，先确认使用的工具和操作。只报 401、404 或一个占位符无法判断应找谁或该填什么。脱敏页上的配置说明只用于定位步骤，按文档向管理员申请本人授权，在本机配置，切勿把 `[REDACTED]` 当作凭据。
+
 ## 查规格和原文
 
 1. 先用 `search`。限定结构化规格时加 `mode="facts"`，只查内容用 `mode="search"`。保留用户的型号、SKU、版本、单位与工作条件，把已知的硬限制放入 `filters`。教程里的示例数值不能当作产品规格。
@@ -40,6 +42,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 ## 查编程文档和产品附件
 
 - UIFlow2 先用 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` 查方法和上下文。首条结果若有 `topic_examples`，可用 `items[].asset_id` 和 `sha256` 核对示例。`topic_only` 只说明同一主题引用过，须读代码确认开发板和方法。要指定 Python 示例或积木工程，按完整名称查，例如 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。区分 `.py` 和 `.m5f2`，重名时补全路径。查到示例不代表已验证设备运行。
+- 不知道方法名时，写出 UIFlow2、类或组件以及操作，例如 `{"q":"UIFlow2 M5Label 怎么改文字","collections":["uiflow2-docs"]}`。遇到 `citation.method_notices`，先说明存在译文或声明疑点。若有 `english`，用它的 `doc_id`、`asset_id`、`revision` 和 `line_start` 作为 `line` 回读英文，再核对参数、范围及返回值。没有另一种语言的依据时不要替用户补全。
+- `source_reference` 标记附件被哪种语言的产品页引用。`timing_diagram` 是时序图，`packaging_reference` 仅供查看包装外观，勿据此断言随附物品。
 - 结构件按完整文件名选取。多部件先用 `selection="list"`。`shared_design_bytes=true` 表示另一条设计记录的内容相同，须独立核对该 SKU 的来源、修订和许可，不能推断零件通用。
 - 产品相册可查 `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}`。按 SKU 区分单一型号和联合页面，勿从图片推断硬件兼容。协议正文可限定 `product-protocols`，寄存器、地址与生效条件一起读。
 - 查寄存器可传 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？","context_chars":4000}`。用 `table_cell.selector` 核对引脚和地址，按 `citation.header_line`、`line_start` 和 `column` 核对 `table_cell.header` 与 `value`。同时读 `context.text` 中相邻的生效条件。多重匹配或缺少依据时先确认型号、通道或模式。

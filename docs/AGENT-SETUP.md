@@ -69,6 +69,12 @@ kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在
 
 ### 查 UIFlow2、协议和示例
 
+只知道功能时，试试 `{"q":"UIFlow2 IMU 怎么读取加速度","collections":["uiflow2-docs"]}`。把板卡、扩展件名称和代号写全。先看命中方法的声明和返回值，再决定它是否满足问题。
+
+`UIFlow2 ATOMGPSBase.get_latitude` 是一个需要复核译文的例子。检查 `citation.method_notices`。中文引用若附有 `english`，可复制其中的 `doc_id`、`asset_id`、`revision` 并把 `line_start` 作为 `line` 传给 `search.read`。比较同一版的声明、参数和返回值，保留各自的来源。只搜中文、另一语言未命中或没有正文权限时，不会附带跨语言引用。两版都有疑点时，注明需要进一步核对。
+
+外语产品页中的附件可试 `U153 的 I2C 时序图` 和 `K144 包装图`。看 `source_reference.locale`、`source_rev`、原始行与摘要。语言标记属于引用页面，附件本身可能使用其他语言。若 `match_scope=packaging_reference`，只可据此说明照片中的外观。
+
 - 查表格的具体列时可传 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？","context_chars":4000}`。有 `table_cell` 时按 `selector` 核对引脚和地址，再按 `citation.column` 读取所问字段。表头和数据行分别在 `citation.header_line` 和 `line_start`，均从 1 开始。回读 `context.text` 核实相邻条件，缺少单元格或存在多重匹配时勿猜默认值。
 - 要结构件可传 `{"q":"Frame 结构设计"}`。若有多个部件，先按清单和完整文件名区分。遇到 `shared_design_bytes=true`，独立核对当前条目的 SKU、来源和许可。文件相同不能证明两款设备的零件可以互换。
 - 已授权芯片对照表时，传 `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"],"context_chars":4000}`。不确定模式时先确认普通模式和工厂模式的定义。带 `review_required` 的条目要回读表头、原表行和冲突提示。请勿据此推定整机适配或安全写入条件。
@@ -210,6 +216,8 @@ printf '%s\n' '{"collections":["internal-docs"],"filters":{"source":"internal-do
 - 运行在其他网络的 Agent 需要团队授权的网络通道及独立密钥。旧密钥不会因为新集合上线而自动获得权限。参见[内网文档发布](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/PORTAL-SYNC.md)。
 
 公开产品教程可从 `/#tutorials` 查阅。在 `search` 中选择 `docs-center`，例如 `{"collections":["docs-center"],"q":"CoreS3 Arduino 快速上手","filters":{"locale":"zh_CN"}}`。多语言页面可选 `zh_CN`、`en` 和 `ja`。软件与驱动下载目录使用 `family=download`、`locale=multi`。仍可用 `docs_center` 查看产品教程目录，或用 `list_files` 在授权范围内浏览原件。见[产品教程同步](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/CENTER-SYNC.md)。
+
+一个状态码可能出现在多个工具中。报错时请先确认服务、客户端、操作和返回的状态码，省去请求头、链接参数及账号信息。若资料经过脱敏，按页面的申请说明取得个人凭据，在本机配置。切勿复制 `[REDACTED]` 占位符或把个人配置回传给 Agent。
 
 ## 先查再读最后领取
 

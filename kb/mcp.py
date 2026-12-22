@@ -155,12 +155,18 @@ def list_tools(store, user):
             desc += (
                 ' For internal services or tutorials, use q alone or collections=["internal-docs"].'
                 ' Use mode="catalog" and that collection to check the latest snapshot.'
+                " Ask which service is affected before diagnosing a bare status code."
+                " Keep redacted values private and never use placeholders as credentials."
             )
         if name == "search":
             files = user.allowed("files.read")
             text = user.allowed("text.read")
             if media.UIFLOW in primary:
-                desc += ' For UIFlow2 APIs use the qualified method name in "uiflow2-docs".'
+                desc += (
+                    ' For UIFlow2 APIs use a qualified method or name the class and operation'
+                    ' in "uiflow2-docs". Check citation.method_notices for translation warnings.'
+                    " Where provided, verify the English declaration via the notice's english reference."
+                )
             if media.UIFLOW in files:
                 desc += " Use full paths for .py or .m5f2 examples with duplicate names."
                 if media.UIFLOW in primary:
@@ -186,7 +192,10 @@ def list_tools(store, user):
                     " another design record. Verify the SKU, cited page and license for each path."
                 )
             if media.IMAGES in files:
-                desc += ' For product photos use selection="list" and check the SKU on each source.'
+                desc += (
+                    ' For product photos use selection="list" and check the SKU on each source.'
+                    " A packaging_reference shows appearance only. Do not infer kit contents."
+                )
             if files & {media.IMAGES, media.PDFS}:
                 desc += (
                     " shared_dimension_bytes means another product cites this drawing."
