@@ -912,7 +912,7 @@ _EN_STOP = frozenset(
     micropython m5stack currently now still then""".split()  # noqa: SIM905
 )
 _EN_ASK = re.compile(
-    r"\b(?:how (?:do|does|can|to|should|could|would|many)|(?:can|could|should|do) i|"
+    r"\b(?:how (?:do|does|can|to|should|could|would|many)|(?:can|could|should|do|may) i|"
     r"what(?:'s)?|which|is there|(?:method|function|call|routine|api|handler|callback|getter|setter)s?)\b",
     re.ASCII | re.IGNORECASE,
 )
@@ -927,7 +927,7 @@ _VERBATIM = re.compile(
 )
 _EN_DEVICE = re.compile(
     r"\b(?:reset|restart|reboot|power (?:on|off)|get .+ running|(?:turn|switch) (?:on|off)|"
-    r"(?:do|can|to) (?:i )?(?:turn|switch))\b|\bknow (?!if\b|whether\b)",
+    r"(?:do|can|may|to) (?:i )?(?:turn|switch))\b|\bknow (?!if\b|whether\b)",
     re.ASCII,
 )
 _EN_STATE = re.compile(
@@ -1418,6 +1418,9 @@ def need(text):
     # "How do I write the code" is a wrapper, not a request to call write().
     text = re.sub(r"(?:代码)?(?:怎么|如何)写(?=[?。!]|$)", "怎么做", text)
     text = re.sub(r"(哪条|哪个|什么)命令(?!字|码|编号|号|的)", r"\1方法", text)
+    # A yes/no question is not a negated operation. Leave any separate
+    # negation and the full property phrase for the usual evidence checks.
+    text = re.sub(r"(?:能不能|可不可以)(?=读取|获取|设置|写入)", "可以", text)
     verb = action(text)
     if verb and any(_NEGATED.search(text[: m.start()]) for m in _VERBS[verb].finditer(text)):
         return None

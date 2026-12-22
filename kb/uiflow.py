@@ -751,6 +751,8 @@ def operation_focus(db, assets, q):
     text = _VERSION.sub(" ", q)
     if named and (bounds := uiflow_lookup.parameter_bounds(db, assets, text)):
         return bounds
+    if named and uiflow_lookup.unsupported_capability(db, assets, text):
+        return uiflow_methods.MethodFocus({}, "", {})
     if not marker and not re.search(r"[\u3400-\u9fff]", q) and not (named and uiflow_lookup.intent(q)):
         return None
     op = _operation(text)

@@ -24,6 +24,7 @@ _EXTENSION = re.compile(
 )
 _BLOCK = re.compile(
     r"文件|引导|入门|安装|教程|文档中心|操作系统|接线|适配|型号|量程|(?<!累计)耗电|供电|功耗|规格|价格|"
+    r"(?:功能|使用|操作|入门)指南(?!针)|(?:连接|接入|外接)\s*(?:[0-9.]+\s*v\s*)?电源|"
     r"数据表|说明书|使用说明|上手|用途|有什么用|工程|例子|画册|尺寸图|实物图|配图|产品图|下载|示例|"
     r"服务(?:端|器)?(?:的)?(?:地址|端口|网址|链接)|"
     r"\b(?:examples?|files?|support|supported|installation|downloads?|tutorials?|schematics?|external|"
@@ -199,6 +200,39 @@ def _by_class(db, allowed, text, min_length, exact, *, spelling=""):
                 return []
             hits.add((row["asset_id"], owner))
     return sorted(hits)
+
+
+def unsupported_capability(db, assets, text):
+    """A named class alone is not evidence for an unrecognized capability."""
+    if not 3 <= len(text) <= 180:
+        return False
+    question = text.strip()
+    match = re.match(
+        r"(?:(?i:can|could|does|will)\s+(?i:the\s+)?([A-Z]\w{2,63})\s+\S|"
+        r"(?:请问\s*)?(?:这个\s*)?([A-Z]\w{2,63})\s*(?:类\s*)?"
+        r"(?:[vV]?\d+(?:\.\d+)*\s*)?不?(?:能|可以|可不可以|会|具有|具备)\s*\S)",
+        question,
+        re.ASCII,
+    )
+    if not match:
+        return False
+    plain = fold(question)
+    if (
+        _BLOCK.search(plain)
+        or _EXCLUDE.search(plain)
+        or re.search(r"产品|应用场景|开机|关机|\b(?:products?|applications?|power)\b", plain, re.ASCII)
+        or intent(question, scoped=True)
+    ):
+        return False
+    # Only the exact, visible class in a declaration counts. A page title,
+    # an example, or a differently spelled model cannot claim a product query.
+    name = match[1] or match[2]
+    visible = {
+        sid: asset
+        for sid, asset in assets.items()
+        if asset["collection"] == "uiflow2-docs" and asset.get("role") == "api_reference"
+    }
+    return bool(visible and _by_class(db, visible, fold(name), 0, set(), spelling=name))
 
 
 def _spaced_owner(text):
@@ -734,7 +768,7 @@ def bind(db, assets, text):
     plain = _widget(fold(text))
     # Avoid treating the auxiliary in "how can I" as a bus name. For a
     # bounded heading search, prefer identifiers over ordinary prose terms.
-    plain = re.sub(r"\b(?:how )?(?:can|could|would|should|do) i\b", " ", plain, flags=re.ASCII)
+    plain = re.sub(r"\b(?:how )?(?:can|could|would|should|do|may) i\b", " ", plain, flags=re.ASCII)
     exact = {
         word.casefold()
         for word in re.findall(r"\b[a-zA-Z][\w.]+", text, re.ASCII)
