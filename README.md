@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v3.6.2 · 内部试点**　[嵌软手册与规范](docs/EMBEDDED-HANDBOOK.md) · [英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v3.7.0 · 内部试点**　[嵌软手册与规范](docs/EMBEDDED-HANDBOOK.md) · [英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
@@ -23,6 +23,7 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | U153 的 I2C 时序图 | 按[来源](docs/PRODUCT-MEDIA-SUPPLEMENT.md)核对日文产品页与三页 PDF |
 | GO PLUS 2 的 B2 方向默认值是什么？ | [协议表的行、表头和列](docs/QUERY.md#回读附件和示例)。将地址、默认值和权限分开读取 |
 | K118 Set Print Position | [对照指令所在章节](docs/QUERY.md#查指令和寄存器)。同名功能有不同指令时，先核对原文 |
+| U222 的 WS2812 颜色数据到底按 B、R、G 还是 B、G、R 写？协议前后说法一致吗？ | [对照同版协议的两处原文](docs/QUERY.md#核对控制协议中的多处说明)。有冲突时先确认固件和实际行为 |
 | Module Audio 上 ES8388 的 I2C 地址是多少？ | 核对板卡规格中同时写有芯片、总线和地址的单元格 |
 | FT6336U 寄存器 0x02 | 授权对照表中的不同工作模式。先确认模式，再回读原表，不据此判定板卡兼容性 |
 

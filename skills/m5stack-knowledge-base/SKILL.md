@@ -72,6 +72,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 - 结构件按完整文件名选取。多部件先用 `selection="list"`。`shared_design_bytes=true` 表示另一条设计记录的内容相同，须独立核对该 SKU 的来源、修订和许可，不能推断零件通用。
 - 产品相册可查 `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}`。按 SKU 区分单一型号和联合页面，勿从图片推断硬件兼容。协议正文可限定 `product-protocols`，寄存器、地址与生效条件一起读。
 - 查寄存器可传 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？","context_chars":4000}`。用 `table_cell.selector` 核对引脚和地址，按 `citation.header_line`、`line_start` 和 `column` 核对 `table_cell.header` 与 `value`。同时读 `context.text` 中相邻的生效条件。多重匹配或缺少依据时先确认型号、通道或模式。
+- 查操作条件时一起写明型号和指令，例如 `{"q":"U205 主动上报的按键事件里 Status 为 1 是什么动作，主机要回一帧吗？","limit":5}`。有 `protocol_review` 时按同版协议回读相关行。`conflict` 要列出两处出处，`ambiguous` 要先区分型号和接口，`insufficient_evidence` 要说明缺失的依据。保留 `clarification`，不要把默认值当作当前值。
 - 芯片对照表用 `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"],"context_chars":4000}`。按工作模式和符号核对表头、原表位置及冲突提示。有重叠定义时先澄清。不要把寄存器默认值当成地址，或从芯片表推定整机适配。
 - 列出协议附件可用 `{"q":"K033-C 通信协议附件","selection":"list"}`。`source_citation` 指向直接引用文件的行。出现 `protocol_origin` 时按其 `citation` 回读产品页的协议入口。保留完整版本后缀，勿将共享协议、旧固件资料或芯片手册当成整机说明。
 - 查配图可用 `AtomS3 IMU 三轴方向图`、`StamPLC 低电平接线图`。`shared_dimension_bytes` 表示多个产品共用图纸，请区分部件与整机。`source_review="model_conflict"` 表示型号冲突，排除此来源。

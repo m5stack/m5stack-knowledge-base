@@ -109,6 +109,7 @@ kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在
 外语产品页中的附件可试 `U153 的 I2C 时序图` 和 `K144 包装图`。看 `source_reference.locale`、`source_rev`、原始行与摘要。语言标记属于引用页面，附件本身可能使用其他语言。若 `match_scope=packaging_reference`，只可据此说明照片中的外观。
 
 - 查表格的具体列时可传 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？","context_chars":4000}`。有 `table_cell` 时按 `selector` 核对引脚和地址，再按 `citation.column` 读取所问字段。表头和数据行分别在 `citation.header_line` 和 `line_start`，均从 1 开始。回读 `context.text` 核实相邻条件，缺少单元格或存在多重匹配时勿猜默认值。
+- 需要合读控制协议时，传 `{"q":"只看 Chain ToF 的协议，0x52 的应答应该按测量模式还是测量时间解析，能确定吗？","limit":5,"retrieval":"local"}`。若返回 `protocol_review`，按型号、总线和修订分组回读 `review_required` 段落。`conflict` 时列出两处原文，`ambiguous` 时确认型号，`insufficient_evidence` 时说明缺少的依据。保留 `clarification`。设备当前值需实际读回。
 - 要结构件可传 `{"q":"Frame 结构设计"}`。若有多个部件，先按清单和完整文件名区分。遇到 `shared_design_bytes=true`，独立核对当前条目的 SKU、来源和许可。文件相同不能证明两款设备的零件可以互换。
 - 已授权芯片对照表时，传 `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"],"context_chars":4000}`。不确定模式时先确认普通模式和工厂模式的定义。带 `review_required` 的条目要回读表头、原表行和冲突提示。请勿据此推定整机适配或安全写入条件。
 - 要 API 定义，传 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}`。要产品操作教程，可把集合改为 `docs-center` 并写明产品和操作。要通信协议正文，例如 `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？","collections":["product-protocols"]}`。
