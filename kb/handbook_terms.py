@@ -28,6 +28,12 @@ _FLOW = re.compile(
     r"\b(?:built[- ]?in firmware|release checklist|firmware release|release procedure)\b|"
     r"内置固件|出厂固件|产线|产测|厂测|量产测试|物料验证|样品验证|测试支持|"
     r"生产测试|测试需求|生产固件|(?:烧录|测试|软件)报告|交接|邮件|日报|周报|"
+    r"\bmis\b|(?:上|本|这)周工作.{0,12}(?:汇总|上报|提交)|"
+    r"内置(?:控制器|程序|微控制器)|(?:模块|板载).{0,12}(?:小\s*mcu|转协议)|"
+    r"(?:内部测试包|(?:内部|出厂|测试|生产).{0,10}(?:\.?bin\b|包名|命名))|"
+    r"\bbin\b.{0,12}(?:命名|文件名|开头|前缀|后缀)|"
+    r"(?:样品|样板).{0,20}(?:验证|测试|测完|改.{0,4}版|再测|复测)|"
+    r"(?:工位|生产).{0,8}(?:屏幕|界面|配色)|"
     r"合并前|(?:库|样例|固件).{0,12}(?:发布|提测|开发|交付|官方索引)|适配.{0,16}(?:文档|示例|流程)|开发规范|"
     r"复盘|换料|换库|(?:之前|以前|教训).{0,24}经验|(?:平台|platformio|esp[- ]?idf).{0,10}(?:工程|编译命令)|"
     r"\bincoming (?:\S+ ){0,5}materials?\b|"
@@ -35,6 +41,8 @@ _FLOW = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _CHIP = re.compile(
+    r"(?:器件|芯片|触摸|墨水屏|音频|显示)方案|方案(?:库|表|目录|注记|选型)|"
+    r"(?:控制器|驱动芯片).{0,10}(?:叫什[么麼]|型号|选型|手册)|"
     r"芯片(?:分类|表|类型|目录|库|手册|清单|接口|选型|与?方案|属于哪类)|"
     r"(?:查|列出).{0,24}芯片.{0,9}(?:接口|手册|类别|总线|型号)|"
     r"\b[a-z]{1,10}\d+[a-z0-9]*\b.{0,6}(?:通信口|通讯口|芯片接口)|"
@@ -59,7 +67,11 @@ _HINT = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _SOURCE = re.compile(
-    r"原始资料|资料来源|源站快照|原文快照|公共\s*memo|待确认项|资料快照|使用哪个工具|工具包|技能目录|参考快照|整机功耗测试工具",
+    r"原始资料|资料来源|源站快照|原文快照|公共\s*memo|待确认项|资料快照|资料迁移|收录情况|使用哪个工具|工具包|技能目录|参考快照|整机功耗测试工具",
+    re.IGNORECASE,
+)
+_TOOL = re.compile(
+    r"(?:功耗|va[ _-]?meter).{0,36}(?:工具|skill|采样报告)|(?:工具|skill).{0,24}(?:功耗|va[ _-]?meter)",
     re.IGNORECASE,
 )
 _OTHER = re.compile(
@@ -70,7 +82,7 @@ _OTHER = re.compile(
 
 
 def private(q):
-    return bool(_PRIVATE.search(q) or _FLOW.search(q) or _CHIP.search(q))
+    return bool(_PRIVATE.search(q) or _FLOW.search(q) or _CHIP.search(q) or _TOOL.search(q))
 
 
 def preferred(store, db, allowed, body):
@@ -151,7 +163,7 @@ def requested(body):
         return True
     if _OTHER.search(q) and not ("规范" in q or "适配" in q):
         return False
-    if _FLOW.search(q) or _CHIP.search(q):
+    if _FLOW.search(q) or _CHIP.search(q) or _TOOL.search(q):
         return True
     if re.search(
         r"实现|跑一下|如何编写|示例代码|教程|仿真器|调用方法|文档中心|检测服务|测试中心|测试服务", q
@@ -165,12 +177,12 @@ def requested(body):
 
 
 def direction(q):
-    if _SOURCE.search(q):
+    if _SOURCE.search(q) or _TOOL.search(q):
         return "reference"
-    if _FLOW.search(q):
-        return "procedure"
     if _CHIP.search(q):
         return "chip"
+    if _FLOW.search(q):
+        return "procedure"
     if _CHECK.search(q):
         return "test"
     return None
@@ -178,6 +190,26 @@ def direction(q):
 
 # Vocabulary, never answers. Match complete technical names before tokenising.
 _PHRASES = (
+    (r"样板|样机", "样品"),
+    (r"配色|颜色|色彩", "颜色"),
+    (r"绿色|绿字", "颜色 绿色"),
+    (r"红色|红字", "颜色 红色"),
+    (r"开箱(?:体验|演示)?", "开箱 出厂"),
+    (r"拔掉主电源|主电源拔掉|移除主电源", "掉电"),
+    (r"后备电池|备份电池", "备用 电池"),
+    (r"只靠电池|仅靠电池|只用电池|仅用电池|电池单独(?:供电)?", "电池独立供电"),
+    (r"只靠\s*usb|仅靠\s*usb|只用\s*usb|仅用\s*usb|usb\s*单独供电", "usb 独立供电"),
+    (r"误拒率|被拒(?:了)?|false reject(?:ion)? rate", "拒真率"),
+    (r"误识率|误通过率|false accept(?:ance)? rate", "认假率"),
+    (r"断路|open circuit", "开路"),
+    (r"自己跑过|自行测试|自行验证|self[- ]test", "自测"),
+    (r"effective frame rate", "有效帧率"),
+    (r"frame rate|fps", "帧率"),
+    (r"official", "官方"),
+    (r"index", "索引"),
+    (r"release|releasing", "发布"),
+    (r"configuration", "配置"),
+    (r"defaults?", "默认"),
     (r"wi[- ]?fi|wlan|无线局域网", "wifi"),
     (r"usb[- ]?(?:type[- ]?)?c|type[- ]?c", "usbc"),
     (r"usb[- ]?a|type[- ]?a", "usba"),

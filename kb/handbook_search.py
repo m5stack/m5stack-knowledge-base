@@ -45,9 +45,14 @@ _REMOTE = re.compile(
 )
 _CODE = re.compile(r"(?<![a-zA-Z0-9])[A-Z]{2}(?![a-zA-Z0-9])")
 _IDENTIFIER = re.compile(r"(?<![a-z0-9])[a-z]+[-_]?\d+[a-z0-9-]*(?:\.\d+)*")
+_BUS_NAMES = frozenset({"i2c", "i2s", "i3c", "rs485", "rs232", "rs422", "1wire", "a2c", "c2c"})
 _MULTIPLE = re.compile(r"和|与|以及|还有|分别|同时|[、,，]|\band\b", re.ASCII)
 _QUESTION = re.compile(
     r"还是|哪一个|分不清|没分清|不知道(?:是哪|范围)|不确定.{0,4}(?:范围|型号)|二选一"
+)
+_UNCERTAIN = re.compile(
+    r"(?:还|暂时)?没(?:有)?(?:确定|拿到|看[到清]|对上|写(?:明|是测)|标明|选定)|"
+    r"只知道|不清楚|无法确定|不确定(?:是哪|型号|版本)|不知(?:道)?(?:是哪|型号|版本)"
 )
 _META = re.compile(r"^# |^(栏目|阶段)：|^(下载表格快照|来源 原始资料)$|^资料快照于 ")
 
@@ -133,7 +138,11 @@ def _names(assets, text, raw):
                 parts = re.split(r"[/、（(]|(?<=[A-Z])\s+", start)
             for part in parts:
                 label = norm(part)
-                if len(label) > 1 and label not in ("通信", "检测", "定位") and contains(text, label):
+                if (
+                    len(label) > 1
+                    and label not in ("通信", "检测", "定位", "距离")
+                    and contains(text, label)
+                ):
                     names[label].add(sid)
     # A more specific name wins over a substring in the same mention.
     matched = {
@@ -198,6 +207,12 @@ def _score(p, query, words, banned, focused, direction):
     score += 8.0 * len(extra)
     if role in ("procedure", "reference"):
         score += 4.0 * len(named) + 6.0 * len(subject & extra)
+        # Break ties in favour of a matching document and a specific section.
+        # Neighbouring sections cannot satisfy the passage requirements above.
+        if common and words - title:
+            score += 0.1 * min(8, len(words & tokens(norm(a["_body"]))))
+            if heading != label:
+                score += 1.0
         # Reward a matching section heading even if part of it repeats the page title.
         score += 4.0 * len(subject & named)
         if not extra and named:
@@ -212,7 +227,16 @@ def _score(p, query, words, banned, focused, direction):
     if role == direction:
         score += 12.0
     if role == "reference" and not _SOURCE.search(query) and direction != "reference":
-        score -= 18.0
+        score -= 28.0 if direction == "procedure" else 18.0
+    if role == "procedure" and common:
+        if re.search(r"先|开工|准备|动手前", query) and re.search(r"开发输入|准备|开工前", heading):
+            score += 16.0
+        if re.search(r"命名|文件名|前缀|后缀|开头", query) and "命名" in heading:
+            score += 16.0
+        if re.search(r"同步|交付|交接|上传", query) and re.search(r"交付|交接", heading):
+            score += 8.0
+        if re.search(r"屏幕|界面|颜色", query) and re.search(r"界面|显示", heading):
+            score += 8.0
     if contains(query, label):
         score += 22.0
     if subject and len(heading) >= 2 and contains(query, heading):
@@ -224,12 +248,64 @@ def _score(p, query, words, banned, focused, direction):
     return score
 
 
-def _matches(candidates, body, available):
-    """Resolve identities before status filtering, so a filter cannot pick another test."""
-    # Removing a filter must not discard a following positive subject.
-    raw, *negative = _EXCLUDE.split(_NOT_PRIORITY.sub(" ", body.q))
+def _clauses(q):
+    raw, *negative = _EXCLUDE.split(_NOT_PRIORITY.sub(" ", q))
+    # In "not X, check Y" the positive subject follows the exclusion.
+    if not raw.strip() and negative:
+        parts = re.split(r"而是|[，,；;。]", negative[0], maxsplit=1)
+        if len(parts) == 2 and parts[1].strip():
+            negative[0], raw = parts
     negative.extend(_NOT.findall(raw))
     raw = _NOT.sub("", raw)
+    return raw, negative
+
+
+def _matching_features(candidates, targets, matched, query):
+    """Match an interface being exercised on a specific named component."""
+    required = {s for s in _IDENTIFIER.findall(query) if not any(contains(k, s) for k in matched)}
+    if not required:
+        return targets
+    others = set()
+    for a in candidates:
+        if a["role"] != "test":
+            continue
+        text = norm(a["_body"])
+        if not all(contains(text, term) for term in required):
+            continue
+        if a["asset_id"] in targets:
+            return targets
+        if any(contains(text, label) for label in matched):
+            others.add(a["asset_id"])
+    return others or targets
+
+
+def _ask_scope(raw, rows):
+    """Keep visible options, but never silently choose an unstated variant."""
+    uncertain = _UNCERTAIN.search(raw)
+    if uncertain and re.search(r"哪一?版|版次|版本|修订", raw):
+        return "请补充产品型号和硬件或固件版次，再核对对应版本的要求。"
+    if "还是" in raw and re.search(r"版本号|版本格式", raw):
+        return "请补充交付对象和固件类型，例如内部测试版或正式发布版。"
+    distinct = {p.asset["asset_id"] for _, p in rows}
+    if len(distinct) > 1:
+        if uncertain and rows[0][1].asset["role"] == "chip":
+            return "请补充芯片完整型号或丝印。接口相同的器件可能使用不同的手册。"
+        if uncertain and re.search("屏种|屏幕|坏点|显示屏", raw):
+            return "请补充显示屏类型或型号，再核对对应的显示测试要求。"
+        if uncertain and re.search("无线|通信|通讯|拉距", raw):
+            return "请补充通信方式和工作模式，再核对测试距离或通信条件。"
+        if uncertain and re.search("哪[类个种]|型号|对象|产品|类型|范围", raw):
+            return "请补充产品类别和被测功能，以便选取适用的测试条款。"
+        if "唤醒" in raw and re.search(r"什么动作|哪个动作|怎么(?:叫醒|唤醒)|什么方式", raw):
+            return "请指定唤醒来源，例如按键、触摸、定时器或传感器。"
+    if uncertain and len(rows) > 1 and re.search("产品类型|产品分类|产品类别", raw):
+        return "请指定产品类别，核对该类别对应的流程和判定要求。"
+    return None
+
+
+def _matches(candidates, body, available):
+    """Resolve identities before status filtering, so a filter cannot pick another test."""
+    raw, negative = _clauses(body.q)
     query = norm(raw)
     words = tokens(query)
     condition, status, flags = _criteria(body, raw)
@@ -267,7 +343,12 @@ def _matches(candidates, body, available):
     matched = {} if exact else _names(available, query, raw)
     targets = set().union(*matched.values())
     chip_ids = {a["asset_id"] for a in available if a["role"] == "chip"}
-    if targets & chip_ids and not condition and direction not in ("procedure", "reference"):
+    if not condition and direction == "chip" and terms.direction(raw) == "chip":
+        # Component catalogues and test families can share a display or
+        # interface name. A technology is not itself a chip identifier.
+        targets &= chip_ids
+        matched = {name: ids & chip_ids for name, ids in matched.items() if ids & chip_ids}
+    elif targets & chip_ids and not condition and direction not in ("procedure", "reference"):
         targets &= chip_ids
         direction = "chip"
     elif doc and not condition:
@@ -281,6 +362,9 @@ def _matches(candidates, body, available):
         targets = set()
     elif targets:
         direction = "test"
+        # A component or signal in a test description can share the name of
+        # another feature. Prefer a test that actually mentions the hardware.
+        targets = _matching_features(candidates, targets, matched, query)
         remaining = query
         for label in matched:
             remaining = remaining.replace(label, " ")
@@ -295,13 +379,21 @@ def _matches(candidates, body, available):
             family_ids = {a["asset_id"] for a in available if a["family"] in families}
             # A named family can disambiguate a printed feature from a
             # procedure performed on another feature in that family.
-            targets = (targets & family_ids) or family_ids
+            if family_ids & targets:
+                targets &= family_ids
+            elif any(
+                re.search(
+                    r"(?:^|[\s、，,]|分类)" + re.escape(norm(f)) + r"(?:类|分类|范围|\s|$)", query
+                )
+                for f in families
+            ):
+                targets = family_ids
     # A file mentioned in the entry can use a family name distinct from the
     # chip. Only use those names for questions about the attachment itself.
     if (
         direction == "chip"
         and not targets
-        and _IDENTIFIER.search(query)
+        and set(_IDENTIFIER.findall(query)) - _BUS_NAMES
         and not re.search(r"文件|入库|附件|文档|手册原件|下载|收录", raw)
     ):
         return [], "insufficient_evidence", "没有匹配完整型号的芯片条目。"
@@ -399,6 +491,9 @@ def _matches(candidates, body, available):
         if not _MULTIPLE.search(query):
             ranked = []
         return ranked, "insufficient_evidence", "未能核对问题中的全部型号、版本或条件。"
+    ask = _ask_scope(raw, ranked)
+    if ask:
+        return ranked, "ambiguous", ask
     return ranked, "found", None
 
 

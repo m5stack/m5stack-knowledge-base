@@ -15,6 +15,8 @@
 | 查看文档数、条款数与可用分类 | `{"mode":"catalog","collections":["embedded-handbook"]}` |
 
 - 审核状态沿用原站测试分类的标记。`confirmed` 表示已确认，`review` 表示待确认，`unreviewed` 表示待核对。后两种必须提示复核。重点标记属于单条测试项，`false` 只取非重点，省略时不限制。条件冲突时不能自行改查相反条件。
+- 数值筛选核对同一段中的明确数值和单位。例如 `5 ms` 可匹配 `0.005 秒`，不会用另一条测试的电压、时间或重点标记拼接成结论。请按原文判断上下限、工作模式、误差和适用版本。检索结果不能证明某台产品已经通过测试。
+- 如果 `outcome="ambiguous"`，将 `clarification` 中的问题转给用户，补全型号、硬件版次、测试来源或交付阶段再查。即使有候选条款，也不能直接拿第一条作答。遇到 `insufficient_evidence` 应说明缺少什么依据。
 - `criteria={}` 表示限定测试条款，保留全部状态。它只用于当前正文查询。指定集合时只填 `embedded-handbook`。不要和文件、规格事实或历史回读混用。返回的 `total` 可能大于所取条数。按 `catalog.facets.family` 分组，把具体值传给 `filters.family`，核对各组总数。跨组汇总前检查目录和索引版本。
 - 查看每条 `results[].citation` 中的 `doc_id`、`revision`、`asset_id`、`sha256`、`line_start` 与 `line_end`，连同 `handbook.test_id`、`handbook.status`、`handbook.important` 引用。条款顺序和简称都可能重复或变化。使用 `context_chars` 或按引用[回读原文](AGENT-SETUP.md)，别把相邻条款当成该项的条件。
 - 芯片记录里的 `handbook.manuals` 说明待补、型号不符、待复核或复用情况。只有看到 `handbook.attachments` 的具体绑定才可按授权取件。复用手册时保留目标集合和原件身份，`alias=true` 表示原站导出文件与库中原件字节不同。下载后检查目标摘要。附图若标为截断，请核对完整操作步骤。
