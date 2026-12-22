@@ -102,6 +102,14 @@ def test_apply_filters_before_download_and_keep_order(store, admin, tmp_path, mo
             assert http.get(doc["links"]["original"]).content == circuit
         for q in [
             request + "，只要 v1.3",
+            request + "，只要 v1.3，它支持哪些开发平台？",
+            request + "，只要 v1.3，明天要用",
+            request + "，只接受 V1.3",
+            request + "，我只需要 V1.3",
+            request + "，不要 v1.2 这个版本",
+            request + "，V1.3以上",
+            request + "，硬件版本只能是 v8.9.7",
+            request + "。不要旧版本。只要 v8.9.7",
             request + "，只要 v1.2，必须是 v2.1",
             request + "，不要 v1.2 版",
             request + "，不要 T1 的",
@@ -120,3 +128,6 @@ def test_apply_filters_before_download_and_keep_order(store, admin, tmp_path, mo
         [image] = ask(http, q="给我 Point 产品相册，只要第二张，不要其他图。")["files"]["results"]
         assert http.get(image["links"]["original"]).content == fixtures.png(2)
         assert ask(http, q=request + "，它支持哪些开发平台？")["files"]["results"]
+        paired = ask(http, q=request + "，只要 v1.2，它支持哪些开发平台？")
+        assert paired["files"]["results"][0]["version"] == "v1.2"
+        assert "index_generation" in paired and paired["retrieval"]["reason"] != "files"

@@ -780,6 +780,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         return {
             "outcome": "not_found",
             "resolved_filters": original_query.filters,
+            "clarification": "文件条件冲突或无法完整识别，请指定明确的型号、版本和文件格式。",
             "results": [],
             "total": 0,
             "next_cursor": cursor,

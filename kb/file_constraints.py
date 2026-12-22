@@ -16,7 +16,7 @@ _FILE = re.compile(
     _FLAGS,
 )
 _PREFIX = re.compile(
-    r"^(?:只(?:需要|要|限)|仅(?:要|限|需|允许)|必须(?:是|为)?|限于|版本为|"
+    r"^(?:我?(?:只(?:需要|要|限|能是|接受)|仅(?:要|限|需|允许))|必须(?:是|为)?|限于|版本为|帮我找|"
     r"only\s+|(?:must be|require|requires|required)\s+)",
     _FLAGS,
 )
@@ -34,12 +34,27 @@ _EXT = re.compile(
 )
 _VERSION = re.compile(
     r"(?:(硬件|hw|hardware)\s*)?(?:(?:版本|版次|version|rev(?:ision)?)\s*[:：=]?\s*)?"
-    r"(v?[0-9]+(?:\.[0-9]+){0,7})\s*(?:版本?|版次)?",
+    r"(v?[0-9]+(?:\.[0-9]+){0,7})\s*(?:这(?:一|个))?(?:版本?|版次)?",
     _FLAGS,
 )
-_SKU = re.compile(r"(sku\s*[:：#=]?\s*)?([a-z][a-z0-9]*(?:[.+-][a-z0-9]+)*)", _FLAGS)
+_SKU = re.compile(r"(sku\s*(?:必须是|只能是|[:：#=])?\s*)?([a-z][a-z0-9]*(?:[.+-][a-z0-9]+)*)", _FLAGS)
 _ORDINAL = re.compile(
     r"第\s*[0-9零〇一二三四五六七八九十两]+\s*张|(?:the\s+)?(first|second|third|fourth|fifth)(?:\s+one)?",
+    _FLAGS,
+)
+
+
+# Unknown ranges and compound restrictions must never get detached as an
+# independent question. Only a completely recognized condition enables a file.
+_LIMIT = re.compile(
+    r"只(?:能|要|限|需|接受)|仅(?:限|要|需)|必须|排除|不接受|需要的是|如果|型号(?:必须|只|是|为|不|[:：])|版本|硬件版|"
+    r"不要\s*(?!主板|底板|底座|附件)|(?<![a-z0-9])v[0-9]+\.[0-9]|"
+    r"\b(?:sku|version|require|except|excluding|only)\b",
+    _FLAGS,
+)
+_QUESTION = re.compile(
+    r"为什么|如何|怎么|多少|什么|是否|哪个|支持|多大|哪些|"
+    r"\b(?:how|when|where|what|which|why|does|supports?)\b",
     _FLAGS,
 )
 
@@ -80,6 +95,7 @@ class Conditions:
     include: dict
     exclude: list
     conflict: bool
+    question: str | None = None
 
     def bind(self, query):
         filters = catalog._validate(query.filters)
@@ -130,6 +146,18 @@ def parse(q):
         else:
             conflict |= key in include and not catalog._equal(key, include[key], value)
             include[key] = value
-    if not (include or exclude or positions) or len(rest) != 1 or not _FILE.search(rest[0]):
+    targets = [p for p in rest if _FILE.search(p)]
+    if len(targets) != 1:
         return None
-    return Conditions(" ".join([rest[0], *positions]), include, exclude, conflict)
+    [target] = targets
+    remaining = [p for p in rest if p != target]
+    if not (include or exclude or positions):
+        if not any(_LIMIT.search(p) and not _QUESTION.search(p) for p in remaining):
+            return None
+        conflict = True
+    question = None
+    if len(remaining) == 1 and _QUESTION.search(remaining[0]) and not _LIMIT.search(remaining[0]):
+        question = remaining[0]
+    elif remaining:
+        conflict = True
+    return Conditions(" ".join([target, *positions]), include, exclude, conflict, question)

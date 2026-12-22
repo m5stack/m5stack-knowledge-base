@@ -69,6 +69,9 @@ _REFERENCE = re.compile(
     r"(?:please\s+)?(?:according to|based on|consult|refer to|check|using)\b)",
     re.IGNORECASE | re.ASCII,
 )
+_REFERS_BACK = re.compile(
+    r"^(?:它|该(?:设备|产品|板)|这[块台款个]|(?:does|can) it\b)", re.ASCII | re.IGNORECASE
+)
 _MANUAL = re.compile(
     r"(?:手册或数据手册|数据手册|手册|规格书|(?:the |its )?(?:datasheet|manual))", re.IGNORECASE
 )
@@ -326,7 +329,7 @@ def _separate(store, db, user, body):
     if not target:
         return None
     keys = requested_keys(question, "")
-    if keys and not knowledge.UNRESOLVED_TARGET.search(question):
+    if (keys or _REFERS_BACK.match(question)) and not knowledge.UNRESOLVED_TARGET.search(question):
         question = _inherit(store, db, user, body, "search", question, file)
         if not question:
             return None
@@ -377,7 +380,14 @@ def _plan(store, db, user, body):
             and not portal.procedure(q)
             and not uiflow.explicit(q)
         ):
-            return None, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
+            extra = conditions.question if search and scope <= search else None
+            if (
+                extra
+                and (requested_keys(extra, "") or _REFERS_BACK.match(extra))
+                and not knowledge.UNRESOLVED_TARGET.search(extra)
+            ):
+                extra = _inherit(store, db, user, body, "search", extra, conditions.target)
+            return extra, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
         if (
             (not scope or scope <= readable)
             and handbook_terms.files_only(scope or readable, body)
