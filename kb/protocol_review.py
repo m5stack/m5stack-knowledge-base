@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from itertools import pairwise
 
+from . import protocol_checks, protocols
 from . import protocol_passages as pp
-from . import protocols
 from .parsers_facts import fold
+from .protocol_checks import Notice
 
 _FLAGS = re.IGNORECASE | re.ASCII
 _ADDRESS = re.compile(r"\b0x[0-9a-f]{1,8}\b", _FLAGS)
@@ -43,14 +43,6 @@ _NEGATION = re.compile(r"不要|不能|不建议|不应|不可|不必|无需|禁
 _ACTION = re.compile(r"(设置|获取|读取|写入)([\u3400-\u9fff]{2,24})\s*[-–—:]\s*cmd\b", _FLAGS)
 _FIELD_TITLE = re.compile(r"^\d+[.、]\s*([a-z]\w{1,30}):?\s+([\u3400-\u9fff]{2,24})", _FLAGS)
 _TIMING = re.compile(r"(\d+)\s*[-~–—]\s*(\d+)\s*\(\s*(\d+)\s*(ms|s)\s*[-~–—]\s*(\d+)\s*\4\s*\)")
-
-
-@dataclass(frozen=True)
-class Notice:
-    outcome: str
-    reason: str
-    detail: str
-    rows: tuple
 
 
 def _order(text, selected):
@@ -269,9 +261,18 @@ def _hardware_limit(text, row, addresses):
             "文档没有填写固定的固件版本号，列出的是读回版本的寄存器。",
             (row,),
         )
-    for line in re.split(r"[。；;\n]", fold(row.row["snippet"])):
-        if not _relevant(text, line, addresses):
-            continue
+    for sentence in re.split(r"[。\n]", fold(row.row["snippet"])):
+        # Do not detach a warning after a semicolon from its only address.
+        # With two addresses each clause has to stand on its own.
+        parts = re.split(r"[；;]", sentence) if len(set(_ADDRESS.findall(sentence))) > 1 else [sentence]
+        for line in parts:
+            if problem := _hardware_statement(text, line, addresses, row):
+                return problem
+    return None
+
+
+def _hardware_statement(text, line, addresses, row):
+    if _relevant(text, line, addresses):
         if (
             re.search(r"成功|没写|没有写|写进去|写入失败", text)
             and addresses
@@ -330,6 +331,7 @@ def review(text, rows, selected):
         or _parameter(text, rows)
         or _access_sequence(text, rows)
         or _parameter_interval(text, rows)
+        or protocol_checks.inspect(text, rows, primary)
     ):
         return problem
     addresses = set(_ADDRESS.findall(text))

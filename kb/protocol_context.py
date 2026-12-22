@@ -13,7 +13,7 @@ _FLAGS = re.ASCII | re.IGNORECASE
 _SKIP = re.compile(
     r"产品页|英文|日文|说明书|手册|教程|脚本|下载|安装|附件|原图|源码|引脚定义|接线|链接|原理|购买|"
     r"开发板|套件清单|供电|订购|资料包|包装|产品(介绍|参数|规格)|目录|命令词|开发环境|测试(方法|标准|规范)|"
-    r"接入指南|管理员|密钥|密码|代理|服务|示例|\.md\b|\.pdf\b|"
+    r"接入指南|管理员|密钥|密码|代理|服务(?!器地址)|示例|\.md\b|\.pdf\b|"
     r"\b(?:micropython|arduino|idf|sdk|mcp|api|tutorial|example|sample|datasheet|download|python)\b",
     _FLAGS,
 )
@@ -21,6 +21,8 @@ _CUE = re.compile(
     r"0x[\da-f]+|at\+|(?:读写|寄存器|时序|低字节|高字节|字节|帧|缓冲区?|应答|回包|串口|通信失败|"
     r"轮询|通讯失败|唤醒|休眠|清零|上报|位宽|中断|波特率|空字符|连续读|连读|按键状态|"
     r"限速|读到|读回|回读|掉电|断电|重启|占空比|切回|符号键|像素|滚动字幕|灯闪|双击间隔|软启停|"
+    r"就读|状态回|回车|换行|转向|方向写|阈值|数据有效|有效标志|判断.{1,10}有效|默认地址|地址会|解码|"
+    r"参数写|错误码|触发状态|(?:加热|通道).{0,15}数据|\b[0-9a-f]{2}\s+[0-9a-f]{2}\b|"
     r"(?:写到|写哪|写入|读哪|要读|要写|怎么读|怎么写|写.{0,12}=|参数表|最高位|最低位|长按|短按)|"
     r"校验|定时器|(?:修改|更改|保存|写入|改|配置|设置).{0,12}地址|[78]\s*位.{0,9}地址|"
     r"地址.{0,14}(?:保存|重启|改|配置|设置|写入)|数据格式|触发|返回|清除|触发标志|置\s*[01]|"
@@ -86,7 +88,13 @@ def possible(text):
         len(text) <= 512
         and _CUE.search(text)
         and _NATURAL.search(text)
-        and not (_SKIP.search(text) or protocols._OTHER.search(text))
+        and not (
+            _SKIP.search(text)
+            or re.search(r"芯片.{0,5}型号|采用.*芯片|音频解码芯片", text)
+            or protocols._OTHER.search(
+                text.replace("服务器地址", "地址") if "AT+" in text.upper() else text
+            )
+        )
     )
 
 
@@ -108,7 +116,9 @@ def _specific(rest):
         return False
     if _TYPED.search(text) or _DECLARATION.match(text):
         return False
-    if len(set(command_tables._IDENTIFIER.findall(text))) > 1:
+    if len(set(command_tables._IDENTIFIER.findall(text))) > 1 and not re.search(
+        r"还是|必须|是否.{0,14}或", text
+    ):
         return False
     if text.isascii() and not re.search(
         r"0x|at\+|register|interrupt|byte|frame|after|before|when|\bif\b|cmd|opcode|payload", text
@@ -146,6 +156,8 @@ def _command_scope(rows, commands, text):
         own = [p for p in own if all(pattern.search(p.row["snippet"]) for pattern in checks)]
         if not own:
             return []
+    if "生效" in text and "服务器地址" in text and any("生效" in p.row["snippet"] for p in own):
+        return own
     foreign = [
         p for p in rows if not p.literal & commands and any(w.startswith("at+") for w in p.literal)
     ]
@@ -254,6 +266,10 @@ def _anchors(rows, text):
         any(not w.startswith("=") and not w.isdigit() for w in shared)
         or {"=address", "=change"} <= shared
         or {"=rgb", "=mode"} <= shared
+        or {"=write", "=byte", "控制"} <= (terms & printed)
+        or {"=address", "=default"} <= (terms & printed)
+        or {"i2c", "=read", "=status"} <= (terms & printed)
+        or ("=direction" in shared and "时针" in text)
     ):
         return []
     return rows
@@ -279,6 +295,37 @@ def _observations(rest):
     return rest, ""
 
 
+def _mode_definition(text, available, selected):
+    """A named prerequisite may be enumerated only by the paired mode command."""
+    if not re.search(r"(?:切到|切成|需要|换到|几号|哪个|哪种).{0,7}模式", text):
+        return
+    for index, p in enumerate(selected[:4]):
+        if not p.command or "模式不匹配" not in p.row["snippet"]:
+            continue
+        name = re.search(r"需要(?:配置|设置)([\u3400-\u9fff]{2,12}模式)", p.row["snippet"])
+        if not name:
+            continue
+        matches = []
+        for target in available:
+            if not target.command or target.command == p.command:
+                continue
+            if target.row["scope"].partition(" › ")[0] != p.row["scope"].partition(" › ")[0]:
+                continue
+            if not re.search(r"(?:设置|获取|读取).{0,15}模式", target.row["scope"]):
+                continue
+            if match := re.search(
+                rf"^-\s*(\d+)\s*[:：]\s*{re.escape(name[1])}\s*$", target.row["snippet"], re.MULTILINE
+            ):
+                matches.append((match[1], target))
+        if matches and len({v for v, _ in matches}) == 1:
+            linked = matches[0][1]
+            if linked not in selected:
+                linked.score = p.score * 0.9
+                selected.insert(index + 1, linked)
+                del selected[12:]
+        return
+
+
 def lookup(store, current, body):
     target = protocol_identity.resolve(current, body.q)
     if not target or not _specific(target.rest) or len(target.assets) > 6:
@@ -297,7 +344,8 @@ def lookup(store, current, body):
         rest += "".join(" " + m[0] for m, _ in protocol_identity._buses(body.q) if not m["port"])
     with store.connect(index=True) as db:
         for asset in assets:
-            rows = pp._parts(db, asset, sample=sample)
+            available = pp._parts(db, asset, sample=sample)
+            rows = available
             if sample and any(r.cells and r.cells[0] == sample and "返回值" in r.context for r in rows):
                 rows = [r for r in rows if not protocol_review.reserved(r, {sample})]
             rows = _anchors(rows, rest)
@@ -308,8 +356,10 @@ def lookup(store, current, body):
                 # A label in a glossary or another table is weaker than an
                 # exact register or the declared Cmd in the same ancestor.
                 selected.sort(key=lambda r: not (r.literal & codes or r.command in codes))
+                if not (_VERSION.search(rest) or pp._CMD.search(rest) or _PORT.search(rest)):
+                    _mode_definition(rest, available, selected)
             if selected:
-                if not target.clarify and (problem := protocol_review.review(rest, rows, selected)):
+                if len(assets) == 1 and (problem := protocol_review.review(rest, rows, selected)):
                     must = list(problem.rows)
                     selected = must + [p for p in selected if p not in must]
                 groups.append((asset, selected))
@@ -343,7 +393,13 @@ def lookup(store, current, body):
         result.update(
             outcome=problem.outcome, protocol_review=problem.reason, clarification=problem.detail
         )
-    if target.clarify:
+    scoped = bool(target.title_product and not body.filters)
+    compared = target.comparison and len(groups) == len(assets) and body.limit >= len(assets)
+    if scoped:
+        filters["product"] = target.title_product
+    if target.clarify and problem and not scoped:
+        result["clarification"] = "请先确认候选协议的型号和版本。" + result["clarification"]
+    elif target.clarify and not (scoped or compared):
         result.update(
             outcome="ambiguous",
             clarification="请确认完整型号、硬件版本、芯片或总线。不同协议里的设置不能互用。",

@@ -21,6 +21,8 @@ class Target:
     rest: str
     filters: dict
     clarify: bool = False
+    title_product: str = ""
+    comparison: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +55,8 @@ _JOIN = re.compile(r"和|与|或|还是|及|、|对比|[,，&]|\b(?:and|or|vs)\b
 _CHOICE = r"(?:或者?|还是|\bor\b)"
 _SCANNER = re.compile(r"(?:扫码|读码|二维码|条形?码)(?:识读|扫描)?(?:模块|模组|单元|设备|器|枪|头)")
 _SCAN_TITLE = re.compile(r"二维码|条形?码|扫码|(?<!\w)qr[ -]?code\d*\b", _FLAGS)
+_FINGER_TITLE = re.compile(r"指纹|\bfinger(?:print)?\d*\b", _FLAGS)
+_MODULE_FEATURE = re.compile(r"\b(?P<size>\d+\.\d+)\s*(?:的)?\s*继电器模块", _FLAGS)
 _BUS = re.compile(
     r"(?<![\w.+-])(?P<bus>i[23i]c|uart|串口|at|esp[-_ ]?now|can(?:-?fd)?|spi|rs-?(?:232|422|485)|i2s|modbus)"
     r"(?P<port>\d+)?(?![\w+-]|\.\w)",
@@ -141,6 +145,18 @@ def _mentions(rows, text):
             owner = _Owner(row["asset_id"], name, tuple(catalog._skus(source)))
             for spelling in _forms(name, phrases):
                 names[spelling].add(owner)
+            if name.endswith(" Keyboard"):
+                names[_text(name[:-8] + "键盘").casefold()].add(owner)
+                names[_text(name[:-9] + "键盘").casefold()].add(owner)
+            if (
+                name.startswith("Module")
+                and (abbrev := _PREFIX.sub("", name)) != name
+                and re.fullmatch(r"[A-Z0-9]{3,12}", abbrev)
+            ):
+                for spacer in ("", " "):
+                    brief[abbrev.casefold() + spacer + "模块"].add(owner)
+            if name.startswith("Atomic ") and name.endswith(" Base"):
+                brief[_text(name[:-5]).casefold()].add(owner)
             for code in owner.skus:
                 codes[_text(code).casefold()].add(owner)
             # Allow a complete model with the series at the end in a
@@ -195,6 +211,10 @@ def _buses(text, *, title=False):
                 continue
             # Reporting lack of a physical connection does not select a bus.
             if re.search(r"(?:没(?:有)?|未|不曾)(?:连(?:接)?|接入|打开)\s*$", text[: match.start()]):
+                continue
+            if re.search(r"(?:下游接|接上|外接)\s*$", text[: match.start()]) and re.match(
+                r"\s*(?:从机|设备|就读|就写)", text[match.end() :]
+            ):
                 continue
             if re.search(
                 r"(?:\b(?:set|get|read|write|change)\s+|(?:连接|下游|外接)设备的?\s*)$",
@@ -256,6 +276,7 @@ def _parts(rows, owners, rest):
         lead, tail = rest[: token.start()], rest[token.end() :]
         if (
             _FIELD.search(lead)
+            or (_BUS.fullmatch(code) and re.search(r"(?:接上|外接)\s*$", lead))
             or _SIGNAL.fullmatch(code)
             or re.fullmatch(_VERSION, code)
             or _FIRMWARE.match(tail)
@@ -393,6 +414,45 @@ def _variants(rows, name):
                 yield _Owner(key, product, tuple(catalog._skus(source)))
 
 
+def _title_product(rows, hits, owners, text):
+    """The entire published suffix, with only the form factor omitted.
+
+    A contextual excerpt can display this exact candidate name. A shortened
+    revision, derived alias or shared source still needs an explicit choice.
+    """
+    if (
+        len(owners) != 1
+        or len(hits) != 1
+        or hits[0].kind != "brief"
+        or len(hits[0].owners) != 1
+        or _NO_MODEL.search(text)
+        or _FORM_CHOICE.search(text)
+    ):
+        return ""
+    owner = next(iter(owners))
+    row = rows[owner.asset_id]
+    if row.get("protocol_sources") or row.get("hardware_version"):
+        return ""
+    name = _text(owner.product)
+    subject = re.sub(r"\([a-zA-Z]{4,24}\)$", "", _subject(row)).strip()
+    if subject.casefold() != name.casefold() or any(_variants(rows, name.casefold())):
+        return ""
+    label = _PREFIX.sub("", name).casefold()
+    return owner.product if label == hits[0].label and label != name.casefold() else ""
+
+
+def _comparison(hits, owners, text):
+    """Only compare explicitly requested subjects if both bindings survived."""
+    return bool(
+        len(hits) == 2
+        and len(owners) == 2
+        and hits[0].owners.isdisjoint(hits[1].owners)
+        and all(len(hit.owners & owners) == 1 for hit in hits)
+        and not re.search(r"还是|或者?|没确认|记不清|不知道|不确定", text)
+        and re.search(r"对比|分别|两版各|也一样|会打架|会冲突|各自", text)
+    )
+
+
 def resolve(assets, q: str) -> Target | None:
     """Resolve only the authorized, filtered, current protocol documents supplied."""
     if not isinstance(q, str) or not 1 <= len(q) <= 2048:
@@ -410,6 +470,13 @@ def resolve(assets, q: str) -> Target | None:
     hits = [h for h in mentions if h.kind != "brief"]
     clarify = False
     if hits:
+        if len(mentions) > len(hits) and any(
+            re.search(
+                r"和|与|或|还是|对比|一样|也|同时", text[a.end : b.start] + text[b.end : b.end + 16]
+            )
+            for a, b in pairwise(mentions)
+        ):
+            hits = mentions
         owners, hits, clarify = _hosts(rows, hits, text)
         if len(hits) == 1 and hits[0].kind == "name" and _NO_MODEL.search(text):
             owners |= set(_variants(rows, hits[0].label))
@@ -427,6 +494,21 @@ def resolve(assets, q: str) -> Target | None:
             _Owner(k, "", ()) for k, row in rows.items() if _SCAN_TITLE.search(row.get("title", ""))
         }
         clarify = True
+    elif re.search(r"指纹\s*(?:unit\b|模块|模组|识别器)", text, _FLAGS):
+        owners = {
+            _Owner(k, "", ()) for k, row in rows.items() if _FINGER_TITLE.search(row.get("title", ""))
+        }
+        clarify = True
+        text = re.sub(r"指纹\s*unit\b", "指纹", text, flags=_FLAGS)
+    elif equipment := _MODULE_FEATURE.search(text):
+        owners = {
+            _Owner(k, "", ())
+            for k, row in rows.items()
+            if re.search(
+                rf"\bmodule{re.escape(equipment['size'])}\s+\d+relay\b", row.get("title", ""), _FLAGS
+            )
+        }
+        clarify = True
     else:
         return None
     if not owners or any(
@@ -437,6 +519,15 @@ def resolve(assets, q: str) -> Target | None:
     clarify |= versions
     rest = catalog._without(text, [(h.start, h.end, h.label) for h in hits if h.kind != "chip"])
     rest = catalog._BRAND.sub(" ", _without_metadata(rest))
+    if clarify and len(hits) > 1:
+        # A processor printed as a parenthetical qualifier of one model
+        # isn't a required keyword in the other model's document.
+        for hit in hits:
+            for o in hit.owners & owners:
+                heading = _text(rows[o.asset_id].get("title"))
+                for label in re.findall(r"\(([A-Za-z]{4,24})\)", heading):
+                    if re.match(rf"\s*的?\s*{re.escape(label)}\b", text[hit.end :], _FLAGS):
+                        rest = re.sub(rf"\b{re.escape(label)}\b", " ", rest, flags=_FLAGS)
     if choice := _FORM_CHOICE.search(rest):
         series = {choice[1].casefold(), choice[2].casefold()}
         owners = {o for o in owners if o.product.split(" ")[0].casefold() in series}
@@ -471,4 +562,11 @@ def resolve(assets, q: str) -> Target | None:
             filters["sku"] = next(c for o in owners for c in o.skus if _text(c).casefold() in codes)
     chosen = tuple(rows[k] for k in sorted({o.asset_id for o in owners}))
     rest = " ".join(re.sub(r"\(\s*\)", " ", rest).split())
-    return Target(chosen, rest, filters, clarify or len(owners) > 1)
+    return Target(
+        chosen,
+        rest,
+        filters,
+        clarify or len(owners) > 1,
+        _title_product(rows, hits, owners, text),
+        _comparison(hits, owners, text),
+    )

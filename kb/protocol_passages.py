@@ -71,11 +71,11 @@ _GROUPS = (
     ("single", "单路", "单个"),
     ("multiple", "多路", "多个", "全部", "所有", "各通道"),
     ("reset", "复位", "重置"),
-    ("save", "保存", "存储", "掉电"),
+    ("save", "保存", "存储", "掉电", "记住", "保留设置"),
     ("off", "关闭", "关掉", "禁用"),
     ("on", "开启", "打开", "使能"),
     ("address", "地址"),
-    ("default", "默认"),
+    ("default", "默认", "出厂"),
     ("speed", "速度"),
     ("current", "电流"),
     ("led", "灯珠"),
@@ -111,7 +111,14 @@ _GROUPS = (
     ("pixel", "像素"),
     ("interval", "间隔"),
     ("event", "事件"),
+    ("temperature", "温度", "温湿度"),
+    ("host", "主机", "主控"),
+    ("external", "外部", "主控"),
+    ("internal", "内部", "另一个"),
+    ("bps", "串口参数"),
+    ("precondition", "否则", "必须先", "之前必须", "漏了", "少了哪"),
     ("frequency", "频率"),
+    ("direction", "转向", "方向"),
     ("restart", "重启", "上电", "断电"),
     ("switch", "切换", "切回"),
     ("convert", "换算"),
@@ -135,6 +142,16 @@ def _terms(text):
     text = fold(text).replace("‑", "-")
     tokens = {_ALIASES[w] for w in _PATTERNS.findall(text)}
     tokens.update("#btn" + b for b in buttons(text))
+    if "主控" in text:
+        tokens.add("=host")
+    if "波特率" in text:
+        tokens.add("=bps")
+    if "温湿度" in text:
+        tokens.add("温度")
+    if re.search(r"\d+\s*(?:[km]?hz)\b", text, re.ASCII):
+        tokens.add("=frequency")
+    if re.search(r"一路.{1,24}另一路|分别设|独立设|各自设", text):
+        tokens.add("=multiple")
     if "帧" in text:
         tokens.add("=frame")
     if "灯色" in text:
@@ -320,6 +337,8 @@ def _strength(term):
         return 7.0
     if term in {"=enter", "=formula", "=equals", "=lock", "=flash_led"}:
         return 2.5
+    if term in {"=bps", "=precondition"}:
+        return 1.7
     if term.startswith("="):
         return 0.85
     if term.isdigit():
@@ -413,6 +432,10 @@ def _rank(items, text):
         if _contained(snippet, interval_codes, values):
             item.score += 22.0
         if item.cells:
+            if {"=address", "=default"} <= primary and "=default" in _terms(item.cells[0]):
+                item.score += 12.0
+            if "=bps" in primary and "串口参数" in item.cells[0]:
+                item.score += 12.0 if not re.search(r"初次|连接|主控", text) else 26.0
             if bits and re.fullmatch(r"bit\s*[0-7]", item.cells[0]):
                 item.score += 8.0 if primary else 0
             if any(word in phrases and word not in _COMMON for word in item.cells[:2]):
@@ -443,6 +466,10 @@ def _rank(items, text):
             item.score *= 1.65
         if primary & {"=us", "=ma"} and _INTERVAL.search(snippet):
             item.score *= 1.6
+        if {"=multiple", "=frequency"} <= primary:
+            item.score *= 2.0
+        if {"=host", "=bps"} <= primary and re.search(r"初次|主控|连接|两种", text):
+            item.score *= 2
         if (
             item.section == item.row["line_start"]
             and "cmd" not in item.literal
@@ -462,6 +489,15 @@ def _rank(items, text):
 
     def gain(item):
         delta = total(coverage(item) - seen) * 0.55
+        if chosen and item.command:
+            first = chosen[0]
+            if (
+                first.cells
+                and first.cells[0] == item.command
+                and "指令" in first.context
+                and "=frame" in question
+            ):
+                delta += item.score * 0.6
         if (
             item.cells
             and bits
