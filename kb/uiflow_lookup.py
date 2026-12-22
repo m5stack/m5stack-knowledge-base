@@ -212,6 +212,123 @@ def _source(asset):
     )
 
 
+_QUALIFIED_CALL = r"(?P<method>[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+)(?:\(\))?(?![\w.])"
+_FIELD = r"(?P<field>[a-z]\w{0,47})(?!\w)"
+_ASK_RANGE = re.compile(
+    _QUALIFIED_CALL
+    + r"\s*(?:的|中|里)?\s*(?:(?:支持|可以)?(?:把|将)|参数)?\s*"
+    + _FIELD
+    + r"\s*(?:参数)?\s*的?\s*"
+    r"(?:(?:取值|有效)?范围(?:是什么|是多少)?|最[大小]值(?:是多少)?|"
+    r"(?:最[多少])?(?:能不能|能否|能|可以?|允许|支持)?"
+    r"(?:填入?|传入?|写(?:入|成)?|设(?:置)?[为成]|取|(?=哪些值|什么值))\s*"
+    r"(?:哪些值|什么值|多少|几|负数|[-+]?\d+)\s*吗?)",
+    re.ASCII,
+)
+_EN_RANGE = re.compile(
+    r"(?i:what is the (?:valid |allowed )?range (?:of|for) )"
+    + _FIELD
+    + r"(?i: (?:in|for|on) )"
+    + _QUALIFIED_CALL,
+    re.ASCII,
+)
+_NUMBER = r"(?:0x[0-9a-f]+|[-+]?\d+(?:\.\d+)?)"
+_RANGE = re.compile(
+    rf"({_NUMBER})\s*(?:~|到|至|to|\.\.|-|–)\s*({_NUMBER})|"
+    rf"\[\s*({_NUMBER})\s*,\s*({_NUMBER})\s*\]|"
+    rf"({_NUMBER}(?:\s*[,、]\s*{_NUMBER}){{2,}}(?:\s*,?\s*(?:or|and|或|和)\s*{_NUMBER})?)",
+    re.ASCII,
+)
+_PARAMETER = re.compile(
+    r"^-\s+(?:param:?(?:\s+\w+)?|Parameter)\s+(\w+)(?:\s*\([^)]+\))?\s*[:：]\s*(.+)", re.ASCII
+)
+
+
+def _bounds(text):
+    # Match printed numbers only. Never convert units or interpret a list
+    # as a continuous interval. The citation still shows the original line.
+    return tuple(
+        ("values", *re.findall(_NUMBER, values)) if values else (low or a, high or b)
+        for low, high, a, b, values in _RANGE.findall(fold(text))
+    )
+
+
+def parameter_bounds(db, assets, text):
+    """Prefer a declared argument's own printed range over examples or adjacent arguments."""
+    if "." not in text or len(text) > 180:
+        return None
+    text = " ".join(text.split()).rstrip("?。!").strip()
+    request = _ASK_RANGE.fullmatch(text) or _EN_RANGE.fullmatch(text)
+    if not request:
+        return None
+    method, field = request["method"], request["field"]
+    allowed = {
+        sid: a
+        for sid, a in assets.items()
+        if a.get("collection") == "uiflow2-docs" and a.get("role") == "api_reference"
+    }
+    missing = MethodFocus({}, "", {})
+    tokens = re.sub(r"[._]+", " ", method)
+    rows = db.execute(
+        """SELECT c.asset_id, c.heading, c.snippet, c.line_start FROM chunks_fts
+           JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e ON c.asset_id=e.asset_id
+           WHERE chunks_fts MATCH ? AND c.asset_id IN (SELECT value FROM json_each(?))
+             AND e.parser=? AND (c.snippet GLOB '### *' OR c.snippet GLOB '- *') LIMIT 129""",
+        (f'heading : "{tokens}"', json.dumps(list(allowed)), PARSER_VERSION),
+    ).fetchall()
+    if len(rows) > 128:
+        return missing
+    headings, sources, hits = {}, set(), {}
+    marked, ranges = set(), set()
+    declared = structured = False
+    signature = re.compile(rf"[(,]\s*\[?\*{{0,2}}{field}\s*(?=[:,=)\]])", re.ASCII)
+    for row in rows:
+        sid, heading = row["asset_id"], row["heading"]
+        label = _HEADING.match(heading)
+        if not label or f"{label[1]}.{label[2]}" != method:
+            continue
+        if row["snippet"].startswith("### "):
+            asset = allowed[sid]
+            if sid in headings:
+                return missing
+            headings[sid] = row["line_start"]
+            sources.add((_source(asset), row["line_start"]))
+            declared |= bool(signature.search(heading))
+        for line in row["snippet"].splitlines():
+            if not (param := _PARAMETER.match(line)):
+                continue
+            structured = True
+            if param[1] != field:
+                continue
+            if sid in marked or ("(" in heading and not signature.search(heading)):
+                return missing
+            marked.add(sid)
+            if bounds := _bounds(param[2]):
+                ranges.add(bounds)
+                hits[sid] = row["line_start"]
+    if (
+        len(sources) != 1
+        or len(ranges) > 1
+        or len({allowed[s].get("locale") for s in headings}) != len(headings)
+    ):
+        return missing
+    if not hits:
+        # A signature may document its constraints in prose. Preserve normal
+        # retrieval for that field, never substitute it for an unknown argument.
+        if marked and re.search("哪些值|什么值", text):
+            return None
+        return None if declared and not structured else missing
+    pages, ranked = {}, {}
+    for sid, line in hits.items():
+        if sid not in headings:
+            return missing
+        pages[sid] = allowed[sid]
+        translated = allowed[sid].get("locale") == "zh_CN"
+        ranked[sid, headings[sid]] = (True, translated)
+        ranked[sid, line] = (False, translated)
+    return MethodFocus(pages, method, ranked)
+
+
 def _targets(db, assets, text, exact=frozenset(), *, spelling=""):
     names = defaultdict(list)
     for name, start, end in _spans(text):

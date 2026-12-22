@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from kb import knowledge
+from kb import knowledge, uiflow, uiflow_lookup
 
 
 @pytest.fixture
@@ -96,3 +96,117 @@ def test_acronym_and_hardware_subterm_in_a_spaced_owner(index):
     result = search(index, [bus, page], "How do I read the voltage on ADC Probe?")
     assert result and {r["heading"] for r in result} == {"ADCProbe.get_voltage()"}
     assert not search(index, [page, bus], "Adc Probe 怎么读取电压？")
+
+
+CONFIG = """### `SignalProbe.route(port, delay=0)`
+
+Configure the port.
+
+- param int port: Select the output (1 to 4).
+
+- param int delay: Delay in milliseconds (0-200).
+
+```python
+SignalProbe.route(1, delay=10)
+```"""
+
+
+@pytest.mark.parametrize(
+    "question,line",
+    [
+        ("SignalProbe.route 的 port 参数取值范围是多少？", 7),
+        ("SignalProbe.route 里 delay 能不能填 0？", 9),
+        ("SignalProbe.route 支持把 port 写成 5 吗？", 7),
+        ("What is the valid range for delay in SignalProbe.route?", 9),
+    ],
+)
+def test_explicit_parameter_range_uses_the_field_not_an_example(index, question, line):
+    sibling = CONFIG.replace("route", "route_next")
+    page = add(index, "args", CONFIG + "\n\n" + sibling)
+    results = search(index, [page], question)
+    assert results and results[0]["citation"]["line_start"] == line
+    assert {r["citation"]["line_start"] for r in results} <= {3, line}
+    assert not search(index, [page], question.replace("SignalProbe", "SignalProbePro"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CONFIG.replace("(1 to 4)", ""),
+        CONFIG.replace("int port:", "int port_count:"),
+        CONFIG.replace("(port, delay=0)", "(slot, delay=0)"),
+        CONFIG + "\n\n- param int port: alternate port range 2 to 7.",
+        CONFIG + "\n\n" + CONFIG,
+    ],
+)
+def test_unproved_parameter_refuses_a_near_field_or_conflict(index, text):
+    page = add(index, "args", text)
+    assert not search(index, [page], "SignalProbe.route 的 port 取值范围是多少？")
+
+
+def test_unnamed_arguments_are_not_reconstructed(index):
+    page = add(index, "args", CONFIG)
+    assert not search(index, [page], "SignalProbe.route 的 priority 参数可以填哪些值？")
+    assert not search(index, [page], "SignalProbe.route 的 portid 参数最多能填几？")
+    direct = search(index, [page], "SignalProbe.route")
+    assert direct and direct[0]["citation"]["line_start"] == 3
+    for q in (
+        "SignalProbe.route 第一个参数范围是多少？",
+        "SignalProbe.route 的 port 设为 0 后怎么启动？",
+        "SignalProbe.route 的 port 和 delay 取值范围是多少？",
+        "SignalProbe.route 的 port 2",
+        "SignalProbe.route 的 port2",
+    ):
+        assert uiflow_lookup.parameter_bounds(index, {"args": page}, q) is None
+    assert not uiflow.explicit("UIFlow2 SignalProbe.route 第一个参数范围是多少？")
+
+
+def test_declared_parameter_can_lack_a_signature_but_not_an_owner(index):
+    page = add(index, "args", CONFIG.replace("(port, delay=0)", ""))
+    q = "SignalProbe.route 的 port 取值范围是多少？"
+    assert search(index, [page], q)[0]["citation"]["line_start"] == 7
+    assert not search(index, [page], q.replace("port", "port_id"))
+    assert not search(index, [dict(page, role="example")], q)
+    assert not search(index, [dict(page, indexed_revision=3)], q)
+    other = add(index, "other", CONFIG.replace("SignalProbe", "OtherSignal"))
+    assert not search(index, [other], q)
+
+
+def test_qualified_scope_never_combines_revisions_or_inherits_a_foreign_range(index):
+    en = add(index, "en", CONFIG, path_in_repo="probe.rst")
+    zh = add(
+        index,
+        "zh",
+        CONFIG.replace("1 to 4", "1 到 4").replace("0-200", "0~200"),
+        locale="zh_CN",
+        path_in_repo="probe.rst",
+    )
+    q = "SignalProbe.route 的 port 最多能填多少？"
+    found = search(index, [en, zh], q)
+    assert found and {r["citation"]["asset_id"] for r in found} == {"en", "zh"}
+    assert not search(index, [en, dict(zh, source_rev="other")], q)
+    assert not search(index, [en, dict(zh, path_in_repo="different.rst")], q)
+    disagree = add(
+        index, "conflict", CONFIG.replace("1 to 4", "2 到 5"), locale="zh_CN", path_in_repo="probe.rst"
+    )
+    assert not search(index, [en, disagree], q)
+    assert {r["citation"]["asset_id"] for r in search(index, [en], q)} == {"en"}
+
+
+def test_a_formal_parameter_and_a_prose_only_signature_are_distinct(index):
+    standard = add(index, "std", CONFIG)
+    prose_only = add(
+        index, "p", "### `SignalProbe.read(delay=0)`\n\nNegative values of delay raise an error."
+    )
+    assert (
+        uiflow_lookup.parameter_bounds(
+            index, {"p": prose_only}, "SignalProbe.read 的 delay 允许填负数吗？"
+        )
+        is None
+    )
+    assert not search(index, [standard, prose_only], "SignalProbe.read 的 port 允许填负数吗？")
+    assert uiflow_lookup._bounds("0, 2, 4, or 6") == uiflow_lookup._bounds("0、2、4 或 6")
+    assert uiflow_lookup._bounds("0, 2, 4, or 6") != uiflow_lookup._bounds("0、2、4 或 7")
+    assert uiflow_lookup._bounds("-3 到 4") == uiflow_lookup._bounds("-3~4")
+    assert uiflow_lookup._bounds("1 to 2") != uiflow_lookup._bounds("-1 to 2")
+    assert uiflow_lookup._bounds("0, 2, 4") != uiflow_lookup._bounds("0-4")
