@@ -163,6 +163,11 @@ _PROCEDURE = re.compile(
 )
 _PDF = re.compile(r"(?a:\bpdf\b)|\.pdf\b", _FLAGS)
 _SCHEMATIC = re.compile(r"原理图|电路图|回路図|\bschematics?\b", _FLAGS)
+_JA_DRAWING = re.compile(
+    r"(?P<name>[^,，、。?!！？\n]{1,160}?)\s*の\s*(?P<role>回路図|(?:外形)?寸法図)"
+    r"(?:\s*(?:の\s*)?(?P<pdf>pdf))?[。.]?",
+    _FLAGS,
+)
 _PARTS = (
     ("expansion", re.compile(r"[拓扩]展板|\bext(?:ension)?[ _-]+board\b", _FLAGS)),
     ("accessory", re.compile(r"底板|\bbottom[ _-]+board\b", _FLAGS)),
@@ -309,6 +314,16 @@ def media_terms(q):
         )
     ):
         return None
+    if "図" in q and (draw := _JA_DRAWING.fullmatch(q.strip())) and draw["name"].strip():
+        owner = draw["name"].strip()
+        if draw["role"] != "回路図":
+            where = {PDFS} if draw["pdf"] else {PDFS, IMAGES}
+            return where, {"role": "dimension"}, owner, False
+        if draw["pdf"]:
+            return {DRAWINGS}, {"ext": "pdf"}, owner + " 原理图", False
+        # A bare circuit drawing can be an image or a PDF. Offer both
+        # for clarification when more than one original is available.
+        return {DRAWINGS, IMAGES}, {}, owner, False
     if not protocol_files.nested_request(q) and (sheet := attachment_words.component_sheet(q)):
         return {MANUALS}, {"kind": "datasheet"}, sheet, False
     if where := protocol_files.request(q):
@@ -470,6 +485,13 @@ def _localized(assets, purpose, bus=None):
 
 
 def matching_attachments(assets, where, q):
+    if where == {DRAWINGS, IMAGES} and _JA_DRAWING.fullmatch(q.strip()):
+        return [
+            r
+            for r in assets
+            if (r.get("kind") == "schematic_pdf" and r.get("role") != "block_diagram")
+            or (r.get("kind") == "image" and r.get("role") == "schematic")
+        ]
     if _PACKAGING.search(q) and where == {IMAGES}:
         return _localized(assets, "packaging_reference")
     if (timing := _TIMING.search(q)) and where == {PDFS}:
