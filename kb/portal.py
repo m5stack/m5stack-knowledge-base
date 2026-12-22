@@ -22,7 +22,7 @@ _GROUPS = (
     "登录 登陆 login",
     "帐号 账号 账户 account",
     "密钥 令牌 秘钥 key token",
-    "更新 维护 update",
+    "更新 维护 升级 update upgrade",
     "维护者 维护人员 管理员 administrator maintainer",
     "启动失败 无法启动 不能启动 启动不了 起不来 打不开",
     "超时 timeout",
@@ -119,6 +119,31 @@ _CONFIG_LOCATION = re.compile(
     r"(?:config|settings|\.(?:json|ya?ml|toml|ini|conf)\b)",
     re.ASCII,
 )
+# Access questions often quote an image endpoint, file name or masked
+# value. These cues alone cannot establish which visible manual answers it.
+_MASK = re.compile(r"\[redacted\]|\bredacted\s*=\s*true\b", re.ASCII)
+_CREDENTIAL = re.compile(r"密钥|凭据|订阅|令牌|鉴权|\btoken\b|api[_ -]?key", re.ASCII)
+_GENERATION = re.compile(
+    r"生图|(?:图片|图像)生成|生成(?:图片|图像)|/images?/generations\b|"
+    r"(?:^|[^a-z])(?:generate[_-]images?|image[_-]gen)(?![a-z])",
+    re.ASCII,
+)
+_ORIGINAL = re.compile(
+    r"产品图|原图|原件|图纸|手册|原理图|固件|相册|^(?:下载\s*)?[^\s,;?!]+\.\w{1,8}$|"
+    r"(?:取回|下载|发我|给我|提供).{0,32}(?:安装包|图片|附件|配置文件|\.json\b)[?。!]?$|"
+    r"\.(?:png|jpe?g|webp|pdf|step|bin)\b",
+    re.ASCII,
+)
+_CONNECTION = re.compile(
+    r"健康检查|(?:搜索|抓取|检索|联网)(?:走|用|服务)?中转|(?:代理|网络)订阅|网络(?:工具|客户端|安装包)"
+)
+_STATUS = re.compile(
+    r"(?<![a-z0-9_.-])[45][0-9]{2}(?![a-z0-9_-]|\.\d|\s*(?:条|行|个|次|秒|毫秒|ms|s\b|端口))",
+    re.ASCII,
+)
+_NEGATED = re.compile(r"(?:别|不要|不得|禁止|切勿|不)([\u3400-\u9fff]{2})")
+_INTEGRATION = re.compile(r"插件|智能体|中转|\bagents?\b", re.ASCII)
+_ENDPOINT = re.compile(r"\b(?:GET|HEAD|POST|PATCH|DELETE|PUT) +/[a-z0-9]", re.ASCII | re.IGNORECASE)
 _CHANGED = re.compile(
     r"(?:改过|修改|更新|替换|编辑|删除|重新上传).{0,18}(?:文件|资源|代码|配置|版本|图片)"
     r".{0,48}(?:是否|还能|还算|有效|能否|怎么办|需要|重新|会不会)"
@@ -646,10 +671,36 @@ def tool_name(q):
     return match[2] if match else None
 
 
+def _access(text):
+    """Separate service use from delivery. Keep actual attachments eligible."""
+    if _DELIVERY.search(text) or _ORIGINAL.search(text):
+        return False
+    if _HARDWARE.search(text) and not (
+        "安装包" in text and _CONNECTION.search(text) and not _HARDWARE.search(text.replace("芯片", ""))
+    ):
+        return False
+    return bool(
+        _MASK.search(text)
+        or _CONNECTION.search(text)
+        or _GENERATION.search(text)
+        and re.search(
+            r"接口|请求|配置|接入|工具|插件|检查|返回|确认|错误|失败|验证|api|json|/v\d+/", text
+        )
+        or _CREDENTIAL.search(text)
+        and (_ART.search(text) or re.search(r"\.(?:json|ya?ml|toml|conf|ini)\b", text, re.ASCII))
+    )
+
+
 def local_request(q: str, *, include_lookup=True) -> bool:
     text = fold(q)
     return bool(
         _LOCAL.search(text)
+        or _MASK.search(text)
+        or _CREDENTIAL.search(text)
+        and _STATUS.search(text)
+        or _INTEGRATION.search(text)
+        and _FIELD.search(text)
+        or _access(text)
         or _workspace_privacy(text)
         or _TOOL_PAIR.fullmatch(text)
         or library_help(text)
@@ -668,6 +719,7 @@ def procedure(q: str) -> bool:
         and not _DELIVERY.search(text)
         and (
             _TROUBLE.search(text)
+            or _access(text)
             or library_help(text)
             or re.search(r"(?:更新|换版)后.{0,10}(?:核对|确认|检查).{0,15}(?:文档|原件)", text)
             or _CONFIG_LOCATION.search(text)
@@ -806,6 +858,34 @@ class _Query:
         # its individual words in an unrelated paragraph isn't a declaration.
         self.literal_fields = {f for f in self.fields if _names(_terms(f)) - self.labels}
         self.anchor = set()
+        self.status = (
+            set(_STATUS.findall(self.raw))
+            if re.search(
+                r"^[45]\d\d|[45]\d\d\s*(?:怎么办)?[?.。!]*$|报|遇到|收到|出现|接口|返回|显示|"
+                r"得到|状态码|权限|错误|服务|\b(?:http|error|status|api)\b",
+                self.raw,
+                re.ASCII,
+            )
+            else set()
+        )
+        self.credential = bool(_CREDENTIAL.search(self.raw))
+        # A Latin label on a setting can also be an ordinary word in a
+        # translated paragraph. Preserve its spelling for excerpt selection.
+        self.verbatim = (
+            {w for w in _ASCII.findall(self.raw) if _SAME[w] != w} if self.credential else set()
+        )
+        self.verify = bool(re.search(r"验证|验收|复测", self.raw))
+        self.endpoint = bool(re.search(r"(?:哪|什么|哪个)\s*(?:接口|api\b)", self.raw, re.ASCII))
+        self.problem = bool(re.search(r"失败|报错|异常|不出来|invalid|error|failed", self.raw))
+        self.masked = "[redacted]" in self.raw
+        self.avoid = set(_NEGATED.findall(self.raw))
+        # The owner of two tools can be the question itself. Do not
+        # assume that the first of two named services owns them both.
+        self.identify = (
+            len(self.literal_fields) == len(self.fields) == 2
+            and "mcp" in self.words
+            and re.search(r"(?:知识库|mcp)\s*(?:还是|or)\s*.{0,16}(?:知识库|mcp)", self.raw) is not None
+        )
         self.context = {part for group in _CONTEXT.findall(self.raw) for part in group if part}
         clauses = re.split(r"[,。;?]\s*", self.raw.rstrip("。?"))
         self.advice = bool(_ADVICE.search(clauses[-1]))
@@ -832,6 +912,7 @@ class _Query:
         # different credential. Disregard "API" only in that qualified case.
         self.library = (
             "知识库" in self.words
+            and not self.identify
             and _LIBRARY.search(self.raw) is not None
             and not re.search(r"公司\s*api|用.{0,5}知识库查|在.{0,5}知识库搜", self.raw)
             # A different named service can link to, or itself provide,
@@ -906,6 +987,23 @@ class _Query:
             (variants & group, group - variants) for group in (_CLIENTS, _SYSTEMS) if variants & group
         ]
         self.local = bool(_LOCAL.search(self.raw))
+        # A bare error code or masked credential does not identify a service.
+        # Do not select the first vendor that happens to use the same field.
+        self.unspecified = (
+            (
+                bool(self.status)
+                or (self.credential or self.masked)
+                and re.search(r"哪(?:一)?(?:个|家|种)(?:服务|系统|平台)", self.raw)
+            )
+            and not self.library
+            and self.names <= {"redacted", "apikey", "true"}
+            and not _topic_match(self)
+            and not any(
+                (self.words & p.title) - _COMMON - _INTERFACES
+                and len((self.words & p.labels) - _COMMON - _INTERFACES) >= 2
+                for p in self.pages
+            )
+        )
         # _passages tokenizes the input itself. Joining token fragments can
         # turn "12.5 kHz" into an invented "5 kHz" constraint. Keep the
         # original phrase and prevent expansions from forming new quantities.
@@ -940,6 +1038,8 @@ class _Query:
         # cited section. A shared action like "install" cannot replace a name.
         evidence = page.labels | heading | body | introduced
         if self.library and "知识库" not in page.labels:
+            return None
+        if self.status and not self.names and not (self.words & page.labels) - _COMMON - _INTERFACES:
             return None
         if self.provider and not _PROVIDER.search(fold(page.asset.get("title"))):
             return None
@@ -1039,6 +1139,12 @@ class _Query:
             if "密钥" in direct:
                 specificity += 3 * bool(not self.visitor and direct & _ACCESS_ACTIONS)
                 specificity += bool(direct & heading & _ACCESS_ACTIONS)
+                # The caller can be checking what a credential covers,
+                # not asking for a second issuance walkthrough.
+                if direct & {"网络", "中转", "生图", "代理", "跨网"}:
+                    specificity += 2
+            if self.client and "下载" in direct:
+                specificity += 3
             if self.client and ("智能体" in page.title or "mcp" in page.title):
                 specificity += 3 + 2 * ("搜索" in heading and "搜索" in self.words)
         # A sample prompt often repeats the product name. Prefer a documented
@@ -1170,6 +1276,15 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         query.names & page.names and len(query.words & page.labels) >= 3 for page in query.pages
     )
     staff_topic = not boards and (named_limit or _topic_match(query))
+    # Service workflows can contain unknown identifiers. Require a joint
+    # passage from a visible manual before overriding any other collection.
+    service_help = not boards and (
+        _access(query.raw)
+        or query.literal_fields
+        and not hardware
+        and _INTEGRATION.search(query.raw)
+        and query.words & labels
+    )
     # A missing quantity in a named service's guide should yield no evidence,
     # rather than redirect to an unrelated product containing that number.
     if staff_topic and (not unknown or query.measurement):
@@ -1193,7 +1308,7 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         )
         and any(query.words & p.title and len(query.words & p.labels) >= 2 for p in query.pages)
     )
-    if passages and (staff_topic or mixed):
+    if passages and (staff_topic or mixed or service_help):
         if passages(query):
             return True
     elif (
@@ -1426,6 +1541,12 @@ class _Hints:
     contact: bool
     command: bool
     links: bool
+    status: frozenset[str]
+    avoid: frozenset[str]
+    spellings: frozenset[str]
+    masked: bool
+    endpoint: bool
+    table: bool
     section_fields: frozenset[str]
     restrictions: tuple[frozenset[str], ...]
     absent: tuple[str, ...]
@@ -1459,7 +1580,54 @@ def _section_excerpt(db, asset, row, paragraphs):
     return row
 
 
+def _service_bonus(query, page, heading, body, hints):
+    """Distinguish an action from setup, a similar example or a link to the service."""
+    direct = query.words & body
+    verified = (
+        query.verify
+        and not hints.table
+        and heading & {"检查", "验证", "验收", "测试", "确认"}
+        and body & {"检查", "核对", "确认", "测试", "验证"}
+        and direct - _COMMON
+    )
+    endpoint = query.endpoint and hints.endpoint and direct - {"api", "网址"}
+    diagnostic = (
+        query.problem
+        and hints.table
+        and query.names & body
+        and (body & _FAULT or direct & {"检查", "核对"})
+    )
+    authority = (
+        not query.library
+        and query.credential
+        and query.words & page.title
+        and (query.words & page.labels) - _COMMON - query.names
+    )
+    return 3 * (bool(verified) + bool(endpoint)) + 2 * (bool(diagnostic) + bool(authority))
+
+
+def _enclosing_tool(db, sid, start, missing):
+    """Two consecutive headings can identify the tool and the step below it."""
+    rows = db.execute(
+        """SELECT snippet FROM chunks WHERE asset_id=? AND line_start<?
+           ORDER BY line_start DESC LIMIT 2""",
+        (sid, start),
+    ).fetchall()
+    if len(rows) == 2:
+        child, parent = [row[0] for row in rows]
+        if (
+            _HEADING.fullmatch(child)
+            and _HEADING.fullmatch(parent)
+            and len(child.split(maxsplit=1)[0]) == len(parent.split(maxsplit=1)[0]) + 1
+            and missing <= set(_FIELD.findall(fold(parent)))
+        ):
+            return _terms(parent)
+    return frozenset()
+
+
 def _rank(db, query):
+    if query.unspecified:
+        return []
     if query.tool:
         return _tool_passages(db, query)
     if query.landing:
@@ -1475,9 +1643,9 @@ def _rank(db, query):
     introductions = {}
     sections = {}
     for sid, page in scope.items():
-        if not (query.measurement or query.quantity or query.literal_fields or query.options) and (
-            score := query.score(page, passage=True)
-        ):
+        if not (
+            query.measurement or query.quantity or query.literal_fields or query.options or query.status
+        ) and (score := query.score(page, passage=True)):
             best[sid] = score
 
     # Retrieve only authorized passages. Suppress repeated Markdown headings
@@ -1494,11 +1662,12 @@ def _rank(db, query):
         heading, phrase, section_fields = sections[key]
         bare = bool(_HEADING.fullmatch(row["snippet"]))
         body = frozenset() if bare else query.source_terms(sid, row["snippet"])
-        fields = frozenset(_FIELD.findall(fold(row["snippet"])))
+        folded = fold(row["snippet"])
+        fields = frozenset(_FIELD.findall(folded))
         # A guest restriction is stronger than a login path for requesting
         # an administrator. Derive it before compacting a passage to a Hit.
         visitor = 0
-        if _VISITOR.search(fold(row["snippet"])):
+        if _VISITOR.search(folded):
             visitor = 9 if _VISITOR_LIMIT.search(row["snippet"]) else 4
         # Keep sentence boundaries for advice questions. A warning in a
         # different checklist item cannot explain the requested action.
@@ -1521,6 +1690,12 @@ def _rank(db, query):
                 bool(re.search("负责人|联系管理员|联系维护者", row["snippet"])),
                 bool(_COMMAND.search(row["snippet"])),
                 bool(_LINKS.fullmatch(row["snippet"])),
+                frozenset(_STATUS.findall(folded)),
+                frozenset(_NEGATED.findall(folded)),
+                frozenset(_ASCII.findall(folded)),
+                "[redacted]" in folded,
+                bool(_ENDPOINT.search(row["snippet"])),
+                row["snippet"].lstrip().startswith("|"),
                 section_fields,
                 restrictions,
                 tuple(_ABSENT.findall(row["snippet"])),
@@ -1549,7 +1724,14 @@ def _rank(db, query):
             heading, phrase, bare, body, root, fields, hints = features(sid, row)
             weight = row["score"]
         page = scope[sid]
+        if query.endpoint and hints.endpoint:
+            body = body | {"api"}
+        if query.masked and "redacted" in body and not hints.masked:
+            # A boolean flag alone does not explain a literal placeholder.
+            continue
         if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
+            continue
+        if query.status and (bare or not query.status <= hints.status):
             continue
         if not query.options <= hints.options:
             continue
@@ -1559,8 +1741,20 @@ def _rank(db, query):
             if bare:
                 continue
             missing = query.literal_fields - fields
-            if missing and (missing - hints.section_fields or not query.words & body & _WORKFLOW):
+            if missing and query.identify:
                 continue
+            if missing and (missing - hints.section_fields or not query.words & body & _WORKFLOW):
+                # An introductory prerequisite may name a second interface
+                # in its body. Require the literal first one directly above
+                # the subheading, never in a sibling or another revision.
+                if not (
+                    len(missing) == 1
+                    and query.literal_fields & fields
+                    and query.words & heading & (_WORKFLOW | {"版本", "确认", "检查"})
+                    and (parent := _enclosing_tool(db, sid, start, missing))
+                ):
+                    continue
+                heading = heading | parent
         # Only one identifier may come from the same revision's introduction.
         introduced = frozenset()
         if (
@@ -1572,7 +1766,9 @@ def _rank(db, query):
             if sid not in introductions:
                 lead = center_search._introduction(db, page.asset)
                 introductions[sid] = (
-                    query.names & query.source_terms(sid, lead["snippet"]) if lead else set()
+                    query.names & query.source_terms(sid, lead["snippet"])
+                    if lead and (not query.masked or "[redacted]" in fold(lead["snippet"]))
+                    else set()
                 )
             introduced = introductions[sid]
         if query.measurement and not query.words.intersection(body | heading) - _QUANTIFIERS:
@@ -1582,6 +1778,9 @@ def _rank(db, query):
             continue
         if query.visitor and hints.guest and "密钥" in body and "密钥" in query.words:
             score = (*score[:1], score[1] + hints.guest, *score[2:])
+        bonus = 0 if bare else _service_bonus(query, page, heading, body, hints)
+        if bonus:
+            score = (*score[:1], score[1] + bonus, *score[2:])
         # The normal walkthrough also mentions the button. Prefer the
         # troubleshooting step that describes that very control as absent.
         if query.absent in hints.absent:
@@ -1598,7 +1797,15 @@ def _rank(db, query):
             and query.names & page.names
             and any(len((query.actions & words) - heading) >= 2 for words in hints.restrictions)
         )
-        focus = bool(literal or query.context & body or rule)
+        focus = bool(
+            literal
+            or query.context & body
+            and not query.verify
+            or rule
+            or query.verbatim
+            and query.verbatim <= hints.spellings
+            or query.avoid & hints.avoid & body & query.words
+        )
         # Prefer the actual command, contact or scope over a paragraph which
         # merely repeats the section heading, and avoid a footer of links.
         action = bool(
@@ -1622,14 +1829,19 @@ def _rank(db, query):
             and query.list_item in fold(row["snippet"])
             and re.search(r"(?m)^\s*(?:[-*+]|\d+[.)])\s+", row["snippet"])
         )
-        # Reinforce a title echoed in the instructions, excluding app names
-        # and never overriding a qualified field or a configuration step.
+        # Reinforce an instruction that repeats the title or belongs to
+        # a matching task section. Keep explicit fields and faults first.
         instruction = (
-            not query.library
+            not bare
+            and not query.library
             and not query.fields
             and not query.context
             and not query.words & _FAULT
-            and len((query.words & page.title & body) - query.names) >= 2
+            and (
+                len((query.words & page.title & body) - query.names) >= 2
+                or len(query.words & heading) >= 3
+                and bool(query.words & heading & _WORKFLOW)
+            )
         )
         rank = (
             check,
