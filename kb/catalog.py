@@ -463,7 +463,7 @@ def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[
     # Only literal substrings can appear in _word_spans. Other consumers
     # also inspect unmentioned labels to disambiguate SKU or file aliases.
     spoken = has_spoken_label(text)
-    all_labels = not mentions_only or spoken or identity.edition_marker(text)
+    all_labels = not mentions_only or spoken or identity.edition_spelling_request(text)
     if isinstance(assets, CatalogView) and not spoken:
         names = {
             label: values for label, values in assets.labels.items() if all_labels or label in text

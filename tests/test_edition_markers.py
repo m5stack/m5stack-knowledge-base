@@ -114,3 +114,24 @@ def test_short_japanese_drawing_requests_keep_product_and_format(suffix):
     for q in ["Unit Pond Ⅷ の回路図", "Unit Pond ミニ の寸法図"]:
         assert not resolve(q)["results"]
     assert not media.media_terms("Unit Pond の回路図の読み方は？")
+
+
+@pytest.mark.parametrize("marker", ["Pro", "Plus", "Lite", "Adv", "SE", "Mini", "Max", "Ultra"])
+def test_space_before_a_printed_edition_only_on_an_exact_visible_title(marker):
+    rows = view("Unit Pond", f"Unit Pond-{marker}")
+    q = f"Unit Pond {marker} 原理图"
+    for assets in [rows, catalog.CatalogView(rows)]:
+        [match] = catalog.select_files(assets, {"q": q})["results"]
+        assert match["product"] == f"Unit Pond-{marker}"
+        assert not catalog.select_files(assets, {"q": q, "filters": {"sku": "T00"}})["results"]
+        for extra in ("-B", "2", "-v3", "/lite"):
+            assert not catalog.select_files(assets, {"q": q.replace(marker, marker + extra)})["results"]
+    exact = record("exact", product=f"Unit Pond {marker}", sku="Q56")
+    assert catalog.names_in_query(rows + [exact], q) == [exact["product"]]
+    assert not catalog.select_files(rows[:1], {"q": q})["results"]
+
+
+def test_edition_alias_never_rewrites_explicit_product_or_sku_filter():
+    rows = view("Unit Pond", "Unit Pond-Pro")
+    assert not catalog.filter_assets(rows, {"product": "Unit Pond Pro"})
+    assert not catalog.select_files(rows, {"q": "T00 Pro 原理图"})["results"]

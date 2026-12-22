@@ -36,6 +36,11 @@ _KANA = {
 }
 _MARKER = re.compile(r"[\u2160-\u217f]|(?<![ァ-ヿ])(?:" + "|".join(_KANA) + r")(?![ァ-ヿ])")
 _ROMAN = dict(zip("ⅱⅲⅳⅴⅵⅶⅷⅸ", "23456789", strict=True))
+_SEPARATED = re.compile(r" (?:plus|lite|pro|mini|max|ultra|adv|se)(?![a-z0-9_/-]|\.\w)", re.ASCII)
+
+
+def edition_spelling_request(text):
+    return edition_marker(text) or _SEPARATED.search(text) is not None
 
 
 def edition_marker(text):
@@ -48,7 +53,7 @@ def edition_spellings(labels, text):
     No inferred part numbers, versions, paths, platform digits or abbreviated
     product names. A collision with a declared spelling keeps that spelling.
     """
-    if not edition_marker(text):
+    if not edition_spelling_request(text):
         return {}
     owners = defaultdict(set)
     for group in labels.values():
@@ -56,6 +61,23 @@ def edition_spellings(labels, text):
             name = " ".join(product.casefold().split())
             owners[name].add(product)
     aliases = {}
+    # A printed separator before an edition may be entered as a space.
+    # Do not strip the rest of the model, shorten a SKU or infer a grade.
+    for m in _SEPARATED.finditer(text):
+        suffix = "-" + m[0][1:]
+        for title, originals in owners.items():
+            if not title.endswith(suffix):
+                continue
+            base = title[: -len(suffix)]
+            alias = base + m[0]
+            if (
+                base in owners
+                and len(base) >= 3
+                and alias not in labels
+                and len(originals) == 1
+                and text[: m.end()].endswith(alias)
+            ):
+                aliases[alias] = originals
     for m in _MARKER.finditer(text):
         marker = m[0]
         if marker in _ROMAN:
