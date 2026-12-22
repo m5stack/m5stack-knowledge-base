@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 
 from . import (
     center,
     center_search,
+    command_tables,
     handbook_terms,
     knowledge,
     media,
@@ -16,12 +18,28 @@ from . import (
     uiflow,
     uiflow_navigation,
 )
-from .catalog import design_delivery, file_location_target, names_in_query, resolve_query, shared_target
+from .catalog import (
+    design_delivery,
+    file_location_target,
+    filter_assets,
+    names_in_query,
+    resolve_query,
+    shared_target,
+)
 from .db import check, consistent_read
 from .files import FileQuery, by_collection, find_files, inventory_target, named_file
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers_facts import fold, requested_keys
-from .retrieval import COMPONENTS, ContentQuery, SearchQuery, TextRequest, UnifiedQuery, read, search
+from .retrieval import (
+    COMPONENTS,
+    ContentQuery,
+    SearchQuery,
+    TextRequest,
+    UnifiedQuery,
+    read,
+    ready,
+    search,
+)
 
 _JOIN = re.compile(
     r"[，,；;。?？]|以及|和|与|还有|另外|顺便|同时|一并|(?:再|并|另)(?=帮我|给|发|找|查|提供|下载)"
@@ -120,6 +138,23 @@ def _implicit_file(store, db, user, scope, body):
         return True
     if not _file_request(q):
         return False
+    # Names such as "Download Mode" also look like file requests. Only
+    # prefer a printed label on a currently searchable protocol.
+    allowed = user.allowed("search")
+    if (
+        not body.include_history
+        and media.PROTOCOLS in (scope or allowed)
+        and scope <= allowed
+        and command_tables.declared_label(q)
+    ):
+        rows = by_collection(store, db, [media.PROTOCOLS], indexed=True)
+        visible = [a for a in filter_assets(rows, body.filters) if ready(a)]
+        try:
+            match = command_tables.lookup(store, visible, body)
+        except sqlite3.DatabaseError:
+            return False
+        if match and match["results"]:
+            return False
     # A download guide describes how to obtain something. Returning its
     # Markdown file as the requested deliverable would be misleading.
     if not scope and center.INTERNAL in user.allowed("search"):

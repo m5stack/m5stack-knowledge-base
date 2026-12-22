@@ -340,6 +340,19 @@ def _labels(name, channel):
                 yield label[:-2]
 
 
+def paired_registers(headers, cells):
+    """Only repeated address/name groups have an unambiguous horizontal pairing."""
+    return (
+        4 <= len(headers) == len(cells) <= 12
+        and len(headers) % 2 == 0
+        and headers[:2] * (len(headers) // 2) == headers
+        and headers[0] in {"地址", "address"}
+        and headers[1] in {"字段", "名称", "field", "name"}
+        and all(_HEX.fullmatch(v) for v in cells[::2])
+        and all(cells[1::2])
+    )
+
+
 def _options(headers, cells, field, key):
     channels = [(m[1], i) for i, h in enumerate(headers) if (m := _CHANNEL.fullmatch(h))]
     key_names = [i for i, h in enumerate(headers) if h in _KEYS]
@@ -350,6 +363,16 @@ def _options(headers, cells, field, key):
     ids = _HEX.findall(key)
     spans = catalog._word_spans(key, {name for name, _ in channels})
     if len(spans) > 1 or len(ids) > 1:
+        return
+    if len(addresses) > 1 and not channels:
+        # Never take the Cartesian product of repeated address columns.
+        if field == "address" and paired_registers(headers, cells):
+            label = " ".join(_HEX.sub(" ", key).split())
+            for i in addresses:
+                if ids and fold(cells[i]) != ids[0]:
+                    continue
+                if label == fold(cells[i + 1]):
+                    yield i, i + 1
         return
     token = None
     if spans:
@@ -375,11 +398,11 @@ def _options(headers, cells, field, key):
             yield column, idx if channels or ids else key_names[0]
 
 
-def _column(db, asset, result, field, key):
-    """Read complete, parser-bound header/row pairs from this revision only."""
-    rows = db.execute(
+def table_rows(db, asset):
+    """Walk the bindings first, then use the (asset_id, line_start) indexes."""
+    return db.execute(
         """
-       SELECT t.line,t.header_line,c.snippet,h.snippet
+       SELECT t.line,t.header_line,c.snippet,h.snippet,c.heading
        FROM table_headers t CROSS JOIN chunks c CROSS JOIN chunks h
        WHERE t.asset_id=? AND c.asset_id=t.asset_id AND c.line_start=t.line AND c.line_end=t.line
        AND h.asset_id=t.asset_id AND h.line_start=t.header_line AND h.line_end=t.header_line
@@ -388,8 +411,12 @@ def _column(db, asset, result, field, key):
     """,
         (asset["asset_id"],),
     )
+
+
+def _column(db, asset, result, field, key):
+    """Read complete, parser-bound header/row pairs from this revision only."""
     hit = None
-    for n, h, text, header in rows:
+    for n, h, text, header, _ in table_rows(db, asset):
         if len(header) > 140 or len(text) > parsers.MAX_SNIPPET:
             continue
         names = parsers._cells(header)
@@ -536,6 +563,22 @@ def search(db, rows, body):
         first = [a for a in candidates if _named(rest, _component(a))]
         if first:
             candidates = first
+    # A linked AT or UART file may not have a register map at all.
+    # Only narrow on the printed column, never on a populated value.
+    if len(candidates) > 1 and column and column[0] == "address" and _SIGNAL.search(column[1]):
+
+        def has_address(asset):
+            return any(
+                any(
+                    fold(label) in _FIELDS["address"] or _CHANNEL.fullmatch(fold(label))
+                    for label in parsers.reference_cells(header)
+                )
+                for _, _, _, header, _ in table_rows(db, asset)
+            )
+
+        maps = [a for a in candidates if has_address(a)]
+        if len(maps) == 1:
+            candidates = maps
     if len(candidates) > 1:
         titles = "、".join(sorted({a.get("title", "") for a in candidates})[:4])
         return {

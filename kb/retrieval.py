@@ -12,6 +12,7 @@ from pydantic import Field
 
 from . import (
     center,
+    command_tables,
     component_notes,
     dimensions,
     guide_review,
@@ -237,6 +238,18 @@ def _product_field(store, db, allowed, body, *, protocol_owner=None):
         return False
 
 
+def _index_unavailable(body, generation, related):
+    return {
+        **({"related": True} if related else {}),
+        "results": [],
+        "total": 0,
+        "outcome": "insufficient_evidence",
+        "degraded": "index_unavailable",
+        "resolved_filters": body.filters,
+        "index_generation": int(generation),
+    }
+
+
 @consistent_read
 def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     allowed = user.restrict("search", body.collections, body.filters)
@@ -347,12 +360,23 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     # A complete model name can contain the only bus mentioned.
     if protocol and (field := _PROTOCOL_FIELD.fullmatch(fold(body.q))):
         protocol = not _product_field(store, db, allowed, body, protocol_owner=field[1])
-    if protocol_eligible and not protocol and protocols.possible_column(body.q):
-        # An implicit table question must name a product in an authorized,
-        # ready protocol. Never infer that grant from another collection.
-        members = by_collection(store, db, [media.PROTOCOLS], indexed=True)
-        scoped = filter_assets(members, body.filters, body.include_history)
-        protocol = protocols.implied([a for a in scoped if ready(a)], body.q)
+    command_result = None
+    if protocol_eligible and not (inline or notes):
+        column = not protocol and protocols.possible_column(body.q)
+        command = not body.include_history and command_tables.possible(body.q)
+        if column or command:
+            # Only a current, authorized protocol can supply an implicit match.
+            members = by_collection(store, db, [media.PROTOCOLS], indexed=True)
+            scoped = filter_assets(members, body.filters, body.include_history)
+            current = [a for a in scoped if ready(a)]
+            if column:
+                protocol = protocols.implied(current, body.q)
+            if command and current:
+                try:
+                    command_result = command_tables.lookup(store, current, body)
+                except sqlite3.DatabaseError:
+                    return _index_unavailable(body, index_generation, related)
+                protocol = protocol or command_result is not None
     if inline:
         protocol = True
         allowed = [a for a in allowed if a in {media.PRODUCTS, media.PROTOCOLS}]
@@ -485,7 +509,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 result = component_notes.search(idx, candidates, body, route=notes)
                 result["retrieval"] = semantic.local(body.retrieval, "component_notes")
             elif protocol:
-                result = protocols.search(idx, list(candidates.values()), body)
+                result = command_result or protocols.search(idx, list(candidates.values()), body)
                 result["retrieval"] = semantic.local(body.retrieval, "product_protocol")
             elif (
                 mode == "search"
@@ -518,15 +542,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             if result.get("identification"):
                 titles.score(idx, body.q, result["identification"], knowledge._tokens)
     except sqlite3.DatabaseError:
-        return {
-            **({"related": True} if related else {}),
-            "results": [],
-            "total": 0,
-            "outcome": "insufficient_evidence",
-            "degraded": "index_unavailable",
-            "resolved_filters": body.filters,
-            "index_generation": int(index_generation),
-        }
+        return _index_unavailable(body, index_generation, related)
     if any(
         row.get("key") == "dimensions"
         and dimensions.part_fact(
