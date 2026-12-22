@@ -15,13 +15,28 @@ const display = (labels, value) => Object.hasOwn(labels, value) ? labels[value] 
 const number = count => count.toLocaleString('zh-CN');
 
 export function centerLabel(asset, browse = false) {
+  if (asset.collection === 'product-languages') {
+    return compact([display(locales, asset.locale), asset.series, asset.product, asset.sku]);
+  }
   if (asset.collection === 'internal-docs') return browse ? compact([asset.family, display(roles, asset.role)])
     : compact(['内部文档', display(locales, asset.locale)]);
   if (asset.collection !== 'docs-center') return '';
   return compact(Object.entries(groups).map(([key, [, labels]]) => display(labels, asset[key])));
 }
 
-export const isPage = asset => ['docs-center', 'internal-docs'].includes(asset.collection);
+export const isPage = asset => ['docs-center', 'internal-docs', 'product-languages'].includes(asset.collection);
+const languageNotes = {
+  mixed_language: '文中混有其他语言。', catalog_sku_only: 'SKU 取自产品目录。',
+  sku_shorthand: '原文缩写了 SKU。', grouped_sku: '此页涵盖多个 SKU，请核对具体版本。',
+  shared_sku: '多个产品共用此 SKU，请核对产品全名。', localized_name: '本页标题与目录名称有差异。',
+  nonstandard_sku_tag: '原文的 SKU 标注格式有差异。', partial_placeholder: '部分内容仍待补充。',
+};
+export function languageNotice(asset) {
+  if (asset.collection !== 'product-languages') return;
+  const notes = (asset.language_notices || []).filter(tag => Object.hasOwn(languageNotes, tag));
+  return el('p', 'review-required language-note', el('strong', '', '对照阅读'),
+    notes.map(tag => languageNotes[tag]).join('') || '请根据型号和版本核对硬件规格。');
+}
 export const isCopy = asset => (isPage(asset) && asset.redacted === true) ||
   (asset.collection === 'uiflow2-docs' && (asset.redacted === true ||
     (typeof asset.source === 'string' && asset.source.endsWith(' / screened copy'))));
@@ -85,7 +100,8 @@ function showVersion(data) {
     ['收录文档', number(data.total) + ' 篇'],
     ['已索引', number(data.indexed) + ' 篇'],
     ['待复核', data.held_for_review ? number(data.held_for_review) + ' 篇' : ''],
-    ['含链接提醒', data.with_notices ? number(data.with_notices) + ' 篇' : ''],
+    [data.collection === 'product-languages' ? '含来源提示' : '含链接提醒',
+      data.with_notices ? number(data.with_notices) + ' 篇' : ''],
     ['其中脱敏副本', Number.isSafeInteger(data.redacted) ? number(data.redacted) + ' 篇' : ''],
     ['发布时间（上海）', dateTime(data.published_at)],
     ['来源提交', data.source_rev && el('code', '', data.source_rev)],
@@ -97,7 +113,10 @@ function showVersion(data) {
 // collection does not fetch the other collection, even for a dual grant.
 export function documentCenter(sources, create) {
   const internal = sources.includes('internal-docs');
-  const title = internal ? heading('文档中心', '按栏目浏览，或在本地搜索教程和服务说明。')
+  const title = sources.includes('product-languages')
+    ? (sources.length > 1 ? heading('文档中心', '选择资料来源，按栏目浏览或检索原文。')
+      : heading('英日产品页', '选择语言和系列，核对产品文档中的原文。'))
+    : internal ? heading('文档中心', '按栏目浏览，或在本地搜索教程和服务说明。')
     : heading('产品教程与服务', '在本地检索服务说明、开发步骤与示例代码，或选择分类后直接查询。');
   const switcher = el('nav', 'subnav');
   switcher.setAttribute('aria-label', '文档来源');
@@ -134,8 +153,10 @@ export function documentCenter(sources, create) {
 // next visit without a hard-coded allowlist of directories or document names.
 export function centerQuery(source, search, reset) {
   const internal = source === 'internal-docs';
-  const categories = internal ? { family: ['栏目', {}], role: groups.role } : groups;
-  const q = input('q', internal ? '标题、工具名或问题' : '服务名、型号或问题', 'search');
+  const languages = source === 'product-languages';
+  const categories = languages ? { locale: groups.locale, series: ['系列', {}] }
+    : internal ? { family: ['栏目', {}], role: groups.role } : groups;
+  const q = input('q', languages ? '产品名、SKU 或原文关键词' : internal ? '标题、工具名或问题' : '服务名、型号或问题', 'search');
   q.setAttribute('aria-label', '搜索' + collectionName(source));
   q.maxLength = 2048;
   const submit = button('查询', null, 'primary');
@@ -154,8 +175,8 @@ export function centerQuery(source, search, reset) {
   for (const [key, [label]] of Object.entries(categories)) {
     const control = controls[key] = select(key, [], '全部' + label);
     control.disabled = true;
-    if (internal) control.setAttribute('aria-label', label);
-    filters.append(internal ? control : field(label, control));
+    if (internal || languages) control.setAttribute('aria-label', label);
+    filters.append(internal || languages ? control : field(label, control));
   }
   filters.append(button('重置', () => {
     form.reset();
@@ -167,7 +188,7 @@ export function centerQuery(source, search, reset) {
     setBusy(reload, true);
     notify(summary, '正在读取文档目录…');
     try {
-      const data = internal
+      const data = internal || languages
         ? (await api('/search', { method: 'POST', body: { mode: 'catalog', collections: [source] } })).catalog
         : await api('/center');
       const valid = n => Number.isSafeInteger(n) && n >= 0;
@@ -232,9 +253,9 @@ export function centerQuery(source, search, reset) {
     }
     // The search contract requires a question or filter. Scope an empty
     // query to this source to get one authorized introduction per page.
-    if (internal && !q.value.trim() && !Object.keys(filters).length) filters.source = source;
+    if ((internal || languages) && !q.value.trim() && !Object.keys(filters).length) filters.source = source;
     const body = { q: q.value.trim(), filters, collections: [source], retrieval: 'local', limit: 20 };
-    if (internal) body.mode = 'search';
+    if (internal || languages) body.mode = 'search';
     return body;
   }
   form.addEventListener('submit', event => {

@@ -69,7 +69,7 @@ function directoryTree(collections, browse) {
     const glyph = id === 'product-images' ? 'picture' : id.startsWith('code:') ? 'code'
       : ['schematics', 'firmware', 'design-sources'].includes(id) ? 'chip'
       : ['products-docs', 'datasheets', 'product-protocols', 'component-notes', 'product-pdfs', 'uiflow2-docs',
-        'docs-center', 'internal-docs'].includes(id) ? 'book' : 'file';
+        'docs-center', 'internal-docs', 'product-languages'].includes(id) ? 'book' : 'file';
     const entry = button(collectionName(id), () => {
       if (narrow.matches) {
         tree.open = false;
@@ -381,7 +381,7 @@ export function explorer(mode, navigate, source) {
   const withFiles = unified && has('files.read') && person.files_collections.length > 0;
   let allowed = files ? person.files_collections : person.search_collections;
   if (withFiles) allowed = unique([...allowed, ...person.files_collections]);
-  if (mode === 'facts') allowed = allowed.filter(id => !['docs-center', 'internal-docs', 'rules'].includes(id));
+  if (mode === 'facts') allowed = allowed.filter(id => !['docs-center', 'internal-docs', 'product-languages', 'rules'].includes(id));
   const upload = files && writable().length > 0
     && button('上传原件', () => navigate('write', { tab: 'upload' }), 'outline', 'upload');
   const center = mode === 'center';
@@ -531,8 +531,11 @@ export function explorer(mode, navigate, source) {
       return;
     }
     if (center) {
-      const examples = ['EzData2 快速上手', 'M5Burner 串口助手', 'CoreS3 Arduino 摄像头'];
-      body.replaceChildren(empty('试试这些查询', '',
+      const languages = source === 'product-languages';
+      const examples = languages ? ['K128 英文产品页 Flash', 'CoreS3 日文产品页 電源', 'U153 英文和日文产品页']
+        : ['EzData2 快速上手', 'M5Burner 串口助手', 'CoreS3 Arduino 摄像头'];
+      body.replaceChildren(empty(languages ? '查找英文和日文原文' : '试试这些查询',
+        languages ? '按型号找到页面，再用原文关键词定位段落。核对规格时请同时查看中文产品页。' : '',
         ...examples.map(example => button(example, () => {
           form.q.value = example;
           form.form.requestSubmit();

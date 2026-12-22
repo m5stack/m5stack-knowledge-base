@@ -179,6 +179,9 @@ function shortcut(hash = location.hash) {
     if (hash === '#tutorials' && person.search_collections.includes('docs-center')) {
       return ['center', { source: 'docs-center' }];
     }
+    if (hash === '#languages' && person.search_collections.includes('product-languages')) {
+      return ['center', { source: 'product-languages' }];
+    }
   }
   for (const id of ['search', 'files', 'facts']) {
     if (hash === '#' + id && pages.has(id)) return [id];
@@ -232,17 +235,17 @@ function start(me) {
   if (searchable) addPage('search', '搜索', () => explorer('search', navigate));
   if (has('files.read')) addPage('files', '文件', () => explorer('files', navigate));
   if (searchable) {
-    const guides = ['internal-docs', 'docs-center'].filter(id => person.search_collections.includes(id));
+    const guides = ['internal-docs', 'docs-center', 'product-languages'].filter(id => person.search_collections.includes(id));
     if (guides.length) {
-      const internal = guides[0] === 'internal-docs';
-      const label = internal ? '文档中心' : '产品教程';
+      const central = guides[0] === 'internal-docs' || guides.length > 1;
+      const label = central ? '文档中心' : guides[0] === 'product-languages' ? '英日产品页' : '产品教程';
       const center = addPage('center', label, () =>
         documentCenter(guides, source => explorer('center', navigate, source)));
       center.classList.add('center-tab');
-      center.replaceChildren(el('span', 'full-text', label), el('span', 'short-text', internal ? '文档' : '教程'));
+      center.replaceChildren(el('span', 'full-text', label), el('span', 'short-text', label === '产品教程' ? '教程' : '文档'));
       center.setAttribute('aria-label', label);
     }
-    if (person.search_collections.some(id => !['rules', 'docs-center', 'internal-docs'].includes(id))) {
+    if (person.search_collections.some(id => id !== 'rules' && !guides.includes(id))) {
       addPage('facts', '规格', () => explorer('facts', navigate));
     }
   }

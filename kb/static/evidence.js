@@ -4,7 +4,7 @@ import { scoreDetails } from './scores.js';
 import { canDownload } from './transfer.js';
 import { designNotice, distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
 import { readPdf } from './pdf.js';
-import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, onlinePage } from './center.js';
+import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, languageNotice, onlinePage } from './center.js';
 
 function position(citation) {
   const c = citation;
@@ -177,7 +177,9 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     if (c.extraction === 'ocr') body.append(el('p', 'sub', '数值、引脚号和单位请与 PDF 原页核对。'));
   }
   const review = result.review_required === true;
-  if (review && !c.method_notices?.length) {
+  if (c.collection === 'product-languages') {
+    body.append(languageNotice(c));
+  } else if (review && !c.method_notices?.length) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
       c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
         : c.collection === 'component-notes' ? '请核对原表位置、芯片型号和工作模式。不能据此判定板卡兼容性。'
@@ -280,6 +282,7 @@ export function readText(citation, productLabel = '') {
     `修订 ${citation.revision}`, position(citation)])),
     controls, message, notice, text);
   if (isCopy(citation)) controls.before(copyNotice());
+  if (citation.collection === 'product-languages') controls.before(languageNotice(citation));
 
   async function load(offset, direction) {
     if (pending || offset == null) return;
@@ -307,6 +310,9 @@ export function readText(citation, productLabel = '') {
       }
       current = page;
       if (isCopy(page.citation) && !content.querySelector('.copy-note')) controls.before(copyNotice());
+      if (page.citation.collection === 'product-languages' && !content.querySelector('.language-note')) {
+        controls.before(languageNotice(page.citation));
+      }
       prev.disabled = page.offset === 0;
       next.disabled = page.next_offset == null;
       controls.hidden = false;

@@ -8,7 +8,7 @@ import { canPreviewPdf } from './pdf-preview.js';
 import { readPdf } from './pdf.js';
 import { attachmentLabel, attachmentNote, canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
   contextLabel, designNotice, distributionNotice, guideNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
-import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, onlinePage } from './center.js';
+import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, languageNotice, onlinePage } from './center.js';
 
 export const availability = {
   available: '可下载', reference_only: '尚未归档', unavailable: '暂不可用',
@@ -281,7 +281,7 @@ export function openAsset(id, navigate, selection, expected) {
         distributionNotice(asset) && el('p', 'media-note', distributionNotice(asset)),
         designNotice(asset) && el('p', 'media-note', designNotice(asset)),
         guideNotice(asset) && el('p', 'media-note', guideNotice(asset)),
-        catalogNotice(asset) || '', redacted ? copyNotice() : '',
+        catalogNotice(asset) || '', languageNotice(asset) || '', redacted ? copyNotice() : '',
         note && el('p', review ? 'media-note' : 'sub', note), actions, message, productSources(asset, selection) || '', meta,
       );
     } catch (error) {
