@@ -13,6 +13,17 @@ from tests.test_mcp_write import rpc
 from tests.test_product_pdf import DIGEST, ORIGINAL, URL, library  # noqa: F401
 
 
+def test_pdf_usage_limits_visible_before_agent_retrieval(library, client):  # noqa: F811
+    headers, *_ = library
+    tools = rpc(client, headers)
+    for name in ("search", "read", "facts", "list_files", "find_files", "get_original_file"):
+        description = tools[name]["description"]
+        assert "distribution_notice" in description
+        assert "intranet_only" in description and "external models" in description
+        assert "source_only" in description
+        assert DIGEST not in description
+
+
 @pytest.mark.parametrize(
     "raw",
     [

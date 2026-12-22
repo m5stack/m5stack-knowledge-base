@@ -55,6 +55,8 @@ kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在
 
 确认 `availability` 与 `distribution_notice`。`reference_only` 只提供来源，`source_only` 表示原件的使用范围待确认。此时可以回读产品页的 `source_citation`，不提供原件下载或正文。`intranet_only` 仅供公司内部查阅，勿外传或交给外部模型。文件的复制权限与上述范围分别检查。
 
+**在连接 Agent 前先确认工具结果会发到哪里。** 如果客户端会把工具返回的内容提交给外部模型，请使用仅授权可对外资料的独立密钥，禁止客户端切换到免登录模式。无法确认时，直接在内网网页核对受限资料。使用 `retrieval=local` 能让知识库在本地完成本次检索，客户端的数据流向仍由接入方控制。
+
 手册的完整文件名可能含空格、括号和版本号，请保留原样。例如 `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}`。若 `files.distinct_originals=1`，多条出处对应同一版字节，可任选一份已授权原件核验下载。回答适用型号时要回读具体出处。产品页和内嵌协议可以共享同一份附件。
 
 ### 协议页中的附件

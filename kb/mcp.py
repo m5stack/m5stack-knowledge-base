@@ -146,6 +146,11 @@ def list_tools(store, user):
                     choice["items"]["enum"] = sorted(allowed)
         if name == "list_files":
             args["properties"]["collection"]["enum"] = sorted(allowed)
+        if name in {"search", "read", "facts", "list_files", "find_files", "get_original_file"}:
+            desc += (
+                " Preserve distribution_notice. For source_only cite the source."
+                " Keep intranet_only material inside the company and out of external models."
+            )
         if name == "search" and INTERNAL in user.allowed("search"):
             desc += (
                 ' For internal services or tutorials, use q alone or collections=["internal-docs"].'
