@@ -30,7 +30,8 @@ def test_restore_preserves_history_and_respects_later_revocations(store, client,
     ).json()
     assert run(store, once=True) == {"ready": 1}
     snapshot = tmp_path / "saved"
-    assert backup(store, snapshot)["unique_blobs"] == 2
+    saved = backup(store, snapshot)
+    assert saved["unique_blobs"] == 2
     assert client.post(URL + f"/admin/keys/{old_id}/revoke", headers=admin).status_code == 200
     assert (
         client.delete(
@@ -39,9 +40,14 @@ def test_restore_preserves_history_and_respects_later_revocations(store, client,
         == 200
     )
     target = tmp_path / "checked"
-    report = restore(store, snapshot, target)
+    authority = verify(store)
+    assert authority["catalog_generation"] > saved["catalog_generation"]
+    report = restore(store, snapshot, target, expected=saved["manifest_sha256"])
     assert report["history"] == 1
-    assert verify(Store(target))["indexed_revisions"] == 2
+    checked = verify(Store(target))
+    assert checked["indexed_revisions"] == 2
+    assert checked["catalog_generation"] == report["catalog_generation"]
+    assert report["catalog_generation"] == authority["catalog_generation"] + 1
     with TestClient(create_app(Store(target))) as recovered:
         assert recovered.get(URL + "/me", headers=old).status_code == 401
         for item in (latest, original, withdrawn):

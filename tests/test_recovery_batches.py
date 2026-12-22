@@ -97,7 +97,10 @@ def test_independent_objects_are_complete_and_readonly_at_sync(transfer, synced_
     if source == store.root:
         assert verify_backup(target, expected=report["manifest_sha256"])["pinned"]
     else:
-        assert report["pinned"] and verify(Store(target))["indexed_revisions"] == len(DATA) + 1
+        checked = verify(Store(target))
+        assert report["pinned"] and checked["indexed_revisions"] == len(DATA) + 1
+        assert checked["catalog_generation"] == report["catalog_generation"]
+        assert report["catalog_generation"] == verify_backup(source)["catalog_generation"] + 1
 
 
 def test_sync_each_complete_prefix_once_before_publication(transfer, synced_transfer):

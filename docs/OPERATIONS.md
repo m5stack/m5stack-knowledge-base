@@ -543,6 +543,7 @@ recovered="$base/state-recovered-$(date -u +%Y%m%dT%H%M%SZ)"
 KB_HOME="$recovered" "$kb" verify
 ```
 
+- 将 `restore` 的 `revisions`、`unique_blobs`、`bytes` 与已验证备份逐项对照。恢复会更新目录代次，使旧游标失效。新的 `catalog_generation` 等于备份和当前授权库两者中较大的代次加一。在恢复目录运行 `verify`，其代次应与 `restore` 回执一致。
 - 核对 `pinned: true`、`ready`、`history` 与 `failed`，复查当前和历史引用。不同库、文档或修订有分歧、当前源码提交不同、来源快照已变化时均拒绝恢复。即使正文不变，来源推进到新提交后也应重新备份。
 - 仅发生撤权或下架时，恢复过程合并最新权限、删除、集合策略和审计。会话和旧游标失效。拿不到最新授权与撤回记录时，禁止直接用历史备份开放服务。
 - 恢复模型调用前，复核独立记录的摘要和数据库完整性。仅将停服时的最新计量副本以 0600 放到新状态目录的 `model_usage.sqlite`，可同时放回匹配的 `title_vectors.sqlite`。禁止覆盖运行库或用旧计量回退额度。计量无法确认时先保持模型关闭。
