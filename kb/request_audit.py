@@ -246,6 +246,48 @@ def batch_size():
     return size
 
 
+class _Session:
+    """One connection on the writer thread, no transaction between commits.
+
+    Reopening a WAL for every group adds directory syncs on some filesystems.
+    Keep SQLite's FULL commit protocol and its regular automatic checkpoints.
+    Any failed operation discards the connection before the next group.
+    """
+
+    def __init__(self, store):
+        self.store = store
+        self.root = store.root
+        self.path = store.root / "manifest.sqlite"
+        self.stack = ExitStack()
+        self.db = None
+        self.identity = None
+
+    def _check(self):
+        info = self.path.lstat()
+        if not stat.S_ISREG(info.st_mode) or (
+            self.identity and not os.path.samestat(self.identity, info)
+        ):
+            raise OSError("Audit manifest changed")
+        self.identity = info
+
+    @contextmanager
+    def connect(self):
+        try:
+            self._check()
+            if self.db is None:
+                self.db = self.stack.enter_context(self.store.connect())
+                self._check()
+            yield self.db
+            self._check()
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        self.db = None
+        self.stack.close()
+
+
 class _Group:
     """One writer per service lifespan. Only whitelisted event tuples cross threads."""
 
@@ -268,6 +310,10 @@ class _Group:
         return done
 
     def run(self):
+        with closing(_Session(self.store)) as session:
+            self._consume(session)
+
+    def _consume(self, session):
         while (item := self.pending.get()) is not None:
             # Take only requests already waiting. Never wait for a batch to fill.
             rows = [item]
@@ -279,15 +325,15 @@ class _Group:
                 if item is None:
                     break
                 rows.append(item)
-            self._flush(rows)
+            self._flush(session, rows)
             if item is None:
                 break
             del rows, item
         self.pending.task_done()  # Stop marker.
 
-    def _flush(self, rows):
+    def _flush(self, session, rows):
         try:
-            _commit(self.store, [event for event, _ in rows])
+            _commit(session, [event for event, _ in rows])
         except Exception as exc:  # noqa: BLE001 - fail all waiters and keep the writer alive
             # Never retry a batch, even if the COMMIT result is ambiguous.
             log_failure(exc)

@@ -78,13 +78,14 @@ def test_no_http_reply_before_full_commit(store, admin, monkeypatch, caplog, tar
             return result
 
         def commit(self):
-            if self.writes:
-                batches.append(self.writes)
+            count, self.writes = self.writes, 0
+            if count:
+                batches.append(count)
                 if len(batches) == 1:
                     entered.set()
                     assert release.wait(8)
             super().commit()
-            if self.writes > 1 and fault == "commit":
+            if count > 1 and fault == "commit":
                 # Indeterminate outcome. A retry here would duplicate the whole group.
                 raise sqlite3.OperationalError("private-data")
 
@@ -189,6 +190,48 @@ def test_skipped_replay_insert_does_not_ack_or_partial_commit(store, admin, monk
         assert len(queued(store)) == 3 and len(events(db)) == n
         db.execute("DROP TRIGGER skip_one")
         assert journal.drain(store) == 3 and len(events(db)) == n + 3
+
+
+def test_group_reuses_idle_connection_and_fails_closed_on_swap(store, admin, monkeypatch):
+    opened = []
+    closed = []
+    connect = sqlite3.connect
+
+    class Monitor(sqlite3.Connection):
+        def close(self):
+            super().close()
+            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                self.execute("SELECT 1")
+            closed.append(self)
+
+    def observe(*args, **kwargs):
+        if threading.current_thread().name == "request-audit-writer":
+            db = connect(*args, **kwargs, factory=Monitor)
+            opened.append(db)
+            return db
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", observe)
+    with store.connect() as db, journal.group(store, 4) as writer:
+        before = len(events(db))
+        for _ in range(4):
+            assert writer.submit("test", "read", 200, {}).result(5)
+            # A completed call cannot hold a write lock.
+            with transaction(db):
+                pass
+        assert len(opened) == 1
+        check = journal._Session._check
+
+        def changed(self):
+            raise OSError("Audit manifest changed")
+
+        monkeypatch.setattr(journal._Session, "_check", changed)
+        assert not writer.submit("test", "read", 200, {}).result(5)
+        monkeypatch.setattr(journal._Session, "_check", check)
+        assert writer.submit("test", "read", 200, {}).result(5)
+        assert len(opened) == 2
+        assert len(events(db)) == before + 5
+    assert opened == closed
 
 
 def test_disconnect_and_shutdown_keep_admitted_rows(store, admin, monkeypatch):
