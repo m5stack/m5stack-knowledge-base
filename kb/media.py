@@ -69,6 +69,17 @@ _COMPARISON = re.compile(
     r"(?:产品|新旧版本)?(?:对比|比较)(?:图片|配图|图)|\bcomparison images?\b", _FLAGS
 )
 _FORMAT = re.compile(r"(?<![\w.])(?:png|webp|jpe?g|gif|bmp)(?!\w)", _FLAGS)
+_PACKAGING = re.compile(
+    r"(?:英文(?:页面?|相册|文档)(?:中|里|上)?的?\s*)?"
+    r"(?:(?:外)?包装(?:盒|箱)?(?:外观)?(?:参考)?(?:图片?|照片)|\bpackaging (?:photos?|images?)\b)",
+    _FLAGS,
+)
+_TIMING = re.compile(
+    r"(?:日文(?:页面?|文档)(?:中|里|上)?的?\s*)?"
+    r"(?:(?<![a-z0-9])(?P<bus>i2c|i2s|spi|uart|can|rs-?485)\s*)?"
+    r"(?:时序图|タイミング図|\btiming[ -]+diagrams?\b)",
+    _FLAGS,
+)
 _ORDINAL = re.compile(
     r"第\s*([一二三四五六七八九]?十[一二三四五六七八九]?|[零一二三四五六七八九]|[0-9]{1,3})\s*张"
 )
@@ -174,6 +185,7 @@ def page_number(q):
     match = _PAGE.search(q)
     if match and (
         _PDF.search(q)
+        or ((diagram := _TIMING.search(q)) and diagram.end() <= match.start())
         or _SCHEMATIC.search(q)
         or _MANUAL.search(q)
         or re.search(r"协议|\bprotocols?\b", q, _FLAGS)
@@ -297,6 +309,15 @@ def media_terms(q):
         return None
     if where := protocol_files.request(q):
         return where, {}, q, False
+    if (_PACKAGING.search(q) or _TIMING.search(q)) and not (
+        _HOW.search(catalog.file_location_target(q))
+        or _PROTOCOL.search(q)
+        or _MANUAL.search(q)
+        or _SCHEMATIC.search(q)
+    ):
+        if _PACKAGING.search(q):
+            return _image_request(q, "gallery", _PACKAGING)
+        return {PDFS}, {"role": "other"}, _TIMING.sub(" ", _delivery(q), count=1), False
     if _HANDBOOK.search(q) and not re.search(
         r"如何|怎么|什么|哪(?:个|些)|有无|多久|能否|是多少|怎么用|方法|步骤",
         catalog.delivery_target(q),
@@ -423,7 +444,22 @@ def files(allowed, raw, literal):
     return allowed, raw
 
 
+def _localized(assets, purpose, bus=None):
+    # Only an explicit label binds the timing diagram to the requested bus.
+    candidates = [
+        a for a in assets if a.get("media", {}).get("language_proof", {}).get("purpose") == purpose
+    ]
+    if not bus:
+        return candidates
+    name = re.compile(r"(?<![a-z0-9])" + re.escape(bus) + r"(?![a-z0-9])", _FLAGS)
+    return [a for a in candidates if name.search(a["media"].get("label") or "")]
+
+
 def matching_attachments(assets, where, q):
+    if _PACKAGING.search(q) and where == {IMAGES}:
+        return _localized(assets, "packaging_reference")
+    if (timing := _TIMING.search(q)) and where == {PDFS}:
+        return _localized(assets, "timing_diagram", timing["bus"])
     if (part := dimension_subject(q)) and any(
         role == "dimension" and pattern.search(q) for role, pattern in _ROLES
     ):
@@ -482,10 +518,19 @@ def order_attachments(result, q):
     if not rows:
         return
     if any(r["collection"] == IMAGES for r in rows):
+        # Keep the indexed catalog for ordinary gallery lookups. A package
+        # can join the album but never stand in for a photo of the device.
+        if re.search(r"主图|首图|实物|外观", q) and not _PACKAGING.search(q):
+            rows[:] = [r for r in rows if not r.get("media", {}).get("language_proof")]
+            if not rows:
+                result.update(outcome="not_found")
+                result.pop("clarification", None)
+                return
         rows.sort(
             key=lambda r: (
                 r.get("product") or "",
                 r.get("role") != "gallery",
+                bool(r.get("media", {}).get("language_proof")),
                 r.get("evidence_line", 10**9),
                 r.get("path", ""),
             )
@@ -718,6 +763,15 @@ def pdf_candidates(assets, q):
     elif figure and not exact and not _MANUAL.search(text):
         selected["role"] = figure[0]
         text = figure[1].sub(" ", text)
+    elif (
+        not (exact or bus or _MANUAL.search(text))
+        and (diagram := _TIMING.search(text))
+        and (number := _PAGE.search(text))
+        and diagram.end() <= number.start()
+    ):
+        rows = _localized(rows, "timing_diagram", diagram["bus"])
+        selected["role"] = "other"
+        text = _TIMING.sub(" ", text, count=1)
     elif _MANUAL.search(text) and not (
         locate and not re.search(r"数据手册|规格书|\bdata[ -]?sheets?\b", text, _FLAGS)
     ):

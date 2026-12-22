@@ -22,7 +22,7 @@ from pydantic import Field, TypeAdapter
 from . import pdf_text
 from .access import Collection, Identity, Model, Short, relative
 from .center import CENTER, DIRECTORIES
-from .db import Store, advance, audit, canonical, check, now, transaction, uid
+from .db import Store, advance, audit, canonical, check, digest, now, transaction, uid
 
 Kind = Literal[
     "document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet", "image"
@@ -97,6 +97,10 @@ PARSED = {"md", "txt", "rst", "pdf"}
 
 
 def indexable(collection, path, media=None):
+    # This private backing store includes exact Markdown evidence. It must
+    # never generate searchable product pages, including during restore.
+    if collection == pdf_text.COLLECTION:
+        return False
     if media:
         return bool(media.get("text_sha256"))
     ext = extension(path)
@@ -125,12 +129,21 @@ class ProductSource(Model):
     evidence_source_rev: Short | None = None
 
 
+class LanguageProof(Model):
+    """Location within a separately synchronized, non-searchable product page."""
+
+    purpose: Literal["packaging_reference", "timing_diagram"]
+    column: int = Field(ge=1, strict=True)
+    line_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class Media(Model):
     """Connector-only provenance for the bytes behind an inline link."""
 
     filename: Short
     role: Short
     link_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    language_proof: LanguageProof | None = None
     legacy: bool = False
     grouped: bool = False
     context: Literal["comparison", "illustrated_manual", "protocol_section"] | None = None
@@ -152,6 +165,31 @@ def extraction(db, original, digest):
              AND a.sha256=? AND a.availability='available'
              AND json_extract(a.metadata,'$.path')=? LIMIT 1""",
         (pdf_text.COLLECTION, "pdf-" + original, digest, original + ".json.gz"),
+    ).fetchone()
+
+
+def language_page(db, item, *, historical=False):
+    """Publication requires the current proof. Old bookmarks retain their own pinned revision."""
+    return db.execute(
+        """SELECT a.sha256,a.size_bytes,json_extract(a.metadata,'$.locale') locale
+           FROM assets a JOIN documents d USING(doc_id) JOIN collections c ON c.id=d.collection
+           WHERE d.collection=? AND c.channel='sync' AND d.doc_key=? AND d.path=?
+             AND d.deleted_at IS NULL AND (a.revision=d.current_revision OR ?)
+             AND a.sha256=? AND a.availability='available'
+             AND json_extract(a.metadata,'$.role')='language-proof'
+             AND json_extract(a.metadata,'$.source')='product-media'
+             AND json_extract(a.metadata,'$.source_rev')=?
+             AND json_extract(a.metadata,'$.product')=? AND json_extract(a.metadata,'$.sku')=?""",
+        (
+            pdf_text.COLLECTION,
+            "language-" + digest(item["evidence_path"]),
+            item["evidence_path"],
+            historical,
+            item["evidence_sha256"],
+            item["evidence_source_rev"],
+            item["product"],
+            item["sku"],
+        ),
     ).fetchone()
 
 
@@ -406,7 +444,25 @@ def metadata(collection, key, values):
         )
     check(m.kind == expected.get(collection, m.kind), 400, "Incorrect collection for file type")
     ext = extension(m.path)
-    if collection == pdf_text.COLLECTION:
+    if collection == pdf_text.COLLECTION and m.role == "language-proof":
+        check(
+            key == "language-" + digest(m.path)
+            and m.kind == "document"
+            and m.source == "product-media"
+            and m.repo == "nuxt-m5-docs"
+            and m.locale in {"en", "ja"}
+            and m.path == m.path_in_repo
+            and m.path.startswith(f"static/{m.locale}/")
+            and ext == "md"
+            and m.commit
+            and m.commit == m.source_rev
+            and m.product
+            and m.sku
+            and not m.media,
+            400,
+            "Invalid language evidence",
+        )
+    elif collection == pdf_text.COLLECTION:
         check(
             re.fullmatch(r"pdf-[0-9a-f]{64}", key)
             and m.path == key[4:] + ".json.gz"
@@ -417,6 +473,29 @@ def metadata(collection, key, values):
             "Invalid extraction identity",
         )
     if media := m.media:
+        if media.language_proof or m.evidence_collection == pdf_text.COLLECTION:
+            check(
+                media.language_proof
+                and m.evidence_collection == pdf_text.COLLECTION
+                and m.evidence_source_rev == m.source_rev
+                and m.product
+                and m.sku
+                and not (m.product_sources or m.drawing_sources or media.legacy or media.grouped)
+                and (
+                    (
+                        media.language_proof.purpose == "packaging_reference"
+                        and collection == "product-images"
+                        and m.role == media.role == "gallery"
+                    )
+                    or (
+                        media.language_proof.purpose == "timing_diagram"
+                        and collection == "product-pdfs"
+                        and m.role == media.role == "other"
+                    )
+                ),
+                400,
+                "Invalid localized attachment",
+            )
         if media.context:
             expected_role = "illustration" if media.context == "comparison" else "manual"
             check(
@@ -851,6 +930,8 @@ def publish(
         )
     if media := values.get("media"):
         check(blob, 400, "Missing media original")
+        if media.get("language_proof"):
+            check(language_page(db, values), 409, "Missing language evidence")
         if digest := media.get("text_sha256"):
             check(extraction(db, blob.sha256, digest), 409, "Missing verified PDF extraction")
     meta = canonical(values)

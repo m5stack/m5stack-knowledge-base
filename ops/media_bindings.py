@@ -15,6 +15,7 @@ from kb.originals import ASSET, as_asset, blob_path, current, metadata, valid_bl
 from ops.media_bundle import (
     EXT,
     IMAGES,
+    LANGUAGE,
     MANIFEST_LIMIT,
     PDFS,
     PRODUCTS,
@@ -249,6 +250,18 @@ def _metadata(row, group, old=None):
         "source_rev": row["source_rev"],
         "media": media,
     }
+    if row["part"] == LANGUAGE:
+        # Never attach an absent link to the matching Chinese page. The
+        # product catalog establishes identity, the localized original is
+        # the sole evidence for the link itself.
+        values["evidence_collection"] = pdf_text.COLLECTION
+        media["language_proof"] = row["language_proof"]
+        if row["language_proof"]["purpose"] == "packaging_reference":
+            media["label"] = "包装外观参考，不代表当前标配或随附清单"
+            values["title"] = f"{name_label} · {media['label']}"
+        else:
+            values["title"] = f"{name_label} · 时序图 · {label}"
+        values["title"] = values["title"][:256]
     if old:
         values.update({k: old[k] for k in ("version", "hardware_version", "aliases") if k in old})
     if (
@@ -499,9 +512,38 @@ def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None):
     for data in _protocols(folder, pages, objects):
         add(*data)
     for row in [*rows, *rejected]:
+        if row["part"] == LANGUAGE:
+            path = row["path"]
+            owner = pages.get("static/zh_CN/" + path.split("/", 2)[2])
+            check(
+                owner
+                and row["source_rev"] == rev
+                and all(row[k] == owner.get(k) for k in ("product", "sku")),
+                409,
+                "Current product differs from the localized source",
+            )
+            key = "language-" + digest(path)
+            if (pdf_text.COLLECTION, key) not in result:
+                add(
+                    pdf_text.COLLECTION,
+                    key,
+                    {
+                        "path": path,
+                        "path_in_repo": path,
+                        "locale": path.split("/")[1],
+                        "product": row["product"],
+                        "sku": row["sku"],
+                        "role": "language-proof",
+                        "source": SOURCE,
+                        "repo": "nuxt-m5-docs",
+                        "source_rev": rev,
+                        "commit": rev,
+                    },
+                    row["page_sha256"],
+                )
         row["page_revision"] = (
             row["source_rev"]
-            if row["part"] in {"protocol-media", "legacy-media"}
+            if row["part"] in {"protocol-media", "legacy-media", LANGUAGE}
             else pages[row["path"]]["source_rev"]
         )
         if h := row.get("extraction", {}).get("text_sha256"):

@@ -27,6 +27,7 @@ PROTOCOLS = "product-protocols"
 IMAGES = "product-images"
 PDFS = "product-pdfs"
 SOURCE = "product-media"
+LANGUAGE = "language-media"
 EXT = {
     "image/png": "png",
     "image/jpeg": "jpg",
@@ -210,10 +211,10 @@ def _parallel_image(raw, large):
     return raw.startswith(b"\xff\xd8\xff") or (raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")
 
 
-def load(store, db, folder, *, image_workers=1):
+def load(store, db, folder, *, image_workers=1, supplement=None):
     check(type(image_workers) is int and image_workers in (1, 2), 400, "Invalid image worker count")
     if image_workers == 1:
-        return _load(store, db, folder, media_verify.image)
+        return _load(store, db, folder, media_verify.image, supplement)
 
     # Only verified, immutable input buffers enter the bounded queue. All
     # filesystem access, PDFium calls and publication stay on the caller.
@@ -237,19 +238,19 @@ def load(store, db, folder, *, image_workers=1):
             return pending[-1]
 
         try:
-            return _load(store, db, folder, inspect)
+            return _load(store, db, folder, inspect, supplement)
         finally:
             # Surface an earlier decoder failure before any later input error.
             drain()
 
 
-def _load(store, db, folder, inspect):
+def _load(store, db, folder, inspect, supplement):
     products = folder / "products"
     original = inventory(products)
     packs = {"media": original}
     if (folder / "protocols").exists():
         packs["protocol-media"] = inventory(folder / "protocols", products)
-    rows, reports, objects = {}, {}, {}
+    rows, reports = {}, {}
     for part, expected in packs.items():
         actual, reports[part] = manifest(folder / part)
         subset = bound_rows(part, expected, actual)
@@ -304,7 +305,35 @@ def _load(store, db, folder, inspect):
             )
             receipts[part] = {r["sha256"]: r for r in entries}
             check(len(entries) == len(receipts[part]), 409, "Duplicate PDF extraction receipts")
-    signatures = {}
+    if supplement:
+        from ops.media_supplement import load_references
+
+        location, pin = supplement
+        extra, receipts[LANGUAGE], pages = load_references(
+            products, location, pin, original["products_sha256"]
+        )
+        existing = {r["url"] for _, r in rows.values()}
+        existing_hashes = {r["sha256"] for _, r in rows.values() if r.get("sha256")}
+        for row in extra:
+            check(
+                position(row) not in rows
+                and row["url"] not in existing
+                and row["sha256"] not in existing_hashes,
+                409,
+                "Localized link duplicates an existing attachment",
+            )
+            rows[position(row)] = LANGUAGE, row
+        reports[LANGUAGE] = pin
+    else:
+        location, pages = None, {}
+    return _verify_rows(
+        folder, original["source_rev"], rows, reports, receipts, inspect, location, pages
+    )
+
+
+def _verify_rows(folder, target, rows, reports, receipts, inspect, location, pages):
+    """Use identical byte, permission and extraction checks for every approved package."""
+    signatures, objects = {}, {}
     copies = set()
     selected, checks, sources, failed, rejected = [], {}, {}, [], []
     for part, row in rows.values():
@@ -320,7 +349,8 @@ def _load(store, db, folder, inspect):
         pdf = row["kind"] == "pdf"
         check((row["mime"] == "application/pdf") == pdf, 400, "Unexpected media type")
         large = part == "large"
-        obj = Object(folder / part, f"objects/{h[:2]}/{h}", h, row["size_bytes"], large)
+        origin = location if part == LANGUAGE else folder / part
+        obj = Object(origin, f"objects/{h[:2]}/{h}", h, row["size_bytes"], large)
         mark = _inspection(row)
         check(signatures.setdefault(h, mark) == mark, 409, "Inconsistent media inspection")
         if reason := REJECTED.get(h):
@@ -343,7 +373,7 @@ def _load(store, db, folder, inspect):
             objects[h] = obj
         check(row["size_bytes"] == objects[h].size, 409, "Inconsistent object size")
         if pdf:
-            info = _text(folder, receipts[part], row, objects)
+            info = _text(location if part == LANGUAGE else folder, receipts[part], row, objects)
             check(checks.setdefault(h, info) == info, 409, "Different extractions of the same PDF")
         selected.append({**row, "part": part})
     for row in selected:
@@ -370,4 +400,6 @@ def _load(store, db, folder, inspect):
         "methods": dict(Counter(i["method"] for i in checks.values())),
         "packages": reports,
     }
-    return original["source_rev"], selected, objects, stats, rejected
+    check(not objects.keys() & pages.keys(), 409, "Evidence conflicts with a media object")
+    objects.update(pages)
+    return target, selected, objects, stats, rejected

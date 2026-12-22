@@ -131,6 +131,18 @@ def _changes(store, current, previous, withdrawn, records):
                 blocked.append({"path": path, "reason": "repair_original"})
                 continue
             before = previous[collection, key]
+            if (
+                before.get("role") == "language-proof"
+                and before.get("source_rev") == values.get("source_rev")
+                and old["sha256"] != h
+            ):
+                blocked.append({"path": path, "reason": "review_changed_git_page"})
+                continue
+            if (
+                before.get("role") == "language-proof" or before.get("media", {}).get("language_proof")
+            ) and any(before.get(k) != values.get(k) for k in ("product", "sku")):
+                blocked.append({"path": path, "reason": "review_changed_product"})
+                continue
             owned = before["source"] in {SOURCE, pdf_text.COLLECTION}
             if not owned and not key.startswith("src-"):
                 blocked.append({"path": path, "reason": "foreign_record"})
@@ -222,12 +234,20 @@ def _stage(store, objects, writes):
     return staged
 
 
-def refresh(store, folder, *, expected=None, image_workers=1):
+def refresh(store, folder, *, expected=None, image_workers=1, supplement=None, supplement_sha256=None):
     """The approval seals current pointers, source proofs and all new bytes."""
+    check(
+        (supplement is None) == (supplement_sha256 is None),
+        400,
+        "Supply both the language supplement and its reviewed SHA-256",
+    )
+    extra = (supplement, supplement_sha256) if supplement is not None else None
     with store.connect() as db:
         db.execute("BEGIN")
         current, withdrawn, stamp = _state(db)
-        target, rows, objects, stats, rejected = load(store, db, folder, image_workers=image_workers)
+        target, rows, objects, stats, rejected = load(
+            store, db, folder, image_workers=image_workers, supplement=extra
+        )
         previous = {key: json.loads(a["metadata"]) for key, a in current.items()}
         records = plan(store, db, folder, target, rows, objects, rejected, previous=previous)
         writes, actions, changes, blocked = _changes(store, current, previous, withdrawn, records)
@@ -305,6 +325,8 @@ def main():
     for command in (preview, apply):
         command.add_argument("bundle", type=Path)
         command.add_argument("--image-workers", type=int, choices=(1, 2), default=1)
+        command.add_argument("--supplement", type=Path)
+        command.add_argument("--supplement-sha256")
     apply.add_argument("--expect", required=True)
     args = p.parse_args()
     result = refresh(
@@ -312,6 +334,8 @@ def main():
         args.bundle,
         expected=getattr(args, "expect", None),
         image_workers=args.image_workers,
+        supplement=args.supplement,
+        supplement_sha256=args.supplement_sha256,
     )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return int(bool(result["blocked"]))

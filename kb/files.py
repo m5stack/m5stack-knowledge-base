@@ -35,6 +35,7 @@ from .originals import (
     current,
     document_key,
     extension,
+    language_page,
     lookup,
     metadata,
     notices,
@@ -42,6 +43,7 @@ from .originals import (
     source_notice,
     stage,
     unavailable,
+    valid_blob,
     verified_bytes,
     verify_index_source,
 )
@@ -321,7 +323,36 @@ def _shared_sources(db, pages, sources, item, filters):
         item["source_unavailable"] = True
 
 
-def project(store, db, user, asset, *, links=True, pages=None, filters=None):
+def _language_reference(store, db, asset, proof):
+    # Product permissions govern the citation only. The private Markdown is
+    # never a search result, downloadable asset or readable text destination.
+    ref = language_page(db, asset, historical=asset["revision"] < asset["current_revision"])
+    if not ref or not valid_blob(blob_path(store, ref["sha256"]), ref["sha256"], ref["size_bytes"]):
+        return None
+    path = asset["evidence_path"]
+    owner = db.execute(
+        """SELECT c.show_path FROM assets a JOIN documents d USING(doc_id)
+           JOIN collections c ON c.id=d.collection
+           WHERE d.collection='products-docs' AND c.channel='sync' AND d.path=?
+             AND d.deleted_at IS NULL AND a.revision=d.current_revision AND a.availability='available'
+             AND json_extract(a.metadata,'$.product')=? AND json_extract(a.metadata,'$.sku')=?""",
+        ("static/zh_CN/" + path.split("/", 2)[2], asset["product"], asset["sku"]),
+    ).fetchone()
+    if not owner:
+        return None
+    return {
+        "repo": "nuxt-m5-docs",
+        "source_rev": asset["evidence_source_rev"],
+        "locale": ref["locale"],
+        **({"path_in_repo": path} if owner["show_path"] else {}),
+        "sha256": ref["sha256"],
+        "line": asset["evidence_line"],
+        "column": proof["column"],
+        "line_sha256": proof["line_sha256"],
+    }
+
+
+def project(store, db, user, asset, *, links=True, pages=None, filters=None, evidence_collections=None):
     item = {k: v for k, v in asset.items() if k not in {"indexed_version", "_published_owners"}}
     # Several separately cited product paths may contain the very same
     # export. Keep their IDs and citations separate. Only report equality
@@ -370,6 +401,15 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
     # identify a synchronized source at the same revision as the target.
     if media := item.get("media"):
         item["media"] = {k: v for k, v in media.items() if k not in {"text_sha256", "link_sha256"}}
+        if proof := item["media"].pop("language_proof", None):
+            item["match_scope"] = proof["purpose"]
+            if "products-docs" in user.allowed("text.read") and (
+                not evidence_collections or "products-docs" in evidence_collections
+            ):
+                if ref := _language_reference(store, db, asset, proof):
+                    item["source_reference"] = ref
+                else:
+                    item["source_unavailable"] = True
         if media.get("context") in {"comparison", "protocol_section"}:
             item["review_required"] = True
             item["match_scope"] = media["context"]
@@ -721,6 +761,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             links=result["outcome"] == "found",
             pages=pages,
             filters=result["resolved_filters"],
+            evidence_collections=query.evidence_collections,
         )
         for a in rows
     ]
