@@ -124,6 +124,27 @@ def test_no_alias_or_cross_section_substitute_for_a_repeat_rule(library):
         assert not hit["results"] and hit["retrieval"]["reason"] != "internal_docs"
 
 
+@pytest.mark.parametrize(
+    "q",
+    [
+        "UIFlow2 预览后的代码有变化，还能用原来的截图验收吗？",
+        "陌生应用 UIFlow2 代码改了，原来的截图还能作验收证据吗？",
+        "OtherLab 的 UIFlow2 代码改了，旧截图能继续使用吗？",
+    ],
+)
+def test_no_service_rule_asks_for_the_platform_not_a_device_method(library, monkeypatch, q):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("An unresolved service validation question should skip semantic retrieval")
+
+    monkeypatch.setattr(semantic, "apply", forbidden)
+    for scope in (None, [API]):
+        response = ask(library, q=q, collections=scope)
+        assert not response["results"] and response["outcome"] == "ambiguous"
+        assert response["retrieval"]["route"] == "local"
+        assert "服务名称" in response["clarification"]
+        assert "OrbitLab" not in str(response)
+
+
 def test_preserve_scopes_and_api_precedence(library, monkeypatch, store):
     def forbidden(*args, **kwargs):
         pytest.fail("Do not probe a staff guide for this scope or method")

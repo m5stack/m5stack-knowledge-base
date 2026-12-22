@@ -258,26 +258,34 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         and media.page_request(body.q)
         and not (center.INTERNAL in allowed and portal.library_help(body.q))
     )
+    lookup = mode == "search" and not (physical or related or body.attribute.strip())
+    manual = lookup and "uiflow2-docs" in allowed
     if (
-        mode == "search"
-        and "uiflow2-docs" in allowed
-        and not physical
-        and not body.attribute.strip()
-        and not related
-        and uiflow.explicit(body.q)
+        manual
+        and not body.include_history
+        and uiflow.names_v2(body.q)
+        and (review := portal.run_review(body.q))
     ):
-        if (
-            center.INTERNAL in allowed
-            and not (body.collections or body.filters or body.include_history)
-            and (review := portal.run_review(body.q))
-        ):
+        if center.INTERNAL in allowed and not (body.collections or body.filters):
             guide = _guides(store, db, user, body, snapshot, center.INTERNAL, None, instruction=review)
-            if guide["results"]:
+            if guide["results"] or guide.get("degraded"):
                 return guide
+        # Never infer the validity of an old preview from e.g. a device
+        # method that happens to mention editing code or a prior value.
+        return {
+            "results": [],
+            "total": 0,
+            "outcome": "ambiguous",
+            "clarification": "请确认预览服务名称和复测要求，并在该服务的使用指南中核对。",
+            "resolved_filters": body.filters,
+            "retrieval": semantic.local(body.retrieval, "clarification"),
+            "index_status": {},
+            "index_generation": snapshot.index,
+        }
+    if manual and uiflow.explicit(body.q):
         # Example pages frequently mention the same class name. A declared
         # API or built-in operation requires evidence from the API manual.
         allowed = ["uiflow2-docs"]
-    lookup = mode == "search" and not (physical or related or body.attribute.strip())
     notes = None
     collection = component_notes.COLLECTION
     if lookup and collection in allowed:

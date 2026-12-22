@@ -123,6 +123,10 @@ def _board_reference(text: str) -> str | None:
     return None
 
 
+def names_v2(q: str) -> bool:
+    return bool(_VERSION.search(unicodedata.normalize("NFKC", q))) and not unsupported_release(q)
+
+
 def explicit(q: str) -> bool:
     """Recognize an explicit UIFlow2 API, board table or operation before tutorial routing.
 
@@ -130,8 +134,7 @@ def explicit(q: str) -> bool:
     caller's collections, filters and visible revisions.
     """
     text = unicodedata.normalize("NFKC", q).strip().rstrip("?。!").strip()
-    marker = _VERSION.search(text)
-    if not marker or unsupported_release(text):
+    if not names_v2(text):
         return False
     # A positional argument question can need a worked explanation from
     # another guide. Keep that guide eligible alongside the API manual.
