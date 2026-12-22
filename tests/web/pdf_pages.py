@@ -341,7 +341,6 @@ def files_only(page, site, output):
     site.scopes = ["files.read"]
     site.file = {
         **FILE,
-        "distribution_notice": "intranet_only",
         "pdf_preview": {**PREVIEW, "url": "https://outside.invalid/wrong"},
     }
     page.goto(ORIGIN + "/")
@@ -362,7 +361,7 @@ def files_only(page, site, output):
     button(parent, "查看原页").press("Enter")
     panel = page.locator("dialog.pdf-reader")
     sheet(panel, 1)
-    expect(panel.locator(".pdf-caution")).to_contain_text("仅限公司内部")
+    expect(panel.locator(".pdf-caution")).to_contain_text("不能替代 PDF 原件")
     expect(button(panel, "查看文字")).to_have_count(0)
     expect(button(panel, "下载 PDF")).to_be_visible()
     capture(page, output, "files")
@@ -419,6 +418,7 @@ def grants(page, site, output):
         {"media": {**MEDIA, "method": "unreadable", "ocr_pages": []}},
         {"distribution_notice": "source_only"},
         {"distribution_notice": "unknown"},
+        {"distribution_notice": "intranet_only"},
         {"source_review": "model_conflict"},
         {"availability": "reference_only"},
         {"current_revision": 8},
@@ -456,6 +456,7 @@ def invalid(page, site, output):
         {"links": {}},
         {"pdf_preview": None},
         {"distribution_notice": "source_only"},
+        {"distribution_notice": "intranet_only"},
         {"source_review": "model_conflict"},
     ):
         site.file = {**FILE, **change}

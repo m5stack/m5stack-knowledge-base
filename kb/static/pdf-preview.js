@@ -8,7 +8,7 @@ const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value);
 const eligible = pin => Boolean(globalThis.crypto?.subtle) && typeof globalThis.createImageBitmap === 'function'
   && canReadFile(pin.collection)
   && !pin.source_review && !sourceReview(pin) && id(pin.asset_id) && id(pin.doc_id)
-  && (!pin.distribution_notice || pin.distribution_notice === 'intranet_only')
+  && !pin.distribution_notice
   && positive(pin.revision) && digest(pin.sha256)
   && pin.links?.original === `/api/v1/files/${pin.asset_id}/original`;
 
@@ -24,7 +24,7 @@ export function canPreviewPdf(file) {
     && positive(preview.max_edge) && preview.max_edge <= 3072;
 }
 
-// Only detail responses advertise page previews. A citation can locate a
+// Always refresh availability from file details. A citation can locate a
 // physical page, never authorize an image or supply a preview URL.
 export async function previewFile(pin, signal) {
   if (!eligible(pin)) return;
