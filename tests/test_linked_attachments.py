@@ -362,3 +362,225 @@ def test_caption_does_not_establish_a_new_edition(term):
     )
     assert not choose([a], "求 Sky " + term + " 原理图")
     assert not choose([a], "给我 Sky SKU " + term + " 的原理图 PDF")
+
+
+@pytest.mark.parametrize(
+    "phrasing",
+    [
+        "Could you find the LU451 datasheet on the Unit Sky7 page?",
+        "请问 Unit Sky7 那颗 LU451 的手册哪里有？",
+        "Unit Sky7 上的 LU451 那份手册我想看下。",
+        "给我一份 Unit Sky7 里面列的 LU451 数据手册。",
+    ],
+)
+def test_require_a_single_exact_topic_even_with_extra_words(phrasing):
+    exact = row(label="LU451", subject="LU451")
+    wrong = row(label="LU451P", subject="LU451P")
+    assert choose([wrong, exact], phrasing)["results"] == [exact]
+    for suffix in ["+", ".2", "-P", " RevD", " Pro", " β", "/X", " U211"]:
+        assert not choose([exact], phrasing.replace("LU451", "LU451" + suffix))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Unit Sky7 用の ZX147 AT コマンドマニュアルを探しています。",
+        "需要 Unit Sky7 的 ZX147 AT Command 手册。",
+        "我要 Unit Sky7 用的 ZX147 AT Command 那本手册。",
+    ],
+)
+def test_keep_communication_module_identifiers_and_terms(text):
+    a = row(
+        label="ZX147 Series_AT Command Manual_V2.0",
+        collection="product-pdfs",
+        role="manual",
+        kind="document",
+    )
+    assert choose([a], text)["results"] == [a]
+    for x in ["ZX14", "ZX148", "ZX147-2", "ZX147+", "ZX147 V3"]:
+        assert not choose([a], text.replace("ZX147", x))
+    assert not choose([dict(a, media={"label": "ZX147 AT Overview"})], text)
+
+
+def test_request_particular_bus_even_when_hyphenated():
+    a = row(label="Sky7-I2C 用户手册 PDF", collection="product-pdfs", role="manual", kind="document")
+    b = row(label="Sky7-SPI 用户手册 PDF", collection="product-pdfs", role="manual", kind="document")
+    q = "我走 I²C 控制 Unit Sky7，能发我这个接口的用户手册吗？"
+    assert choose([a, b], q)["results"] == [a]
+    assert not choose([b], q)
+    assert not choose([dict(a, media={"label": "Sky7-I2C2 用户手册 PDF"})], q)
+    r = choose([a, b], "Unit Sky7 的通信手册要发给同事，接口还不清楚，能确定是哪本吗？")
+    assert r["outcome"] == "ambiguous" and len(r["results"]) == 2
+    assert not choose([a, b], q.replace("I²C", "I²C V4"))
+
+
+def test_independent_language_cue_never_erases_part_number():
+    a = row(label="LU451", subject="LU451", filename="LU451_datasheet_CN.pdf")
+    b = row(label="LU451", subject="LU451", filename="LU451_datasheet_EN.pdf")
+    for lang, good in [("中文", a), ("英文", b)]:
+        q = f"找一下 Unit Sky7 里列的 LU451 {lang}手册"
+        assert choose([a, b], q)["results"] == [good]
+        assert not choose([dict(good, filename="MODEL-EN-CN.pdf")], q)
+        assert not choose([dict(good, filename="LU451.pdf")], q)
+        assert not choose([dict(good, locale="ja")], q)
+        assert not choose([a, b], q.replace("LU451", "LU451EN"))
+
+
+def test_hardware_variants_and_sub_board_are_independent():
+    a = row(
+        label="Sky7 Sub 原理图 PDF",
+        product="Base Sky7",
+        subject="Base Sky7",
+        collection="schematics",
+        role="base",
+        kind="schematic_pdf",
+    )
+    b = dict(a, media={"label": "Sky7 原理图 PDF"})
+    q = "我只需要 Base Sky7 子板那张原理图 PDF。"
+    assert choose([a, b], q)["results"] == [a]
+    assert not choose([b], q)
+    assert not choose([a], q.replace("子板", "子板 v2"))
+    assert choose([b], "Base Sky7 の回路図の PDF はありますか？")["results"] == [b]
+    assert choose([b], "Base Sky7 的电路图 PDF 哪里有？")["results"] == [b]
+
+
+def test_protocol_version_in_caption_but_never_board_identity():
+    a = row(label="Sky7 I2C Protocol V3", collection="product-pdfs", role="other", kind="document")
+    q = "Unit Sky7 配套的 v3 通信协议 PDF，在什么地方下？"
+    assert choose([a], q)["results"] == [a]
+    assert not choose([a], q.replace("v3", "v4"))
+    assert not choose([a], q.replace("v3", "v3.2"))
+    assert not choose([a], q.replace("Sky7", "Sky7 v3"))
+
+
+def test_never_answer_how_to_use_a_document_by_returning_the_file():
+    for question in [
+        "Unit Sky7 手册需要怎么更新？",
+        "结合 Unit Sky7 原理图解释一下 R120 的用途",
+        "请看 Unit Sky7 规格书，哪里有电流数据？",
+        "我需要 Unit Sky7 的手册才能安装插件吗？",
+        "Unit Sky7 のマニュアルを参考に配線を教えてください。",
+        "下载 Unit Sky7 的用户手册后怎么配置？",
+        "How do I find the gain in the LU451 datasheet on the Unit Sky7 page?",
+    ]:
+        assert not attachment_words.requested(question), question
+
+
+def test_wrong_model_name_and_product_page_do_not_satisfy_one_another():
+    data = row(label="LU451 cable", subject="LU451", product="Module13.2 Cord7")
+    assert choose([data], "请给我 Cord7 那份 LU451 数据手册")["results"] == [data]
+    assert not choose([data], "请给我 Unit Cord7 那份 LU451 数据手册")
+    assert not choose([data], "请给我 Module13.2 Cord7-Lite 那份 LU451 数据手册")
+    peer = dict(data, product="Module Cord7")
+    assert not choose([data, peer], "请给我 Cord7 那份 LU451 数据手册")
+
+
+def test_tutorial_and_handbook_terms_do_not_take_a_named_component_request(
+    store, tmp_path, admin, monkeypatch
+):
+    from kb import center, handbook_terms
+    from kb.db import transaction
+
+    with store.connect() as db, transaction(db):
+        db.executemany(
+            "INSERT OR IGNORE INTO collections VALUES(?, 'sync', 1)",
+            [(center.CENTER,), (center.HANDBOOK,)],
+        )
+
+    source = "# Point\n" + media.CHIP
+    directory = media.bundle(tmp_path, monkeypatch, source, "# Tool\n")
+    media.sync_products(store, directory)
+    media.pack(directory, {"Chip7.PDF": media.pdf("Chip7")})
+    media.apply(store, directory)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "products-docs,datasheets,embedded-handbook,docs-center")
+    with session(create_app(store)) as http:
+        q = "能给我 Point 产品页上的 Chip7 芯片手册吗？"
+        with monkeypatch.context() as m:
+            m.setattr(handbook_terms, "preferred", lambda *a: True)
+            assert ask(http, q=q)["files"]["results"][0]["subject"] == "Chip7"
+        with monkeypatch.context() as m:
+            m.setattr(center, "manual", lambda *a, **b: center.CENTER)
+            r = ask(http, q="Could you find the Chip7 datasheet on the Point page?")
+            assert r["files"]["results"][0]["subject"] == "Chip7"
+        for wrong in ["Chip7-P", "Chip71", "CHIP7+"]:
+            answer = ask(http, q=q.replace("Chip7", wrong))
+            assert not answer.get("files", {}).get("results")
+
+
+def test_title_and_code_references_require_one_edition():
+    a = row(label="LU451 User Manual", subject="LU451 User Manual")
+    b = row(
+        label="LU451 User Manual",
+        subject=None,
+        role="manual",
+        collection="product-pdfs",
+        kind="document",
+    )
+    q = "Can I get the LU451 User Manual linked from Unit Sky7?"
+    assert choose([a, b], q)["distinct_originals"] == 1
+    for edit in [
+        {"version": "v2"},
+        {"sha256": "5" * 64},
+        {"hardware_version": "B"},
+        {"locale": "ja"},
+        {"distribution_notice": "intranet_only"},
+        {"media": {"label": "LU451 User Manual", "context": "protocol_section"}},
+    ]:
+        assert choose([a, dict(b, **edit)], q)["outcome"] == "ambiguous"
+
+
+def test_request_does_not_ignore_battery_sizes_or_disputed_editions():
+    a = row(
+        product="Base Dual 18650",
+        label="Base Dual 18650 模型尺寸PDF",
+        role="dimension",
+        collection="product-pdfs",
+        kind="document",
+    )
+    q = "给双节 18650 底座画外壳，求 Base Dual 18650 的尺寸 PDF。"
+    assert choose([a], q)["results"] == [a]
+    assert not choose([a], q.replace("18650", "16340", 1))
+    assert not choose([a], q.replace("双节", "三节"))
+    assert not choose([dict(a, product="Base 18650")], q.replace("Dual ", ""))
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "我走 UART 控制 Unit Sky7，发我这个接口的用户手册",
+        "想核一下 X7 电池模块的安装尺寸，发下图纸 PDF？",
+        "Unit Sky7 手册在什么地方下载？",
+    ],
+)
+def test_delivery_context_stays_with_the_file(q):
+    assert attachment_words.one_request(q)
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Unit Sky7 的安装尺寸是多少，发下图纸 PDF？",
+        "我走 UART 控制 Unit Sky7，默认地址是什么，给我 PDF 手册？",
+        "给我 EasyLoader 的使用说明 PDF",
+        "如何下载 EasyLoader？",
+        "Where can I get the EasyLoader manual?",
+        "给我 EasyLoader 对应的 bin 文件",
+    ],
+)
+def test_separate_questions_and_documentation_are_not_binaries(q):
+    assert not attachment_words.one_request(q)
+    assert not attachment_words.executable(q)
+
+
+def test_binary_must_not_resolve_to_a_guide_or_flash_image(admin, store, monkeypatch):
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "products-docs,datasheets")
+    with session(create_app(store)) as http:
+        for q in ("日历应用的 EasyLoader 程序能给我一个吗？", "控制器烧录 EXE 在哪下？"):
+            assert attachment_words.executable(q)
+            f = ask(http, q=q)["files"]
+            assert f["outcome"] == "not_found" and f["results"] == []
+            assert "EXE" in f["clarification"]

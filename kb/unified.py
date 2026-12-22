@@ -28,7 +28,7 @@ from .catalog import (
     shared_target,
 )
 from .db import check, consistent_read
-from .files import FileQuery, by_collection, find_files, inventory_target, named_file
+from .files import FileQuery, by_collection, find_files, inventory_target, named_attachment, named_file
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers_facts import fold, requested_keys
 from .retrieval import (
@@ -108,7 +108,7 @@ def _file_request(q):
         return False
     hints = resolve_query([], q)
     # Dotted API names and version numbers also look like filenames.
-    if named_file(q, hints) or design_delivery(q):
+    if named_file(q, hints) or design_delivery(q) or attachment_words.executable(q):
         return True
     if center_search.intent(q) or portal.local_request(q, include_lookup=False):
         return False
@@ -151,8 +151,9 @@ def _implicit_file(store, db, user, scope, body):
             media.MANUALS,
             "design-sources",
         }
-        if not visible or not names_in_query(
-            by_collection(store, db, sorted(visible), indexed=True), q
+        if not visible or not (
+            names_in_query(by_collection(store, db, sorted(visible), indexed=True), q)
+            or named_attachment(store, db, visible, body)
         ):
             return False
     # Names such as "Download Mode" also look like file requests. Only
@@ -304,9 +305,11 @@ def _separate(store, db, user, body):
         or (body.collections and set(body.collections) <= center.GUIDES)
     ):
         return None
-    if not (parts := _pair(body.q)):
+    if attachment_words.one_request(body.q) or not (parts := _pair(body.q)):
         return None
     question, file = parts
+    if "尺寸" in question and re.fullmatch(r"(?:发下)?图纸\s*(?:pdf)?", file, re.IGNORECASE):
+        file = file.replace("图纸", "尺寸图")
     target = _inherit(store, db, user, body, "files.read", file, question)
     if not target:
         return None
@@ -364,6 +367,12 @@ def _plan(store, db, user, body):
             and not body.model_fields_set & _FILE_FIELDS
             and not body.filters.keys() & {"filename", "ext"}
             and handbook_terms.preferred(store, db, search, body)
+            and not (
+                readable
+                and not body.collections
+                and not body.filters
+                and named_attachment(store, db, readable, body)
+            )
         ):
             return q, None
         if readable and (not scope or scope <= readable):

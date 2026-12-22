@@ -59,13 +59,16 @@ def delivery(q):
 
 
 _FILE = re.compile(
-    r"\b(?:pdf|zip|bin|kicad|manual|datasheet|schematic)\b|"
-    r"证书|压缩包|驱动包|附件|手册|规格书|说明书|封装文件|データシート|回路図|电路图|原理图",
+    r"\b(?:pdf|zip|exe|easyloader|bin|kicad|manual|datasheet|schematic)\b|"
+    r"证书|压缩包|驱动包|附件|手册|规格书|说明书|封装文件|データシート|マニュアル|回路図|电路图|原理图|"
+    r"\bat\s*指令表|\bdescription\s+linked\s+from\b",
     _FLAGS,
 )
 _DELIVERY = re.compile(
-    r"给|下载|找|发我|在哪|有(?:没有)?附件|有没有|有(?:原理图|电路图)|有\s*(?:整包\s*)?(?:pdf|zip)|哪份|哪一版|想要|求|取回|列的|那份|去哪|下它|直接下|"
-    r"探して|入手|ください|ダウンロード|\b(?:where|download|need|send|share|get|linked)\b",
+    r"给|下载|找|发我|在哪|哪里有|有(?:没有)?附件|有没有|有(?:原理图|电路图)|有\s*(?:整包\s*)?(?:pdf|zip)|哪份|哪一版|"
+    r"想要|我只?需要|我要|^需要|求|取回|列的|那份|去哪|下它|直接下|拿到|想看下|想发给|发下图纸|"
+    r"看清|补.{0,32}原理图|探して|入手|ください|ダウンロード|はありますか|"
+    r"\b(?:where|download|need|send|share|get|linked|find)\b",
     _FLAGS,
 )
 _INFORMATION = re.compile(
@@ -73,15 +76,24 @@ _INFORMATION = re.compile(
     r"引脚(?!图)|哪[些个种]|多大|配线|接线|要接|手順|使い方|怎么|\buiflow[0-9.]*\b|"
     r"(?:手册|原理图|规格书|电路图|回路図|datasheet|manual|pdf)\s*(?:中|里|内)|"
     r"(?<!下载)地址|初始化|步骤|教程中|命令码|为什么|如何|怎样|是否|能不能用|哪一?页|第\s*\d+\s*页|"
-    r"多少|有哪些|什么|是多少|支持|[电功]压|电流|是什么|"
+    r"多少|有哪些|什么|是多少|支持|[电功]压|电流|是什么|才能|用途|解释|"
     r"\b(?:what|why|how|does|compatible|supported|examples?|using|based on|according to|page [0-9])\b",
     _FLAGS,
+)
+
+# These questions ask for the file itself or help disambiguating it.
+_LOCATION = re.compile(
+    r"(?:在)?什么地方下(?:载)?|(?:帮我)?确认下怎么选|(?:没问[他她]?用|不清楚用)哪个接口"
 )
 
 
 def requested(q):
     """Delivery cues supplement, never displace, ordinary evidence routing."""
-    return bool(_FILE.search(q) and _DELIVERY.search(q) and not _INFORMATION.search(q))
+    if not _FILE.search(q):
+        return False
+    if not (_DELIVERY.search(q) or _LOCATION.search(q)):
+        return False
+    return not _INFORMATION.search(_LOCATION.sub(" ", q))
 
 
 # Consume grammatical framing in the original language. Keep unrecognized
@@ -89,11 +101,11 @@ def requested(q):
 _ENGLISH = re.compile(
     r"(?<![a-z0-9_.+/-])(?:can (?:i|you)|where(?:['’]s| is)?|linked (?:from|under|on)|"
     r"i|want|need|please|could|you|show|download|find|get|for|as|a|an|the|with|"
-    r"listed|under|from|give|me|send|link|to|of|pdf)(?![a-z0-9_+/-]|\.[a-z0-9])",
+    r"listed|under|on|from|give|me|send|link|to|of|pdf|(?:product )?page)(?![a-z0-9_+/-]|\.[a-z0-9])",
     _FLAGS,
 )
 _JAPANESE = re.compile(
-    r"資料にある|にある|入手できますか|ダウンロードできますか|探しています|ください|を|で|の"
+    r"資料にある|にある|入手できますか|ダウンロードできますか|探しています|ください|はありますか|用の|を|で|の"
 )
 _CONTEXT = re.compile(
     r"^(?:我)?(?:想|在|要)?(?:画|做|开个|核对)(?:pcb|贴片板|接插件|接口|支架|外壳)[，,、 ]*|"
@@ -106,20 +118,92 @@ _CONTEXT = re.compile(
     _FLAGS,
 )
 _ACTIONS = re.compile(
-    r"能确定(?:我该拿|要|是)?哪份|有几份|哪一版|能不能|可以|有没有|哪能|去哪[里儿]?|在哪[里儿]?|"
-    r"给我|帮我|发我|能给|拿到|查找|想看|看看|麻烦|提供|找[下到]|找出来|找出|找一下|想用|"
-    r"下载(?:入口|地址|链接)?|直接下|下那份|入手|一份|一张|那个|那份|那本|那套(?:板子)?|"
-    r"(?:单独)?那块|刚拿到|放在一起|把|想|求|的|了|是|能|有|它|我|吗|你|要|查|发我|拿|给|找|下|在|用|和|请"
+    r"能确定(?:我该拿|要|是|发)?哪[份本]|有几份|哪一版|能不能|可以|有没有|哪里有|哪能|去哪[里儿]?|在哪[里儿]?|"
+    r"给我|帮我|发我|能给|拿到|查找|想看下|想看|看看|麻烦|请问|提供|找[下到]|找出来|找出|找一下|想用|"
+    r"下载(?:入口|地址|链接)?|直接下|下那份|入手|一份|一张|那个|那[份本套颗张]|"
+    r"(?:单独)?那块|刚拿到|放在一起|我?只?需要|我们|核一下|发下|能定|那张|哪张|"
+    r"把|想|求|的|了|是|能|有|它|我|吗|你|要|查|发我|拿|给|找|下|在|用|和|请"
 )
 _PAGE_FILLERS = re.compile(
     r"产品(?:页(?:面)?|介绍)(?:里|上)?|页(?:面)?(?:里|上)?|下面|配套|文档|附件|原件|文件|图纸|"
-    r"列(?:出)?|链接|挂|印|芯片|开机配置教程|(?<!一)张|(?<=\d)\s*年"
+    r"列(?:出)?|链接|挂|印|芯片|开机配置教程|(?<![一那哪])张|(?<=\d)\s*年|"
+    r"对应|讲|上(?=的|那|面|[，, ])|里(?:面)?(?=的|列|讲|[，, ])|提到|这个接口|指令用"
 )
-_WORDS = re.compile(r"[a-z0-9]+(?:[.+/-][a-z0-9]+)*|[\u3400-\u9fff]+", _FLAGS)
+# Unknown board/firmware information is not a selection. The selector must
+# still return all applicable visible candidates for clarification.
+_UNCERTAIN = re.compile(
+    r"(?:但)?(?:编号|后缀)(?:被截掉了?|没看清)|手里这块只看清|"
+    r"(?:同事说|知道是哪一?份吗)|没记下来是不是.{0,8}那边|"
+    r"(?:接口|版本)(?:还)?不清楚|(?:暂时)?没问[他她]?用哪个接口|"
+    r"(?:想|要)?发给(?:同事|客户)|要补"
+)
+
+
+def one_request(q):
+    """Selection context belongs to the file, even when separated by a comma."""
+    return bool(
+        requested(q)
+        and (
+            _LOCATION.search(q)
+            or _UNCERTAIN.search(q)
+            or re.search(
+                r"(?:核一下|核对|确认一下)[^，,。！？?]{1,100}尺寸\s*[，,]\s*(?:发下|给|求|想要)", q
+            )
+            or re.search(
+                r"^(?:我)?(?:走|使用|通过|用)\s*(?:I[²2]C|UART|RS485|SPI|CAN)\s*控制", q, _FLAGS
+            )
+        )
+    )
+
+
+def executable(q):
+    """EasyLoader binaries are a different deliverable from flash images."""
+    return bool(
+        re.search(r"\b(?:exe|easyloader)\b", q, _FLAGS)
+        and requested(q)
+        and not re.search(
+            r"手册|教程|说明|文档|指南|原理图|图纸|压缩包|\b(?:pdf|manual|zip|bin|tutorial|guide)\b",
+            q,
+            _FLAGS,
+        )
+    )
+
+
+_WORDS = re.compile(r"[a-z0-9]+(?:[.+/_-][a-z0-9]+)*|[\u3400-\u9fff]+", _FLAGS)
+
+
+_DESCRIPTORS = (
+    (r"\bmodule(?:13\.2)?\b.*\bbattery\b", r"电池模块"),
+    (r"\bdual\b", r"双节|双路"),
+    (r"\bkmeter\b", r"k\s*型热电偶"),
+    (r"\bbase\b", r"底座(?=画外壳)"),
+)
+
+
+def product_context(text, product):
+    """Accept repeated type descriptions only with a matching full product name."""
+    for term, phrase in _DESCRIPTORS:
+        if re.search(term, product, _FLAGS):
+            text = re.sub(phrase, " ", text, flags=_FLAGS)
+    # Keep every identifier in a mechanical design preamble. A different
+    # battery format or count is a different part.
+    m = re.match(r"给\s*(\d{4,6})\s*画外壳[,，]", text)
+    if m and m[1] in product.split():
+        text = text[m.end() :]
+    return text
 
 
 def qualifiers(text, t):
     text = _CONTEXT.sub(" ", text)
+    text = _LOCATION.sub(" ", _UNCERTAIN.sub(" ", text))
+    text = text.replace("コマンド", " command ").replace("扩展命令", " command ")
+    text = text.replace("控制 ", " ") if t.family == "manual" else text
+    text = text.replace("我走", " ")
+    if t.family == "schematic":
+        text = text.replace("子板", " sub ")
+    if t.family == "dimension":
+        text = text.replace("安装尺寸", "尺寸").replace("单独看", " ")
+        text = text.replace("支架", " stand ")
 
     # The slash can abbreviate a family of parts on the same manual. Check
     # each member separately, without shortening the actual component ID.
@@ -149,4 +233,4 @@ def qualifiers(text, t):
     unknown = _WORDS.sub(" ", text)
     if re.search(r"""[^\s,.!?:;，。！？：；、'"“”‘’（）()《》「」]""", unknown):
         return None
-    return _WORDS.findall(text)
+    return list(dict.fromkeys(_WORDS.findall(text)))

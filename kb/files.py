@@ -14,6 +14,7 @@ from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
 from . import (
+    attachment_words,
     center,
     dimensions,
     guide_review,
@@ -689,6 +690,27 @@ def _page_choices(db, user, assets, query, raw, result):
     result.update(choices)
 
 
+def named_attachment(store, db, allowed, query):
+    """A visible product and explicit file request can override an incidental guide hint."""
+    if (
+        query.collections
+        and set(query.collections) & center.GUIDES
+        or query.filters.keys()
+        & {"source", "repo", "role", "family", "path", "path_in_repo", "asset_id", "filename", "locale"}
+        or handbook_terms.files_only(allowed, query)
+        or re.search(
+            r"验收|厂测|交付|测试标准|如何|文档中心|入门教程|guide for", query.q, re.IGNORECASE
+        )
+        or not (topic := linked_attachments.target(query))
+    ):
+        return False
+    names = sorted(topic.names.intersection(allowed))
+    if not names:
+        return False
+    visible = by_collection(store, db, names, indexed=True)
+    return linked_attachments.has_owner(visible, query.q)
+
+
 @consistent_read
 def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     from . import product_languages
@@ -715,7 +737,16 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             guide = center.LANGUAGES
         elif not (literal or inventory):
             guide = center.manual(store, db, allowed, query)
-    if guide == center.HANDBOOK:
+            if guide == center.CENTER and named_attachment(store, db, allowed, query):
+                guide = None
+    installer = not (guide or literal or example) and attachment_words.executable(query.q)
+    if installer and "exe" not in BINARY_TYPES:
+        # EXE files are not in the archive allowlist. In particular do not
+        # substitute a flash image or a similarly named document.
+        assets = ()
+        result = select_files([], raw)
+        result["clarification"] = "原件库暂未收录 EXE 安装程序，请核对产品页中的发布链接。"
+    elif guide == center.HANDBOOK:
         from .handbook_search import file_matches
 
         assets = by_collection(store, db, [guide], indexed=True)
@@ -790,7 +821,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             _inventory_page(store, user, query, inventory, assets, result)
     if (
         result["outcome"] == "not_found"
-        and not (guide or example or inventory or literal)
+        and not (guide or example or inventory or literal or installer)
         and (topic := linked_attachments.target(query))
     ):
         names = [c for c in requested_collections if c in topic.names]
@@ -800,7 +831,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     if (
         result["outcome"] == "not_found"
         and user.allowed("search")
-        and not (guide or example or protocol)
+        and not (guide or example or protocol or installer)
     ):
         from .retrieval import follow_component
 

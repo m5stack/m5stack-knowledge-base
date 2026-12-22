@@ -45,10 +45,13 @@ _TARGETS = (
         media.PDFS,
         media.MANUALS,
     ),
-    _target("protocol", r"协议(?:附件)?|\bprotocols?\b", media.PDFS),
+    _target("protocol", r"(?:通信|控制)?协议(?:附件)?|\bprotocols?\b", media.PDFS),
+    _target("interface", r"通信手册", media.PDFS),
+    _target("command", r"指令表", media.PDFS, media.MANUALS),
+    _target("comparison", r"(?:系列)?(?:对比|比较)表", media.PDFS),
     _target(
         "sheet",
-        r"(?:数据|芯片)?手册|芯片资料|规格书|データシート|\b(?:data[ -]?sheets?|manuals?)\b",
+        r"(?:数据|芯片)?手册|芯片资料|规格书|データシート|マニュアル|\b(?:data[ -]?sheets?|manuals?)\b|(?=\bdescription linked from\b)",
         media.MANUALS,
         media.PDFS,
     ),
@@ -93,6 +96,9 @@ def target(query):
     return None
 
 
+_BUSES = {"i2c", "i2s", "rs485", "rs232", "spi", "uart", "can"}
+
+
 def _owner(assets, text):
     labels = catalog._labels(assets, text, mentions_only=True)
     for model in assets.owners:
@@ -103,8 +109,18 @@ def _owner(assets, text):
         # Keep a complete version or model number even when a Unit name is
         # shortened. Never infer a model from a bare chip or partial SKU.
         for model in assets.owners:
-            short = model.removeprefix("unit ")
-            if short == model or short not in text or len(short) < 4 or not re.search(r"\d", short):
+            short = re.sub(r"^(?:unit|module(?:13\.2)?) ", "", model)
+            if short == model or short not in text or len(short) < 4:
+                continue
+            # An interface by itself does not identify a board. Compound
+            # words with a final acronym are eligible even without digits.
+            if short in _BUSES or not (
+                re.search(r"\d", short)
+                or any(
+                    re.search(r"[a-z][A-Z]{2,}", name.split()[-1])
+                    for name in assets.labels.get(model, ())
+                )
+            ):
                 continue
             if short not in assets.labels:
                 labels.setdefault(short, set()).update(assets.labels.get(model, ()))
@@ -123,6 +139,10 @@ def _owner(assets, text):
     if key in assets.skus:
         filters["sku"] = assets.skus[key]
     return filters, text[:start] + " " + text[end:]
+
+
+def has_owner(assets, q):
+    return bool(assets and _owner(assets, identity.normalized(catalog._query_text(q))))
 
 
 def _accepts(target, row):
@@ -147,6 +167,16 @@ def _accepts(target, row):
         return role in {"manual", "component"} and target.kind.search(_caption(row))
     if target.family == "sheet":
         return role in {"manual", "component"}
+    if target.family == "interface":
+        return role == "manual" and re.search(
+            r"(?:\b(?:spi|i2c|uart|rs485|can|protocol)\b|通信|协议)", _caption(row), _FLAGS
+        )
+    if target.family == "command":
+        return role in {"component", "manual", "other"} and re.search(
+            r"(?:\bcommand\b|指令表)", _caption(row), _FLAGS
+        )
+    if target.family == "comparison":
+        return role == "other" and re.search(r"产品区别|比较|对比|\bcompared?\b", _caption(row))
     if target.family == "certificate" and _badge(row):
         return role == "other"
     if target.family in {"protocol", "table", "certificate"}:
@@ -164,7 +194,7 @@ def _caption(r):
     # A basename can contain a different owner's SKU, a PCB revision,
     # or a date. Only the printed link and curated subject supply terms.
     text = " ".join(filter(None, (r.get("media", {}).get("label"), r.get("subject"))))
-    return catalog._spelling(text).replace("_", " ")
+    return re.sub(r"(?:\.pdf)+(?=\s|$)", "", catalog._spelling(text).replace("_", " "))
 
 
 def select(assets, query, t):
@@ -184,6 +214,7 @@ def select(assets, query, t):
         return None
     filters = {**query.filters, **filters}
     visible = catalog.filter_assets(assets, filters)
+    rest = attachment_words.product_context(rest, catalog._spelling(filters["product"]))
     terms = attachment_words.qualifiers(rest, t)
     if terms is None:
         return None
@@ -228,6 +259,7 @@ def select(assets, query, t):
             t.family == "sheet"
             and len(terms) == 1
             and catalog._spelling(r.get("subject") or "") != terms[0],
+            t.family == "manual" and r.get("role") != "manual",
             r.get("evidence_line", 0),
             r["asset_id"],
         )
@@ -237,10 +269,26 @@ def select(assets, query, t):
         # Multiple links on the requested page may name the exact same
         # edition. Preserve every citation and never combine versions.
         editions = {
-            (r["sha256"], r.get("version"), r.get("hardware_version"), r.get("distribution_notice"))
+            (
+                r["sha256"],
+                r.get("version"),
+                r.get("hardware_version"),
+                r.get("locale"),
+                r.get("distribution_notice"),
+                r.get("media", {}).get("context"),
+            )
             for r in rows
         }
-        if len(editions) == 1 and rows[0]["sha256"] and t.family == "tutorial":
+        if (
+            len(editions) == 1
+            and rows[0]["sha256"]
+            and (
+                t.family == "tutorial"
+                or t.family in {"manual", "sheet"}
+                and len({catalog._spelling(r.get("media", {}).get("label") or "") for r in rows}) == 1
+                and len({r.get("filename") for r in rows}) == 1
+            )
+        ):
             answer["distinct_originals"] = 1
         elif query.selection != "list":
             answer.update(outcome="ambiguous", clarification=_clarify(t, rows))
@@ -252,6 +300,8 @@ def _clarify(t, rows):
         return "同一产品有多份电路图，请选择需要的板件或附件名称。"
     if t.family == "protocol":
         return "请核对固件对应的协议版本，再选择附件。"
+    if t.family == "interface":
+        return "请确认通信接口及需要的手册或协议版次。"
     return catalog._clarify(rows)
 
 
@@ -275,9 +325,33 @@ def _edition(row, term, label):
     return row.get("role") in {"component", "manual", "other"} and term in _EDITION.findall(label)
 
 
+_LOCALES = {"中文": {"zh", "cn", "zh_cn"}, "英文": {"en", "en_us"}, "日文": {"ja", "jp", "ja_jp"}}
+
+
+def _language(row, term):
+    """Only use a dedicated language marker, never a substring of a part."""
+    codes = _LOCALES[term]
+    if locale := row.get("locale"):
+        return locale.lower().replace("-", "_") in codes
+    stem = row.get("filename", "").rsplit(".", 1)[0].lower()
+    indicators = set(re.split(r"[-_ .]+", stem)) & {"cn", "zh", "en", "jp", "ja"}
+    return bool(indicators) and indicators <= codes
+
+
 def _supported(row, terms):
     label = _caption(row)
     for term in terms:
+        if term in _LOCALES:
+            if not _language(row, term):
+                return False
+            continue
+        if term in _BUSES:
+            # A bus is often appended to the product with a hyphen. A
+            # part number ending in more digits is a different identifier.
+            if not re.search(r"(?<![a-z0-9+/.])" + term + r"(?![a-z0-9+/.])", label, _FLAGS):
+                return False
+            continue
+        term = term.replace("_", " ")
         # Chip names such as MAX232 and K210 resemble product variants
         # and SKUs. Only independent, exactly labelled chips qualify.
         if (_PART_CODE.fullmatch(term) or _MODEL_SUFFIX.fullmatch(term)) and not (
