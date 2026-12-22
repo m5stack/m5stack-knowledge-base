@@ -1,6 +1,6 @@
 ---
 name: m5stack-knowledge-base
-description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档中心的服务、AI 工具、客户端配置与培训教程，核对英日产品页，检索产品烧录、驱动、Arduino、UIFlow2 API 与工程示例，回读 PDF 物理页或查附图与协议，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
+description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务、AI 工具、配置和培训教程，按适用范围、审核状态和重点标记找嵌软规范与测试条款。核对中英日产品页、烧录、驱动、Arduino、UIFlow2 API 与示例，查 PDF 物理页、配图、协议和各型号的规格，领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
 ---
 
 # M5Stack 企业知识库
@@ -30,6 +30,14 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 5. 引用 `citation.path`、`source_rev`、修订与行号。路径未返回时改用文档标识。`catalog.source_rev` 为整库快照，未改变的页面保留各自历史修订。回答当前用法先重查，复核旧回答按固定引用回读。`source_url` 可能更新。若长问题缺证，请保留硬条件，改查工具名和关键操作。
 
 若服务名不明，先确认使用的工具和操作。只报 401、404 或一个占位符无法判断应找谁或该填什么。脱敏页上的配置说明只用于定位步骤，按文档向管理员申请本人授权，在本机配置，切勿把 `[REDACTED]` 当作凭据。
+
+## 核对嵌软规范和测试条款
+
+仍用 `search`。问开发、交付、验收要求时选 `collections=["embedded-handbook"]`，给出操作对象和适用范围。比如 `{"q":"产测固件怎么命名","collections":["embedded-handbook"],"retrieval":"local"}`。查某个产品的电气极限或 API 用产品页、数据手册或 API 原文。
+
+- 查测试条款用 `{"q":"触摸屏四角","criteria":{"status":"confirmed"},"context_chars":800}`。用 `criteria={}` 包含全部状态。只看重点用 `important=true`，明确排除用 `false`。条件须在同一条款成立。浏览分类可用 `{"mode":"catalog","collections":["embedded-handbook"]}`，从 `catalog.facets.family` 选分类，传入 `filters.family` 分别查询，注意 `total` 和返回条数。
+- 核实 `citation.handbook` 的 `scope`、`test_id`、`revision`、`important` 和 `status`。审核状态表示测试分类的确认进度。标明 `confirmed` 已确认、`review` 待确认或 `unreviewed` 待核对。不能据此断言某产品、样机或批次通过了测试。引用标准时保留前置条件、动作、数值、单位、例外和判定依据。回读整页时只采用该引用行范围内的判定标准。
+- 同一代号可能有多个适用范围。遇到歧义先列候选再核对差异。待补、错配、待复核的手册不能用于补全参数。核对附件用 `handbook.attachments` 的资产和版本，复用手册按目标原件的 SHA-256 查验。`intranet_only` 内容仅供内网查阅，`truncated` 图片可能缺失步骤。
 
 ## 对照英文和日文产品页
 

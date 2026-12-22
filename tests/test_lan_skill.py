@@ -22,6 +22,7 @@ from mcp.shared.exceptions import McpError
 from kb import catalog, mcp
 from kb.app import create_app
 from kb.db import transaction
+from kb.handbook import Criteria
 from tests.test_agent_setup import DRAWING, QUESTION, READER, SKILL, Trial, https_service
 from tests.test_integration_archive import NAME, ROUTE, verify
 
@@ -99,6 +100,7 @@ def unpublish(lan):
 def test_read_field_allowlist_covers_the_published_schemas():
     bridge = runpy.run_path(str(SKILL / "scripts" / "mcp_client.py"))
     names = set(catalog._FIELDS) | {"from", "to"}
+    names.update(Criteria.model_fields)
     for name in READER:
         names.update(mcp.TOOLS[name][1].model_fields)
     assert names == bridge["READ_FIELDS"]

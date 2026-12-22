@@ -36,6 +36,22 @@
 
 管理操作保留在网页和管理 API。只有管理权限的密钥可能看到 **0 个 MCP 工具**。写入授权也不会自动授予读取权限。工具按身份列出，具体文档和修订仍逐次鉴权。详见[授权模型](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/ACCESS-AND-FILES.md)与[协作写入](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/OPERATIONS.md#agent-接入)。
 
+### 查开发规范和测试标准
+
+向同一工具 `search` 或 `POST /api/v1/search` 发送一个 JSON 对象。下列例子由有权读取嵌软手册的内网读者使用，检索在知识库本地执行。请使用能处理内部资料的客户端。
+
+| 想查什么 | 请求 |
+| --- | --- |
+| 文档分类、标准数量和重点项数量 | `{"mode":"catalog","collections":["embedded-handbook"]}` |
+| 固件交接命名 | `{"q":"产测固件如何命名","collections":["embedded-handbook"],"filters":{"role":"procedure"}}` |
+| 触摸屏四角的已确认条款 | `{"q":"触摸屏四角","criteria":{"status":"confirmed"},"context_chars":800}` |
+| 只看重点测试项 | `{"criteria":{"important":true},"limit":20}` |
+| 按型号核对芯片手册状态 | `{"q":"BMI270","collections":["embedded-handbook"],"filters":{"role":"chip"}}` |
+
+`criteria={}` 表示只查测试条款，保留所有审核状态。状态 `confirmed` 为已确认、`review` 为待确认、`unreviewed` 为待核对。`important=false` 只查非重点项。查看目录返回的 `catalog.facets.family`，用 `filters.family` 按分类缩小范围。每条引用的 `citation.handbook.test_id` 和 `scope` 区分同名功能，回读时使用外层 `citation.revision` 和 `line_start`，保留该条款的行号范围。标准只能说明应怎样测，批次结论要另查实际测试报告。
+
+附件按原件权限单独返回。手册复用已有版本时，`handbook.attachments` 里的 `role` 表示本次引用用途，`target_role` 表示原件类型。核对授权集合、修订、大小和 SHA-256。带内部查阅标记的文件或摘录不得发往外部模型。详见[嵌软资料的检索与更新](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/EMBEDDED-HANDBOOK.md)。
+
 ### 对照英日产品页
 
 用同一个 `search` 查看 `{"mode":"catalog","collections":["product-languages"]}`，再试 `{"q":"U153 英文和日文产品页"}` 或 `{"q":"K128 英文产品页 Flash"}`。需要核对中文产品页时，还需 `products-docs` 的正文权限。
