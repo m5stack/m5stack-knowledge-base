@@ -2,15 +2,18 @@
 
 from dataclasses import replace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from kb import vectors
+from kb import models, vectors
 from kb.app import create_app
 from kb.client.fetch_original import Failure, distribution, file_results
 from kb.pdf_review import Review
 from tests.test_mcp_write import rpc
+from tests.test_models import PRODUCTS, seed, settings
 from tests.test_product_pdf import DIGEST, ORIGINAL, URL, library  # noqa: F401
+from tests.test_semantic import SOURCE, Probe, Q
 
 
 def test_pdf_usage_limits_visible_before_agent_retrieval(library, client):  # noqa: F811
@@ -22,6 +25,42 @@ def test_pdf_usage_limits_visible_before_agent_retrieval(library, client):  # no
         assert "intranet_only" in description and "external models" in description
         assert "source_only" in description
         assert DIGEST not in description
+
+
+def test_internal_pdf_stays_local_even_with_broad_model_settings(library, store, tmp_path, key):  # noqa: F811
+    headers, pdf, *_ = library
+    seed(store, SOURCE)
+    probe = Probe()
+    config = replace(settings(tmp_path), collections=frozenset({PRODUCTS, "datasheets"}))
+    runtime = models.Runtime(store.root, config, transport=httpx.MockTransport(probe))
+    reviewed = replace(store, pdf_review=Review({DIGEST: "intranet_only"}), models=runtime)
+    assert vectors.refresh(reviewed, runtime)["embedded"] > 0
+    assert probe.requests
+    assert not any(
+        fragment in str(request)
+        for request in probe.requests
+        for fragment in ("Scout7", "BMP280", "Digital Pressure Sensor")
+    )
+    public = key(scopes=["search"], search_collections=[PRODUCTS])
+    probe.requests.clear()
+    with TestClient(create_app(reviewed)) as h:
+        positive = (
+            h.post(URL + "/search", headers=public, json={"q": Q, "retrieval": "semantic"})
+            .raise_for_status()
+            .json()
+        )
+        assert positive["retrieval"]["embedding"] and positive["retrieval"]["judge"]
+        assert len(probe.requests) >= 2
+        probe.requests.clear()
+        for mode in ("auto", "semantic"):
+            args = {"q": "Scout7 的 Sensor 在数据手册第几页", "retrieval": mode}
+            result = h.post(URL + "/search", headers=headers, json=args).raise_for_status().json()
+            assert rpc(h, headers, "search", args) == result
+            citation = result["results"][0]["citation"]
+            assert citation["asset_id"] == pdf["asset_id"] and citation["page"] == 3
+            assert citation["distribution_notice"] == "intranet_only"
+            assert not result["retrieval"]["embedding"] and not result["retrieval"]["judge"]
+        assert not probe.requests
 
 
 @pytest.mark.parametrize(
