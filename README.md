@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v3.4.1 · 内部试点**　[PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v3.5.0 · 内部试点**　[英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
@@ -19,6 +19,7 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | 列出 CoreS3 的所有资料 | `files.results` 的文件修订与来源。多页时沿用 `files.next_cursor` 续查 |
 | UIFlow2 IMU.getAccel | API 声明原文。启用[同主题示例](docs/UIFLOW-SYNC.md#可选的同主题示例导航)后，还能核对源文档所列的 Python 和积木工程 |
 | UIFlow2 ATOMGPSBase.get_latitude | 按[译文提示](docs/QUERY.md#uiflow2-方法和译文)回读同版英文声明 |
+| U153 英文和日文产品页 | [按型号对照阅读](docs/PRODUCT-LANGUAGES.md)，可从获准的引用跳到中文产品页 |
 | U153 的 I2C 时序图 | 按[来源](docs/PRODUCT-MEDIA-SUPPLEMENT.md)核对日文产品页与三页 PDF |
 | GO PLUS 2 的 B2 方向默认值是什么？ | [协议表的行、表头和列](docs/QUERY.md#回读附件和示例)。将地址、默认值和权限分开读取 |
 | FT6336U 寄存器 0x02 | 授权对照表中的不同工作模式。先确认模式，再回读原表，不据此判定板卡兼容性 |
@@ -32,9 +33,10 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | 管理员 | 用管理密钥访问 `/#keys` 创建、轮换或撤销访问密钥。在 `/#retrieval` 查看模型、标题索引和 UTC 当日用量 |
 | 查内部服务和使用指南 | 访问 `/#center`，选择内部文档，按工具、任务或栏目查找，点「读正文」核对完整步骤 |
 | 查产品教程 | 访问 `/#tutorials`，按语言、用途和栏目查驱动、通信协议和示例 |
+| 对照英文和日文产品页 | 访问 `/#languages`，选择语言和系列。可用型号、原文关键词或完整文件路径定位 |
 | 接入 Agent | 访问 `/#agents` 检查当前工具、下载 Skill 和查看客户端配置。只读工具可独立找原件、读正文、查规格和检索知识 |
 
-内网文档、公开产品教程和产品规格分别由固定的 Git 提交发布。`search` 传 `{"mode":"catalog","collections":["internal-docs"]}` 可以核对当前内网快照。改为 `docs-center` 可查看公开产品教程快照。两个教程集合都在本地检索。参见[内网更新流程](docs/PORTAL-SYNC.md)、[产品教程更新流程](docs/CENTER-SYNC.md)和[复验方法](benchmarks/README.md#内部文档复验)。
+内网文档、公开产品教程、英日产品页和中文产品规格分别由固定的 Git 提交发布。`search` 传 `{"mode":"catalog","collections":["internal-docs"]}` 可以核对当前内网快照。改为 `docs-center` 可查看公开产品教程快照。英日产品页用 `product-languages`。三个集合都在本地检索。参见[内网更新流程](docs/PORTAL-SYNC.md)、[产品教程更新流程](docs/CENTER-SYNC.md)和[复验方法](benchmarks/README.md#内部文档复验)。
 
 内网免登录和外部模型均需部署者明确启用。试点允许产品文档与 UIFlow2 文档使用语义检索。自动模式可能向模型提供方发送问题和获准的公开候选原文。涉及非公开信息时，在提交前选择「仅本地」。
 

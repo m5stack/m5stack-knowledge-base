@@ -13,6 +13,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 查看内网快照、收录数及分类 | `{"mode":"catalog","collections":["internal-docs"]}` |
 | 从头浏览内部文档 | `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}` |
 | 查公开产品教程 | `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}` |
+| 核对[英日产品页](PRODUCT-LANGUAGES.md) | `{"q":"U153 英文和日文产品页"}` |
+| 查英文产品页印出的 Flash 字段 | `{"q":"K128 Flash","collections":["product-languages"],"filters":{"locale":"en"}}` |
 | 找图纸 | `{"q":"K128 原理图"}` |
 | 列相册 | `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}` |
 | 定位 PDF 物理页 | `{"q":"在 SH1107Datasheet.pdf 中哪页能找到 Ordering Information？"}` |

@@ -1,6 +1,6 @@
 ---
 name: m5stack-knowledge-base
-description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档中心的服务、AI 工具、客户端配置与培训教程，检索产品烧录、驱动、Arduino、UIFlow2 API 与工程示例，回读 PDF 物理页或查附图与协议，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
+description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档中心的服务、AI 工具、客户端配置与培训教程，核对英日产品页，检索产品烧录、驱动、Arduino、UIFlow2 API 与工程示例，回读 PDF 物理页或查附图与协议，按型号、SKU 和工况核对规格，定位或领取原理图、手册、结构件与固定版本源码。支持内网免登录只读和按授权协作。
 ---
 
 # M5Stack 企业知识库
@@ -24,6 +24,12 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网文档
 5. 引用 `citation.path`、`source_rev`、修订与行号。`catalog.source_rev` 为整库快照，未改变的页面保留各自历史修订。回答当前用法先重查，复核旧回答按固定引用回读。`source_url` 可能更新。若长问题缺证，请保留硬条件，改查工具名和关键操作。
 
 若服务名不明，先确认使用的工具和操作。只报 401、404 或一个占位符无法判断应找谁或该填什么。脱敏页上的配置说明只用于定位步骤，按文档向管理员申请本人授权，在本机配置，切勿把 `[REDACTED]` 当作凭据。
+
+## 对照英文和日文产品页
+
+用 `search` 查 `{"q":"U153 英文和日文产品页"}`。查具体字段可传 `{"collections":["product-languages"],"filters":{"locale":"en"},"q":"K128 Flash"}`。保留语言、型号、修订和 `language_notices`。遇到共用 SKU，先从 `candidate_products` 确认全名，再加 `filters.product` 重查。
+
+`reference_match=catalog` 或 `candidate` 仅给出首段，不能据此推算规格。核对中文时，可用 `citation.zh_reference` 的 `doc_id`、`asset_id` 和 `revision` 调用 `search` 的 `read`，核对摘要，再查中文规格字段。各语言须分别引用行号。若来源有冲突，列明差异和版本。
 
 ## 查规格和原文
 

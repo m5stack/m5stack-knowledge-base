@@ -14,12 +14,12 @@
 
 **公司内网免登录**适用于查阅管理员已开放的同步资料。网页身份显示“公司内网”时，可以直接下载 Skill。客户端运行的机器也要从指定内网直连服务，使用管理员开放的 HTTPS 地址和端口。服务逐次核对直连网段、主机名和资料范围。转发代理不能代替内网身份。远程运行的 Agent 与本机浏览器可能处在不同网络。
 
-内网文档中心对应 `internal-docs`，产品教程对应 `docs-center`。两个来源的版本和栏目都可通过 `search` 查询。内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
+内网文档中心对应 `internal-docs`，产品教程对应 `docs-center`，英日产品页对应 `product-languages`。三个来源的版本和栏目都可通过 `search` 查询。内网读者可以用 `search`、`facts`、`read`、`find_files`、`list_files` 和 `get_original_file`，包括下载获准的原件。管理、写入、内部报告和规则均需另行授权。仅查阅内网资料时直接进入[安装与配置](#用-codex-和独立客户端)。
 
 ### 使用个人密钥
 
 1. 在网页进入“管理”→“创建密钥”。若管理入口带锁，检查当前身份，使用“切换身份”登录有 `admin.write` 权限的密钥，或请管理员代为创建。管理身份与日常读者分开使用。
-2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查内部服务和教程给 `internal-docs` 检索和读正文权限，查公开产品教程另选 `docs-center`。需要下载才给原件权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
+2. 填写身份名称和合适的有效期，在“集合权限”选择所需资料与操作。核对产品规格可先给 `products-docs` 的检索、读正文权限。查内部服务和教程给 `internal-docs` 检索和读正文权限，查公开产品教程另选 `docs-center`。对照英日产品页给 `product-languages` 检索和正文权限。需要下载才给原件权限。需要领取图纸再给 `schematics` 取原件权限。结构文件和许可分别属于 `design-sources` 和 `licenses`。不需要报告写入时，保持写入关闭。
 3. 新密钥只显示一次。在 `/#keys` 可查看或撤销已发放的密钥。为每个 Agent 单独保存，避免发到聊天、仓库或命令行参数。网页登录使用浏览器会话。独立客户端和 MCP 另选身份，权限不随网页切换。
 
 | 工具 | 对应授权 |
@@ -33,6 +33,12 @@
 | `write_document`、`get_write_job` | 对至少一个上传集合、指定文档或目录前缀有有效写入授权 |
 
 管理操作保留在网页和管理 API。只有管理权限的密钥可能看到 **0 个 MCP 工具**。写入授权也不会自动授予读取权限。工具按身份列出，具体文档和修订仍逐次鉴权。详见[授权模型](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/ACCESS-AND-FILES.md)与[协作写入](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/OPERATIONS.md#agent-接入)。
+
+### 对照英日产品页
+
+用同一个 `search` 查看 `{"mode":"catalog","collections":["product-languages"]}`，再试 `{"q":"U153 英文和日文产品页"}` 或 `{"q":"K128 英文产品页 Flash"}`。需要核对中文产品页时，还需 `products-docs` 的正文权限。
+
+保留 `review_required` 和 `citation.language_notices`。当 `outcome` 为 `ambiguous`，按用户指定的产品全名填入 `filters.product` 重查。可用时，将 `citation.zh_reference` 中的 `doc_id`、`asset_id` 和 `revision` 放入 `search` 的 `read`，核对返回的 SHA-256。它定位到中文页开头，规格须另查准确字段。各语言须分别引用行号。`reference_match` 为 `catalog` 或 `candidate` 时显示首段，`passage` 表示有原文关键词命中。
 
 ### 回读 PDF 和查原图
 
