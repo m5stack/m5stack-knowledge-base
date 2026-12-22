@@ -20,6 +20,28 @@ def prepare(store):
     seed(store)
     with store.connect() as db, transaction(db):
         db.execute("INSERT INTO collections VALUES (?, 'sync', 1)", (LANGUAGES,))
+        zh_path = "static/zh_CN/unit/Entry One.md"
+        zh = stage(store, zh_path, "# 中文产品页\n\n请核对模块的工作电压。\n".encode())
+        publish(
+            db,
+            "products-docs",
+            "product-zh",
+            {
+                "path": zh_path,
+                "kind": "document",
+                "source": "catalog",
+                "source_rev": "b" * 40,
+                "product": "Sample Module",
+                "sku": "T901/T902",
+                "series": "Module",
+                "locale": "zh_CN",
+            },
+            zh,
+        )
+        db.execute(
+            "INSERT INTO snapshots VALUES(?,?,?,?,?,?,?,?,?)",
+            ("base", "catalog", "products-docs", "a" * 40, "directory", "c" * 64, 1, 1, now()),
+        )
         for loc in ("en", "ja"):
             path = f"{loc}/unit/Entry One.md"
             title = "Sample Module" if loc == "en" else "モジュールの使い方"
@@ -43,6 +65,7 @@ def prepare(store):
                 "locale": loc,
                 "family": "product",
                 "language_notices": ["grouped_sku"],
+                "language_parent_sha256": zh.sha256,
             }
             if loc == "ja":
                 values["language_notices"].append("redacted")
@@ -72,7 +95,7 @@ def prepare(store):
             "INSERT INTO snapshots VALUES(?,?,?,?,?,?,?,?,?)",
             ("language-pages", LANGUAGES, LANGUAGES, "a" * 40, "directory", "c" * 64, 3, 1, now()),
         )
-    assert run(store, once=True) == {"ready": 3}
+    assert run(store, once=True) == {"ready": 4}
 
 
 def visit(browser, origin, width, output):
@@ -151,12 +174,18 @@ def visit(browser, origin, width, output):
         capture("reader")
         page.keyboard.press("Escape")
         expect(modal).to_have_count(0)
+        btn(articles, "核对中文页").click()
+        expect(modal).to_contain_text("请核对模块的工作电压")
+        capture("counterpart")
+        page.keyboard.press("Escape")
+        expect(modal).to_have_count(0)
         btn(area, "清除型号").click()
         expect(articles).to_have_count(2)
         choice.select_option("Second Module")
         btn(area, "按型号查询").click()
         expect(articles).to_have_count(1)
         expect(articles).to_contain_text("adapter voltage")
+        expect(btn(articles, "核对中文页")).to_have_count(0)
         lang.select_option("ja")
         q.fill("T901")
         expect(area.locator(".product-scope")).to_be_hidden()

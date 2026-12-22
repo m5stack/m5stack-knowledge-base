@@ -87,6 +87,8 @@ def enrich(db, user, citation, asset):
     ).fetchone()[0]
     if asset["collection"] in center.GUIDES:
         citation.update(center.public_details(asset, show_path=show_path))
+        if zh := product_languages.chinese_page(db, user, asset):
+            citation["zh_reference"] = zh
     elif asset.get("guide_notice"):
         citation["guide_notice"] = asset["guide_notice"]
     if show_path:

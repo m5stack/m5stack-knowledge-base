@@ -90,7 +90,12 @@ def _metadata(page, target, channel):
     if page.original_sha256 is not None:
         values["original_sha256"] = page.original_sha256
     if channel.collection == "product-languages":
-        values.update(product=page.product, sku=page.sku, series=page.series)
+        values.update(
+            product=page.product,
+            sku=page.sku,
+            series=page.series,
+            language_parent_sha256=page.zh_sha256,
+        )
         if page.notices:
             values["language_notices"] = sorted(page.notices)
     return metadata(channel.collection, "check", values)

@@ -142,6 +142,33 @@ def test_unverified_chinese_owner_blocks_publication(store, admin, docs, tmp_pat
     assert not current(store)
 
 
+def test_comparison_approval_follows_changed_chinese_bytes_even_if_translation_is_unchanged(
+    live, store, docs, tmp_path
+):
+    query = "Q7 英文产品页"
+    old = ask(live, q=query)["results"][0]["citation"]
+    before = old["zh_reference"]
+    parents = [old["source_rev"]]
+    changed = BODY + "\nFull label instructions in the revised catalog.\n"
+    _put(docs, "zh_CN/" + SUFFIX, changed)
+    new, pin = revision(docs, tmp_path, parents)
+    assert publish_chinese(store, docs, new, parents)["published"] == 1
+    assert worker.run(store, once=True) == {"ready": 1}
+    assert "zh_reference" not in ask(live, q=query)["results"][0]["citation"]
+    preview = sync.refresh(store, new, bundle_sha256=pin)
+    assert preview["counts"] == {"metadata": 2}
+    assert all(c["fields"] == ["language_parent_sha256"] for c in preview["changes"])
+    assert apply(store, new, pin)["published"] == 2
+    assert worker.run(store, once=True) == {"ready": 2}
+    fresh = ask(live, q=query)["results"][0]["citation"]
+    assert fresh["sha256"] == old["sha256"] and fresh["revision"] == old["revision"] + 1
+    assert fresh["zh_reference"]["revision"] == before["revision"] + 1
+    assert fresh["zh_reference"]["sha256"] == hashlib.sha256(changed.encode()).hexdigest()
+    history = {k: old[k] for k in ("doc_id", "asset_id", "revision")}
+    assert "zh_reference" not in ask(live, read=history)["read"]["citation"]
+    assert apply(store, new, pin)["unchanged"] == 2
+
+
 @pytest.fixture
 def live(store, docs, tmp_path, admin, monkeypatch):
     folder, pin = revision(docs, tmp_path)
@@ -250,12 +277,93 @@ def test_conflicts_scopes_and_unknown_edition_are_not_ignored(live, key, store):
     assert inventory["catalog"]["facets"]["locale"] == {"en": 1, "ja": 1}
     target = live.post("/api/v1/search", json={"q": "Q7 英文产品页"}, headers=only).json()["results"][0]
     assert "links" not in target["citation"]
+    assert "zh_reference" not in target["citation"]
+    assert "language_parent_sha256" not in json.dumps(target)
     zh = key(scopes=["search"], search_collections=[PRODUCTS])
     assert LANGUAGES not in rpc(live, zh)["search"]["description"]
     denied = live.post("/api/v1/search", headers=zh, json={"q": "Q7", "collections": [LANGUAGES]})
     assert denied.status_code == 403
     found = live.post("/api/v1/search", headers=zh, json={"q": "Q7 英文产品页"})
     assert LANGUAGES not in found.text
+
+
+def test_compare_pinned_chinese_product_without_leaking_an_ungranted_hash(live, store, key):
+    # English and Chinese use identical fixture bytes. Choose the Japanese
+    # reference so the reader's own file digest cannot mask a disclosure.
+    identity = current(store)[JP]
+    entry = ask(live, q="Q7 日文产品页")["results"][0]
+    pin = entry["citation"]["zh_reference"]
+    assert entry["citation"]["sha256"] != pin["sha256"]
+    assert query.evidence(entry)["citation"]["zh_reference"] == pin
+    assert pin["collection"] == PRODUCTS and pin["locale"] == "zh_CN"
+    assert pin["sha256"] == hashlib.sha256(BODY.encode()).hexdigest()
+    assert "path" not in pin
+    read = {k: pin[k] for k in ("doc_id", "asset_id", "revision")}
+    assert ask(live, read=read)["read"]["citation"]["sha256"] == pin["sha256"]
+    localized = {k: identity[k] for k in read}
+    evidence = ask(live, read=localized)["read"]["citation"]
+    assert evidence["zh_reference"] == pin
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from benchmarks.check_product_languages import Mismatch, _comparison
+
+    reader = SimpleNamespace(http=live, counts=Counter())
+    page = SimpleNamespace(zh_sha256=pin["sha256"], path=JP, sku="Q7")
+    _comparison(reader, page, evidence)
+    assert reader.counts["chinese_reference_pairs"] == 1
+    assert reader.counts["chinese_paths"] == 0
+    page.sku = "Q75"
+    with pytest.raises(Mismatch, match="wrong_chinese_reference"):
+        _comparison(reader, page, evidence)
+    page.sku = "Q7"
+    with store.connect() as db, transaction(db):
+        db.execute("UPDATE collections SET show_path=1 WHERE id=?", (PRODUCTS,))
+    _comparison(reader, page, evidence)
+    assert reader.counts["chinese_paths"] == 1
+    page.path = "ja/unit/Another.md"
+    with pytest.raises(Mismatch, match="wrong_chinese_path"):
+        _comparison(reader, page, evidence)
+    page.zh_sha256 = "3" * 64
+    with pytest.raises(Mismatch, match="missing_or_stale_chinese_reference"):
+        _comparison(reader, page, evidence)
+    assert reader.counts["chinese_reference_pairs"] == 2
+    for changes in ({"collection": LANGUAGES}, {"line_end": 2}, {"sha256": "bad"}, {"locale": "en"}):
+        with pytest.raises(query.Failure):
+            fetch_original.guide_fields(evidence | {"zh_reference": pin | changes})
+    only = key(
+        scopes=["text.read", "files.read"],
+        text_collections=[LANGUAGES],
+        files_collections=[LANGUAGES],
+    )
+    path = "/api/v1/files/" + identity["asset_id"]
+    file = live.get(path, headers=only).raise_for_status().json()
+    text = rpc(live, only, "search", {"read": localized})
+    for body in (file, text):
+        encoded = json.dumps(body)
+        assert "zh_reference" not in encoded and "language_parent_sha256" not in encoded
+        assert pin["doc_id"] not in encoded and pin["sha256"] not in encoded
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        "UPDATE assets SET sha256=lower(hex(randomblob(32)))",
+        "UPDATE assets SET metadata=json_set(metadata,'$.product','Other Product')",
+        "UPDATE assets SET availability='unavailable'",
+        "UPDATE assets SET parse_status='pending'",
+        "UPDATE documents SET deleted_at='withdrawn'",
+    ],
+)
+def test_historical_or_changed_product_is_not_a_comparison_target(live, store, update):
+    question = "Q7 日文产品页"
+    original = ask(live, q=question)["results"][0]["citation"]
+    parent = original["zh_reference"]["doc_id"]
+    with store.connect() as db, transaction(db):
+        db.execute(update + " WHERE doc_id=?", (parent,))
+    citation = ask(live, q=question)["results"][0]["citation"]
+    assert citation["doc_id"] == original["doc_id"]
+    assert "zh_reference" not in citation
 
 
 def test_language_files_paths_and_notices(live, store):

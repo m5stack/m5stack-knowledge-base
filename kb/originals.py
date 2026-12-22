@@ -222,6 +222,7 @@ class Metadata(Model):
     source_rev: Short | None = None
     original_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     language_notices: list[Short] | None = Field(default=None, min_length=1, max_length=16)
+    language_parent_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     evidence_collection: Collection | None = None
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
@@ -288,6 +289,7 @@ def metadata(collection, key, values):
         collection == LANGUAGES
         or m.source == LANGUAGES
         or m.language_notices
+        or m.language_parent_sha256
         or m.role == "product_reference"
     ):
         notices = m.language_notices or []
@@ -908,6 +910,7 @@ def publish(
                 "source_review",
                 "drawing_sources",
                 "evidence_sha256",
+                "language_parent_sha256",
                 "protocol_sources",
                 "product_sources",
                 "evidence_source_rev",

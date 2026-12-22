@@ -362,7 +362,8 @@ def _language_reference(store, db, asset, proof):
 
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None, evidence_collections=None):
-    item = {k: v for k, v in asset.items() if k not in {"indexed_version", "_published_owners"}}
+    private = {"indexed_version", "_published_owners", "language_parent_sha256"}
+    item = {k: v for k, v in asset.items() if k not in private}
     uiflow_review.annotate(item, asset)
     # Several separately cited product paths may contain the very same
     # export. Keep their IDs and citations separate. Only report equality

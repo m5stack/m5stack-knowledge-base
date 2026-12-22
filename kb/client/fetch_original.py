@@ -371,6 +371,24 @@ def guide_fields(row):
         result["review_required"] = True
         if tags:
             result["language_notices"] = tags
+        if "zh_reference" in row:
+            ref = row["zh_reference"]
+            if (
+                not isinstance(ref, dict)
+                or not _product_citation(ref)
+                or ref.get("locale") != "zh_CN"
+                or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", ref["source_rev"])
+                or ref.get("line_start") != 1
+            ):
+                raise Failure("invalid_response")
+            try:
+                pin = citation_source(ref)
+            except (KeyError, TypeError):
+                raise Failure("invalid_response") from None
+            result["zh_reference"] = {
+                **pin,
+                **{k: ref[k] for k in ("collection", "locale", "source_rev", "parser_version")},
+            }
     if "guide_notice" in row:
         from ..guide_review import NOTICES
 

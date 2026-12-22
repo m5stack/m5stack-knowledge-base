@@ -221,6 +221,14 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   if (c.doc_id) {
     const actions = el('div', 'actions');
     if (!pdf && canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
+    const zh = c.zh_reference;
+    if (c.collection === 'product-languages' && zh?.collection === 'products-docs'
+      && zh.locale === 'zh_CN' && zh.asset_id && zh.doc_id && /^[a-f0-9]{64}$/.test(zh.sha256)
+      && Number.isSafeInteger(zh.revision) && zh.revision > 0 && zh.line_start === 1 && zh.line_end === 1
+      && canReadText('products-docs')) {
+      const compare = () => readText(zh, compact([c.product, c.sku, '中文产品页']));
+      actions.append(button('核对中文页', compare, 'text', 'book'));
+    }
     if (c.collection === 'uiflow2-docs' && canReadText(c.collection)) {
       for (const item of c.method_notices || []) {
         const pin = item.english;
@@ -310,7 +318,8 @@ export function readText(citation, productLabel = '') {
       const page = await api(path + '?' + params.toString(), { signal });
       if (page.citation?.doc_id !== citation.doc_id || page.citation?.revision !== citation.revision
           || (citation.asset_id && page.citation?.asset_id !== citation.asset_id)
-          || (citation.collection === 'uiflow2-docs' && citation.sha256 && page.citation?.sha256 !== citation.sha256)
+          || (['uiflow2-docs', 'product-languages', 'products-docs'].includes(citation.collection)
+            && citation.sha256 && page.citation?.sha256 !== citation.sha256)
           || (direction === 'locate' && !(page.citation.line_start <= ref && page.citation.line_end >= ref))) {
         throw new Error('正文与当前引用不一致，请重新查询。');
       }

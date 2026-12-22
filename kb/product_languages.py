@@ -51,6 +51,56 @@ def requested(allowed, body):
     return bool(_PAGE.search(body.q))
 
 
+def chinese_page(db, user, asset):
+    """Pin the current, same-product Chinese page, never a guessed or historical sibling."""
+    if (
+        asset["collection"] != LANGUAGES
+        or not asset.get("language_parent_sha256")
+        or asset["revision"] != asset["current_revision"]
+        or "products-docs" not in user.allowed("text.read")
+    ):
+        return None
+    # The product catalog and this translation can retain different source
+    # revisions. Bind to the actual bytes approved at publication, not to a
+    # commit string, a translated heading, or a potentially shared SKU.
+    path = "static/zh_CN/" + asset["path"].partition("/")[2]
+    ref = db.execute(
+        """SELECT d.doc_id,a.asset_id,a.revision,a.sha256,
+                  json_extract(a.metadata,'$.source_rev') AS source_rev
+             FROM documents d JOIN assets a USING(doc_id)
+             JOIN collections c ON c.id=d.collection
+            WHERE d.collection='products-docs' AND c.channel='sync' AND d.path=?
+              AND d.deleted_at IS NULL AND a.revision=d.current_revision
+              AND a.availability='available' AND a.parse_status='ready'
+              AND a.indexed_version=? AND a.sha256=?
+              AND json_extract(a.metadata,'$.path')=d.path
+              AND json_extract(a.metadata,'$.locale')='zh_CN'
+              AND json_extract(a.metadata,'$.product')=?
+              AND json_extract(a.metadata,'$.sku')=?
+              AND json_extract(a.metadata,'$.series')=?
+              AND EXISTS(SELECT 1 FROM snapshots s WHERE s.collection=d.collection
+                         AND s.source=json_extract(a.metadata,'$.source') AND s.complete=1)""",
+        (
+            path,
+            knowledge.PARSER_VERSION,
+            asset["language_parent_sha256"],
+            asset["product"],
+            asset["sku"],
+            asset["series"],
+        ),
+    ).fetchone()
+    if not ref or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", ref["source_rev"] or ""):
+        return None
+    return dict(
+        ref,
+        collection="products-docs",
+        locale="zh_CN",
+        parser_version=knowledge.PARSER_VERSION,
+        line_start=1,
+        line_end=1,
+    )
+
+
 def _target(assets, q):
     """Resolve visible names as a conjunction. Never drop an unknown revision or qualifier."""
     if not q:

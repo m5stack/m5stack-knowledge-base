@@ -38,6 +38,7 @@ from kb.client.fetch_original import (
     checked,
     client,
     configuration_error,
+    guide_fields,
     metadata,
     verify_reader,
 )
@@ -108,7 +109,7 @@ def _public(data, page, *, citation=False):
         "page_mismatch",
     )
     require(data.get("language_notices", []) == page.notices, "notice_mismatch")
-    require("original_sha256" not in data, "private_metadata")
+    require(not {"original_sha256", "language_parent_sha256"}.intersection(data), "private_metadata")
     redacted = page.original_sha256 is not None
     require(data.get("redacted", False) is redacted, "redaction_mismatch")
     if redacted:
@@ -289,6 +290,43 @@ def _first(reader, page, row, first, index_generation):
         "wrong_passage",
     )
     _citation(hit["citation"], page, row, first.line_start, first.line_end)
+    return hit["citation"]
+
+
+def _comparison(reader, page, citation):
+    """Confirm the approved Chinese bytes and identity through both search transports."""
+    pin = guide_fields(citation).get("zh_reference")
+    require(pin and pin["sha256"] == page.zh_sha256, "missing_or_stale_chinese_reference")
+    keys = ("doc_id", "asset_id", "revision")
+    expected = {key: pin[key] for key in keys}
+    args = {"read": {**expected, "line": 1, "limit": 200}}
+    result = checked(reader.http.post("/api/v1/search", json=args)).json()
+    require(
+        canonical(result) == canonical(metadata(reader.http, True, "search", args)), "http_mcp_disagree"
+    )
+    section = result["read"]
+    require(result["outcome"] == "found" and section["text"], "empty_chinese_reference")
+    match(
+        section["citation"],
+        {
+            **expected,
+            "collection": "products-docs",
+            "source_rev": pin["source_rev"],
+            "sha256": page.zh_sha256,
+            "sku": page.sku,
+            "line_start": 1,
+        },
+        "wrong_chinese_reference",
+    )
+    # Product paths are intentionally hidden by default. Verify them when
+    # explicitly enabled, without widening the deployment's reader scope.
+    if "path" in section["citation"]:
+        require(
+            section["citation"]["path"] == "static/zh_CN/" + page.path.partition("/")[2],
+            "wrong_chinese_path",
+        )
+        reader.counts["chinese_paths"] += 1
+    reader.counts["chinese_reference_pairs"] += 1
 
 
 def _original(reader, row, raw):
@@ -339,7 +377,9 @@ def _sample(pages, files, n):
     return list(chosen.values())[:n]
 
 
-def inspect_languages(http, folder, *, bundle_sha256, qps=40, progress=False, sample=None):
+def inspect_languages(
+    http, folder, *, bundle_sha256, qps=40, progress=False, sample=None, compare_zh=False
+):
     pace = Pace(qps, progress)
     reader = Reader(http, pace)
     counts = reader.counts
@@ -384,7 +424,10 @@ def inspect_languages(http, folder, *, bundle_sha256, qps=40, progress=False, sa
             pace.phase = "read"
             _read(reader, page, row, parsed.text)
             pace.phase = "search"
-            _first(reader, page, row, parsed.passages[0], start["index_generation"])
+            citation = _first(reader, page, row, parsed.passages[0], start["index_generation"])
+            if compare_zh:
+                pace.phase = "comparison"
+                _comparison(reader, page, citation)
             counts["verified"] += 1
             counts[page.locale] += 1
             counts["redacted"] += int(page.original_sha256 is not None)
@@ -426,6 +469,11 @@ def main(argv=None):
     parser.add_argument("--qps", type=int, default=40, help="Combined HTTP and MCP rate, 1 to 74")
     parser.add_argument("--progress", action="store_true", help="Emit aggregate progress to stderr")
     parser.add_argument(
+        "--compare-zh",
+        action="store_true",
+        help="Also follow and verify the Chinese counterpart of every selected reference",
+    )
+    parser.add_argument(
         "--sample",
         type=int,
         nargs="?",
@@ -448,6 +496,7 @@ def main(argv=None):
                 qps=args.qps,
                 progress=args.progress,
                 sample=args.sample,
+                compare_zh=args.compare_zh,
             )
     except (OSError, ValueError, KeyError, httpx.InvalidURL):
         return configuration_error(True)
