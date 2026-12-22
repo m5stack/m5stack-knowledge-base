@@ -99,6 +99,23 @@ def private(q):
     )
 
 
+_FIRMWARE_FEATURE = re.compile(
+    r"(?:内置|出厂)固件\s*(?:是否|能否|能不能|可以|可不可以|有无|有没有)?\s*(?:支持|提供|实现|具备)"
+)
+
+
+def _feature_question(q):
+    """A preinstalled feature is not a release procedure. Keep both local."""
+    if not (feature := _FIRMWARE_FEATURE.search(q)):
+        return False
+    # Only discount the word describing installation. Other signals, such
+    # as firmware delivery, certification or testing, still take precedence.
+    rest = q[: feature.start()] + q[feature.start() + 2 :]
+    return not (
+        private(rest) or _CHECK.search(rest) or _HINT.search(rest) or re.search("认证|送检", rest)
+    )
+
+
 def preferred(store, db, allowed, body):
     """Weak 'check' hints must not displace an authorized, named product."""
     if HANDBOOK not in allowed:
@@ -138,7 +155,7 @@ def preferred(store, db, allowed, body):
     if (
         body.collections
         or body.filters
-        or private(body.q)
+        or (private(body.q) and not _feature_question(body.q))
         or _EXPLICIT.search(body.q)
         or "products-docs" not in allowed
     ):

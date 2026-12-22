@@ -224,7 +224,7 @@ def fill(store, db):
         db,
         P,
         "item",
-        b"# Orbit93\n## Boot setup\nSynthetic public sample.\n",
+        "# Orbit93\n## Boot setup\nSynthetic public sample.\n内置固件和出厂固件均支持 Boot setup。\n".encode(),
         source="products-docs",
         path="Public.md",
         product="Orbit93",

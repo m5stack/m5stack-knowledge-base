@@ -242,6 +242,38 @@ def test_handbook_permission_does_not_hide_named_product(corpus, suffix):
         assert result["results"][0]["citation"]["asset_id"] == ids["public"]["asset_id"]
 
 
+@pytest.mark.parametrize(
+    "topic",
+    ["Orbit93 内置固件支持 Boot setup 吗？", "Z999 的出厂固件是否支持 Boot setup？"],
+)
+def test_firmware_capability_stays_with_authorized_product(corpus, topic):
+    store, db, ids = corpus
+    for scope in ([P], [H, P]):
+        answer = ask(store, db, identity(db, scope), q=topic)
+        assert answer["outcome"] == "found", (scope, answer.get("retrieval"))
+        assert answer["results"][0]["citation"]["asset_id"] == ids["public"]["asset_id"]
+    restricted = ask(store, db, identity(db, [H]), q=topic)
+    assert restricted["retrieval"]["reason"] == "handbook"
+    assert not store.models.called
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "Orbit93 内置固件支持功能的验收规范",
+        "Orbit93 出厂固件怎么测",
+        "内置固件支持什么？",
+        "Orbit93 出厂固件支持配合认证吗？",
+        "嵌软 Orbit93 内置固件支持 Boot setup 吗？",
+    ],
+)
+def test_firmware_checklist_remains_in_handbook(corpus, topic):
+    store, db, _ = corpus
+    answer = ask(store, db, identity(db, [H, P]), q=topic)
+    assert answer["retrieval"]["reason"] == "handbook"
+    assert not store.models.called
+
+
 @pytest.mark.parametrize("name,q", [("procedure", "NimbusA launch guide"), ("chip", "Nebula93")])
 def test_handbook_only_search_uses_only_authorized_collection(corpus, name, q):
     store, db, ids = corpus
