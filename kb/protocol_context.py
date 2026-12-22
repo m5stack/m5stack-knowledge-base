@@ -59,7 +59,11 @@ _OBSERVED = re.compile(
     r"(?![\w.+-]|\s*(?:寄存器|地址|指令|命令))",
     _FLAGS,
 )
-_VERSION_REPORT = re.compile(r"(0x[0-9a-f]+)\s*(?:读到|读出|读回)\s*(\d+)(?![\w.]).{1,45}固件", _FLAGS)
+_REPORT = re.compile(
+    r"\b(0x[0-9a-f]{1,8})\s*(?:返回|读到|读出|读回)\s*(?:的?值)?\s*(?:为|是|:)?\s*"
+    r"(0x[0-9a-f]{1,8}|\d{1,9})(?![\w.])",
+    _FLAGS,
+)
 _WRITE_DATA = re.compile(
     r"写入?\s*(?:数值|数据|值)?\s*(0x[\da-f]{1,2})\s*(?:到|至|给)\s*(?:寄存器|地址)?\s*0x[\da-f]+\b",
     _FLAGS,
@@ -70,6 +74,11 @@ _CONNECTORS = pp.word_set(
     "is set needs return get change does hard need turn address bit bits different have start stop protocol "
     "please each without more only firmware version configuration device default module old command register"
 )
+
+
+def _reported(text):
+    if "固件" in text and (m := _REPORT.search(text)):
+        return m[1], int(m[2], 16 if m[2].startswith("0x") else 10)
 
 
 def possible(text):
@@ -92,7 +101,7 @@ def _specific(rest):
             r"权限表|读.{0,2}改.{0,2}写|从机地址.{0,10}(?:变|独立|单独)",
             text,
         )
-        and not _VERSION_REPORT.search(text)
+        and not _reported(text)
     ):
         return False
     if _SIMPLE.fullmatch(text) or _DISALLOW.search(text) or _MALFORMED.search(text):
@@ -198,8 +207,8 @@ def _anchors(rows, text):
     if protocols._DEFAULT.search(text) and not re.search(r"取值范围|可用范围", text) and not codes:
         return []
     if codes:
-        reported = _VERSION_REPORT.search(text)
-        if reported and protocols._DEFAULT.search(text):
+        reported = _reported(text)
+        if reported:
             # A firmware note may state the default for a newly exposed
             # setting in that same note. Never infer one from another row.
             rows = [
@@ -207,12 +216,9 @@ def _anchors(rows, text):
                 for p in rows
                 if not p.table
                 and codes <= p.literal
-                and "固件" in p.row["snippet"]
-                and "默认" in p.row["snippet"]
-                and re.search(
-                    rf"{reported[1]}\s*(?:返回|读到|读出|读回)\s*{reported[2]}(?![\w.])",
-                    fold(p.row["snippet"]),
-                    re.ASCII,
+                and any(
+                    _reported(line) == reported and ("默认" not in text or "默认" in line)
+                    for line in fold(p.row["snippet"]).splitlines()
                 )
             ]
         reserved = [r for r in rows if protocol_review.reserved(r, codes, text)]
@@ -256,6 +262,10 @@ def _anchors(rows, text):
 def _observations(rest):
     """Separate captured payloads from selectors, only following an explicit read verb."""
     text = fold(rest)
+    if _reported(text) and (report := _REPORT.search(text)):
+        # Retain the exact observed number for comparison without adding
+        # a second address selector for a hexadecimal payload.
+        return rest[: report.start(2)] + str(_reported(text)[1]) + rest[report.end(2) :], ""
     if written := _WRITE_DATA.search(text):
         return rest[: written.start(1)] + " " + rest[written.end(1) :], ""
     if seen := _OBSERVED.search(text):
