@@ -200,6 +200,7 @@ def exceptional_cases(page, submit, results, capture):
         ("incomplete_comparison", "缺少完整的对比证据"),
         ("local_passages", "保留本地原文"),
         ("insufficient_support", "原文支持不足"),
+        ("method_candidate", "候选方法，请核对用途和参数"),
         ("invalid_response", "模型响应无效"),
     ):
         route = "fallback" if reason == "invalid_response" else "hybrid"

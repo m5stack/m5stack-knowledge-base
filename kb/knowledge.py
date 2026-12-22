@@ -1366,6 +1366,20 @@ def query(
             if guide.pages
             else ([], 0)
         )
+        if (
+            context is not None
+            and request.get("retrieval") == "semantic"
+            and not matches
+            and not guide.pages
+            and not isinstance(guide, uiflow_lookup.ParameterFocus)
+            and not (
+                isinstance(guide, uiflow.OperationFocus)
+                and (guide.op.board or guide.op.key or guide.op.literal or len(guide.op.actions) > 1)
+            )
+        ):
+            # A separate, opt-in declaration lookup only. Do not let an empty
+            # method match fall through to general prose or title discovery.
+            context.update(method_gap=True, scope=scope, family=family, scoped=False, rest=request["q"])
         return {
             "resolved_filters": resolved,
             "outcome": "found" if matches else "insufficient_evidence",

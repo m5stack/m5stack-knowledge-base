@@ -6,7 +6,17 @@ import re
 import sqlite3
 import time
 
-from . import constraints, discovery, knowledge, portal, ranking, technical, titles, vectors
+from . import (
+    constraints,
+    discovery,
+    knowledge,
+    portal,
+    ranking,
+    technical,
+    titles,
+    uiflow_judge,
+    vectors,
+)
 from .db import generation
 from .models import MAX_CANDIDATES, MAX_QUERY, Unavailable
 from .originals import verified_bytes
@@ -117,6 +127,17 @@ def _policy(rt, ctx, result, body, mode):
     # assembly condition. Preserve separate gross-weight evidence and gaps.
     if ctx.get("assembly"):
         return "structured"
+    if ctx.get("method_gap"):
+        if (
+            body.retrieval != "semantic"
+            or not rt.settings.judge
+            or mode != "search"
+            or body.filters
+            or result["outcome"] != "insufficient_evidence"
+            or result["results"]
+        ):
+            return "scope"
+        return None
     if mode == "facts" and (body.retrieval != "semantic" or not result["results"]):
         return "structured"
     if ctx["unresolved"] and not ctx["scoped"] and not discovery.applies(ctx, mode, rt):
@@ -334,6 +355,9 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
         question = body.q.strip()
         rest = ctx["rest"].strip()
         deadline = time.monotonic() + rt.settings.timeout
+        if ctx.get("method_gap"):
+            uiflow_judge.suggest(store, db, idx, scoped, question, result, rt, deadline, check_source)
+            return
         identity = None
         required = ctx["unknown"]
         probe = discovery.applies(ctx, mode, rt)

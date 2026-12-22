@@ -1,0 +1,198 @@
+"""One optional UIFlow2 method lead, backed by a verified, visible declaration."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass
+
+from . import knowledge, titles, uiflow_lookup, uiflow_review, uiflow_terms
+from .models import MAX_CANDIDATES
+from .originals import verified_bytes
+
+# Exact source labels emitted for non-screened reference pages. A newly
+# introduced transformation needs review before its text can leave the site.
+_SOURCES = frozenset(
+    "UIFlow2 programming guide / " + suffix
+    for suffix in (
+        "Git",
+        "class-qualified Markdown",
+        "RST to Markdown",
+        "additional RST declarations",
+    )
+)
+_MARKER = re.compile(r"\buiflow\s*2(?:\.0)?\b", re.ASCII | re.IGNORECASE)
+_EXCLUDE = re.compile(
+    r"[_/\\@<>{}\[\]()=+#\x60]|[\w]\.\w|\b(?:pro|plus|mini|lite|adv|version|release|"
+    r"board|gpio|pin|instead|except|without|not|after|before|only|both|and then|simultaneously)\b"
+    r"|版本|系列|引脚|同时|然后|之后|之前|不要|不能|不支持|除了|不是|仅限|指定|只要|以前|上次|上周",
+    re.ASCII | re.IGNORECASE,
+)
+_COMMON = frozenset(
+    {"how", "can", "i", "in", "which", "what", "the", "from", "to", "do", "method", "function", "a"}
+)
+
+
+@dataclass(frozen=True)
+class Choice:
+    heading: str
+    snippet: str
+    first: int
+    last: int
+    text: str
+
+
+def _target(idx, scoped, q):
+    rest, count = _MARKER.subn(" ", q)
+    if count != 1 or len(q) > 180 or _EXCLUDE.search(rest):
+        return None
+    if not re.search(
+        r"[?？]|如何|怎么|哪个|哪种|\b(?:which|how|what)\b", rest, re.ASCII | re.IGNORECASE
+    ):
+        return None
+    names = {
+        name
+        for name in re.findall(r"\b[A-Z][a-zA-Z0-9]{2,63}\b", rest, re.ASCII)
+        if name.casefold() not in _COMMON and name not in {"API", "UID"}
+    }
+    if len(names) != 1:
+        return None
+    owner = names.pop()
+    rest = re.sub(rf"\b{owner}\b", " ", rest, flags=re.ASCII)
+    # Never satisfy a numeric condition, literal symbol, edition or revision
+    # by retrieving a related capability with no proof of the constraint.
+    if re.search(r"\d|[^\w\s,，:：?？。.!！'’-]", rest) or len(rest.strip()) < 4:
+        return None
+    pages = {
+        sid: a
+        for sid, a in scoped.items()
+        if a["collection"] == "uiflow2-docs"
+        and a.get("role") == "api_reference"
+        and a.get("locale") == "en"
+    }
+    if not pages:
+        return None
+    hits = uiflow_lookup._by_class(idx, pages, owner.lower(), 0, set(), spelling=owner)
+    if len(hits) != 1:
+        return None
+    asset = pages[hits[0][0]]
+    if (
+        asset.get("repo") != "uiflow_micropython"
+        or asset.get("source") not in _SOURCES
+        or asset.get("redacted")
+        or asset.get("size_bytes", 0) > 524288
+    ):
+        return None
+    return asset, owner, rest
+
+
+def _choices(idx, asset, owner, rest, original):
+    # Require both a parsed declaration and the same line in the original.
+    # Never use a call in a code fence, a body mention, or a sibling class.
+    headers = {
+        r["line_start"]: r["heading"]
+        for r in idx.execute(
+            """SELECT line_start,heading FROM chunks
+               WHERE asset_id=? AND snippet GLOB '### *' ORDER BY line_start""",
+            (asset["asset_id"],),
+        )
+    }
+    lines = original.replace("\r\n", "\n").split("\n")
+    signature = re.compile(rf"^### \x60?({owner}\.(\w+))\(")
+    seen = Counter()
+    candidates = []
+    query = uiflow_terms.words(rest) - _COMMON
+    for first, heading in headers.items():
+        if not 0 < first <= len(lines):
+            continue
+        line = lines[first - 1]
+        m = signature.match(line)
+        if not m or heading != line[4:].strip("\x60").strip():
+            continue
+        seen[m[1]] += 1
+        prose = []
+        last = first
+        for n, part in enumerate(lines[first : first + 8], first + 1):
+            part = part.strip()
+            if part.startswith(("#", "-", "\x60\x60\x60", "~~~", "<", "!", ">", "*")) or (
+                prose and not part
+            ):
+                break
+            if part:
+                prose.append(part)
+                last = n
+            if n - first > 7:
+                prose = []
+                break
+        if not prose:
+            continue
+        text = line[4:].strip("\x60") + " " + " ".join(prose)
+        if len(text) > 320 or not titles.public_text(text):
+            continue
+        span = {"line_start": first, "line_end": last}
+        uiflow_review.annotate(span, asset)
+        if span.get("method_notices"):
+            continue
+        score = 2 * len(uiflow_terms.words_in_name(m[2]) & query) + len(
+            uiflow_terms.words(text) & query
+        )
+        item = Choice(heading, "\n".join(lines[first - 1 : last]), first, last, text)
+        candidates.append((-score, m[1], item))
+    return [item for _, key, item in sorted(candidates, key=lambda r: r[:2]) if seen[key] == 1][
+        :MAX_CANDIDATES
+    ]
+
+
+def suggest(store, db, idx, scoped, question, result, rt, deadline, check_source):
+    target = _target(idx, scoped, question)
+    if not target:
+        return
+    asset, owner, rest = target
+    try:
+        original = verified_bytes(store, db, asset).decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return
+    choices = _choices(idx, asset, owner, rest, original)
+    if not choices:
+        return
+    check_source()
+    answer = rt.choose(question, [c.text for c in choices], deadline, before_send=check_source)
+    check_source()
+    meta = result["retrieval"]
+    meta.update(
+        route="hybrid",
+        judge=True,
+        judge_version=answer.model,
+        support=answer.enough,
+        reason="insufficient_support",
+    )
+    best, next_best = (sorted(answer.scores, reverse=True) + [0])[:2]
+    if answer.enough < 0.90 or best < 0.90 or best - next_best < 0.25:
+        return
+    selected = choices[answer.scores.index(best)]
+    # A high score cannot turn a setter into a read or discard a qualifier.
+    if not uiflow_lookup.qualifiers_supported(question, selected.text):
+        return
+    method = selected.heading.split("(", 1)[0].split(".", 1)[1]
+    prose = selected.snippet.partition("\n")[2].strip()
+    need = uiflow_terms.need(rest.strip().casefold())
+    command = uiflow_terms._command(method, prose)
+    if need and need.verb and command and need.verb != command:
+        return
+    if re.search(r"\bUID\b", rest, re.ASCII) and "uid" not in selected.text.lower():
+        return
+    row = knowledge._passage(
+        asset,
+        {
+            "heading": selected.heading,
+            "snippet": selected.snippet,
+            "line_start": selected.first,
+            "line_end": selected.last,
+            "page": None,
+        },
+        best,
+        {"jev": best},
+    )
+    row["review_required"] = True
+    result.update(outcome="found", results=[row], total=1)
+    meta["reason"] = "method_candidate"

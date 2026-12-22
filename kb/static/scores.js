@@ -70,6 +70,7 @@ const reasons = {
   identifier: '优先匹配标识符', keyword: '使用关键词匹配', titles_only: '仅使用标题向量辅助匹配',
   incomplete_comparison: '缺少完整的对比证据', local_passages: '模型支持不足，保留本地原文供核对',
   insufficient_support: '原文支持不足，无法确认结论', supported_passages: '已筛选候选原文，仍需核对',
+  method_candidate: 'JEV 从这个类的英文 API 说明中选出一个候选方法，请核对用途和参数',
   no_candidates: '没有适用的候选原文', warming: '标题向量尚未就绪', timeout: '模型请求超时',
   unconfirmed_product: '未能根据特征确认型号，请补充产品名或 SKU',
   invalid_response: '模型响应无效', provider: '模型服务不可用', cooldown: '模型服务暂时停用',
