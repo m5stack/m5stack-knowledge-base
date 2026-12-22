@@ -1062,6 +1062,43 @@ _TYPED_VERSION = re.compile(
 )
 
 
+def _sheet_labels(assets, text, subjects, labels):
+    """A separately named part can qualify a spelling on its own datasheet."""
+    parts = {name for word, name in subjects.items() if re.fullmatch(r"[a-z]+[0-9][a-z0-9-]*", word)}
+    if not parts:
+        return
+    rows = (
+        (assets[i] for part in parts for i in assets.subject_rows.get(part, ()))
+        if isinstance(assets, CatalogView)
+        else (row for row in assets if row.get("subject") in parts)
+    )
+    extra = defaultdict(set)
+    for row in rows:
+        if row.get("kind") != "datasheet" or row.get("source") != "product-media":
+            continue
+        for product in (row.get("product"), *(row.get("related_products") or ())):
+            if not product:
+                continue
+            model = _spelling(product)
+            spaced = model.replace("-", " ")
+            if spaced in text:
+                extra[spaced].add(product)
+            # A generation printed as a Roman numeral is often used as a
+            # short form before “on this board”. Keep the numeral, the cited
+            # chip and the full original owner. Never shorten a SKU.
+            short = re.fullmatch(r"unit ([a-z]+-[ivx]+)", model)
+            if not short or short[1] in labels:
+                continue
+            for hit in re.finditer(
+                re.escape(short[1]) + r"\s*上(?:的)?(?=\s*" + re.escape(_fold(row["subject"])) + r")",
+                text,
+            ):
+                if not _WRONG_SERIES.search(text[: hit.start()]):
+                    extra[hit[0]].add(product)
+    for alias, products in extra.items():
+        labels.setdefault(alias, products)
+
+
 def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     """Resolve identifiers from the visible catalog before parsing ordinary words."""
     labels = _labels(assets, text)
@@ -1088,6 +1125,7 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
         for s, name, firmware in topics
         if s and s in topic_text and (not firmware or not _word_spans(s, labels))
     }
+    _sheet_labels(assets, text, subjects, labels)
     for label in labels:
         if (
             not label.isascii()
@@ -1387,6 +1425,16 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
         products = {row.get("product")}
         if related or row.get("kind") == "datasheet":
             products.update(row.get("related_products") or [])
+        if row.get("kind") == "schematic_pdf" and len(intent.product_groups) > 1:
+            # Independent names (host + named accessory) require one drawing
+            # whose own published caption ties both together. Coordinated
+            # alternatives have already been coalesced into a single group.
+            caption = _spelling(row.get("media", {}).get("label") or "")
+            if any(
+                group.isdisjoint(products) and not _word_spans(caption, map(_spelling, group))
+                for group in intent.product_groups
+            ):
+                return False
         # Independently named devices require evidence of the relationship.
         # Explicit alternatives are already grouped by _identify.
         if row.get("kind") == "design_source" and any(
@@ -1406,7 +1454,25 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             or bool({"filename", "path", "asset_id"}.intersection(filters))
         )
     )
-    if not _purpose_match(row, intent.purpose, _fold(filters.get("product")), related or named_design):
+    # For a separately drawn circuit the part name must be printed in the
+    # same drawing label and absent from the owner's own name. A word in
+    # a filename is insufficient. Keep the product filter exact.
+    named_circuit = (
+        row.get("kind") == "schematic_pdf"
+        and row.get("role") == "accessory"
+        and not intent.purpose
+        and filters.get("product")
+        and any(
+            term.isascii()
+            and len(term) >= 2
+            and not _word_spans(_fold(filters["product"]), [term])
+            and _word_spans(_fold(row.get("media", {}).get("label")), [term])
+            for term in intent.terms
+        )
+    )
+    if not _purpose_match(
+        row, intent.purpose, _fold(filters.get("product")), related or named_design or named_circuit
+    ):
         return False
     for version in intent.versions:
         if not any(_equal(k, _value(row, k), version) for k in ("version", "hardware_version")):

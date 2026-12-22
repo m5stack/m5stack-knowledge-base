@@ -116,6 +116,8 @@ def _file_request(q):
     target = file_location_target(q)
     if _QUESTION.search(target):
         return False
+    if re.search(r"(?:报告|资料|文档)\s*有(?:没有)?附件(?:吗|可下载)?[？?。]*$", q):
+        return True
     if _FILE.search(q) or _FILE_TARGET.search(target):
         return True
     # "PCB", "mechanical" and "firmware" describe subject matter as

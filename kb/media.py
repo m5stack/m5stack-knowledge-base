@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from . import catalog, dimensions, pdf_query
+from . import attachment_words, catalog, dimensions, pdf_query
 
 IMAGES = "product-images"
 PDFS = "product-pdfs"
@@ -309,6 +309,8 @@ def media_terms(q):
         )
     ):
         return None
+    if sheet := attachment_words.component_sheet(q):
+        return {MANUALS}, {"kind": "datasheet"}, sheet, False
     if where := protocol_files.request(q):
         return where, {}, q, False
     if (_PACKAGING.search(q) or _TIMING.search(q)) and not (
@@ -399,7 +401,11 @@ def files(allowed, raw, literal):
     criteria = raw.get("filters", {})
     if not literal and (target := media_terms(q)):
         where, terms, text, many = target
-        raw["q"] = text.strip()
+        raw["q"] = (
+            attachment_words.delivery(text).strip()
+            if where & {DRAWINGS, MANUALS, PDFS, IMAGES}
+            else text.strip()
+        )
         if not raw["q"] and where == {DRAWINGS, PDFS} and not (criteria or terms):
             raw["q"] = "全部"
         elif not raw["q"] and not (criteria or terms):
@@ -410,6 +416,11 @@ def files(allowed, raw, literal):
         if many:
             raw.setdefault("selection", "list")
         return [k for k in allowed if k in where], raw
+    if not literal and (_MANUAL.search(q) or _SCHEMATIC.search(q) or _PDF.search(q)):
+        # Avoid splitting a longer file noun when a source label ends in 规格.
+        text = attachment_words.delivery(q).replace("规格书", " 规格书")
+        if text.strip() and len(text.strip()) <= 2048:
+            raw["q"] = text.strip()
     if not literal and _SCHEMATIC.search(q) and re.search("主机|主板|mainboard", q, _FLAGS):
         # A rejected accessory in a separate clause is not a positive target.
         text = re.sub(r"[，,。]\s*(?:别给|不要|不需要|不用附上|不含)[^，,。？?]*[。？?]*$", "", q)
@@ -514,6 +525,50 @@ def matching_attachments(assets, where, q):
             )
         ]
     return assets
+
+
+def prefer_dimension_pdf(result, query):
+    """Prefer the single-sheet drawing over its adjacent first-page image.
+
+    Only for one current edition bound to the same page of the same owner.
+    These are different files. An explicit list must still return both.
+    """
+    if (
+        query.include_history
+        or query.selection == "list"
+        or re.search(r"全部|所有|列出|清单|\b(?:all|list|both)\b", query.q, _FLAGS)
+        or len(result["results"]) != 2
+    ):
+        return
+    rows = {r["collection"]: r for r in result["results"]}
+    if rows.keys() != {PDFS, IMAGES}:
+        return
+    doc, picture = rows[PDFS], rows[IMAGES]
+    if not all(
+        row.get("role") == "dimension"
+        and row.get("source") == "product-media"
+        and row.get("availability") == "available"
+        and not row.get("distribution_notice")
+        and not row.get("media", {}).get("legacy")
+        for row in (doc, picture)
+    ):
+        return
+    required = ("product", "sku", "evidence_sha256", "evidence_path", "evidence_source_rev")
+    if not all(doc.get(k) and doc[k] == picture.get(k) for k in required):
+        return
+    if any(doc.get(k) != picture.get(k) for k in ("version", "hardware_version", "locale")):
+        return
+    stem = doc.get("filename", "").removesuffix(".pdf")
+    if (
+        stem
+        and doc.get("media", {}).get("pages") == 1
+        and picture.get("filename") == stem + "_page_01.png"
+        and doc.get("evidence_line")
+        and picture.get("evidence_line")
+        and 0 < picture["evidence_line"] - doc["evidence_line"] <= 3
+    ):
+        result.update(outcome="found", results=[doc])
+        result.pop("clarification", None)
 
 
 def order_attachments(result, q):

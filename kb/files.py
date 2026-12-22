@@ -702,7 +702,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     # catalog checks. A guide merely mentioning its stems is not that file.
     literal = named_file(query.q)
     attachment = not literal and media.media_terms(query.q)
-    protocol = attachment and protocol_files.request(query.q)
+    protocol = attachment and attachment[0] != {media.MANUALS} and protocol_files.request(query.q)
     example = uiflow_examples.request(query.q)
     inventory = inventory_target(store, db, allowed, query)
     guide = None
@@ -769,6 +769,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         result = select_files(assets, raw)
         if attachment:
             media.order_attachments(result, query.q)
+            if attachment[1].get("role") == "dimension":
+                media.prefer_dimension_pdf(result, query)
             if result["outcome"] == "not_found":
                 _page_choices(db, user, assets, query, raw, result)
             if attachment[1].get("role") == "manual":
