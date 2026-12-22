@@ -41,7 +41,9 @@ class _Attachment(_Pin):
     role: AttachmentRole
     attachment_role: AttachmentRole
     target_role: Literal["manual", "component", "protocol", "illustration"]
-    source_rev: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}(?:[a-f0-9]{24})?$")
+    source_rev: str | None = Field(
+        default=None, pattern=r"^(?:[a-f0-9]{40}(?:[a-f0-9]{24})?|[1-9][0-9]{0,18})$"
+    )
     size_bytes: Positive
     distribution_notice: Literal["intranet_only"] | None = None
     alias: bool
@@ -101,6 +103,16 @@ def fields(raw):
     ):
         raise Failure("invalid_response")
     for file in info.attachments:
+        # A handbook edition has a digest. Some older component and schematic
+        # catalogs used a positive revision number before Git-backed imports.
+        if file.collection == COLLECTION and not SHA.fullmatch(file.source_rev or ""):
+            raise Failure("invalid_response")
+        if (
+            file.source_rev
+            and len(file.source_rev) < 40
+            and (file.collection not in {"datasheets", "schematics"} or int(file.source_rev) >= 2**63)
+        ):
+            raise Failure("invalid_response")
         if file.role != file.attachment_role or (
             file.collection == COLLECTION and file.target_role != file.role
         ):

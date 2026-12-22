@@ -4,6 +4,7 @@ import os
 import re
 
 from ..page_image import MAX_EDGE, MAX_FRAME, valid_frame
+from . import handbook
 from .fetch_original import (
     FILES,
     ID,
@@ -27,7 +28,26 @@ def available(asset):
     if "pdf_preview" not in asset:
         return {}
     info = asset["pdf_preview"]
-    media = asset.get("media") or {}
+    media = asset.get("media")
+    if (
+        not isinstance(media, dict)
+        or not isinstance(asset.get("links"), dict)
+        or not isinstance(asset.get("asset_id"), str)
+    ):
+        raise Failure("invalid_page_image")
+    source = asset.get("source")
+    if source == handbook.COLLECTION or asset.get("collection") == handbook.COLLECTION:
+        if (
+            source != handbook.COLLECTION
+            or asset.get("kind") != "datasheet"
+            or asset.get("role") != "manual"
+            or media.get("role") != "manual"
+            or media.get("method") != "text"
+        ):
+            raise Failure("invalid_page_image")
+        handbook.fields(asset)
+    elif source != "product-media":
+        raise Failure("invalid_page_image")
     if (
         not isinstance(info, dict)
         or set(info) != {"format", "pages", "max_edge"}
@@ -39,7 +59,6 @@ def available(asset):
         or type(media.get("pages")) is not int
         or info["pages"] != media["pages"]
         or media.get("method") not in ("mixed", "ocr", "text")
-        or asset.get("source") != "product-media"
         or asset.get("availability") != "available"
         or asset.get("ext") != "pdf"
         or "distribution_notice" in asset
