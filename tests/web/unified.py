@@ -268,6 +268,28 @@ def journey(browser, width, shots, limited=False):
         page.keyboard.press("Escape")
     ask("无效范围", answer({**TOPIC, "topic_examples": {**TOPIC["topic_examples"], "scope": "bad"}}))
     expect(group).to_have_count(0)
+    method = "Probe.readInt"
+    label = "UIFlow2 · unit · Probe · 中文译文摘录"
+    reviewed = {
+        "type": "passage",
+        "title": label + " › Probe · 中文译文摘录 › Probe › " + method,
+        "heading": method,
+        "title_source": {"document": label, "source": "metadata"},
+        "snippet": "### Probe.readInt\n读取数值。",
+        "review_required": True,
+        "citation": {
+            **TOPIC["citation"],
+            "method_notices": [
+                {"method": method, "line_start": 4, "line_end": 7, "reason": "conflict"}
+            ],
+        },
+    }
+    ask("UIFlow2 Probe.readInt", answer(reviewed))
+    expect(results.locator(".evidence h3")).to_have_text(method)
+    expect(results.locator(".evidence blockquote")).to_have_text("读取数值。")
+    expect(results.locator(".evidence .media-note")).to_contain_text("第 4–7 行")
+    expect(button(results, "核对英文声明")).to_have_count(0)
+    capture("reviewed")
     protocol = {
         "type": "passage",
         "citation": {

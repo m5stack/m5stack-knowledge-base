@@ -305,7 +305,7 @@ def _method_notices(row):
     for item in items:
         if (
             not isinstance(item, dict)
-            or set(item) != {"method", "line_start", "line_end", "reason"}
+            or set(item) - {"english"} != {"method", "line_start", "line_end", "reason"}
             or not isinstance(item["method"], str)
             or not re.fullmatch(r"[A-Za-z_]\w{0,95}\.[A-Za-z_]\w{0,95}", item["method"], re.ASCII)
             or item["reason"]
@@ -317,6 +317,18 @@ def _method_notices(row):
             or item["line_end"] < low
         ):
             raise Failure("invalid_response")
+        if "english" in item:
+            partner = item["english"]
+            if (
+                not isinstance(partner, dict)
+                or set(partner)
+                != {"asset_id", "doc_id", "revision", "sha256", "line_start", "line_end"}
+                or not all(isinstance(partner[k], str) for k in ("asset_id", "doc_id", "sha256"))
+                or partner["sha256"] == sha
+                or partner["asset_id"] == row.get("asset_id")
+                or citation_source(partner)["line_start"] != item["line_start"]
+            ):
+                raise Failure("invalid_response")
     return {"method_notices": items, "review_required": True, "sha256": sha}
 
 

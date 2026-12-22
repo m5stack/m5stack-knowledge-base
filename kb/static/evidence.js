@@ -130,18 +130,27 @@ function topicExamples(result, openAsset) {
   return box;
 }
 
+function methodTitle(result) {
+  if (result.citation?.collection !== 'uiflow2-docs' || result.type !== 'passage') return;
+  const document = result.title_source?.document;
+  const method = result.heading?.trim();
+  if (!document || !method || !/^[a-zA-Z_]\w*\.[a-zA-Z_]\w*(?:\(.*\))?$/.test(method)) return;
+  return { document, method };
+}
+
 export function evidence(result, openAsset, { browse = false } = {}) {
   const c = result.citation || {};
+  const declaration = methodTitle(result);
   const path = typeof result.title === 'string' ? result.title.trim() : '';
   const title = path || c.title || (result.type === 'fact'
     ? compact([result.product, result.attribute || result.key])
     : compact([result.product, result.heading || result.section || c.filename || collectionName(c.collection)]));
   const owner = path && result.product && !path.includes(result.product) ? result.product : '';
-  const context = centerLabel(c, browse) || owner;
+  const context = declaration?.document || centerLabel(c, browse) || owner;
   const copy = isCopy(c);
   const preview = browse && c.collection === 'internal-docs';
   const label = context && el('p', 'sub', context);
-  const name = el('h3', '', title || '原文证据');
+  const name = el('h3', '', declaration?.method || title || '原文证据');
   const body = preview ? el('article', 'evidence guide-preview', el('header', '', name, label))
     : el('article', 'evidence', label, name, catalogNotice(c));
   const matched = result.match_scope === 'sku' && !result.review_required && Array.isArray(result.matched_skus)
@@ -183,7 +192,14 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   if (result.snippet && (review || result.type !== 'fact')) {
     const protocol = c.collection === 'product-protocols' && typeof result.table_header === 'string';
     const table = comparisonTable(result) || (!review && protocolValues(result));
-    const original = el('blockquote', '', protocol ? result.table_header + '\n' + result.snippet : result.snippet);
+    let snippet = result.snippet;
+    if (declaration) {
+      const [first, ...lines] = snippet.split('\n');
+      if (first.replace(/^#{1,6}\s+/, '') === declaration.method && lines.join('').trim()) {
+        snippet = lines.join('\n').trimStart();
+      }
+    }
+    const original = el('blockquote', '', protocol ? result.table_header + '\n' + snippet : snippet);
     if (table) body.append(table, el('details', 'edition-source', el('summary', '', '查看原文节选'), original));
     else if (c.dimension_drawing?.line === c.line_start && /^(?:<img\b|!?\[)/i.test(result.snippet)) {
       body.append(el('details', 'edition-source', el('summary', '', '查看图纸引用原文'), original));
@@ -197,6 +213,16 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   if (c.doc_id) {
     const actions = el('div', 'actions');
     if (!pdf && canReadText(c.collection)) actions.append(button('读正文', () => readText(c), 'text', 'book'));
+    if (c.collection === 'uiflow2-docs' && canReadText(c.collection)) {
+      for (const item of c.method_notices || []) {
+        const pin = item.english;
+        if (!pin?.asset_id || !pin.doc_id || !/^[a-f0-9]{64}$/.test(pin.sha256)
+          || !(pin.line_start > 0 && pin.line_start === item.line_start && pin.line_end === pin.line_start)) continue;
+        const compare = () => readText({ ...pin, collection: c.collection, line_end: item.line_end },
+          item.method + ' · 英文声明');
+        actions.append(button('核对英文声明', compare, 'text', 'book'));
+      }
+    }
     if (c.links?.original && canReadFile(c.collection)) {
       const inspect = copy ? '查看副本' : isCatalog(c) ? '查看目录文件' : '查看原件';
       actions.append(button(inspect, () => openAsset(c.asset_id), 'text', 'file'));
@@ -208,6 +234,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
       c.revision && `修订 ${c.revision}`, position(c)]);
     const details = el('details', 'citation', el('summary', '', preview ? '引用' : summary), info([
       ['出处', preview ? summary : ''],
+      ['完整标题', declaration ? title : ''],
       ['文档标识', c.doc_id], [copy ? '副本标识' : '原件标识', c.asset_id], ['SHA-256', c.sha256],
       ['规格原文', result.type === 'fact' ? result.snippet : null],
       [matched || result.page_skus ? '产品页登记 SKU' : 'SKU', c.sku],
@@ -274,6 +301,7 @@ export function readText(citation, productLabel = '') {
       const page = await api(path + '?' + params.toString(), { signal });
       if (page.citation?.doc_id !== citation.doc_id || page.citation?.revision !== citation.revision
           || (citation.asset_id && page.citation?.asset_id !== citation.asset_id)
+          || (citation.collection === 'uiflow2-docs' && citation.sha256 && page.citation?.sha256 !== citation.sha256)
           || (direction === 'locate' && !(page.citation.line_start <= ref && page.citation.line_end >= ref))) {
         throw new Error('正文与当前引用不一致，请重新查询。');
       }

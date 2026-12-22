@@ -17,11 +17,11 @@ from tests.test_uiflow_navigation import (
 
 
 def test_warning_survives_both_protocols_and_does_not_edit_the_original(
-    release,
+    release,  # noqa: F811
     store,
     client,
     key,
-    monkeypatch,  # noqa: F811
+    monkeypatch,
 ):
     apply(store, release("docs"))
     worker.run(store, once=True)
@@ -106,3 +106,62 @@ def test_client_rejects_malformed_or_unrelated_notices(invalid):
         guide_fields({**fields, "method_notices": [item | invalid]})
     with pytest.raises(Failure):
         guide_fields({**fields, "collection": "products-docs", "method_notices": [item]})
+
+
+@pytest.mark.parametrize(
+    "scenario", ["match", "text_denied", "different_commit", "absent", "different_line", "wrong_digest"]
+)
+def test_english_comparison_is_already_in_view(monkeypatch, scenario):
+    first, second = "a" * 64, "b" * 64
+    monkeypatch.setitem(uiflow_review._PAIRS, first, second)
+    cited = {
+        "collection": "uiflow2-docs",
+        "source_rev": "b" * 40,
+        "revision": 1,
+        "line_start": 4,
+        "line_end": 5,
+    }
+    warning = {"method": "Probe.readInt", "line_start": 4, "line_end": 6, "reason": "conflict"}
+    zh = cited | {
+        "asset_id": "translated",
+        "sha256": first,
+        "review_required": True,
+        "method_notices": [warning],
+    }
+    en = cited | {"asset_id": "original", "doc_id": "source", "sha256": second}
+    grants = SimpleNamespace(
+        allowed=lambda scope: (
+            {"uiflow2-docs"} if scope == "text.read" and scenario != "text_denied" else set()
+        )
+    )
+    if scenario == "different_commit":
+        en["source_rev"] = "a" * 40
+    if scenario == "different_line":
+        en["line_start"] = 5
+    if scenario == "wrong_digest":
+        en["sha256"] = "c" * 64
+    rows = [{"citation": zh}]
+    if scenario != "absent":
+        rows.append({"citation": en})
+    uiflow_review.pair(rows, grants)
+    if scenario != "match":
+        assert "english" not in warning
+        return
+    peer = guide_fields(zh)["method_notices"][0]["english"]
+    assert peer == {
+        "asset_id": "original",
+        "doc_id": "source",
+        "revision": 1,
+        "sha256": second,
+        "line_start": 4,
+        "line_end": 4,
+    }
+    for wrong in (
+        {"url": "forbidden"},
+        {"line_start": 5, "line_end": 5},
+        {"sha256": first},
+        {"doc_id": ""},
+    ):
+        warning["english"] = peer | wrong
+        with pytest.raises(Failure):
+            guide_fields(zh)

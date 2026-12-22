@@ -485,6 +485,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 row["review_required"] = True
             if scope in {"numeric_conflict", "scope_conflict"} and result["outcome"] == "found":
                 result["outcome"] = "conflict"
+    uiflow_review.pair(result["results"], user)
     result.update(index_generation=int(index_generation), index_status=state)
     return result
 
