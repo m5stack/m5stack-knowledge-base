@@ -1261,6 +1261,16 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
     # label first. Literal paths and exact basenames have already won above.
     if design_delivery(text):
         text = delivery_target(text)
+    if re.search(_FOOTPRINT, text):
+        # Board construction can specify a package even when it precedes
+        # the product. Retain the process so SMD cannot choose a DIP part.
+        text = re.sub(
+            r"^(?:我)?(?:准备|想|要)?(?:做|画|设计)\s*(贴片|直插)板\s*[,，]\s*(?:想要|要|求)?",
+            r"\1 ",
+            text,
+        )
+        text = re.sub(r"那个\s*(?=kicad|封装)", " ", text)
+        text = re.sub(r"[,，]\s*(?:能|可以|能否)下载(?:吗)?[?？。]*$", " ", text)
     text = _identify(assets, file_location_target(text), intent)
     if intent.products:
         text = _BRAND.sub(" ", text)

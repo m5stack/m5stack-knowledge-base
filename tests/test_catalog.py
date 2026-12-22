@@ -837,6 +837,8 @@ def test_extension_templates_and_component_footprints_have_distinct_purposes():
         ("T042 贴片封装", {"smd"}),
         ("PanelX SMD 封装", {"smd"}),
         ("PanelX DIP footprint", {"dip"}),
+        ("做贴片板，要 PanelX 那个 KiCad 封装文件，能下载吗？", {"smd"}),
+        ("设计直插板，想要 PanelX 的 KiCad 封装库，可以下载吗？", {"dip"}),
         ("T042 .kicad_mod", {"smd", "dip"}),
         ("T042 的结构文件", {"mechanical"}),
         ("T042 的源文件", {"mechanical", "bus", "smd", "dip", "other"}),
@@ -854,6 +856,8 @@ def test_extension_templates_and_component_footprints_have_distinct_purposes():
         "T042 的主板封装",
         "PanelX KiCad 贴片封装 PcbDoc",
         "PanelX KiCad 通孔封装",
+        "做贴片板，要 PanelX KiCad DIP 封装文件，能下载吗？",
+        "设计直插板，想要 PanelX2 的 KiCad 封装库，可以下载吗？",
         "PanelX KiCad 封装 v8.0",
         "PanelX2 PcbDoc",
     ):
