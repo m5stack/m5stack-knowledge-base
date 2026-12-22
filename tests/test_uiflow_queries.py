@@ -79,6 +79,9 @@ def test_explicit_uiflow_operation_can_precede_tutorial_routing(q):
         "UIFlow2 Wi-Fi 6 支持",
         "UIFlow2 开发板支持 Wi-Fi 6 吗",
         "UIFlow2 开发板支持蓝牙吗",
+        "UIFlow2 的 Display.drawString 第四个参数能填颜色吗？想改字色要查什么方法？",
+        "UIFlow 2.0 的 M5.Display.drawString() 第 4 个入参如何设置？",
+        "UIFlow2 how do I set the fourth argument of Display.drawString()?",
     ],
 )
 def test_generic_files_products_other_releases_and_tutorials_stay_distinct(q):
@@ -1171,3 +1174,347 @@ def test_a_pin_constraint_on_a_system_api_cannot_force_generic_board_search(libr
         assert find(q)["results"][0]["heading"].startswith("Stream." + expected)
         for pin in ("GPIO 91", "GPIO91", "管脚 91"):
             assert not find(q + "（" + pin + "）")["results"]
+
+
+def test_english_current_switches_and_state_are_not_commands_to_change_them(library):
+    add, find = library
+    doc = add(
+        "### SignalUnit.get_output_current()\n\nRead the output current.\n\n"
+        "### SignalUnit.set_output_current()\n\nSet the output current.\n\n"
+        "### SignalUnit.get_output_voltage()\n\nRead the current output voltage.\n\n"
+        "### SignalUnit.get_switch_position()\n\nCheck switch position.\n\n"
+        "### SignalUnit.get_output_enable()\n\nReturn the output enable flag.\n\n"
+        "### SignalUnit.enable_output()\n\nEnable the output.\n\n"
+        "### SignalUnit.disable_output()\n\nDisable the output.",
+        subject="Signal Unit",
+        family="unit",
+    )
+    add("### CAN.get_output_current()\n\nRead output current.", subject="CAN")
+    for ask, leaf in (
+        ("How can I read the output current from SignalUnit?", "get_output_current"),
+        ("Which method changes the output current on a Signal Unit?", "set_output_current"),
+        ("How do I read the current output voltage of SignalUnit?", "get_output_voltage"),
+        ("Which function reads the switch position on SignalUnit?", "get_switch_position"),
+        ("Is the output enabled on SignalUnit?", "get_output_enable"),
+        ("How do I know if output is enabled on SignalUnit?", "get_output_enable"),
+        ("how do i get the switch position on signalunit?", "get_switch_position"),
+        ("SignalUnit 输出开了没，哪个方法能查？", "get_output_enable"),
+        ("SignalUnit 输出是开着的吗？", "get_output_enable"),
+        ("How do I switch on the output on SignalUnit?", "enable_output"),
+        ("How do I turn the output off on the Signal Unit?", "disable_output"),
+    ):
+        q = "UIFlow2 " + ask
+        assert uiflow.explicit(q)
+        row = find(q)["results"][0]
+        assert row["citation"]["asset_id"] == doc["asset_id"]
+        assert row["heading"] == "SignalUnit." + leaf + "()"
+    for ask in (
+        "How do I turn the output on and off on SignalUnit?",
+        "How do I read and write the output current on SignalUnit?",
+        "How can I enable SignalUnit?",
+        "How do I check output current on SignalUnit Pro?",
+        "How do I read output current on SignalUnit V7.1?",
+        "How do I check output current on SignalUnit for GPIO 77?",
+        "How do I check output current on SignalUnit for the third channel?",
+        "How do I not enable the output on SignalUnit?",
+        "SignalUnit 如何让输出保持不关闭？",
+        "SignalUnit 先关掉输出再打开？",
+        "SignalUnit 既能开启又能关闭输出？",
+        "SignalUnit 别启用输出",
+        "SignalUnit 先设置输出电流然后读回来",
+    ):
+        assert not find("UIFlow2 " + ask)["results"]
+
+
+def test_english_read_requires_live_authorized_declaration(library):
+    add, find = library
+    api = "### MeterModule.get_max_speed()\n\nRead the maximum speed."
+    doc = add(api, subject="Meter Module", family="module")
+    sample = add(api, subject="Meter Module", family="module", role="example")
+    q = "How do I read the max speed on Meter Module?"
+    assert not uiflow.explicit(q)
+    assert uiflow.explicit("UIFlow2 " + q)
+    for scoped in (q, "UIFlow2 " + q):
+        assert find(scoped, [doc])["results"][0]["citation"]["asset_id"] == doc["asset_id"]
+        for subset in ([], [sample], [doc | {"indexed_revision": 0}]):
+            assert not find(scoped, subset)["results"]
+    assert not find("UIFlow2 How do I get the speed on Meter Module Max?")["results"]
+
+
+def test_a_state_or_callback_in_a_getter_is_never_an_event_registration(library):
+    add, find = library
+    add(
+        "### EventUnit.read_callback_status()\n\nRead callback state.\n\n"
+        "### EventUnit.set_callback()\n\nSet event callback.\n\n"
+        "### EventUnit.get_alarm_on()\n\nReturn whether the alarm is on.\n\n"
+        "### EventUnit.turn_on()\n\nSwitch on.",
+        subject="Event Unit",
+        family="unit",
+    )
+    for ask, expected in (
+        ("How can I check the callback status?", "read_callback_status"),
+        ("How do I register an event handler?", "set_callback"),
+        ("How do I get the alarm state?", None),
+        ("How do I get the alarm?", "get_alarm_on"),
+        ("怎么查看回调状态？", "read_callback_status"),
+        ("如何设置事件回调？", "set_callback"),
+        ("How do I remove the callback?", None),
+    ):
+        rows = find(f"UIFlow2 EventUnit {ask}")["results"]
+        assert [row["heading"] for row in rows] == ([f"EventUnit.{expected}()"] if expected else [])
+
+
+def test_declared_returns_can_be_cited_for_a_getter_but_examples_cannot(library):
+    add, find = library
+    intro = "### SignalUnit.get_trigger_button_status()\n\nCheck trigger button status.\n\n"
+    ret = "- Returns: 1 for pressed and 0 for released."
+    doc = add(intro + ret, subject="Signal Unit", family="unit")
+    q = "UIFlow2 How do I check whether the trigger button is pressed on SignalUnit?"
+    row = find(q, [doc])["results"][0]
+    assert row["heading"] == "SignalUnit.get_trigger_button_status()"
+    assert row["citation"]["line_start"] == 5
+    for text in (
+        intro + "- Example: " + ret,
+        intro.replace("Check", "Set") + ret,
+        intro + "### SignalUnit.next()\n\n" + ret,
+        intro.replace("get_trigger", "set_trigger") + ret,
+    ):
+        other = add(text, subject="Signal Unit", family="unit")
+        assert not find(q, [other])["results"]
+
+
+def test_method_aliases_with_equal_tokens_remain_ambiguous(library):
+    add, find = library
+    add(
+        "### AppUnit.get_app_id()\n\nReturn the application ID.\n\n"
+        "### AppUnit.getAppId()\n\nReturn app ID.",
+        subject="App Unit",
+        family="unit",
+    )
+    assert not find("UIFlow2 Which method gets the app ID on AppUnit?")["results"]
+    for leaf in ("get_app_id", "getAppId"):
+        assert find("UIFlow2 AppUnit." + leaf)["results"][0]["heading"] == f"AppUnit.{leaf}()"
+
+
+def test_inherited_api_requires_a_direct_published_parent_on_the_same_product_page(library):
+    add, find = library
+    text = (
+        "# Probe Unit\n\n## class ProbeBase\n\n### ProbeBase.get_speed()\n\nRead speed.\n\n"
+        "## class Probe(ProbeBase)\n\n### Probe.get_position()\n\nRead position."
+    )
+    q = "UIFlow2 Probe Unit 怎么查询速度？"
+
+    def results(body):
+        doc = add(body, subject="Probe Unit", family="unit")
+        return [r["heading"] for r in find(q, [doc])["results"]]
+
+    assert results(text) == ["ProbeBase.get_speed()"]
+    assert results(text + "\n\n### Probe.get_speed()\n\nRead speed.") == ["Probe.get_speed()"]
+    for changed in (
+        text.replace("# Probe Unit", "# Probe Pro Unit"),
+        text.replace("Probe(ProbeBase)", "ProbePro(ProbeBase)"),
+        text.replace("Probe(ProbeBase)", "Probe(ProbeBase,Other)"),
+        text.replace("## class ProbeBase", "## class OtherBase"),
+        text.replace("Probe(ProbeBase)", "Probe(Intermediate)"),
+    ):
+        assert not results(changed)
+
+
+def test_python_comments_do_not_override_the_published_product_heading(library):
+    add, find = library
+    title = "Echo-7.5 Base"
+    text = (
+        "# Echo-7.5 Base\n\n## Echo75Base\n\n```python\n# Example for one host\n"
+        "print(1)\n```\n\n### Echo75Base.resume()\n\nResume playback."
+    )
+    doc = add(text, subject=title, family="base")
+    q = "UIFlow2 Echo-7.5 Base 暂停之后如何继续播放？"
+    assert find(q)["results"][0]["citation"]["asset_id"] == doc["asset_id"]
+    for changed in ("Echo-75 Base", "Echo-7.6 Base", "Echo-7.5 Pro Base"):
+        assert not find(q.replace(title, changed))["results"]
+    other = add(text + "\n\n# Another Base", subject=title, family="base")
+    assert not find(q, [other])["results"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "How can I get a wiring diagram for SignalUnit?",
+        "Where do I get product photos for SignalUnit?",
+        "How can I get a SignalUnit API key?",
+        "How can I get SignalUnit on the portal?",
+        "Where can I read the SignalUnit manual?",
+        "How do I get a SignalUnit demo.py file?",
+        "How do I turn off my ProbeS7?",
+        "How do I turn on the ProbeS7?",
+        "How can I restart a ProbeS7?",
+        "How do I get started with ProbeS7?",
+        "Where can I get docs for SignalUnit?",
+        "How do I get a 3D model of SignalUnit?",
+        "Where do I get a PCB for SignalUnit?",
+        "How can I get the service address for ProbeS7?",
+    ],
+)
+def test_english_product_and_service_requests_do_not_claim_method_routing(q):
+    assert not uiflow.explicit("UIFlow2 " + q)
+
+
+def test_direction_and_quantity_must_be_supported_by_the_requested_field(library):
+    add, find = library
+    add(
+        "### RelayHat.read_input_pin()\n\nRead the input pin when the output pin is off.\n\n"
+        "### RelayHat.get_voltage_limit()\n\nRead the voltage limit.\n\n"
+        "### RelayHat.mode(m)\n\nSet the operating mode.",
+        subject="Relay Hat",
+        family="hat",
+    )
+    for ask, answer in (
+        ("怎么读取输入引脚？", "read_input_pin"),
+        ("怎么读取输出引脚？", None),
+        ("How can I read the current voltage limit?", "get_voltage_limit"),
+        ("How can I read the current limit?", None),
+        ("如何设置模式？", "mode"),
+        ("如何读取模式？", None),
+    ):
+        rows = find(f"UIFlow2 Relay Hat {ask}")["results"]
+        assert [r["heading"].split("(", 1)[0] for r in rows] == (
+            [f"RelayHat.{answer}"] if answer else []
+        )
+
+
+def test_status_does_not_imply_a_switch_without_binary_return_evidence(library):
+    add, find = library
+    intro = "### ProbeUnit.get_alarm_state()\n\nGet the alarm state.\n\n"
+    questions = [
+        "UIFlow2 ProbeUnit 报警功能开了没，怎么查看？",
+        "UIFlow2 ProbeUnit 现在报警是开的还是关的？",
+        "UIFlow2 Is the alarm on for ProbeUnit?",
+        "UIFlow2 How can I tell whether the alarm is off on ProbeUnit?",
+    ]
+    for description in ("", "- Returns: serial number", "- Return type: int"):
+        doc = add(intro + description, subject="Probe Unit", family="unit")
+        for q in questions:
+            assert not find(q, [doc])["results"]
+    doc = add(intro + "- Return type: bool", subject="Probe Unit", family="unit")
+    for q in questions:
+        assert find(q, [doc])["results"][0]["citation"]["line_start"] == 5
+
+
+def test_a_product_mention_in_a_preface_cannot_establish_a_different_driver(library):
+    add, find = library
+    title = "Kit Echo Unit"
+
+    def result(owner, intro):
+        doc = add(
+            f"# {title}\n\n{intro}\n\n### {owner}.get_voltage()\n\nRead voltage.",
+            subject=title,
+            family="unit",
+        )
+        q = "UIFlow2 How do I check voltage on Kit Echo Unit?"
+        return [r["heading"] for r in find(q, [doc])["results"]]
+
+    assert result("EchoUnit", "The EchoUnit class controls the Echo device.") == [
+        "EchoUnit.get_voltage()"
+    ]
+    for owner, intro in (
+        ("OtherUnit", "See OtherUnit for a related product."),
+        ("EchoUnit", "The EchoUnit class is not supported."),
+        ("EchoProUnit", "This is the driver library of EchoProUnit."),
+        ("EchoV7Unit", "This is the driver library of EchoV7Unit."),
+        ("EchoTestUnit", "The EchoTestUnit class controls the Echo Test Unit."),
+    ):
+        assert not result(owner, intro)
+
+
+def test_decimal_revision_is_an_internal_constructor_spelling_only(library):
+    add, find = library
+    text = (
+        "# Relay V1.3 Unit\n\n## class RelayV13Unit\n\n### class RelayV13Unit(bus)\n\n"
+        "### RelayV13Unit.get_voltage()\n\nRead voltage."
+    )
+
+    def ask(body, rev):
+        d = add(body, subject="Relay V1.3 Unit", family="unit")
+        return find(f"UIFlow2 Relay {rev} Unit 怎么读电压？", [d])["results"]
+
+    assert ask(text, "V1.3")[0]["heading"] == "RelayV13Unit.get_voltage()"
+    assert not ask(text, "V13")
+    assert not ask(text, "V1.4")
+    assert not ask(text.replace("### class RelayV13Unit(bus)", ""), "V1.3")
+
+
+def test_explicit_binary_choices_allow_a_single_declared_state_operation(library):
+    add, find = library
+    add(
+        "### ProbeHat.get_output_status()\n\n读取输出启用/禁用状态。\n\n"
+        "### ProbeHat.set_output_state()\n\n设置输出启用/禁用。",
+        subject="Probe Hat",
+        family="hat",
+        locale="zh_CN",
+    )
+    for ask, name in (
+        ("怎么查输出是启用还是禁用？", "get_output_status"),
+        ("如何修改启用/禁用输出？", "set_output_state"),
+    ):
+        assert find("UIFlow2 ProbeHat " + ask)["results"][0]["heading"] == f"ProbeHat.{name}()"
+
+
+def test_power_readings_are_distinct_from_configuration_and_unrelated_current_states(library):
+    add, find = library
+    intro = (
+        "### MeterUnit.get_button_state()\n\nRead button state.\n\n"
+        "- Returns: The current state of the button.\n\n"
+        "### MeterUnit.get_current_direction()\n\nRead the current direction.\n\n"
+        "### MeterUnit.get_current_coeff()\n\nRead the current coefficient.\n\n"
+        "### MeterUnit.get_low_power_mode()\n\nReturn whether low power mode is enabled."
+    )
+    a = add(intro, subject="Meter Unit", family="unit")
+    b = add(
+        intro + "\n\n### MeterUnit.get_battery_current()\n\n获取电池电流。\n\n"
+        "### MeterUnit.get_usb_current()\n\n获取 USB 电流。",
+        subject="Meter Unit",
+        family="unit",
+    )
+    for visible in ([a], [b]):
+        for ask in ("怎么读取电流？", "How do I get current?", "怎么查电源是否打开？"):
+            assert not find("UIFlow2 MeterUnit " + ask, visible)["results"]
+    for ask, leaf in (
+        ("怎么读取电池电流？", "get_battery_current"),
+        ("怎么读取USB电流", "get_usb_current"),
+        ("怎么读取电流系数", "get_current_coeff"),
+    ):
+        assert find("UIFlow2 MeterUnit " + ask, [b])["results"][0]["heading"] == f"MeterUnit.{leaf}()"
+
+
+def test_an_alarm_window_is_not_the_current_measurement(library):
+    add, find = library
+    add(
+        "### SensorChain.read_temperature()\n\nRead temperature.\n\n"
+        "### SensorChain.get_temperature_alarm_thresh()\n\nGet the temperature alarm window.\n\n"
+        "### SensorChain.get_max_temperature()\n\nRead the maximum temperature.",
+        subject="Sensor Chain",
+        family="chain",
+    )
+    for ask, leaf in (
+        ("怎么读温度告警窗口？", "get_temperature_alarm_thresh"),
+        ("How can I get the temperature alarm window?", "get_temperature_alarm_thresh"),
+        ("怎么读温度？", "read_temperature"),
+        ("如何获取最高温度？", "get_max_temperature"),
+    ):
+        assert find("UIFlow2 SensorChain " + ask)["results"][0]["heading"] == f"SensorChain.{leaf}()"
+
+
+def test_an_english_switch_can_itself_be_the_subject_of_a_state_question(library):
+    add, find = library
+    add(
+        "### ProbeUnit.get_switch_state()\n\nReturn the switch state.\n\n- Return type: bool\n\n"
+        "### ProbeUnit.disable_switch()\n\nDisable the switch.",
+        subject="Probe Unit",
+        family="unit",
+    )
+    for ask, leaf in (
+        ("Is the switch off on ProbeUnit?", "get_switch_state"),
+        ("Has the switch on ProbeUnit been turned off?", "get_switch_state"),
+        ("How do I turn the switch off on ProbeUnit?", "disable_switch"),
+    ):
+        assert find("UIFlow2 " + ask)["results"][0]["heading"] == f"ProbeUnit.{leaf}()"
