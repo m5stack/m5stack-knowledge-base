@@ -71,13 +71,15 @@ _COMPARISON = re.compile(
 _FORMAT = re.compile(r"(?<![\w.])(?:png|webp|jpe?g|gif|bmp)(?!\w)", _FLAGS)
 _PACKAGING = re.compile(
     r"(?:英文(?:页面?|相册|文档)(?:中|里|上)?的?\s*)?"
-    r"(?:(?:外)?包装(?:盒|箱)?(?:外观)?(?:参考)?(?:图片?|照片)|\bpackaging (?:photos?|images?)\b)",
+    r"(?:(?:产品)?(?:外)?包装(?:盒|箱)?(?:"
+    r"(?:外观)?(?:参考)?(?:图片?|照片)|(?:外观|(?:长)?什么样)(?=[？?。!！\s]*$))"
+    r"|\bpackaging (?:photos?|images?)\b)",
     _FLAGS,
 )
 _TIMING = re.compile(
     r"(?:日文(?:页面?|文档)(?:中|里|上)?的?\s*)?"
-    r"(?:(?<![a-z0-9])(?P<bus>i2c|i2s|spi|uart|can|rs-?485)\s*)?"
-    r"(?:时序图|タイミング図|\btiming[ -]+diagrams?\b)",
+    r"(?:(?<![a-z0-9])(?P<bus>i[2²i]c|i2s|spi|uart|can|rs-?485)\s*)?"
+    r"(?:(?:通信|通讯)?时序图|タイミング図|\btiming[ -]+diagrams?\b)",
     _FLAGS,
 )
 _ORDINAL = re.compile(
@@ -310,7 +312,7 @@ def media_terms(q):
     if where := protocol_files.request(q):
         return where, {}, q, False
     if (_PACKAGING.search(q) or _TIMING.search(q)) and not (
-        _HOW.search(catalog.file_location_target(q))
+        _HOW.search(_PACKAGING.sub(" ", catalog.file_location_target(q)))
         or _PROTOCOL.search(q)
         or _MANUAL.search(q)
         or _SCHEMATIC.search(q)
@@ -451,7 +453,8 @@ def _localized(assets, purpose, bus=None):
     ]
     if not bus:
         return candidates
-    name = re.compile(r"(?<![a-z0-9])" + re.escape(bus) + r"(?![a-z0-9])", _FLAGS)
+    tag = "i[2²i]c" if re.fullmatch("i[2²i]c", bus, _FLAGS) else re.escape(bus)
+    name = re.compile(r"(?<![a-z0-9])" + tag + r"(?![a-z0-9])", _FLAGS)
     return [a for a in candidates if name.search(a["media"].get("label") or "")]
 
 
@@ -766,8 +769,10 @@ def pdf_candidates(assets, q):
     elif (
         not (exact or bus or _MANUAL.search(text))
         and (diagram := _TIMING.search(text))
-        and (number := _PAGE.search(text))
-        and diagram.end() <= number.start()
+        and (
+            ((number := _PAGE.search(text)) and diagram.end() <= number.start())
+            or (locate and not pdf_query.mentions(text[: diagram.start()]))
+        )
     ):
         rows = _localized(rows, "timing_diagram", diagram["bus"])
         selected["role"] = "other"

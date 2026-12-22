@@ -82,7 +82,7 @@ _MENTIONS = re.compile(
     r"列(?:了|有)|给(?:出|了)|关于|位于|所在|(?:能|可以)?看到|提起|写明|调用|"
     r"(?:提到|写到|写着|引用|提及|标注|列出|描述|说明|介绍|讲到|(?<![大小读])写(?!入)|讲|画|包含|出现|包括)(?:了|过)?|"
     r"\b(?:mentions?|contains?|lists?|appears?|includes?|describes?|shows?|features?|"
-    r"explains?|gives?|introduces?|covers?|trace|look up|discusses|talks? about)\b",
+    r"explains?|gives?|introduces?|covers?(?=\s+[a-z0-9])|trace|look up|discusses|talks? about)\b",
     _FLAGS,
 )
 _REQUEST_WORDS = re.compile(
@@ -202,6 +202,11 @@ def variants(term):
 
 def word(term):
     return re.compile("|".join(literal(v).pattern for v in variants(term)))
+
+
+def mentions(text):
+    """Treat words after a request for printed content as evidence, not a filename."""
+    return bool(_MENTIONS.search(text))
 
 
 def focus(text):

@@ -229,7 +229,7 @@ uv run kb query --lan-readonly 'K033-C 通信协议附件' --mcp |
 
 ### 核对来自其他语言产品页的附件
 
-在同一个入口问「U153 的 I2C 时序图」或「K144 包装图」。`match_scope=timing_diagram` 的 PDF 可按物理页读图和文字。`match_scope=packaging_reference` 只供核对包装外观，不能用来确定当前标配。优先看核验后的文件类型，原始链接的扩展名可能有误。
+在同一个入口问「U153 的 I2C 时序图」或「K144 包装图」。`match_scope=timing_diagram` 的 PDF 可按物理页读图和文字。查页码可问「U153 的 I2C 时序图里 additional stop bit 在第几页」，或用「U153 时序图第 2 页」直接打开该页。总线类型必须与引用标签吻合。`match_scope=packaging_reference` 只供核对包装外观，不能用来确定当前标配。优先看核验后的文件类型，原始链接的扩展名可能有误。
 
 有权阅读产品页时，`source_reference` 可显示引用页的语种、版本、行列和摘要。它是出处记录，不能作为 `source_citation` 传给正文回读，文件自身仍可按授权和修订取件。目录、详情、下载和原页导出的客户端会保留已核准的出处。不要把引用页的语言当作 PDF 内文语言。
 

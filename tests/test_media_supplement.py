@@ -230,10 +230,21 @@ def test_attachment_intents_and_pdf_review(store, client, key, tmp_path, monkeyp
         "Point 日文页的 I2C 时序图 PDF",
         "T1 I2C timing diagram",
         "T1 I2Cタイミング図",
+        "T1 通信时序图",
+        "T1 IIC 时序图",
+        "T1 I²C 通讯时序图",
     ):
         (diagram,) = ask(client, auth, q=q)["files"]["results"]
         assert diagram["sha256"] == sha(p.originals[JA])
-    for q in ("Tool 包装图", "U1 英文相册中的包装图", "U1 packaging photo", "Tool 包装盒外观图"):
+    for q in (
+        "Tool 包装图",
+        "U1 英文相册中的包装图",
+        "U1 packaging photo",
+        "Tool 包装盒外观图",
+        "Tool 包装盒外观",
+        "U1 产品包装什么样",
+        "Tool 包装盒长什么样？",
+    ):
         (carton,) = ask(client, auth, q=q)["files"]["results"]
         assert carton["sha256"] == sha(p.originals[EN])
     for q in ("Tool 产品首图", "Tool 产品主图", "Tool 产品相册第一张图"):
@@ -253,12 +264,33 @@ def test_attachment_intents_and_pdf_review(store, client, key, tmp_path, monkeyp
         "T1 SPI 时序图第 2 页",
         "T2 时序图第 2 页",
         "T1 时序图第 3 页",
+        "T1 SPI 时序图中的 ready 在第几页",
+        "T2 I2C 时序图 ready 在哪一页",
+        "T1 I2C 时序图中的 unknown 在第几页",
+        "T1 I2C 时序图 V2 ready 在第几页",
+        "T1 I2C 时序图提到 Pin 8 在哪一页",
+        "T1 时序图第 2 页提到 Pin 8 吗",
+        "T1 时序图在第几页",
+        "T1 哪页提到 I2C 时序图和 ready",
+        "T1 未知.pdf 中的 I2C 时序图 Pin 在哪页",
     ):
         result = ask(client, auth, q=q)
         assert not result.get("files", result)["results"], q
     physical = ask(client, auth, q="T1 I2C 时序图第 2 页")
     assert physical["results"][0]["citation"]["page"] == 2
     assert physical["results"][0]["citation"]["extraction"] == "ocr"
+    for q, page in (
+        ("Point 的通信时序图里 Cover 在第几页", 1),
+        ("T1 时序图 提到 ready 在哪一页", 2),
+        ("T1 I2C 时序图 Pin 7 在第几页", 2),
+        ("T1 IIC 时序图中的 ready 在哪一页", 2),
+        ("Which page of the T1 I2C timing diagram contains ready?", 2),
+    ):
+        result = ask(client, auth, q=q)
+        assert result["outcome"] == "found", q
+        (match,) = result["results"]
+        assert match["citation"]["page"] == page and match["citation"]["sha256"] == sha(p.originals[JA])
+        assert result["resolved_filters"]["role"] == "other"
     limits = replace(store, pdf_review=Review({}))
     with TestClient(create_app(limits)) as restricted:
         (file,) = ask(restricted, auth, q="T1 时序图")["files"]["results"]
