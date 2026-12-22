@@ -1462,6 +1462,239 @@ def test_ordinary_words_can_match_new_verbs_only_when_name_and_statement_agree(l
         assert not find(f"UIFlow2 What method {ask}?")["results"]
 
 
+def test_nested_questions_distinguish_procedures_from_reading_back_a_setting(library):
+    add, find = library
+    add(
+        "### TaskUnit.get_level()\n\nRead the target level.\n\n"
+        "### TaskUnit.set_level(x)\n\nSet the target level.\n\n"
+        "### TaskUnit.get_config()\n\nRead current configuration.\n\n"
+        "### TaskUnit.set_config(x)\n\nSet the configuration.",
+        subject="Task Unit",
+        family="unit",
+    )
+    for question, method in (
+        ("想知道设置目标电平用哪个方法？", "set_level"),
+        ("帮我看看要怎么设置目标电平", "set_level"),
+        ("不知道目标电平在哪儿调，用哪个方法？", "set_level"),
+        ("我想知道设置的目标电平", "get_level"),
+        ("目前配置是什么，想用代码确认。", "get_config"),
+        ("想知道怎么修改配置", "set_config"),
+        ("Which getter gives me the target level?", "get_level"),
+        ("How do I find out how to set the target level?", "set_level"),
+        ("How can I tell which method sets the target level?", "set_level"),
+        ("How can I inspect the target level via an API?", "get_level"),
+        ("How do I give the target level a new value?", "set_level"),
+    ):
+        rows = find("UIFlow2 TaskUnit " + question)["results"]
+        assert [r["heading"].split("(")[0] for r in rows] == ["TaskUnit." + method], question
+    for clause in (
+        "我不打算这样做，怎么设置目标电平？",
+        "怎么设置目标电平然后看返回码？",
+        "怎么改目标电平再读回来？",
+        "如何设置目标电平？我需要不用这个调用的替代方案。",
+        "仅限冷启动后，怎么读目标电平？",
+        "在日志被停用的前提下，怎么修改配置？",
+        "How do I tell which method sets the target level after a reboot?",
+        "Which getter sets the target level?",
+    ):
+        assert not find("UIFlow2 TaskUnit " + clause)["results"], clause
+
+
+def test_cancelling_a_task_is_not_removing_its_previous_result(library):
+    add, find = library
+    removal = add(
+        "### TaskUnit.remove_calibration()\n\nRemove calibration.", subject="Task Unit", family="unit"
+    )
+    query = "UIFlow2 TaskUnit 如何取消校准？"
+    assert not find(query)["results"]
+    cancel = add(
+        "### TaskUnit.cancel_calibration()\n\nCancel calibration, preserving the previous value.",
+        subject="Task Unit",
+        family="unit",
+    )
+    assert find(query)["results"][0]["citation"]["asset_id"] == cancel["asset_id"]
+    for question, source in (
+        ("如何取消校准并保留上次的值？", cancel),
+        ("哪个方法删除校准？", removal),
+    ):
+        row = find("UIFlow2 TaskUnit " + question)["results"][0]
+        assert row["citation"]["asset_id"] == source["asset_id"]
+    assert not find("UIFlow2 TaskUnit 如何取消校准顺便删除上次的值？")["results"]
+    loss = add(
+        "### TaskUnit.cancel_calibration()\n\nCancel calibration without preserving the previous value.",
+        subject="Task Unit",
+        family="unit",
+    )
+    assert not find("UIFlow2 TaskUnit 如何取消校准并保留上次的值？", [loss])["results"]
+
+
+def test_observed_action_needs_an_opening_sentence_with_the_same_scope(library):
+    add, find = library
+    doc = add(
+        "### EventModule.tick()\n\nPoll the event queue and trigger the callback if an event is available.\n\n"
+        "### EventModule.set_event_callback()\n\nSet the event callback.\n\n"
+        "### EventModule.receive()\n\nStarts non-blocking data reception on selected channels with callbacks.\n\n"
+        "### EventModule.deinit()\n\nStop the receiver and release the driver.\n\n"
+        "### EventModule.blink()\n\nBlink the indicator.\n\n"
+        "### EventModule.sweep()\n\nSend an event.",
+        subject="Event Module",
+        family="module",
+    )
+    for query, leaf in (
+        (
+            "Which call polls the event queue and runs the callback when an event is available on EventModule?",
+            "tick",
+        ),
+        ("Which method registers the event callback on EventModule?", "set_event_callback"),
+        ("EventModule 怎么开始非阻塞接收并给通道挂上回调？", "receive"),
+        ("How do I shut down the receiver and release its driver on EventModule?", "deinit"),
+        ("How do I make EventModule blink?", "blink"),
+    ):
+        q = "UIFlow2 " + query
+        assert uiflow.explicit(q)
+        row = find(q)["results"][0]
+        assert row["heading"] == f"EventModule.{leaf}()"
+        assert row["citation"]["asset_id"] == doc["asset_id"]
+    for clause in (
+        "Which call polls the event queue before the callback is available on EventModule?",
+        "EventModule 怎么开始阻塞接收并给通道挂回调？",
+        "How do I stop the receiver on EventModule?",
+        "How do I make EventModule sweep?",
+        "How do I make EventModule Pro blink?",
+    ):
+        assert not find("UIFlow2 " + clause)["results"], clause
+
+
+def test_numbered_field_in_a_method_never_falls_back_to_a_pin_table(library):
+    add, find = library
+    text = "### SignalMeter.read_raw_signal_data()\n\nRead raw signal data at GPIO 5."
+    doc = add(text, subject="SignalMeter", family="advanced")
+    sample = add(
+        text + "\n\nSignalMeter GPIO 9", subject="SignalMeter", family="advanced", role="example"
+    )
+    question = "UIFlow2 Which API retrieves raw signal samples from SignalMeter (GPIO 5)?"
+    assert uiflow.explicit(question)
+    hit = find(question)["results"][0]
+    assert hit["citation"]["asset_id"] == doc["asset_id"] and hit["citation"]["line_start"] == 3
+    assert hit["snippet"] == "Read raw signal data at GPIO 5."
+    for substitute in ("GPIO 9", "GPIO 50", "GPIO91", "pin 5"):
+        assert not find(question.replace("GPIO 5", substitute))["results"]
+    for subset in ([], [sample], [doc | {"indexed_revision": 0}]):
+        assert not find(question, subset)["results"]
+    assert not uiflow.explicit("UIFlow2 How can I get a raw signal sample program for SignalMeter?")
+
+
+def test_requested_batch_is_not_a_returned_count(library):
+    add, find = library
+    transfer = add(
+        "### BufferUnit.read_data()\n\nRead a specified number of bytes from a register.",
+        family="unit",
+        subject="Buffer Unit",
+    )
+    count = add(
+        "### BufferUnit.get_byte_count()\n\nReturn the number of bytes in the register.",
+        family="unit",
+        subject="Buffer Unit",
+    )
+    for question, source, other in (
+        ("How do I fetch a few bytes from a register with BufferUnit?", transfer, count),
+        ("How can I retrieve the byte count in the register on BufferUnit?", count, transfer),
+    ):
+        query = "UIFlow2 " + question
+        assert find(query)["results"][0]["citation"]["asset_id"] == source["asset_id"]
+        assert not find(query, [other])["results"]
+
+
+def test_full_prose_beats_an_unexplained_alias_in_spoken_questions(library):
+    add, find = library
+    add(
+        "### TwinUnit.get_device_id()\n\n### TwinUnit.get_id()\n\nGet device ID.",
+        subject="Twin Unit",
+        family="unit",
+    )
+    assert find("UIFlow2 TwinUnit.get_device_id")["results"][0]["heading"] == "TwinUnit.get_device_id()"
+    assert (
+        find("UIFlow2 How do I get device ID from TwinUnit?")["results"][0]["heading"]
+        == "TwinUnit.get_id()"
+    )
+
+
+def test_explicit_field_is_not_its_event_specific_variant(library):
+    add, find = library
+    doc = add(
+        "### ToneUnit.set_tone_freq()\n\nSet the tone frequeny.\n\n"
+        "### ToneUnit.set_temperature_tone_freq()\n\nSet the tone frequency for temperature alarms.",
+        family="unit",
+        subject="Tone Unit",
+    )
+    for ask, method in (
+        ("How do I tune the tone frequency?", "set_tone_freq"),
+        ("How do I tune the tone frequency for temperature alarms?", "set_temperature_tone_freq"),
+    ):
+        row = find("UIFlow2 ToneUnit " + ask)["results"][0]
+        assert row["heading"] == f"ToneUnit.{method}()"
+        assert row["citation"]["asset_id"] == doc["asset_id"]
+
+
+def test_name_and_sentence_must_agree_on_order_and_direction(library):
+    add, find = library
+    add(
+        "### RotorHat.clockwise()\n\nRotate the motor clockwise.\n\n"
+        "### RotorHat.counterclockwise()\n\nRotate the motor counterclockwise.\n\n"
+        "### RotorHat.set_speed()\n\nSet motor speed.\n\n"
+        "### RotorHat.convert_input()\n\nConvert relative position to absolute position.",
+        family="hat",
+        subject="Rotor Hat",
+    )
+    for ask, method in (
+        ("我想让电机往顺时针方向转，怎么做？", "clockwise"),
+        ("怎么让电机逆时针转？", "counterclockwise"),
+        ("电机转速在哪儿调？", "set_speed"),
+        ("What API converts relative position into absolute position?", "convert_input"),
+        ("What API converts absolute position into relative position?", None),
+        ("电机转速每分钟 30 转怎么设置？", None),
+    ):
+        rows = find("UIFlow2 RotorHat " + ask)["results"]
+        assert [r["heading"] for r in rows] == ([f"RotorHat.{method}()"] if method else []), ask
+
+
+def test_a_combined_reset_needs_both_effects_in_the_declaration(library):
+    add, find = library
+    plain = add("### LinkUnit.clear_buffer()\n\nClear the buffer.", subject="Link Unit", family="unit")
+    question = "UIFlow2 LinkUnit 如何清除缓冲区并重置数据？"
+    assert not find(question)["results"]
+    both = add(
+        "### LinkUnit.clear_buffer()\n\nClear the buffer and reset its data.",
+        subject="Link Unit",
+        family="unit",
+    )
+    assert find(question, [both])["results"][0]["heading"] == "LinkUnit.clear_buffer()"
+    assert not find(question, [plain])["results"]
+    negated = add(
+        "### LinkUnit.clear_buffer()\n\nClear the buffer without resetting data.",
+        subject="Link Unit",
+        family="unit",
+    )
+    assert not find(question, [negated])["results"]
+    assert not find("UIFlow2 LinkUnit 怎么清除缓冲区但不重置？", [both])["results"]
+
+
+def test_a_noun_with_a_matching_field_is_not_a_complete_method_name(library):
+    add, find = library
+    add(
+        "### TagCode.type_name()\n\nReturn the type of the tag code.",
+        subject="Code Reader",
+        family="advanced",
+    )
+    add(
+        "### TagCode.data_type()\n\nReturn the payload format.",
+        subject="Payload Reader",
+        family="advanced",
+    )
+    row = find("UIFlow2 Which method gives me the type on TagCode?")["results"][0]
+    assert row["heading"] == "TagCode.type_name()"
+
+
 def test_english_current_switches_and_state_are_not_commands_to_change_them(library):
     add, find = library
     doc = add(

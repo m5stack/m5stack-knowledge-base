@@ -25,7 +25,6 @@ _BLOCK = re.compile(
     r"文件|引导|入门|安装|教程|文档中心|操作系统|接线|适配|型号|量程|耗电|供电|功耗|规格|价格|"
     r"数据表|说明书|使用说明|上手|用途|有什么用|工程|例子|画册|尺寸图|实物图|配图|产品图|下载|示例|"
     r"服务(?:端|器)?(?:的)?(?:地址|端口|网址|链接)|"
-    r"普通版|标准版|加强版|旧版|新版|增强版|专业版|改进版|"
     r"\b(?:examples?|files?|support|supported|installation|downloads?|tutorials?|schematics?|external|"
     r"guides?|get(?:ting)? started|docs?|documentation|pinouts?|compatible|wiring|specifications?|"
     r"datasheets?|dimensions?|prices?|product (?:pictures?|photos?|images?)|diagrams?|pcb|3d models?|"
@@ -64,6 +63,16 @@ def intent(text):
     safe = text.replace("服务器", "").replace("服务端", "").replace("固件版本", "")
     if english:
         safe = re.sub(r"\b(?:firmware version|sample rate)\b", "", safe, flags=re.ASCII)
+        # Raw sensor samples can be the object of a read. Example programs
+        # still belong to ordinary source search, including "sample code".
+        if terms.raw_samples(text):
+            safe = re.sub(r"\bsamples\b", "", safe, flags=re.ASCII)
+    else:
+        safe = re.sub(r"(?:哪个|什么|哪条)(?:函数|方法|接口|api)支持", "哪个方法", safe)
+        if re.search(r"版(?!本)", text) and not (
+            component(text) or widget(text) or re.search("接口|函数|方法", text)
+        ):
+            return False
     if (
         _BLOCK.search(text)
         or _EXCLUDE.search(safe)

@@ -43,6 +43,7 @@ _SAME = {
     "animation": "anim",
     "parameter": "params parameters param",
     "measurement": "measure measuring measurements",
+    "estimate": "estimated estimation",
     "digital": "digit",
     "text": "str string strings",
     "pixel": "px pixels",
@@ -60,10 +61,10 @@ _SAME = {
     "version": "ver",
     "pulse": "pulsewidth",
     "clockwise": "cw",
-    "single": "specific individual one",
+    "single": "specific individual one particular",
     "multiple": "several multi",
     "two": "both",
-    "all": "entire every",
+    "all": "entire every whole",
     "network": "networks",
     "led": "leds lamp lamps",
     "counterclockwise": "ccw",
@@ -99,7 +100,11 @@ _SAME = {
     "alarm": "alarms",
     "color": "colour colours colors",
     "topic": "topics",
-    "value": "values",
+    "value": "values reading readings",
+    "modifier": "modifiers",
+    "preserve": "preserving preserved",
+    "reset": "resets resetting",
+    "open": "opening",
     "axis": "axes",
     "count": "counts counter",
     "success": "successful successfully",
@@ -116,6 +121,8 @@ _SAME = {
     "ma": "milliamps milliamperes",
     "mv": "millivolts millivolt",
     "display": "screen screens",
+    "shown": "showing displayed",
+    "visible": "visibility",
 }
 _ALIASES = {v: k for k, values in _SAME.items() for v in values.split()}
 
@@ -139,6 +146,18 @@ _GLOSS = {
     "参考": "reference",
     "快速": "fast",
     "运动": "motion",
+    "周围": "ambient",
+    "回复": "response",
+    "保留": "preserve",
+    "重置": "reset",
+    "复位": "reset",
+    "水泵": "pump",
+    "回波": "echo",
+    "非阻塞": "nonblocking",
+    "阻塞": "blocking",
+    "文字标签": "label",
+    "逆时针方向": "counterclockwise",
+    "顺时针方向": "clockwise",
     "存在状态": "presence status",
     "刻度线": "line",
     "列宽": "column width",
@@ -502,6 +521,11 @@ _ADDRESS = re.compile(
     r"(?<![a-z0-9])(gpio|pin|channel|port|引脚|通道|端口)\s*[-_#:]?\s*(\d+)\b", re.ASCII
 )
 _COMMON = frozenset(("data", "current_state", "info", "device", "configuration", "each"))
+_BATCH = re.compile(
+    r"\b((?:read|send|write|receive|retrieve)s? |fetch(?:es)? )"
+    r"(?:a |the )?(?:specified|requested) number of (?=\w+s\b)",
+    re.ASCII,
+)
 _NUMBER_OF = re.compile(r"\bnumber of\b(?! (?:a|an|the)\b)", re.ASCII)
 _COUNT_ZH = re.compile(
     r"(?:多少|(?<![好这那某前后])几)(?P<noun>个|项|条|列|行|帧|路|次|颗|组|字节|选项|通道)"
@@ -509,9 +533,26 @@ _COUNT_ZH = re.compile(
 _QUANTIFIER = re.compile(
     r"(?<![每另这那哪同上下])(?:一个|一颗|一条)|单个|单路|多个|多路|所有|全部|"
     r"(?<![过更许很较])多重?|两个|"
-    r"\b(?:single|one|specific|individual|several|multiple|multi|all|every|entire|two|both)\b",
+    r"\b(?:single|one|specific|individual|particular|several|multiple|multi|all|every|entire|whole|two|both)\b",
     re.ASCII,
 )
+
+
+def numbered_field(text):
+    """Keep the pin number as a required part of a method request."""
+    return bool(_ADDRESS.search(fold(text)))
+
+
+def raw_samples(text):
+    return bool(
+        re.search(r"\b(?:api|method|function|call)\b", text, re.ASCII)
+        and re.search(
+            r"\b(?:(?:read|get|retrieve|return)s?|fetch(?:es)?) (?:the )?raw (?:\w+ )?samples\b",
+            text,
+            re.ASCII,
+        )
+        and not re.search(r"\b(?:code|script|program|project)s?\b", text, re.ASCII)
+    )
 
 
 def _quantities(text, fields):
@@ -555,8 +596,16 @@ def words(text):
     # same sentence must not establish the requested channel number.
     text = _ADDRESS.sub(lambda m: " " + _GLOSS.get(m[1], m[1]) + m[2] + " ", fold(text))
     text = re.sub(r"\bread\s+back\b", "readback", text, flags=re.ASCII)
+    text = re.sub(r"\bnon[- ]blocking\b", "nonblocking", text, flags=re.ASCII)
+    text = re.sub(
+        r"\b(?:invoke|run|trigger|fire)s? (?=(?:(?:the|a) )?(?:callback|handler)s?\b)",
+        "trigger ",
+        text,
+        flags=re.ASCII,
+    )
     text = re.sub(r"\bdevice\s+info(?:rmation)?\b", "deviceinfo", text, flags=re.ASCII)
     text = re.sub(r"\balarm window\b", "alarm window threshold", text, flags=re.ASCII)
+    text = _BATCH.sub(r"\1multiple ", text)
     text = _NUMBER_OF.sub("count", text)
     return (
         frozenset(
@@ -605,16 +654,18 @@ _VERBS = {
     "pause": r"暂停",
     "restart": r"重启|重新启动",
     "reset": r"重置|复位|归零",
-    "remove": r"去掉|移除|删除|取消|去除",
+    "cancel": r"取消",
+    "remove": r"去掉|移除|删除|去除",
     "clear": r"清空|清除|清零|清屏|清掉|擦掉|擦除",
     "select": r"选择|切换(?:到|成|为|至)|转到",
     "toggle": r"切换|翻转|反转",
-    "add": r"添加|插入|新增|加上",
+    "add": r"添加|插入|新增|加上|加个|加一个",
+    "rotate": r"(?:逆|顺)时针(?:方向)?转",
     "create": r"新建|创建",
     "align": r"对齐",
     "scan": r"扫描|搜寻",
     "save": r"保存|存入",
-    "deinit": r"反初始化|释放资源",
+    "deinit": r"反初始化|释放.{0,6}资源",
     "init": r"初始化",
     "disconnect": r"断开连接",
     "close": r"(?:关闭|关掉)(?=.{0,10}(?:连接|套接字))",
@@ -631,31 +682,50 @@ _VERBS = {
     "unsubscribe": r"取消订阅|退订",
     "publish": r"发布",
     "broadcast": r"广播",
-    "set": r"设置|设定|设成|拉高|拉低|调整|调节|改(?=[\u3400-\u9fff])|更改|修改|更新|[么何样想要]改|控制|操作|写|更换|配置|想只调|指定.+控制",
+    "set": r"设置|设定|设成|拉高|拉低|调整|调节|改(?=[\u3400-\u9fff])|更改|修改|更新|[么何样想要]改|控制|操作|写|更换|配置|想只调|指定.+控制|在哪[里儿]?(?:设|调|改)(?!用)",
     "get": r"读|查询|检查|判断|确认|查看|检测|获取|拿到|得到|取得|获得|返回|回读|知道|[么何想能]看|[么何]查|[么何样]取|有没有|是否|是不是|从哪",
-    "send": r"发送|发出",
+    "send": r"发送|发出|发一个|发个",
     "receive": r"接收|收取",
     "record": r"录音|录制|录到",
-    "play": r"播放",
+    "play": r"播放|播出|播一下",
+    "hide": r"隐藏",
     "connect": r"连接",
 }
 _VERBS = {k: re.compile(v) for k, v in _VERBS.items()}
 _REQUEST = re.compile(r"调用|怎么|怎样|如何|什么|哪个|哪条|哪里|接口|函数|方法|\bapi\b", re.ASCII)
 _COMBINED = re.compile(
     r"第[一二三四五六七八九十百两]+(?:个|路|号|组|行|列|排|帧|项)|分别|以及|同时.*(?:和|与)|"
-    r"(?:^|[\s,，])除了|以外|除非|仅当|只有.{0,16}才|条件下|情况下|"
+    r"(?:^|[\s,，])除了|以外|除非|仅当|仅限|只限|只在.{1,24}(?:时|前|后|期间)|只有.{0,16}才|条件下|情况下|前提下|"
     r"(?:如果|假如|若)(?!想|要|我|需要|希望|只是|打算)|(?:失败|错误|离线|断开)时|"
     r"(?<!有)(?:未|没|没有|不)(?:被|再|自动)?(?:开启|打开|启用|关闭|禁用|关掉)|"
     r"(?:读取|获取|读出).{0,16}(?:并|和|同时|再|然后|之后)(?:写|设|改|清)|读写|输入(?:和|与|、)输出|"
-    r"(?:设置|修改|写入).{0,16}(?:再|并|和|然后|之后)(?:查|读|获取)|不支持|无法|不是要|不要|而非|不想|不允许|"
-    r"(?:并且?|随后|然后|之后再)(?:停用|启用|关闭|打开|清除|删除|获取|读取|写入|修改|设置|更改)"
+    r"(?:设置|设定|调整|改|写入).{0,16}(?:再|并|和|然后|之后)(?:查|看|读|获取|判断|验证|检查)|"
+    r"(?:设置|设定|调整|改|写入).{0,16}后.{0,6}(?:怎么办|是否|会怎样|会发生)|"
+    r"不支持|无法|不是要|不要|而非|不想|不允许|"
+    r"(?:并且?|随后|然后|之后再|顺便|顺带|(?:做完|完成|执行|成功|结束)再)"
+    r"(?:停用|启用|关闭|打开|清除|取消|删除|获取|读取|写入|修改|设置|更改|恢复|重启)"
+)
+_ALTERNATIVE = re.compile(
+    r"不(?:打算|希望|愿意|考虑|采用|使用|调用|依赖|用(?:这|那|此|该|原))|"
+    r"(?:避免|拒绝|禁止|无需)(?:再|继续|使用|调用|采用)|替代(?:实现|方案|方法|写法)"
+)
+_DENIED_EFFECT = re.compile(
+    r"\b(?:without|never|not|cannot)\s+(?:reset(?:s|ting)?|preserv(?:e|ing))\b|"
+    r"(?:不(?:会|再|需|要|能|需要)?|无需)(?:重置|复位|保留)",
+    re.ASCII,
+)
+_QUESTION_PREFIX = re.compile(
+    r"(?:想|要|希望|需要|帮我)?(?:知道|了解|告诉我|看看|看一下|查一下)"
+    r"(?:应该|要|该|能|可以|需要|得)?(?=怎样|怎么|如何|在哪[里儿]?|"
+    r"(?:调|用|调用)?(?:哪一?[个条]|什么)(?:函数|方法|接口|api)|"
+    r"(?:设置|写入|修改|调整|更改|设定|启用|禁用)(?![的了好完过后]).{1,24}(?:函数|方法|接口|api))"
 )
 _NEGATED = re.compile(r"(?:别|不|禁止|无需)(?:能|必|应|该|需要|应该|可以|再|要|会)?$")
 
 
 _DIRECTION = re.compile(
     r"(?P<get>获取|查询|读取|查看|检查|判断|确认|[能以哪么何]查|怎么读|如何读|读出|取出|回读|是否|是不是|有没有|获得|[开关]了没)"
-    r"|(?P<set>设置|拉高|拉低|修改|调整|写入|更改|[么何里哪](?:改|调|设))"
+    r"|(?P<set>设置|拉高|拉低|修改|调整|写入|更改|换掉|[么何里哪](?:改|调|设))"
     r"|(?P<enable>开启|启用|打开)|(?P<disable>关闭|禁用|关掉)"
 )
 _SWITCH_STATE = re.compile(
@@ -671,6 +741,8 @@ def requested(text):
     # "想查当前配置" or "怎么保存设置", 配置 and 设置 name the object.
     for marker in _LEAD.finditer(text):
         rest = text[marker.end() :]
+        if re.match(r"(?:从|在)哪[里儿]?(?:设|调|改)(?!用)", rest):
+            return "set"
         if rest.startswith(("查", "看", "取得")):
             return "get"
         for kind, pattern in _VERBS.items():
@@ -684,6 +756,8 @@ def action(text):
     # control and enable describe the object, not a command to change it.
     if "退订" in text or "取消订阅" in text:
         return "unsubscribe"
+    if re.match(r"^\s*(?:请问[,，]?\s*)?(?:目前|现在|当前)[^,，。?]{1,48}是(?:什么|多少|啥)", text):
+        return "get"
     head = requested(text)
     if head == "draw" and ("填充" in text or "实心" in text):
         return "fill"
@@ -719,6 +793,11 @@ _VERB_ALIASES = {
     "tell": "get",
     "know": "get",
     "retrieve": "get",
+    "fetch": "get",
+    "obtain": "get",
+    "query": "get",
+    "see": "get",
+    "find": "get",
     "give": "get",
     "list": "get",
     "write": "set",
@@ -726,6 +805,8 @@ _VERB_ALIASES = {
     "configure": "set",
     "change": "set",
     "modify": "set",
+    "assign": "set",
+    "tune": "set",
     "update": "set",
     "begin": "start",
     "end": "stop",
@@ -735,7 +816,6 @@ _VERB_ALIASES = {
     "silence": "disable",
     "activate": "enable",
     "deactivate": "disable",
-    "poll": "detect",
     "swap": "toggle",
     "initialize": "init",
     "deinitialize": "deinit",
@@ -743,7 +823,6 @@ _VERB_ALIASES = {
 _OPERATIONS = set(_VERBS) | {
     "detect",
     "open",
-    "hide",
     "show",
     "feed",
     "reconnect",
@@ -751,6 +830,8 @@ _OPERATIONS = set(_VERBS) | {
     "load",
     "calibrate",
     "flush",
+    "sleep",
+    "poll",
 }
 _DECLARATION_VERBS = _VERB_ALIASES | {
     "is": "get",
@@ -769,17 +850,21 @@ _DECLARATION_VERBS = _VERB_ALIASES | {
     "tx": "send",
 }
 _EN_ACT = {k: k for k in _OPERATIONS} | _VERB_ALIASES
-_EN_ACT.update({k + "s": v for k, v in _EN_ACT.items()})
+_EN_ACT.update(
+    {k + ("es" if k.endswith(("sh", "ch", "x", "ss")) else "s"): v for k, v in _EN_ACT.items()}
+)
+_EN_ACT.update({"getter": "get", "setter": "set", "queries": "get", "reports": "get"})
+_EN_ACT.update({"pick": "select", "picks": "select", "inspect": "get", "inspects": "get"})
 _EN_STOP = frozenset(
     """a an the this that on off how why when which what where who do does can could would
     should i my you your we me if whether want need please is are was were be been being has have
     any just as and to of into at with in from by for using use without than it its makes
     method methods function functions call calls let lets api widget ui m5ui lvgl
-    micropython m5stack currently now still then after before""".split()  # noqa: SIM905
+    micropython m5stack currently now still then""".split()  # noqa: SIM905
 )
 _EN_ASK = re.compile(
     r"\b(?:how (?:do|does|can|to|should|could|would|many)|(?:can|could|should|do) i|"
-    r"what(?:'s)?|which|(?:method|function|call|api|handler|callback)s?)\b",
+    r"what(?:'s)?|which|is there|(?:method|function|call|routine|api|handler|callback|getter|setter)s?)\b",
     re.ASCII | re.IGNORECASE,
 )
 _EN_SWITCH = re.compile(r"\b(?:turns?|switch(?:es)?)\b(?:\s+\w+){0,5}?\s+(on|off)\b", re.ASCII)
@@ -788,7 +873,7 @@ _EN_CONTROL = re.compile(
     r"\b(?:what|(?:which|what) (?:method|function|call|api)) controls?\b", re.ASCII
 )
 _VERBATIM = re.compile(
-    r"\b(?:which|what) (?:method|function) (?:lets me ([a-z]{4,30})|([a-z]{4,30}s))\b",
+    r"\b(?:which|what) (?:method|function|routine|api|call) (?:lets me ([a-z]{4,30})|([a-z]{4,30}s))\b",
     re.ASCII,
 )
 _EN_DEVICE = re.compile(
@@ -830,16 +915,26 @@ def verbatim_action(text):
 def english_request(text, *, component=False):
     """Avoid claiming an ordinary product question from the presence of a verb alone."""
     status = _EN_STATE.search(text.strip())
-    if not status and not _EN_ASK.search(text):
+    if (
+        not status
+        and not _EN_ASK.search(text)
+        and not (component and re.match(r"(?i)^\s*(?:can|could|does|is|has)\b", text))
+    ):
         return False
     names = {part.casefold() for part in re.findall(r"\b[A-Z0-9]\w+", text, re.ASCII)}
     plain = fold(text)
+    api = re.search(
+        r"\b(?:api|methods?|functions?|getters?|setters?|calls?|routines?)\b", plain, re.ASCII
+    )
+    operation = re.search(
+        r"\b(?:on|off)\b.*\b(?:on|with|using)\s+[A-Za-z]+\w*[a-z][A-Z]\w+", text, re.ASCII
+    )
     # A capitalized board alone does not turn a power-up / installation
     # question into an API request. Require a named component or method.
     device = _EN_DEVICE.search(plain)
     if (
         not component
-        and not re.search(r"\b(?:class|api|methods?|functions?|m5ui|lvgl)\b", plain, re.ASCII)
+        and not (api or operation or re.search(r"\b(?:class|m5ui|lvgl)\b", plain, re.ASCII))
         and (
             not class_terms(names)
             or device
@@ -849,6 +944,11 @@ def english_request(text, *, component=False):
         return False
     return bool(
         status
+        or api
+        and (component or class_terms(names))
+        or component
+        and re.search(r"\b(?:make|paint|recolou?r|estimate)\b", plain, re.ASCII)
+        or re.search(r"\b(?:find out|look up|checking)\b", plain, re.ASCII)
         or set(_SEGMENT.findall(plain)) & _EN_ACT.keys()
         or (component or class_terms(names))
         and verbatim_action(plain)
@@ -939,6 +1039,8 @@ _CONTRASTS = (
     {"clockwise", "counterclockwise"},
     {"frequency", "duty"},
     {"angle", "speed"},
+    {"blocking", "nonblocking"},
+    {"before", "after"},
     {"same", "different"},
     {"float", "int", "text"},
 )
@@ -1010,14 +1112,62 @@ def _phrase(text, verbatim=False):
     return tuple(w for w in re.findall(r"[a-z0-9]+", text) if w not in stop)
 
 
+def _english_operation(text):
+    """Separate a question about *how* to act from a read of the named property."""
+    text = re.sub(r"^\s*please[, ]+", "", text)
+    text = re.sub(r"\bwhat's\b", "what", text)
+    text = re.sub(r"\bwhat (?:the )?(?:routine|method|function|call|api) that\b", "what method", text)
+    if raw_samples(text):
+        text = re.sub(r"\bsamples\b", "data", text)
+    text = re.sub(r"\b(?:i['’]d like|i want|i need) to\b", "", text)
+    text = re.sub(
+        r"\b(?:find out|know|tell(?: me)?|see)\s+(?=how (?:to|i can|i should)\b|"
+        r"(?:what|which) (?:method|function|api|call)\b)",
+        "",
+        text,
+    )
+    text = re.sub(r"\b(?:via|through) (?:an? |the )?api\b", "", text)
+    text = re.sub(r"(?<=[.!?])\s*where\s+(?:do i )?start[?!.]?\s*$", "", text)
+    text = re.sub(r"\bgetter (?=(?:gives|returns|gets|reads|retrieves)\b)", "method ", text)
+    text = re.sub(r"\bsetter (?=(?:sets|changes|updates|writes)\b)", "method ", text)
+    text = re.sub(r"\brecolou?r\b", "set color", text)
+    if re.search(r"\b(?:entire|whole|all)\b", text) and re.search(r"\bcolou?r\b", text):
+        text = re.sub(r"\bpaint\b", "fill", text)
+    text = re.sub(r"\bestimate\b", "get estimate", text)
+    # Keep a request for a new state separate from reading it back.
+    text = re.sub(r"\bi (?:want|need) (?:the )?(\w+) (on|off)(?=[.?!]|$)", r"switch \1 \2", text)
+    text = re.sub(r"\bgive (?!me\b|us\b)([\w ]{1,72}) a (?:new|different) value\b", r"change \1", text)
+    text = re.sub(r"\bgive (?!me\b|us\b)(?:the )?(\w+) a (?:new|different) (\w+)", r"set \1 \2", text)
+    text = re.sub(r"\bput (?:the )?(\w+) to sleep\b", r"sleep \1", text)
+    text = re.sub(r"\bshut down\b", "stop", text)
+    text = re.sub(r"\bthe proper way to\b", "", text)
+    text = re.sub(r"\bget back (the|a)\b", r"get \1", text)
+    text = re.sub(r"\ba few (?=\w+s\b)", "several ", text)
+    text = _BATCH.sub(r"\1multiple ", text)
+    text = re.sub(
+        r"\b(method|function|call|routine|api) registers\b(?=[^,.?]{0,24}\b(?:callback|handler)\b)",
+        r"\1 sets",
+        text,
+    )
+    text = (
+        re.sub(r"\b(?:is|are) down\b", "is pressed", text) if re.search(r"\bbuttons?\b", text) else text
+    )
+    text = re.sub(r"\bis there (?:an? )?(?:(?:way|method|function|call|api) (?:to|that) )?", "", text)
+    # A request to make the named class act must still reproduce the
+    # complete verb from both a declaration and its opening sentence.
+    text = re.sub(r"^\s*make\s+([a-z]{4,30})[?!.]?\s*$", r"which method lets me \1", text)
+    text = re.sub(r"\bwhat\s+(?:(?:do|can) i )?call to\b", "which function lets me", text)
+    text = re.sub(r"\b(?:look up|find out|checking)\b", "retrieve", text)
+    text = re.sub(r"(?<=[a-z])['’]s\b", "", text)
+    text = re.sub(r"\b(?:what|which) (?:command|routine)\b", "which method", text)
+    text = _EN_LEVEL.sub("set", text)
+    return _EN_CONTROL.sub("set", text)
+
+
 def _english_need(text):
     if _EN_REJECT.search(text):
         return None
-    text = re.sub(r"\bwhat's\b", "what", text)
-    text = re.sub(r"(?<=[a-z])['’]s\b", "", text)
-    text = re.sub(r"\b(?:what|which) command\b", "which method", text)
-    text = _EN_LEVEL.sub("set", text)
-    text = _EN_CONTROL.sub("set", text)
+    text = _english_operation(text)
     text, counts = re.subn(r"\bhow many\b", "count", text)
     if counts:
         text = re.sub(r"\b(?:is|are) there\b", "", text)
@@ -1032,6 +1182,8 @@ def _english_need(text):
         text,
     )
     literal = verbatim_action(text)
+    if literal:
+        text = re.sub(r"\binto\b", "to", text)
     phrase = _phrase(text, literal)
     text = _CURRENT_ADJECTIVE.sub("", text)
     text = re.sub(r"\b(?:actual\s+)?(\w+(?:\s+\w+)?)\s+back\b", r"\1 readback", text)
@@ -1057,7 +1209,9 @@ def _english_need(text):
         if verbs and verbs[0][1] == "get":
             del tokens[verbs[0][0]]
         verb = "get"
-    elif ("callback" in tokens or "handler" in tokens) and not (verbs and verbs[0][1] == "get"):
+    elif ("callback" in tokens or "handler" in tokens) and not (
+        verbs and verbs[0][1] in {"get", "poll"}
+    ):
         if set(tokens) & {"delete", "remove", "unregister", "detach", "cancel"}:
             return None
         verb = "callback"
@@ -1072,7 +1226,7 @@ def _english_need(text):
     else:
         return None
     fields = words(" ".join(w for w in tokens if w not in _EN_STOP))
-    if "data" in tokens and re.search(r"\bdata (?:to|from|into)\b", text):
+    if "data" in tokens and ("raw" in tokens or re.search(r"\bdata (?:to|from|into)\b", text)):
         fields |= {"data"}
     if set(tokens) & {"config", "configuration"}:
         fields |= {"configuration"}
@@ -1100,8 +1254,16 @@ def need(text):
         return _english_need(text)
     if _VERBS["remove"].search(text):
         text = re.sub(r"不(?:想)?要了", "", text)
-    if _COMBINED.search(text) or not asked(text):
+    if (
+        _COMBINED.search(text)
+        or _ALTERNATIVE.search(text)
+        or _DENIED_EFFECT.search(text)
+        or not asked(text)
+    ):
         return None
+    # In "想知道怎么设置", 知道 introduces a question about the setter.
+    # Keep it in "想知道当前设置" where 设置 names the object to be read.
+    text = _QUESTION_PREFIX.sub("", text)
     # "How do I write the code" is a wrapper, not a request to call write().
     text = re.sub(r"(?:代码)?(?:怎么|如何)写(?=[?。!]|$)", "怎么做", text)
     text = re.sub(r"(哪条|哪个|什么)命令(?!字|码|编号|号|的)", r"\1方法", text)
@@ -1137,6 +1299,18 @@ def need(text):
         verb == "get" or re.search(r"(?:修改|更改|调整|保存|写入).{0,12}配置", text)
     ):
         fields |= {"configuration"}
+    if verb == "get" and re.search(r"(?:配|配置|设定|设置)的.{0,20}参数", text):
+        fields = fields - {"parameter"} | {"configuration"}
+    # As a second operation ("clear and reset"), reset requires its
+    # own evidence. The primary reset command already checks that verb.
+    if verb == "reset":
+        fields -= {"reset"}
+    if verb == "hide" and re.search(r"显示(?:与|和|或)隐藏", text):
+        fields |= {"visible"}
+    if re.search(r"控制.{1,10}开关(?:[?,。]|$)", text) and fields - {"switch"}:
+        fields = fields - {"switch"} | {"status"}
+    if "转速" in text and "motor" in fields and not re.search(r"rpm|每分|转/分", text):
+        fields = fields - {"rpm"} | {"speed"}
     if re.search(r"(?:写入|读取|读出|写|读)数据", text) and re.search(r"从|向|到|往", text):
         fields |= {"data"}
     if not fields and re.search("当前值|数值|的值|取值", text):
@@ -1145,8 +1319,8 @@ def need(text):
         fields = frozenset({"degree"})
     if "按钮" not in text and re.search("指定键|某个键", text):
         fields |= {"key"}
-    if re.search(r"按着.{0,2}(?:没松开|不放)", text):
-        fields = (fields - {"pressed"}) | {"holding"}
+    if re.search(r"按着.{0,2}(?:没(?:有)?松开|不放)", text):
+        fields = (fields - {"pressed", "status"}) | {"holding"}
     if re.search(r"显示的字(?!体)|字的内容", text):
         fields |= {"text"}
     if verb == "callback" and "函数" in text:
@@ -1213,7 +1387,9 @@ def _stated_action(need, leaf, prose):
     # A new, previously unknown verb must appear independently in the
     # identifier and as the first word in its own authorized explanation.
     parts = name_parts(leaf)
-    if not parts or not need.fields or not (first := re.match(r"([A-Za-z]+)\b", prose, re.ASCII)):
+    if not parts or not (first := re.match(r"([A-Za-z]+)\b", prose, re.ASCII)):
+        return False
+    if not need.fields and (len(parts) != 1 or need.phrase != (need.verb,)):
         return False
     root = parts[0]
     forms = {root, root + ("es" if root.endswith(("s", "sh", "ch", "x", "z")) else "s")}
@@ -1227,8 +1403,32 @@ def _stated_action(need, leaf, prose):
     # Preserve operand order and transfer direction, even if there is
     # only one candidate. 'X from Y' must not satisfy 'Y from X'.
     sentence = re.split(r"[.\n]", prose, maxsplit=1)[0].casefold()
+    sentence = re.sub(r"\binto\b", "to", sentence)
     evidence = iter(_phrase(_NUMBER_OF.sub("count", sentence), verbatim=True)[1:])
     return all(word in evidence for word in need.phrase[1:])
+
+
+def _described_action(need, command, prose):
+    """A noun-like name may state its operation only in its own opening sentence."""
+    if not need.verb or not need.fields or not prose:
+        return False
+    sentence = re.split(r"[。\n]|\.\s", prose.casefold(), maxsplit=1)[0]
+    first = re.match(r"[a-z]+\b", sentence)
+    role = first and _EN_ACT.get(first[0])
+    if role == need.verb:
+        if not command or (need.verb == "poll" and command == "detect"):
+            return need.fields <= words(sentence)
+        # "Start receiving ..." explicitly describes both operations.
+        if need.verb == "start" and command in need.fields:
+            return True
+        if need.verb == "stop" and command == "deinit":
+            return "release" in need.fields and "release" in words(sentence)
+    if command == role == "set":
+        if need.verb == "hide":
+            return bool(re.search(r"\b(?:visibility|visible)\b", sentence))
+        if need.verb == "select" and need.phrase and need.phrase[0] in {"pick", "picks"}:
+            return need.fields <= words(sentence)
+    return False
 
 
 def score(need, leaf, prose, owner, intro="", annotation=""):
@@ -1260,7 +1460,11 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         and len(need.fields) > 1
         and re.search(r"(?i)\bas (?:the )?(?:active|current)\b|作为(?:活动|当前)", prose)
     )
-    if need.verb and need.verb != command and not (binary_setting or level or destination):
+    described = need.verb and need.verb != command and _described_action(need, command, prose)
+    if need.verb and need.verb != command and not (binary_setting or level or destination or described):
+        return None
+    effects = (need.fields | {need.verb}) & {"reset", "preserve"}
+    if effects and any(effects & words(m[0]) for m in _DENIED_EFFECT.finditer(prose.casefold())):
         return None
     printed = _forms(need.fields, words_in_name(leaf))
     # "the current mode" says nothing about electrical current.
@@ -1299,7 +1503,7 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
             explanation |= need.fields & {"enabled", "disabled"}
         if command == "get":
             explanation |= {v + "d" for v in printed & {"enable", "disable"}}
-    if "degree" in need.fields and re.search(r"°|摄氏|华氏", prose):
+    if "degree" in need.fields and re.search(r"(?i)°|摄氏|华氏|\b(?:celsius|fahrenheit)\b", prose):
         explanation |= {"degree"}
     subject = words_in_name(owner)
     qualifiers = printed - {"get", "read", "check", "is", "has", "set", "write", need.verb} - subject
@@ -1348,14 +1552,20 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
     if need.quantities:
         name = _SPLIT.sub(" ", leaf).casefold()
         first = re.split(r"[。\n]|\.\s", prose, maxsplit=1)[0]
-        evidence = _quantities(f"{name}\n{first}\n{annotation}".casefold(), need.fields)
+        # "Read a specified number of bytes" supports a variable batch.
+        # A command returning only a count cannot satisfy that request.
+        scoped = _BATCH.sub(r"\1multiple ", first.casefold())
+        evidence = _quantities(f"{name}\n{scoped}\n{annotation.casefold()}", need.fields)
         # An indefinite article can accompany a singular identifier.
         # Do not infer an explicit "single" or "all" operation this way.
         for marker, noun in need.quantities - evidence:
             if (
                 marker != "single"
                 or "single" in need.fields
-                or noun not in name.split()
+                or (
+                    noun not in name.split()
+                    and not re.search(rf"\ban? {re.escape(noun)}\b", first, re.ASCII | re.IGNORECASE)
+                )
                 or any(n == noun or m == marker for m, n in evidence)
             ):
                 return None
@@ -1363,7 +1573,7 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
     if missing == {"count"} and need.fields & {"increment", "rotate"} and "value" in supported:
         missing = frozenset()
     if missing and not (
-        missing <= {"encoder", "button", "motor", "channel", "sensor", "distance"}
+        missing <= {"encoder", "button", "motor", "channel", "sensor", "distance", "converter"}
         and missing <= words(intro)
         and need.fields & printed
     ):
@@ -1408,6 +1618,8 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         return None
     if not (matches or pairs or need.fields & explanation or need.verb and not need.fields):
         return None
+    if not need.verb and not need.fields and len(pairs) < 2:
+        return None
     if command == "get" and need.fields and need.fields <= {"send", "receive", "previous"}:
         return None
     extra_format = (printed - need.fields) & _FORMATS
@@ -1417,13 +1629,18 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         return None
     # A distinctive phrase in the first paragraph can disambiguate similar
     # names. A lone common bigram must not outrank a matched property name.
+    # Prefer a complete declared field to a specialized variant with extra
+    # qualifiers, even when its prose happens to spell the same words better.
+    literal = bool(need.phrase and tuple(name_parts(leaf)) == need.phrase)
     return (
-        not binary_setting,
-        bool(need.phrase and tuple(name_parts(leaf)) == need.phrase),
+        not (binary_setting or described),
+        bool(literal and prose),
         not annotation,
         _same_object(need, prose),
+        literal,
         max(0, len(pairs) - 1),
         len(matches),
+        bool(qualifiers and qualifiers <= need.fields <= printed and _command(leaf, "")),
         bool(need.fields and need.fields <= explanation),
         bool(qualifiers and qualifiers <= need.fields),
         -len(extra_format),
