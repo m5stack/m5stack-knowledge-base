@@ -56,6 +56,7 @@ UNITS = {
         ("baud", 1000, "kbaud kbd 千波特"),
         ("次", 1, "次 times"),
         ("台", 1, "台"),
+        ("hz", "1e-3", "millihz"),
         ("dbm", 1, "dbm"),
         ("ppm", 1, "ppm"),
         ("db", 1, "db"),
@@ -81,6 +82,8 @@ for symbol, cn, exponent in (
     UNITS[symbol + "hz"] = UNITS[cn + "赫兹"] = "hz", scale
     for unit in ("bps", "bit/s", "bits/s"):
         UNITS[symbol + unit] = "bps", scale
+        if symbol:
+            UNITS[symbol + "i" + unit] = "bps", 1024**exponent
     for unit in ("b", "byte", "bytes"):
         UNITS[symbol + unit] = "bit", 8 * scale
         UNITS[symbol + unit + "/s"] = "bps", 8 * scale
@@ -88,6 +91,8 @@ for symbol, cn, exponent in (
             UNITS[symbol + "i" + unit] = "bit", 8 * 1024**exponent
             UNITS[symbol + "i" + unit + "/s"] = "bps", 8 * 1024**exponent
     UNITS[symbol + "bit"] = UNITS[symbol + "bits"] = "bit", scale
+    if symbol:
+        UNITS[symbol + "ibit"] = UNITS[symbol + "ibits"] = "bit", 1024**exponent
     UNITS[cn + "字节"] = "bit", 8 * scale
     UNITS[cn + "字节/秒"] = "bps", 8 * scale
     UNITS[cn + "比特/秒"] = "bps", scale
@@ -95,19 +100,23 @@ for symbol, cn, exponent in (
 _CN = "零〇一二两三四五六七八九"
 _DIGITS = str.maketrans(_CN, "001223456789")
 _NUMBER = (
-    r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d{1,3})?"
+    r"[+-]?(?:(?:(?<!\d,)\d{1,3}(?:,\d{3})++|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d{1,3})?"
     rf"|半|[{_CN}十百千万]{{1,12}}(?:点[{_CN}]+)?"
 )
 _UNIT = "|".join(sorted(UNITS, key=len, reverse=True))
-QUANTITY = re.compile(rf"(?<![a-z0-9_.])({_NUMBER})\s*({_UNIT})(?![a-z0-9_]|/[a-z])")
+# A hyphenated identifier is still one token. Battery pack designators
+# such as "3S LiPo" describe a cell count, not a duration.
+_START = r"(?<![a-zA-Z\d_.])(?<![a-zA-Z\d_]-)"
+_PACK = r"(?!\d{1,2}s\s*(?:锂|电池|电芯|li[- ]?(?:ion|po)|battery|cells?|pack))"
+QUANTITY = re.compile(rf"{_START}{_PACK}({_NUMBER})\s*({_UNIT})(?![a-z\d_]|/[a-z])")
 _RANGE = re.compile(
-    rf"(?<![a-z0-9_.])([+-]?\d+(?:\.\d+)?)\s*({_UNIT})?\s*(?:~|–|—|…+|-|至|到)\s*"
-    rf"([+-]?\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z0-9_]|/[a-z])",
+    rf"{_START}([+-]?\d+(?:\.\d+)?)\s*({_UNIT})?\s*(?:~|–|—|…+|-|至|到)\s*"
+    rf"([+-]?\d+(?:\.\d+)?)\s*({_UNIT})(?![a-z\d_]|/[a-z])",
     re.IGNORECASE,
 )
-_SIZE = re.compile(
-    r"(?<![a-zA-Z0-9_.])(\d[\d.,]*\s*)([kKmMgGtT]i?)?([Bb])((?:\s*/\s*|p)[sS])?(?![a-zA-Z0-9])"
-)
+# Only the last numeric segment is needed to preserve B/b. Never scan
+# arbitrarily many separators and digits at every offset of a CSV row.
+_SIZE = re.compile(rf"{_START}(\d+(?:[.,]\d+)?\s*)([kKmMgGtT]i?)?([Bb])((?:/|p)[sS])?(?![a-zA-Z0-9])")
 
 
 def before_fold(text):
@@ -127,14 +136,27 @@ def before_fold(text):
     # Preserve bit/byte distinctions before the search vocabulary is case-folded.
     def size(m):
         prefix = m[2] or ""
-        bit = m[3] == "b" and (not prefix or m[4] or prefix.isupper())
+        bit = m[3] == "b"
         return m[1] + prefix + ("bit" if bit else "byte") + ("/s" if m[4] else "")
 
-    value = " ".join(unicodedata.normalize("NFKC", text).split()).replace("−", "-")
-    value = _SIZE.sub(size, value)
-    value = re.sub(r"(?<=\d)\s*M(?:Ω|ohms?)(?![a-zA-Z])", " megaohm", value)
-    value = re.sub(r"(?<![a-zA-Z0-9_.])(\d+(?:\.\d+)?)\s*MW(?![a-zA-Z])", r"\1 megawatt", value)
-    value = re.sub(r"(?<![a-z0-9.,])(\d+),(\d{1,2})(?![\d,])", r"\1.\2", value, flags=re.IGNORECASE)
+    value = " ".join(unicodedata.normalize("NFKC", text).split()).replace("− ", "-").replace("−", "-")
+    if "/" in value:
+        value = re.sub(r"(?<=[a-zA-Z]) */ *([sShH])(?![a-zA-Z])", r"/\1", value)
+    if "h" in value or "H" in value:
+        value = re.sub(
+            r"(?<![a-z])([mk]?[wa])(?: *[·⋅] *| +)h(?![a-z])", r"\1h", value, flags=re.IGNORECASE
+        )
+    if "b" in value or "B" in value:
+        value = _SIZE.sub(size, value)
+    if "MΩ" in value or "Mohm" in value:
+        value = re.sub(rf"{_START}(\d+(?:\.\d+)?)\s*M(?:Ω|ohms?)(?![a-zA-Z])", r"\1 megaohm", value)
+    if "MW" in value:
+        value = re.sub(rf"{_START}(\d+(?:\.\d+)?)\s*MW(?![a-zA-Z])", r"\1 megawatt", value)
+    if "mHz" in value:
+        value = re.sub(rf"{_START}(\d+(?:\.\d+)?)\s*mHz(?![a-zA-Z])", r"\1 millihz", value)
+    if "," in value:
+        value = re.sub(r"(?<![a-z0-9.,])0,(\d+)(?![\d,])", r"0.\1", value, flags=re.IGNORECASE)
+        value = re.sub(r"(?<![a-z0-9.,])(\d+),(\d{1,2})(?![\d,])", r"\1.\2", value, flags=re.IGNORECASE)
     if re.search(r"温度|温升|气温|temperature", value, re.IGNORECASE):
         value = re.sub(r"(\d)\s*度(?!角)", r"\1°C", value)
     # Only expand a pair marked as a resolution or explicitly unit-bearing.
@@ -142,7 +164,7 @@ def before_fold(text):
     if re.search(r"分辨率|resolution", value, re.IGNORECASE):
         pixels += "?"
     value = re.sub(
-        rf"(?<![a-z0-9_.])(\d+)\s*[x×*]\s*(\d+)\s*{pixels}(?![a-z0-9])",
+        rf"{_START}(\d+)\s*[x×*]\s*(\d+)\s*{pixels}(?![a-z0-9])",
         r"宽度 \1 px 高度 \2 px ",
         value,
         flags=re.IGNORECASE,
@@ -203,6 +225,7 @@ _FIELDS = tuple(
         ("误差|偏差|精度|error", "高度|height", "宽度|width", "长度|length"),
         ("纹波|ripple", "压降", "过压", "欠压"),
         ("满载", "空载", "轻载"),
+        ("衰减|attenuation", "增益|gain"),
         ("tcp", "udp"),
         (r"蓝牙|\bble\b", "wifi", "以太网"),
     )
@@ -210,7 +233,7 @@ _FIELDS = tuple(
 _RAIL = re.compile(r"\b(?:[ad]?(?:vdd|vss)|vcc|vbat|vbus)[a-z0-9]*\b", re.ASCII)
 _CHANNEL = re.compile(r"(?:通道|channel|ch)\s*([a-z]|\d{1,3})(?![a-z0-9])", re.ASCII)
 _BOUND = re.compile(
-    r"(?P<le><=|≤|≦|小于等于|不(?:得|能|应当?|可以?|允许)?(?:超过|大于|高于)|至多|最多|at most|not? (?:more|higher) than|less than or equal to)"
+    r"(?P<le><=|≤|≦|小于等于|不(?:得|能|应当?|可以?|允许)?(?:超过|大于|高于)|至多|最多|at most|up to|not? (?:more|higher) than|less than or equal to)"
     r"|(?P<ge>>=|≥|≧|大于等于|不(?:得|能|应当?|可以?|允许)?(?:少于|低于|小于)|至少|最少|at least|not? (?:less|lower) than|greater than or equal to)"
     r"|(?P<lt><|小于|少于|低于|less than|below)"
     r"|(?P<gt>>|超过|大于|高于|more than|greater than|above)"
@@ -220,12 +243,12 @@ _BOUND = re.compile(
     re.ASCII,
 )
 _AFTER = re.compile(r"^\s*(?:(?P<le>以下|以内|之内)|(?P<ge>以上))")
-_BREAK = re.compile(r"[;。!?|,、]|\.(?=\s)|并且|同时|\band\b", re.ASCII)
+_BREAK = re.compile(r"[;。?|,、]|!(?!=)|\.(?=\s)|并且|同时|\band\b", re.ASCII)
 _SENTENCE = re.compile(r"[;。!?|]|(?<!e\.g)\.(?=\s)")
 _EXAMPLE = re.compile(r"示例|例如|举例|样例|比如|举个例|为例|(?<!比)例:|example|e\.g\.|for instance")
-_NEGATED = re.compile(r"并非|不是|而非|不等于|禁止使用|不应为|≠|!=|not equal")
+_NEGATED = re.compile(r"并非|(?<!是)不是|而非|不等于|禁止使用|不应为|≠|!=|not equal")
 _OPTION = re.compile(
-    r"非强制|仅供参考|参考值|可选|建议|推荐|典型|假设|不(?:要求|规定|强制|作为)|"
+    r"非强制|非要求|仅[供作]参考|for reference only|参考值|可选|建议|推荐|典型|假设|不(?:要求|规定|强制|作为)|"
     r"optional|suggested|recommended|typical|not required"
 )
 _MUST = re.compile(
@@ -239,16 +262,16 @@ _ASK = re.compile(
 _KINDS = tuple(
     (re.compile(label), units)
     for label, units in (
-        ("功率|功耗|瓦|power|watts?", "w dbm"),
+        ("(?<!成)功率|功耗|瓦|power|watts?", "w dbm"),
         ("电流", "a"),
         ("电压|压降|纹波", "v"),
         ("容量", "bit ah wh"),
         ("文件大小|附件大小|存储容量|字节|bytes?", "bit"),
         ("电池容量|安时", "ah wh"),
-        ("温度|摄氏度|temperature|how hot", "°c °f"),
+        ("温度|温升|摄氏度|temperature|how hot", "°c °f"),
         ("时长|延迟|重连时间", "s"),
         ("距离|测距|高度|毫米|多少米|how far", "米"),
-        ("百分比|百分之几|多少%|丢包率|收包率|湿度|percent", "%"),
+        ("百分比|百分之几|多少%|丢包率|收包率|成功率|湿度|percent", "%"),
         ("分辨率|像素|pixel", "px"),
         ("帧率|fps", "fps"),
         ("波特率|baud", "baud"),
@@ -258,6 +281,26 @@ _KINDS = tuple(
         ("吞吐|读速|写速|读写速度|带宽|throughput", "bps"),
         ("速度|速率|how fast", "bps m/h"),
     )
+)
+
+
+# Require compatible dimensions only for a field directly naming the
+# quantity. In "功率测试 12 min" the duration describes a test, not power.
+_DIMENSION = {
+    "电压": {"v"},
+    "电流": {"a"},
+    "功率": {"w", "dbm"},
+    "成功率": {"%"},
+    "温度": {"°c", "°f"},
+    "时长": {"s"},
+    "文件大小": {"bit"},
+    "上传速度": {"bps"},
+    "下载速度": {"bps"},
+    "吞吐": {"bps"},
+    "帧率": {"fps"},
+}
+_NAMED_VALUE = re.compile(
+    r"(" + "|".join(_DIMENSION) + r")(?:\s|为|是|须|必须|要求|限制?值|阈值|[:=])*$"
 )
 
 
@@ -272,6 +315,8 @@ class _Fact(NamedTuple):
 
 def _fact(value, unit, left, right, example=False):
     fields = set()
+    if unit.startswith("°"):
+        fields.add(("rise", bool(re.search("温升|temperature rise", left))))
     for group, pattern in enumerate(_FIELDS):
         matches = list(pattern.finditer(left))
         if matches:
@@ -305,14 +350,21 @@ def _facts(text, subject=""):
             example = False
         example = example or _EXAMPLE.search(_SENTENCE.split(prefix)[-1])
         suffix = text[point.end() : end]
+        if re.match(r"^\s*,\s*(?:仅[供作是为]|示例而已|example only|for reference only)", suffix):
+            suffix = suffix.lstrip(" ,")
         right = _BREAK.split(suffix, maxsplit=1)[0]
         # A trailing label belongs to this value only when there isn't
         # another value in the same clause to which it may belong.
         if _NEGATED.search(left):
             continue
+        value, unit = measure(point)
+        label = _NAMED_VALUE.search(_BOUND.sub("", left[-40:]))
+        relative = unit in {"%", "ppm"} and re.search(r"±|\+/-", left)
+        if label and unit not in _DIMENSION[label[1]] and not relative:
+            continue
         if end == len(text) or right != suffix:
             left += " " + right
-        fact = _fact(*measure(point), left, right, example)
+        fact = _fact(value, unit, left, right, example)
         if subject:
             # The named feature can give a channel its context. It never
             # provides a number and cannot replace an explicit field.
@@ -327,7 +379,9 @@ def _needs(query):
     required = list(_facts(query))
     # An unrecognised unit immediately following an explicit bound cannot
     # silently turn a numeric claim into an ordinary keyword search.
-    unparsed = QUANTITY.sub("#", query)
+    unparsed, count = QUANTITY.subn("#", query)
+    if len(required) != count:  # Never drop a negated or dimensionally inconsistent claim.
+        return None
     if any(re.match(r"\s*[:=]?\s*[+-]?\d", unparsed[m.end() :]) for m in _BOUND.finditer(unparsed)):
         return None
     if not _ASK.search(query):

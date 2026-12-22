@@ -129,3 +129,69 @@ def test_unrelated_roles_or_other_criteria_cannot_supply_missing_values():
     assert state == "found" and len(rows) == 1 and rows[0][1].asset["role"] == "test"
     rows, state, _ = find("SylvanX 输出功率必须为 29mW", pages, criteria=only_test)
     assert state == "insufficient_evidence" and rows == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["RA-17V", "pack X-81mA", "NL-271MB", "NX-8mW", "3S 锂电池", "4S LiPo", "2S电芯"],
+)
+def test_identifier_suffixes_and_series_cell_counts_are_not_quantities(source):
+    assert not quantities(norm(source))
+
+
+@pytest.mark.parametrize(
+    "query,source",
+    [
+        ("8 mAh", "8 mA·h"),
+        ("0.005 A", "0,005 A"),
+        ("7 Mbit/s", "7 Mbit / s"),
+        ("17.5 MHz", "17,500 kHz"),
+        ("7 mHz", "0.007 Hz"),
+        ("1,234,567 bytes", "9,876,536 bits"),
+        ("功率测试 12 min", "功率测试持续 720 秒"),
+        ("温度测试至少 17 秒", "至少 17s"),
+        ("成功率是多少", "成功率 91%"),
+        ("输出电压±2.7%", "输出电压允差 ±2.7%"),
+        ("温升 4℃", "temperature rise 4 °C"),
+        ("8 kiB/s", "64 Kibit/s"),
+        ("0.125 kB", "1 kb"),
+        ("温度 ≤ -17 °C", "温度不超过 − 17 ℃"),
+        ("输出电压是不是 18 V", "输出 18V"),
+        ("输入电压 18V", "输入电压 18 V，比如下一项输出为 7 V。"),
+        ("延迟上限 27ms", "latency up to 27 ms"),
+    ],
+)
+def test_measurement_variants(query, source):
+    assert supported(norm(query), norm(source))
+
+
+@pytest.mark.parametrize(
+    "query,source",
+    [
+        ("电压限值 17V", "选用型号 RA-17V"),
+        ("持续 2s", "使用 2S 电池"),
+        ("8 mA", "8 mA·h"),
+        ("9 W", "9 W h"),
+        ("5 A", "0,005 A"),
+        ("7 Mbit", "7 Mbit / s"),
+        ("7 mHz", "7 MHz"),
+        ("温度上限 7mA", "电流上限 7mA"),
+        ("温度上限 4℃", "温升上限 4℃"),
+        ("温升 4℃", "温度 4℃"),
+        ("信号衰减15dB", "增益15dB"),
+        ("输出电压±2.7 A", "输出电流允差 ±2.7 A"),
+        ("最低功率 7V", "最低电压7V"),
+        ("上传速度 7 MB", "上传容量 7 MB"),
+        ("小于 1 ms", "小于 1ms，示例而已"),
+        ("1 kb", "1 kB"),
+        ("温度 17°C", "温度 − 17 ℃"),
+        ("输出电压是不是 18 V", "输入电压为 18V，输出另定"),
+        ("不是 18 V", "确认为 18V"),
+        ("输出必须 18 V", "输出 18 V，仅作示例。"),
+        ("输出必须 18 V", "输出 18 V，仅供参考。"),
+        ("required output 18 V", "output 18 V, example only."),
+        ("功率 7 W", "功率 != 7 W"),
+    ],
+)
+def test_unrelated_numeric_fragments_are_not_evidence(query, source):
+    assert not supported(norm(query), norm(source))
