@@ -546,13 +546,32 @@ def _backup(store, target, reuse=None):
         if reuse is not None:
             check(_live_stamp(store.root) == reuse.storage, 409, "Live storage changed")
         with store.connect() as db, out.connect(create=True) as dest:
+            # The unpublished destination is empty and has one owner. A WAL
+            # destination would write every source page into its WAL and then
+            # write them all again on checkpoint. Use the rollback journal
+            # just for this initial copy. Never switch the live journal.
+            dest.execute("PRAGMA synchronous=FULL")
+            check(
+                dest.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete",
+                409,
+                "Cannot initialize the backup journal",
+            )
             with request_audit.capture(store) as include:
                 db.backup(dest)
+                check(
+                    dest.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal",
+                    409,
+                    "Cannot finish the backup journal",
+                )
                 with transaction(dest):
                     include(dest)
             # Browser sessions never survive a restore. Keep the published backup read-only.
             dest.execute("DELETE FROM sessions")
-            dest.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            check(
+                dest.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0,
+                409,
+                "Cannot checkpoint the backup",
+            )
             report = copy_objects(dest, store, out) if reuse is None else reuse.copy(dest, store, out)
         manifest = out.root / "manifest.sqlite"
         report.update(created_at=now(), manifest_sha256=checksum(manifest))

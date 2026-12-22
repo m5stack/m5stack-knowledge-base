@@ -22,7 +22,10 @@ from .db import AUDIT_INSERT, audit_values, busy, canonical, transaction, uid
 FILE = "pending-audit.sqlite"
 PREFIX = "request-audit:"
 WAIT_MS = 75
-QUEUE_SECONDS = 2.0
+# Request acquisition only. Draining, backup and post-acquisition operations
+# keep their shorter limits, including during service shutdown.
+QUEUE_SECONDS = 5.0
+MAINTENANCE_SECONDS = 2.0
 BATCH = 256
 log = logging.getLogger(__name__)
 
@@ -45,14 +48,24 @@ def log_failure(exc, *, replay=False):
         or getattr(sqlite3, name, None) != code
     ):
         name = None
-    log.error("%s (%s) stage=%s code=%s name=%s", message, type(exc).__name__, stage, code, name)
+    elapsed = getattr(exc, "audit_elapsed_ms", None)
+    elapsed = elapsed if type(elapsed) is int and elapsed >= 0 else None
+    log.error(
+        "%s (%s) stage=%s code=%s name=%s elapsed_ms=%s",
+        message,
+        type(exc).__name__,
+        stage,
+        code,
+        name,
+        elapsed,
+    )
 
 
 def _wal(db, *, retry=True):
     # Two processes opening the empty file can both hold a read lock.
     # SQLite skips busy_timeout for that lock upgrade. Retry only the
     # idempotent journal selection, never a request or event insertion.
-    end = time.monotonic() + QUEUE_SECONDS
+    end = time.monotonic() + MAINTENANCE_SECONDS
     delay = 0.005
     while True:
         try:
@@ -100,7 +113,7 @@ def _pending(store, *, create=False, timeout=None):
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
             raise OSError("Unsafe audit storage")
-    wait = QUEUE_SECONDS if timeout is None else timeout
+    wait = MAINTENANCE_SECONDS if timeout is None else timeout
     with closing(
         sqlite3.connect(path.as_uri() + "?mode=rw", timeout=wait, uri=True, isolation_level=None)
     ) as q:
@@ -115,7 +128,7 @@ def _pending(store, *, create=False, timeout=None):
         # it after initialization would require a second, unprotected lock.
         with transaction(q) if create else nullcontext():
             if timeout is not None:
-                q.execute(f"PRAGMA busy_timeout={int(QUEUE_SECONDS * 1000)}")
+                q.execute(f"PRAGMA busy_timeout={int(MAINTENANCE_SECONDS * 1000)}")
             if not q.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
                 if not create:
                     yield None
@@ -164,7 +177,7 @@ def _writer(store, stack):
     delay = 0.005
     while True:
         # Short slices let the manifest resume accepting requests before a
-        # contended queue consumes the entire two-second budget.
+        # contended queue consumes the entire acquisition budget.
         wait = min(0.125, max(0, deadline - time.monotonic()))
         try:
             queue, _ = stack.enter_context(_pending(store, create=True, timeout=wait))
@@ -185,10 +198,12 @@ def _writer(store, stack):
 
 def record(store, actor, action, code, fields):
     event = audit_values(actor, action, code, **fields)
+    start = time.monotonic()
     stage = "queue_begin"
     try:
         with ExitStack() as stack:
             db, target = _writer(store, stack)
+            acquired = time.monotonic()
             stage = target + "_insert"
             if target == "manifest":
                 db.execute(AUDIT_INSERT, event)
@@ -197,7 +212,18 @@ def record(store, actor, action, code, fields):
             stage = target + "_commit"
     except (sqlite3.Error, OSError) as exc:
         exc.audit_stage = getattr(exc, "audit_stage", stage)
+        exc.audit_elapsed_ms = round((time.monotonic() - start) * 1000)
         raise
+    finished = time.monotonic()
+    if finished - start >= 1:
+        # Use fixed labels and timings only. A slow fsync or connection close
+        # can overlap unrelated queue waits on the same storage volume.
+        log.warning(
+            "Request audit delayed target=%s acquire_ms=%d write_ms=%d",
+            target,
+            round((acquired - start) * 1000),
+            round((finished - acquired) * 1000),
+        )
 
 
 def _merge(db, key, rows):

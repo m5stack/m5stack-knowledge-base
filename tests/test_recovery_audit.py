@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -13,6 +14,42 @@ from tests.test_request_audit import put, queued
 
 def events(db):
     return [tuple(r) for r in db.execute("SELECT * FROM audit ORDER BY id")]
+
+
+@pytest.mark.parametrize("journal", ["wal", "delete"])
+def test_fresh_backup_does_not_stage_a_second_full_copy_in_wal(tmp_path, monkeypatch, journal):
+    source = Store(tmp_path / "authority")
+    source.migrate()
+    capture = request_audit.capture
+    observed = []
+
+    @contextmanager
+    def during(store):
+        with capture(store) as include:
+
+            def inspect(db):
+                path = db.execute("PRAGMA database_list").fetchone()[2]
+                wal = Path(path + "-wal")
+                observed.append(wal.stat().st_size if wal.exists() else 0)
+                assert db.execute("PRAGMA synchronous").fetchone()[0] >= 2
+                include(db)
+
+            yield inspect
+
+    monkeypatch.setattr(request_audit, "capture", during)
+    with source.connect() as db:
+        assert db.execute(f"PRAGMA journal_mode={journal}").fetchone()[0] == journal
+        db.execute("INSERT INTO settings(k,v) VALUES('fixture',zeroblob(7340032))")
+        snapshot = tmp_path / "copy"
+        result = recovery.backup(source, snapshot)
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == journal
+    assert len(observed) == 1 and observed[0] < 65536
+    assert recovery.verify_backup(snapshot, expected=result["manifest_sha256"])["pinned"]
+    target = tmp_path / "restored"
+    assert recovery.restore(source, snapshot, target, expected=result["manifest_sha256"])["pinned"]
+    with Store(target).connect() as db:
+        assert db.execute("SELECT length(v) FROM settings WHERE k='fixture'").fetchone()[0] == 7340032
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
 @pytest.mark.parametrize("journal", ["wal", "delete"])

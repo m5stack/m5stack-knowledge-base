@@ -156,6 +156,47 @@ def test_concurrent_drainers_and_queued_writers_preserve_every_entry(store, admi
         assert sorted(rows) == list(range(64))
 
 
+def test_existing_queue_can_outlast_a_two_second_writer_stall(store, admin, monkeypatch, caplog):
+    """Both writers are temporarily unavailable. Never replay a completed request."""
+    with journal._pending(store, create=True):
+        pass
+    started = threading.Event()
+    pending = journal._pending
+
+    def observe(*args, **kwargs):
+        if kwargs.get("create"):
+            started.set()
+        return pending(*args, **kwargs)
+
+    monkeypatch.setattr(journal, "_pending", observe)
+    with (
+        session(create_app(store)) as http,
+        store.connect() as db,
+        closing(sqlite3.connect(store.root / journal.FILE, isolation_level=None)) as queue,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        before = len(events(db))
+        held(db)
+        held(queue)
+        pending_response = pool.submit(http.get, ME + "?q=unlogged-text", headers=admin)
+        assert started.wait(3)
+        time.sleep(2.35)
+        queue.rollback()
+        response = pending_response.result(timeout=6)
+        assert response.status_code == 200
+        assert len(queued(store)) == 1 and len(events(db)) == before
+        db.rollback()
+    while journal.drain(store):
+        pass
+    with store.connect() as db:
+        assert len(events(db)) == before + 1
+    assert not queued(store)
+    messages = [r.getMessage() for r in caplog.records if r.name == journal.log.name]
+    assert len(messages) == 1
+    assert "target=queue acquire_ms=" in messages[0] and "write_ms=" in messages[0]
+    assert all(value not in messages[0] for value in (ME, "unlogged-text", str(store.root)))
+
+
 @pytest.mark.parametrize("warm", [False, True], ids=["initial-wal", "existing-queue"])
 @pytest.mark.parametrize("release", ["manifest", "queue", "neither"])
 def test_both_writers_contended(store, admin, monkeypatch, caplog, warm, release):
@@ -201,6 +242,7 @@ def test_both_writers_contended(store, admin, monkeypatch, caplog, warm, release
             errors = [r.getMessage() for r in caplog.records if r.name == journal.log.name]
             assert len(errors) == 1
             assert "SQLITE_BUSY" in errors[0] and "code=5" in errors[0]
+            assert int(errors[0].split("elapsed_ms=")[-1]) >= 700
             assert ("queue_begin" if warm else "queue_wal") in errors[0]
             assert all(value not in errors[0] for value in (ME, "unlogged-text", str(store.root)))
         else:
