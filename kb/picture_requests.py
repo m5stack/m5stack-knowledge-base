@@ -37,7 +37,8 @@ _INFORMATION = re.compile(
     r"图(?:里|中|上)(?!的?[第那])|按图|根据|参照|解释|如何使用|转换|能不能用|"
     r"兼容|处理|播放|显示(?!器|屏)|加载|上传|拍照|读取|传输|保存到|存在哪个|图片编辑|"
     r"何[本個枚がをで]|どのピン|使い方|教えて|手順|方法|解像度|画質|サイズ|容量|保存先|"
-    r"形式[はがを]|表示|作成|編集|加工|変換|再生|読み込|撮影|アップロード|ダウンロードできない|"
+    r"どんな|形式[はがを]|表示|作成|編集|加工|圧縮率|変換|再生|読み込|撮影|[撮作]って|"
+    r"アップロード|ダウンロードできない|"
     r"\b(?:what|why|which|does|support\w*|resolution|format|pixels?|how many|"
     r"how much|according to|based on|save[ds]?|stored|captured|render|"
     r"display\s+(?:an?|the|my|this|images?|gifs?|photos?|pictures?)|"
@@ -99,7 +100,10 @@ _NUMBERED = re.compile(
     _FLAGS,
 )
 _IMAGE_FORMAT = re.compile(
-    rf"\b(?:in|as)\s+(?:the\s+)?(?:original\s+)?({media._FORMAT.pattern})(?:\s+format)?(?:\s+only)?\b|"
+    rf"\b(?:in|as)\s+(?:the\s+)?(?:original\s+)?({media._FORMAT.pattern})(?:\s+format)?(?:\s+only)?\b"
+    r"(?=\s*(?:$|[.?!,;。]|\b(?:of|for)\b))|"
+    rf"({media._FORMAT.pattern})\s+format(?:\s+only)?\b|"
+    rf"({media._FORMAT.pattern})\s*格式(?=\s*[。.!！]*$)|"
     rf"(?:只接受|只要)\s*({media._FORMAT.pattern})(?:\s*格式)?|"
     rf"({media._FORMAT.pattern})\s*(?:の原本|形式)で",
     _FLAGS,
@@ -108,8 +112,20 @@ _WORDS = ("first", "second", "third", "fourth", "fifth")
 
 
 def _text(q):
-    text = identity.normalized(catalog._query_text(q))
-    return _IMAGE_FORMAT.sub(lambda m: " " + m[m.lastindex] + " ", text)
+    return identity.normalized(catalog._query_text(q))
+
+
+def _format_request(text):
+    def keep_extension(m):
+        # IN and AS can identify an interface or model suffix. Only treat
+        # them as prepositions following an explicit picture noun.
+        if (m[1] or m[2] or m[3]) and not any(
+            p.search(text, 0, m.start()) for p in (_FIGURE, _GALLERY, _GIF)
+        ):
+            return m[0]
+        return " " + m[m.lastindex] + " "
+
+    return _IMAGE_FORMAT.sub(keep_extension, text)
 
 
 def _role(text):
@@ -137,7 +153,7 @@ def requested(q: str) -> bool:
     if not q or len(q) > 2048:
         return False
     text = _text(q)
-    scan = _DRAWING.sub(" ", text)
+    scan = _DRAWING.sub(" ", _format_request(text))
     if (
         _FOREIGN.search(scan)
         or _INFORMATION.search(scan)
@@ -455,6 +471,16 @@ def _visible_images(assets, history):
     return assets if history else assets.default_releases
 
 
+def _consistent_type(row):
+    mime = catalog._fold(row.get("mime")).partition(";")[0].strip()
+    if not mime:
+        return True
+    ext = catalog._fold(catalog._value(row, "ext"))
+    if ext in {"jpg", "jpeg"}:
+        return mime in {"image/jpeg", "image/jpg"}
+    return mime == "image/" + ext
+
+
 def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
     """Select raw image rows. Leave projection, delivery and pagination to files."""
     if not requested(query.q):
@@ -493,7 +519,8 @@ def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
         return missing()
     if not owners and not codes and not filters.keys() & (_ADDRESS_FIELDS | {"product", "sku"}):
         return missing()
-    text = _CONTEXT.sub(" ", catalog._without(text, spans))
+    # Never erase words in a complete owner to interpret a format phrase.
+    text = _format_request(_CONTEXT.sub(" ", catalog._without(text, spans)))
     if codes:
         text = re.sub(r"\bsku\b", " ", text, flags=_FLAGS)
     role = _role(text)
@@ -564,8 +591,8 @@ def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
     if positions:
         rows, uncertain_order = _at_position(rows, positions[0], filters)
     rows = catalog.filter_assets(rows, filters, query.include_history)
-    if filters.get("ext") == "gif":
-        rows = [r for r in rows if r.get("mime", "image/gif") == "image/gif"]
+    # Reject inconsistent metadata without renumbering any later picture.
+    rows = [r for r in rows if _consistent_type(r)]
     if not rows:
         return missing()
     result = {"outcome": "found", "results": rows, "resolved_filters": filters}

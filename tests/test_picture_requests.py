@@ -551,3 +551,41 @@ def test_sku_scope_precedes_numbering_and_one_pinned_row_cannot_break_a_tie():
     for when in ({}, {"selection": "list"}, {"include_history": True}):
         result = select(q, [first, second, tie], filters={"asset_id": tie["asset_id"]}, **when)
         assert result["outcome"] == "ambiguous"
+
+
+@pytest.mark.parametrize("signal", ["IN", "AS"])
+def test_format_prepositions_do_not_consume_signals_or_full_product_names(signal):
+    plain = image(7, "diagram", caption="设备连接示意图")
+    exact = image(8, "diagram", caption=f"{signal} 连接示意图")
+    q = f"Aster-Deck {signal} PNG 接线图"
+    only(q, [plain, exact], exact)
+    assert select(q, [plain])["outcome"] == "not_found"
+    model = image(9, product=f"Aster-Deck {signal}", sku="Z987-F")
+    only(f"Send product photo #1 of Aster-Deck {signal} PNG", [image(1), model], model)
+
+
+@pytest.mark.parametrize("role,noun", [("dimension", "尺寸图"), ("schematic", "原理图")])
+def test_ordered_drawing_image_checks_the_spoken_or_structured_format_last(role, noun):
+    first = image(10, role)
+    second = image(13, role, name="rear.webp")
+    rows = [second, first]
+    request = f"给我 Aster-Deck 的第一张{noun}图片"
+    only(request + "，PNG 格式。", rows, first)
+    only(request.replace("第一张", "第二张") + "，WebP格式", rows, second)
+    assert select(request + "，WebP 格式", rows)["outcome"] == "not_found"
+    assert select(request, rows, filters={"ext": "webp"})["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize("mime", ["application/pdf", "image/jpeg"])
+def test_a_mistyped_first_picture_is_not_replaced_by_a_later_one(mime):
+    rows = [image(2, mime=mime), image(4), image(6, name="tiny.jpg", mime="image/jpeg")]
+    assert select("Aster-Deck 相册第一张 PNG", rows)["outcome"] == "not_found"
+    only("Aster-Deck 相册第二张 PNG", rows, rows[1])
+    only("Aster-Deck 相册第三张 JPG", rows, rows[2])
+
+
+@pytest.mark.parametrize(
+    "ask", ["製品画像はどんな形式？", "製品画像の圧縮率は？", "製品写真を撮ってほしいです。"]
+)
+def test_an_image_property_or_camera_task_is_not_delivery(ask):
+    assert not picture_requests.requested("Aster-Deck の" + ask)
