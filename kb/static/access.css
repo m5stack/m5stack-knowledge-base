@@ -36,6 +36,7 @@
 .handbook-attachments li > div { min-width: 0; }
 .handbook-attachments .text { max-width: 100%; }
 .handbook-attachments .text span { font-family: inherit; }
+.handbook-attachments .catalog-name { display: block; overflow-wrap: anywhere; margin: 6px; }
 .handbook-attachments .media-note { margin: 0 6px 6px; }
 /* Keep descriptions and per-document actions together in the directory. */
 .guide-preview { display: flex; flex-direction: column; padding-block: 16px 8px; }

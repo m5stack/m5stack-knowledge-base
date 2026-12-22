@@ -261,6 +261,8 @@ def _candidates(http, page, entries, counts):
         seen.add(row["sha256"])
         expected = {k: row[k] for k in (*_IDENTITY, "filename", "size_bytes", "role") if k in row}
         expected.update(match="filename" if exact else "model", review_required=True)
+        if pages := (row.get("media") or {}).get("pages"):
+            expected["pages"] = pages
         require(canonical(entry) == canonical(expected), "candidate_pin")
         base.verify_original(http, SimpleNamespace(sha256=row["sha256"]), _pin(row))
         counts["candidate_originals"] += 1

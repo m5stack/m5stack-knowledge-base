@@ -366,16 +366,15 @@ def _catalog_matches(store, db, user, asset):
         rank = (not exact, name, a["asset_id"])
         sha = a["sha256"]
         if sha not in found or rank < found[sha][0]:
-            found[sha] = (
-                rank,
-                dict(
-                    pin,
-                    role="component",
-                    filename=a["filename"],
-                    match="filename" if exact else "model",
-                    review_required=True,
-                ),
+            pin.update(
+                role="component",
+                filename=a["filename"],
+                match="filename" if exact else "model",
+                review_required=True,
             )
+            if pages := (a.get("media") or {}).get("pages"):
+                pin["pages"] = pages
+            found[sha] = (rank, pin)
     return [pin for _, pin in sorted(found.values())[:5]]
 
 

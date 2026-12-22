@@ -69,6 +69,7 @@ class _CatalogMatch(_Public):
     distribution_notice: Literal["intranet_only"] | None = None
     match: Literal["model", "filename"]
     review_required: bool
+    pages: Positive | None = None
 
 
 class _Details(_Public):

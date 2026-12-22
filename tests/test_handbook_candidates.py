@@ -111,6 +111,7 @@ def test_similar_name_alone_is_not_a_match(name):
         {"collection": "private"},
         {"review_required": False},
         {"review_required": 1},
+        {"pages": 0},
         {"filename": "../file.pdf"},
         {"distribution_notice": "source_only"},
         {"source_rev": "Unknown"},

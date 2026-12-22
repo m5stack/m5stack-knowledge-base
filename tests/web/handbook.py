@@ -122,6 +122,7 @@ MATCH = {
     "filename": PIN["title"],
     "match": "filename",
     "review_required": True,
+    "pages": 2,
     "distribution_notice": "intranet_only",
 }
 PENDING = passage(
@@ -465,6 +466,8 @@ def visit(browser, width, output, limited=False):
     matches = view.get_by_role("region", name="产品库候选手册")
     expect(matches.get_by_role("listitem")).to_have_count(1)
     expect(matches).to_contain_text("同文件名")
+    expect(matches).to_contain_text("2 页")
+    expect(matches).to_contain_text("SHA-256 " + MATCH["sha256"][:12])
     expect(matches).to_contain_text("仅限公司内部查阅")
     expect(rows).to_contain_text("待补充")
     expect(view.get_by_role("region", name="关联附件")).to_have_count(0)
@@ -475,8 +478,20 @@ def visit(browser, width, output, limited=False):
     expect(pop).to_contain_text("候选手册已变更或不可用")
     expect(button(pop, "下载")).to_have_count(0)
     close()
-    mock.pin = PIN
+    mock.pin = {**PIN, "distribution_notice": MATCH["distribution_notice"]}
     alternative.press("Enter")
+    expect(pop).to_contain_text("限制复制")
+    close()
+    peer = {**MATCH, "pages": 84, "asset_id": "peer", "sha256": "7" * 64}
+    options = {**PENDING["citation"]["handbook"], "catalog_matches": [MATCH, peer]}
+    both = {**PENDING, "citation": {**PENDING["citation"], "handbook": options}}
+    send(submit, [both])
+    expect(matches.get_by_role("listitem")).to_have_count(1)
+    expect(matches.locator(".catalog-name")).to_have_text(MATCH["filename"])
+    expect(matches.get_by_role("button")).to_have_count(2)
+    expect(matches).to_contain_text("84 页")
+    capture("versions")
+    matches.get_by_role("button").first.press("Enter")
     expect(pop).to_contain_text("限制复制")
     close()
     assert "criteria" not in send(submit, [])

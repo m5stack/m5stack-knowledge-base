@@ -177,7 +177,9 @@ export function openAsset(id, navigate, selection, expected) {
       if (expected && (asset.role !== expected.role || !canDownload(asset)
         || (expected.pin.doc_id && asset.doc_id !== expected.pin.doc_id)
         || (expected.role === 'example' && asset.filename !== expected.pin.filename)
-        || (expected.pin.match && asset.filename !== expected.pin.filename)
+        || (expected.pin.match && (asset.filename !== expected.pin.filename
+          || asset.media?.pages !== expected.pin.pages
+          || asset.distribution_notice !== expected.pin.distribution_notice))
         || (expected.role === 'dimension' && asset.source_citation?.line_start !== expected.pin.line)
         || asset.current_revision !== asset.revision
         || !['collection', 'asset_id', 'revision', 'source_rev', 'size_bytes', 'sha256']
