@@ -156,7 +156,7 @@ def _spans(text):
             yield _compact(value.replace("的", "")), a.start(), b.end()
 
 
-def _by_class(db, allowed, text, min_length, exact):
+def _by_class(db, allowed, text, min_length, exact, *, spelling=""):
     """For names different from the page's title, require the actual class in a heading."""
     names = {
         m[0]
@@ -185,11 +185,34 @@ def _by_class(db, allowed, text, min_length, exact):
     for row in rows:
         m = _HEADING.match(row["heading"])
         if m and m[1] and (owner := fold(m[1])) in names:
+            if spelling and m[1] != spelling:
+                return []
             hits.add((row["asset_id"], owner))
     return sorted(hits)
 
 
-def _targets(db, assets, text, exact=frozenset()):
+def _spaced_owner(text):
+    """Join one title-cased identifier only. A version is never an optional word."""
+    groups = re.findall(r"(?<![\w.+-])[A-Z]\w{1,31}(?:[ \t]+[A-Z]\w{1,31})+(?![\w.+-])", text, re.ASCII)
+    if len(groups) != 1:
+        return ""
+    parts = groups[0].split()
+    if len(parts) > 4 or any(
+        fold(p) in _EDITIONS or re.fullmatch(r"(?:v|rev)\d+", fold(p)) for p in parts
+    ):
+        return ""
+    joined = "".join(parts)
+    return joined if re.search("[a-z]", joined) else ""
+
+
+def _source(asset):
+    return asset.get("source_rev"), asset.get("path_in_repo") or (
+        asset.get("family"),
+        asset.get("subject"),
+    )
+
+
+def _targets(db, assets, text, exact=frozenset(), *, spelling=""):
     names = defaultdict(list)
     for name, start, end in _spans(text):
         names[name].append((start, end))
@@ -223,6 +246,24 @@ def _targets(db, assets, text, exact=frozenset()):
     # A bus in the question can also be the title of an unrelated hardware
     # page. Give a longer, explicitly declared class the chance to disambiguate.
     best = max(map(len, by_title), default=0)
+    if not target and (joined := _spaced_owner(spelling)):
+        key = _compact(fold(joined))
+        if len(key) > best and len(names.get(key, ())) == 1:
+            # Spaces may split a CamelCase owner whose page describes several
+            # classes. Require its complete spelling in an authorized method
+            # declaration, never a substring, example or inferred acronym.
+            found = _by_class(db, allowed, fold(joined), best, exact, spelling=joined)
+            if found:
+                if len({_source(allowed[sid]) for sid, _ in found}) != 1:
+                    return []
+                start, end = names[key][0]
+                for name, ids in by_title.items():
+                    if any(lo < start or hi > end for lo, hi in names[name]) or any(
+                        allowed[sid].get("family") != "hardware" and (sid, fold(joined)) not in found
+                        for sid in ids
+                    ):
+                        return []
+                return [(sid, owner, without(key)) for sid, owner in found]
     result = []
     for sid, owner in _by_class(db, allowed, target or text, best, exact):
         result.append((sid, owner, without(_compact(owner))))
@@ -492,7 +533,7 @@ def bind(db, assets, text):
         for word in re.findall(r"\b[a-zA-Z][\w.]+", text, re.ASCII)
         if re.search(r"[A-Z0-9_.]", word[1:])
     }
-    targets = _targets(db, assets, plain, exact)
+    targets = _targets(db, assets, plain, exact, spelling=text)
     if not targets:
         if re.search(r"\b[a-z_]\w*\.[a-z_]\w*", plain, re.ASCII):
             return None
@@ -506,7 +547,7 @@ def bind(db, assets, text):
     sources = defaultdict(set)
     for sid, named, rest in targets:
         a = assets[sid]
-        source = a.get("source_rev"), a.get("path_in_repo") or (a.get("family"), a.get("subject"))
+        source = _source(a)
         for weight, method, title, desc in _declarations(db, sid, a, named, rest):
             sources[method].add((source, title["line_start"] if a.get("path_in_repo") else None))
             if weight is not None:
