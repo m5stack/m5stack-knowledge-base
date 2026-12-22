@@ -138,7 +138,7 @@ def put(root, pairs):
 
 def allowed_sources(db, settings):
     return set(settings.collections).difference(
-        {"internal-docs", "docs-center", "product-languages", "pdf-extractions"}
+        {"internal-docs", "docs-center", "product-languages", "pdf-extractions", "embedded-handbook"}
     ) & {r[0] for r in db.execute("SELECT id FROM collections WHERE channel='sync'")}
 
 

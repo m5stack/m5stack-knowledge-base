@@ -51,6 +51,7 @@ class _Attachment(_Pin):
 class _Manual(_Public):
     title: Short
     status: ManualStatus
+    same_file: bool = False
 
 
 class _Details(_Public):
@@ -110,8 +111,18 @@ def fields(raw):
         elif file.truncated or file.target_role == "illustration":
             raise Failure("invalid_response")
     statuses = {manual.status for manual in info.manuals}
-    aggregate = next(iter(statuses), None) if len(statuses) <= 1 else "review"
-    resolved = sum(m.status in {"new", "reference"} for m in info.manuals)
+    aggregate = (
+        next(iter(statuses), None)
+        if len(statuses) <= 1
+        else ("new" if statuses == {"new", "reference"} else "review")
+    )
+    resolved = 0
+    for manual in info.manuals:
+        if manual.same_file:
+            if not resolved or manual.status not in {"new", "reference"}:
+                raise Failure("invalid_response")
+        elif manual.status in {"new", "reference"}:
+            resolved += 1
     pins = sum(f.attachment_role == "manual" for f in info.attachments)
     if info.manual_status != aggregate or resolved != pins:
         raise Failure("invalid_response")

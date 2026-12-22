@@ -13,7 +13,8 @@ from .db import consistent_read
 CENTER = "docs-center"
 INTERNAL = "internal-docs"
 LANGUAGES = "product-languages"
-GUIDES = frozenset({CENTER, INTERNAL, LANGUAGES})
+HANDBOOK = "embedded-handbook"
+GUIDES = frozenset({CENTER, INTERNAL, LANGUAGES, HANDBOOK})
 LANGUAGE_NOTICES = frozenset(
     {
         "mixed_language",
@@ -227,6 +228,11 @@ def overview(store, db, user, collection=CENTER, *, snapshot):
     keys = ["locale", "role", "family"]
     if collection == LANGUAGES:
         keys.append("series")
+    extra = {}
+    if collection == HANDBOOK:
+        from .handbook import counts as criterion_counts
+
+        extra["criteria"] = criterion_counts(r for r in rows if ready(r))
     for key in keys:
         counts[key] = dict(sorted(Counter(r[key] for r in rows if r.get(key)).items()))
     return {
@@ -240,6 +246,7 @@ def overview(store, db, user, collection=CENTER, *, snapshot):
         "with_notices": sum(1 for r in rows if r.get("guide_notice") or r.get("language_notices")),
         "redacted": sum(1 for r in rows if r.get("original_sha256")),
         "facets": counts,
+        **extra,
         "catalog_generation": snapshot.catalog,
         "index_generation": snapshot.index,
     }

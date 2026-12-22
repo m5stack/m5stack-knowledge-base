@@ -1,0 +1,380 @@
+"""Recognise engineering processes, review constraints and terms used in test questions."""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+
+from .center import HANDBOOK
+from .parsers_facts import fold
+
+# This high-precision first pass runs before file routing. An individual device
+# specification, API usage or printed datasheet page is a separate question.
+_PRIVATE = re.compile(
+    r"嵌软|嵌入式(?:软件|开发)|内置固件|出厂固件|产线|产测|厂测|物料验证|样品验证|"
+    r"料件验证|测试(?:固件|规范|标准|要求|用例|报告|项|条件|方法|流程|案例)|"
+    r"规范|约束|达标|验收|合格|判定标准|判据|审核状态|重点(?:项|用例|测试|标准)|非重点|已确认|待核对|待确认|"
+    r"\b(?:embedded[-_ ](?:software|team|handbook)|acceptance|test (?:criteria|cases?|standards?|plans?)|"
+    r"factory test|production test|chip catalog)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_EXPLICIT = re.compile(
+    r"嵌软|嵌入式(?:开发|软件)|\bembedded[-_ ](?:handbook|software|team)\b", re.IGNORECASE | re.ASCII
+)
+_FLOW = re.compile(
+    r"内置固件|出厂固件|产线|产测|厂测|量产测试|物料验证|样品验证|测试支持|"
+    r"生产测试|测试需求|生产固件|(?:烧录|测试|软件)报告|交接|邮件|日报|周报|"
+    r"合并前|(?:库|样例|固件).{0,12}(?:发布|提测|开发|交付|官方索引)|适配.{0,16}(?:文档|示例|流程)|开发规范|"
+    r"复盘|换料|换库|(?:之前|以前|教训).{0,24}经验|(?:平台|platformio|esp[- ]?idf).{0,10}(?:工程|编译命令)|"
+    r"\bincoming (?:\S+ ){0,5}materials?\b|"
+    r"(?:工程|工具链).{0,5}(?:配置|版本|固定)|\b(?:production test|factory (?:firmware|test)|handoff)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_CHIP = re.compile(
+    r"芯片(?:分类|表|类型|目录|库|手册|清单|接口|选型|与方案)|"
+    r"(?:查|列出).{0,24}芯片.{0,9}(?:接口|手册|类别|总线|型号)|"
+    r"\b[a-z]{1,10}\d+[a-z0-9]*\b.{0,6}(?:通信口|通讯口|芯片接口)|"
+    r"\bchip (?:catalog|list|table|category|interface)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_CHECK = re.compile(
+    r"测试|怎么测|怎么检|怎么验|如何验|验证|验收|判定|合格|测哪些|测什么|检查项|复测|验什么|"
+    r"\b(?:test(?:s|ing)?|verify|verification|validate|acceptance|pass criteria)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_HINT = re.compile(
+    r"怎么判|要检查|怎么确认|怎么保证|测距精度|拒真率|认假率|阻抗匹配|热插拔|"
+    r"跌落|抗干扰|通断|安装扭力|装配兼容|带载|驻波比|抽检|"
+    r"(?:platformio|esp[- ]?idf).{0,12}(?:构建|工程|版本控制|工具链)|"
+    r"\b(?:requirements?|criterion|criteria|test cases?|pass|check|ensure|during a|after a|what should|how should)\b",
+    re.IGNORECASE | re.ASCII,
+)
+_SOURCE = re.compile(
+    r"原始资料|资料来源|源站快照|原文快照|公共\s*memo|待确认项|资料快照|使用哪个工具|工具包|技能目录|参考快照|整机功耗测试工具",
+    re.IGNORECASE,
+)
+_OTHER = re.compile(
+    r"(?a:\b(?:uiflow\s*2|micropython|mcp)\b)|(?:管理|申请).{0,10}(?:密钥|key)|知识库(?:服务|的)|"
+    r"[a-z]\w*\.[a-z][a-z0-9_]*\(|\bapi\s*(?:声明|调用|用法)|\b(?:datasheet|pdf)\b.{0,10}(?:第|page)\s*\d",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def private(q):
+    return bool(_PRIVATE.search(q) or _FLOW.search(q) or _CHIP.search(q))
+
+
+def preferred(store, db, allowed, body):
+    """Weak 'check' hints must not displace an authorized, named product."""
+    if HANDBOOK not in allowed:
+        return False
+    if len(allowed) == 1 or getattr(body, "criteria", None) is not None:
+        return True
+    if (
+        body.filters.keys() & {"asset_id", "path", "path_in_repo", "filename", "family"}
+        and not body.collections
+    ):
+        from .catalog import filter_assets
+        from .files import by_collection
+
+        return bool(filter_assets(by_collection(store, db, [HANDBOOK]), body.filters))
+    if not requested(body):
+        return False
+    if (
+        body.collections
+        or body.filters
+        or private(body.q)
+        or _EXPLICIT.search(body.q)
+        or "products-docs" not in allowed
+    ):
+        return True
+    from .catalog import names_in_query
+    from .files import by_collection
+
+    pages = by_collection(store, db, ["products-docs"], indexed=True)
+    return not names_in_query(pages, body.q)
+
+
+def files_only(allowed, body):
+    return HANDBOOK in allowed and (
+        len(allowed) == 1
+        or _EXPLICIT.search(body.q)
+        or body.filters.get("source") == HANDBOOK
+        or body.filters.get("repo") == HANDBOOK
+    )
+
+
+def filename(q):
+    return bool(re.fullmatch(r"[\w./-]+\.(?:pdf|png|md)", q.strip(), re.IGNORECASE))
+
+
+def requested(body):
+    if getattr(body, "criteria", None) is not None:
+        return True
+    if body.collections:
+        return set(body.collections) == {HANDBOOK}
+    if body.filters.get("source") == HANDBOOK or body.filters.get("repo") == HANDBOOK:
+        return True
+    if body.filters.keys() - {"locale", "family", "role"}:
+        return False
+    q = body.q
+    if _EXPLICIT.search(q):
+        return True
+    if _OTHER.search(q) and not ("规范" in q or "适配" in q):
+        return False
+    if _FLOW.search(q) or _CHIP.search(q):
+        return True
+    if re.search(
+        r"实现|跑一下|如何编写|示例代码|教程|仿真器|调用方法|文档中心|检测服务|测试中心|测试服务", q
+    ):
+        return False
+    return bool(
+        _CHECK.search(q)
+        or _HINT.search(q)
+        or re.search(r"规范|约束|哪些标准|的标准|要求(是|有)|重点项|审核状态|产品自测|判据|出货", q)
+    )
+
+
+def direction(q):
+    if _SOURCE.search(q):
+        return "reference"
+    if _FLOW.search(q):
+        return "procedure"
+    if _CHIP.search(q):
+        return "chip"
+    if _CHECK.search(q):
+        return "test"
+    return None
+
+
+# Vocabulary, never answers. Match complete technical names before tokenising.
+_PHRASES = (
+    (r"wi[- ]?fi|wlan|无线局域网", "wifi"),
+    (r"usb[- ]?(?:type[- ]?)?c|type[- ]?c", "usbc"),
+    (r"usb[- ]?a|type[- ]?a", "usba"),
+    (r"m[- ]bus", "mbus"),
+    (r"rs[- ]?485", "rs485"),
+    (r"sub[- ]?ghz", "subghz"),
+    (r"i[²2]c", "i2c"),
+    (r"e[- ]?(?:ink|paper)|电子纸|水墨屏", "墨水屏"),
+    (r"esp[- ]?idf", "espidf"),
+    (r"蓝牙低功耗|低功耗蓝牙|蓝牙|bluetooth(?: low energy)?", "ble"),
+    (r"网口|有线网络|ethernet", "以太网"),
+    (r"调试串口|串行口|serial port", "串口"),
+    (r"蜂窝网络|蜂窝模块|移动通信|cellular", "蜂窝通信"),
+    (r"摄像头|相机|camera", "摄像头"),
+    (r"触控屏|触摸面板|touch ?screen", "触摸屏"),
+    (r"四个角|四角|four corners", "四角"),
+    (r"划边|四边|four edges", "四边"),
+    (r"coordinates?", "坐标"),
+    (r"drift", "漂移"),
+    (r"held still|fixed point|fixed", "固定"),
+    (r"finger|touch ?point", "触点"),
+    (r"touch controls?|触控", "触摸"),
+    (r"指示灯|发光二极管|leds?", "led"),
+    (r"蜂鸣器|buzzer", "蜂鸣器"),
+    (r"扩展存储|micro[- ]?sd|tf[- ]?card|tf卡|sd卡", "tfcard"),
+    (r"生产测试|量产测试|产线测试|厂测|产测|production test", "生产测试"),
+    (r"incoming materials?|materials?", "物料"),
+    (r"换料|替换料", "替换料"),
+    (r"更改|变更", "修改"),
+    (r"研发", "开发"),
+    (r"文件名|命名", "命名"),
+    (r"归档|存档", "归档"),
+    (r"交接邮件|email|e-mail", "邮件"),
+    (r"内建固件|内置程序|built[- ]?in firmware", "内置固件"),
+    (r"出厂程序|factory firmware", "出厂固件"),
+    (r"深度休眠|深睡眠?|deep sleep", "深度睡眠"),
+    (r"按钮|按键|buttons?|push ?keys?", "按键"),
+    (r"舵机|伺服电机|servo(?: motor)?s?", "舵机"),
+    (r"马达|motors?", "电机"),
+    (r"红外线|infrared", "红外"),
+    (r"温度和湿度|temperature and humidity", "温湿度"),
+    (r"光线强度|环境光|照度|ambient light", "光照"),
+    (r"人感|人体检测|human presence", "人体感应"),
+    (r"没人|没有人", "无人"),
+    (r"半小时|half an hour", "30 分钟"),
+    (r"hot[- ]?plug|hot[- ]?swap", "热插拔"),
+    (r"recovery|recover", "恢复"),
+    (r"pins?", "引脚"),
+    (r"continuity", "连通性"),
+    (r"通信距离|communication range", "通信距离"),
+    (r"喇叭|扬声器|speakers?", "扬声器"),
+    (r"麦克风|话筒|microphones?", "麦克风"),
+    (r"耗电|能耗|power consumption", "功耗"),
+    (r"断电|power loss|power failure", "掉电"),
+    (r"开机上电|power[- ]?on", "开机"),
+    (r"唤起|wake[- ]?up|wake", "唤醒"),
+    (r"电源输入|input supply|input power", "输入供电"),
+    (r"电源输出|output supply|output power", "输出供电"),
+    (r"接口类型|通[信讯]口|interface|bus type", "接口"),
+    (r"通讯|communication", "通信"),
+    (r"访问点|access points?|热点|ap", "热点"),
+    (r"外观件|机壳|外壳|enclosure", "外壳"),
+    (r"开关量|switches|switch", "开关"),
+    (r"万向摇杆|joysticks?", "摇杆"),
+    (r"距离传感器|proximity", "接近"),
+    (r"麦克风录制|recording", "录音"),
+    (r"广播包|advertise|advertisement|advertising|beacons?", "广播"),
+    (r"scan(?:s|ned|ning)?", "扫描"),
+    (r"throughput|传输速率|数据速率", "吞吐"),
+    (r"抗震|shock", "振动"),
+    (r"charging|charge", "充电"),
+    (r"batter(?:y|ies)", "电池"),
+    (r"backup", "备用"),
+    (r"long press|press and hold", "长按"),
+    (r"short press|单击", "短按"),
+    (r"haptic|vibration", "振动"),
+    (r"reconnect(?:ion)?|重新连接", "重连"),
+    (r"reset", "复位"),
+    (r"static|stationary", "静止"),
+    (r"voltage", "电压"),
+    (r"current", "电流"),
+    (r"pressure", "压力"),
+    (r"distance|range", "距离"),
+    (r"accuracy|准确性", "精度"),
+    (r"读取|读出", "读取"),
+    (r"flash memory", "flash"),
+    (r"signal|signals", "信号"),
+    (r"drop(?:ping)?", "跌落"),
+    (r"touch", "触摸"),
+    (r"跌落高度", "跌落 高度"),
+    (r"功率消耗", "功耗"),
+    (r"可靠度|稳定程度", "稳定性"),
+    (r"屏幕显示|display", "显示"),
+    (r"images?|附图|插图|示意图", "配图"),
+)
+
+
+# Do not rewrite a fragment inside a different model, e.g. AP inside an IC name.
+def _compile():
+    # Separate CJK phrases from Latin terms so a model followed directly by
+    # Chinese text is still a whole word.
+    patterns = []
+    for i, (group, _) in enumerate(_PHRASES):
+        variants = []
+        for pattern in group.split("|"):
+            if pattern[0].isascii():
+                pattern = "(?<![a-z0-9])" + pattern + "(?![a-z0-9])"
+            variants.append(pattern)
+        patterns.append(f"(?P<n{i}>" + "|".join(variants) + ")")
+    return re.compile("|".join(patterns))
+
+
+_REWRITE = _compile()
+_WORD = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+")
+_FILL = re.compile(
+    r"嵌入式开发|嵌入式软件|嵌软|开发手册|操作规范|规范|验收|标准|约束|测试|判定|判据|合格|"
+    r"条件|检查|怎么|如何|什么|有哪些|哪些|需要|要求|通过|查一[下查]|查下|说明|流程|判断|"
+    r"只[要看]|只查|已确认|待确认|待核对|重点(?:项)?|确认|重要|验证|检测|"
+    r"相关|分类|方法|是否|原站|具体|支持|常用|一下|帮我|麻烦|关于|可以|功能|"
+    r"那[个条项]|这[个条项]|这一条|那一条|只接受|不要|排除|有没|哪[个里]|什么样|"
+    r"应[该当]|能否|多少|注意|给我|提到|请问|原文|分别|以及|怎么做|如何做|"
+    r"的|是|吗|呢|请|查|有|了|和|或|及|与|用|在|按(?=照)|对|来|做|要|里|该|需"
+)
+_EN_STOP = {
+    "for",
+    "to",
+    "how",
+    "i",
+    "do",
+    "it",
+    "should",
+    "what",
+    "does",
+    "which",
+    "from",
+    "can",
+    "could",
+    "would",
+    "must",
+    "check",
+    "test",
+    "tests",
+    "testing",
+    "requirements",
+    "require",
+    "requirement",
+    "verify",
+    "verified",
+    "acceptance",
+    "specification",
+    "standard",
+    "standards",
+    "is",
+    "be",
+    "on",
+    "are",
+    "cases",
+    "case",
+    "during",
+    "after",
+    "this",
+    "that",
+    "and",
+    "the",
+    "of",
+    "an",
+    "a",
+    "as",
+    "with",
+    "by",
+    "s",
+    "we",
+    "you",
+    "please",
+    "any",
+    "embedded",
+    "software",
+    "handbook",
+    "criteria",
+    "validate",
+    "pass",
+    "conditions",
+    "when",
+    "at",
+    "in",
+    "match",
+    "procedure",
+    "guide",
+}
+
+
+def _sub(match):
+    return " " + _PHRASES[int(match.lastgroup[1:])][1] + " "
+
+
+@lru_cache(maxsize=4096)
+def norm(text):
+    value = _REWRITE.sub(_sub, fold(text))
+    return " ".join(_QUANTITY.sub(r" \1 \2 ", value).split())
+
+
+_QUANTITY = re.compile(
+    r"(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*(ms|s|秒|分钟|次|小时|米|mm|cm|ma|mv|v|khz|mhz|hz|dbm|%|℃|°c)(?![a-z0-9])"
+)
+
+
+def quantities(value):
+    return {
+        (number, {"秒": "s", "℃": "°c"}.get(unit, unit)) for number, unit in _QUANTITY.findall(value)
+    }
+
+
+@lru_cache(maxsize=4096)
+def tokens(normalized):
+    terms = set()
+    for w in _WORD.findall(_FILL.sub(" ", normalized)):
+        if w.isascii():
+            if w not in _EN_STOP:
+                terms.add(w)
+        elif len(w) > 1:
+            for n in (2, 3):
+                terms.update(w[i : i + n] for i in range(len(w) - n + 1))
+    return frozenset(terms)
+
+
+def contains(text, label):
+    if label.isascii() and label:
+        return re.search(r"(?<![a-z0-9])" + re.escape(label) + r"(?![a-z0-9])", text) is not None
+    return bool(label and label in text)

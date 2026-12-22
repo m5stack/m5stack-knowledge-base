@@ -17,6 +17,7 @@ from . import (
     center,
     dimensions,
     guide_review,
+    handbook_terms,
     media,
     pdf_previews,
     protocol_files,
@@ -375,7 +376,7 @@ def _language_reference(store, db, asset, proof):
 
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None, evidence_collections=None):
-    private = {"indexed_version", "_published_owners", "language_parent_sha256"}
+    private = {"indexed_version", "_published_owners", "language_parent_sha256", "handbook"}
     item = {k: v for k, v in asset.items() if k not in private}
     uiflow_review.annotate(item, asset)
     # Several separately cited product paths may contain the very same
@@ -400,7 +401,12 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None, evi
         show = db.execute(
             "SELECT show_path FROM collections WHERE id=?", (asset["collection"],)
         ).fetchone()[0]
-        item.update(center.public_details(asset, show_path=show))
+        if asset["collection"] == center.HANDBOOK:
+            from . import handbook
+
+            item.update(handbook.details(store, db, user, asset, show_path=show))
+        else:
+            item.update(center.public_details(asset, show_path=show))
         item.pop("original_sha256", None)
     if (
         item["collection"] in {"product-pdfs", "product-images"}
@@ -700,12 +706,19 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     example = uiflow_examples.request(query.q)
     inventory = inventory_target(store, db, allowed, query)
     guide = None
-    if not (attachment or example):
+    if handbook_terms.files_only(allowed, query):
+        guide = center.HANDBOOK
+    elif not (attachment or example):
         if product_languages.requested(allowed, query):
             guide = center.LANGUAGES
         elif not (literal or inventory):
             guide = center.manual(store, db, allowed, query)
-    if example:
+    if guide == center.HANDBOOK:
+        from .handbook_search import file_matches
+
+        assets = by_collection(store, db, [guide], indexed=True)
+        result = file_matches(assets, query, literal=literal)
+    elif example:
         allowed = [name for name in allowed if name == media.UIFLOW]
         assets = by_collection(store, db, allowed, indexed=True)
         result = uiflow_examples.select(assets, raw, example)

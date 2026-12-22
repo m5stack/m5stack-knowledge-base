@@ -43,6 +43,8 @@ class Publication:
     load: Callable
     read: Callable
     dependency: Callable | None = None
+    attributes: Callable | None = None
+    prepare_proofs: Callable | None = None
 
 
 CENTER = Publication(COLLECTION, SOURCE, "nuxt-m5-docs", "static/", "center", load_bundle, read_page)
@@ -89,6 +91,8 @@ def _metadata(page, target, channel):
     }
     if page.original_sha256 is not None:
         values["original_sha256"] = page.original_sha256
+    if channel.attributes:
+        values.update(channel.attributes(page))
     if channel.collection == "product-languages":
         values.update(
             product=page.product,
@@ -145,6 +149,7 @@ def _plan(store, bundle, state, channel):
         elif path not in paths:
             missing[path] = row
     moves = _moves([p for p in bundle.pages if p.path not in current], missing)
+    reserved = {r["doc_key"]: r["doc_id"] for r in current.values()}
     writes = {}
     changes = []
     for page in bundle.pages:
@@ -182,6 +187,11 @@ def _plan(store, bundle, state, channel):
                     blocked.append({"reason": "review_moved_guide", "from": origin, "path": path})
         # The key is independent of the path, which can be reused after a move.
         key = old["doc_key"] if old else channel.name + "-" + digest(canonical([bundle.target, path]))
+        # A source may return to the exact same snapshot after withdrawing
+        # a file. Keep the old identity retired even on that second visit.
+        if not old:
+            while key in reserved:
+                key = channel.name + "-" + digest(canonical([key, reserved[key]]))
         writes[path] = (key, meta, prev)
         changes.append(
             {
@@ -288,12 +298,13 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CE
             blob = stage(store, page.path, channel.read(folder, page))
             check(blob.sha256 == page.sha256, 409, "Staged content changed")
             blobs[page.path] = blob
+    proofs = channel.prepare_proofs(store, folder, bundle) if channel.prepare_proofs else None
     with store.connect() as db, transaction(db):
         if channel.dependency:
             check(
                 channel.dependency(store, db, bundle) == upstream,
                 409,
-                "Product snapshot changed during staging",
+                "Source dependency changed during staging",
             )
         check(_state(db, channel) == state, 409, "Documentation changed during staging")
         check(
@@ -307,6 +318,8 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CE
                 "INSERT INTO collections(id,channel,show_path) VALUES(?,'sync',1)",
                 (channel.collection,),
             )
+        if proofs:
+            proofs(db)
         for path, (key, values, revision) in writes.items():
             publish(db, channel.collection, key, values, blobs[path], expected=revision)
         for row in missing.values():

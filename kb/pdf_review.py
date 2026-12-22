@@ -53,11 +53,12 @@ class Review:
         return cls(MappingProxyType(data))
 
     def project(self, asset):
-        if self.decisions is None or not (sha := asset.get("sha256")):
+        handbook = asset.get("source") == "embedded-handbook" and asset.get("ext") == "pdf"
+        if not (sha := asset.get("sha256")) or (self.decisions is None and not handbook):
             return asset
-        mode = self.decisions.get(sha)
+        mode = (self.decisions or {}).get(sha)
         if mode is None:
-            if asset.get("source") != "product-media" or asset.get("ext") != "pdf":
+            if not handbook and (asset.get("source") != "product-media" or asset.get("ext") != "pdf"):
                 return asset
             mode = "source_only"
         if mode == "approved":

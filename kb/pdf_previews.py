@@ -129,7 +129,7 @@ def metadata(store, asset):
     digest = asset.get("sha256")
     if (
         store.pdf_previews is None
-        or asset.get("source") != "product-media"
+        or asset.get("source") not in {"product-media", "embedded-handbook"}
         or asset.get("ext") != "pdf"
         or asset.get("availability") != "available"
         or asset.get("source_review")

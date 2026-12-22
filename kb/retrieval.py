@@ -15,6 +15,8 @@ from . import (
     component_notes,
     dimensions,
     guide_review,
+    handbook,
+    handbook_terms,
     knowledge,
     literal,
     media,
@@ -48,6 +50,10 @@ class ContentQuery(Query):
 
 class SearchQuery(ContentQuery):
     related: bool = Field(default=False, strict=True)
+    criteria: handbook.Criteria | None = Field(
+        default=None,
+        description="Find individual embedded test criteria. Constrain the source review status and/or priority.",
+    )
 
 
 class TextRequest(Model):
@@ -78,7 +84,7 @@ class IndexRequest(Model):
     doc_id: Short | None = None
 
 
-def enrich(db, user, citation, asset):
+def enrich(db, user, citation, asset, *, store=None, point=None):
     uiflow_review.annotate(citation, asset)
     for key in ("source_rev", "sha256", "version", "hardware_version", "repo", "commit", "sku"):
         if asset.get(key):
@@ -86,7 +92,9 @@ def enrich(db, user, citation, asset):
     show_path = db.execute(
         "SELECT show_path FROM collections WHERE id=?", (asset["collection"],)
     ).fetchone()[0]
-    if asset["collection"] in center.GUIDES:
+    if asset["collection"] == center.HANDBOOK:
+        citation.update(handbook.details(store, db, user, asset, show_path=show_path, point=point))
+    elif asset["collection"] in center.GUIDES:
         citation.update(center.public_details(asset, show_path=show_path))
         if zh := product_languages.chinese_page(db, user, asset):
             citation["zh_reference"] = zh
@@ -231,6 +239,25 @@ def _product_field(store, db, allowed, body, *, protocol_owner=None):
 def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     allowed = user.restrict("search", body.collections, body.filters)
     related = isinstance(body, SearchQuery) and body.related
+    if getattr(body, "criteria", None) is not None:
+        user.restrict("search", [center.HANDBOOK])
+        check(mode == "search" and center.HANDBOOK in allowed, 400, "Expected a handbook search")
+    if (
+        mode == "search"
+        and center.HANDBOOK in allowed
+        and handbook_terms.preferred(store, db, allowed, body)
+        and (getattr(body, "criteria", None) is not None or not (related or body.attribute))
+    ):
+        from . import handbook_search
+
+        check(
+            body.q.strip() or body.filters or getattr(body, "criteria", None) is not None,
+            400,
+            "Provide q, filters or criteria",
+        )
+        return handbook_search.search(store, db, user, body, snapshot=snapshot)
+    if center.HANDBOOK in allowed:
+        allowed = [c for c in allowed if c != center.HANDBOOK]
     if related:
         check(
             mode == "search"
@@ -549,7 +576,13 @@ def read(store, db, user, body: TextRequest, *, page_focus=None):
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")
     check(result, 409, "Text unavailable for this revision")
-    enrich(db, user, result["citation"], item)
+    point = None
+    if item["collection"] == center.HANDBOOK and body.line:
+        point = next(
+            (t for t in item["handbook"]["tests"] if t["line_start"] <= body.line <= t["line_end"]),
+            None,
+        )
+    enrich(db, user, result["citation"], item, store=store, point=point)
     dimensions.annotate(store, db, user, result["citation"], item, focus=body.line)
     user.recheck(db)
     check(

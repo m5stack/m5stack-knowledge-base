@@ -21,8 +21,10 @@ from pydantic import Field, TypeAdapter
 
 from . import pdf_text
 from .access import Collection, Identity, Model, Short, relative
-from .center import CENTER, DIRECTORIES, LANGUAGE_NOTICES, LANGUAGES
+from .center import CENTER, DIRECTORIES, HANDBOOK, LANGUAGE_NOTICES, LANGUAGES
 from .db import Store, advance, audit, canonical, check, digest, now, transaction, uid
+from .handbook import Provenance
+from .handbook import validate as validate_handbook
 
 Kind = Literal[
     "document", "schematic_pdf", "design_source", "source_code", "firmware", "datasheet", "image"
@@ -198,6 +200,7 @@ class Metadata(Model):
     title: Short | None = None
     kind: Kind = "document"
     media: Media | None = None
+    handbook: Provenance | None = None
     source_review: Short | None = None
     drawing_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
     role: Short | None = None
@@ -281,7 +284,7 @@ def metadata(collection, key, values):
     m.path = relative(m.path)
     if m.original_sha256:
         check(
-            collection in {CENTER, "internal-docs", LANGUAGES} and m.source == collection,
+            collection in {CENTER, "internal-docs", LANGUAGES, HANDBOOK} and m.source == collection,
             400,
             "Only documentation copies can be redacted",
         )
@@ -504,7 +507,9 @@ def metadata(collection, key, values):
             400,
             "Invalid extraction identity",
         )
-    if media := m.media:
+    if collection == HANDBOOK or m.source == HANDBOOK or m.handbook:
+        validate_handbook(collection, m)
+    elif media := m.media:
         if media.language_proof or m.evidence_collection == pdf_text.COLLECTION:
             check(
                 media.language_proof
@@ -913,6 +918,7 @@ def publish(
             values.get(field)
             for field in (
                 "media",
+                "handbook",
                 "source_review",
                 "drawing_sources",
                 "evidence_sha256",

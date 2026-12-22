@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__, media, read_schedule
 from .access import Collection, Model, Short
-from .center import CENTER, INTERNAL, LANGUAGES, overview
+from .center import CENTER, HANDBOOK, INTERNAL, LANGUAGES, overview
 from .db import canonical, digest
 from .files import (
     Directory,
@@ -151,6 +151,15 @@ def list_tools(store, user):
             desc += (
                 " Preserve distribution_notice. For source_only cite the source."
                 " Keep intranet_only material inside the company and out of external models."
+            )
+        if name == "search" and HANDBOOK in user.allowed("search"):
+            desc += (
+                ' For internal engineering procedures and test criteria use collections=["embedded-handbook"]'
+                ' or set mode="catalog" with this collection to inspect coverage. For individual'
+                ' tests use criteria={} or criteria={"status":"confirmed","important":true}.'
+                " A status is the source category review (confirmed, review or unreviewed), never a"
+                " product verdict. Preserve scope and review_required, check citation.handbook and"
+                " pinned references. Keep this material local."
             )
         if name == "search" and INTERNAL in user.allowed("search"):
             desc += (

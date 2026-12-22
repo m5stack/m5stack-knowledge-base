@@ -7,6 +7,7 @@ import re
 from . import (
     center,
     center_search,
+    handbook_terms,
     knowledge,
     media,
     portal,
@@ -264,6 +265,16 @@ def _separate(store, db, user, body):
 def _plan(store, db, user, body):
     """Choose a path without sending a catalog, filename or private prompt to a model."""
     mode, q = body.mode, body.q
+    if body.criteria is not None:
+        check(
+            mode in {"auto", "search"}
+            and body.files is None
+            and not body.model_fields_set & _FILE_FIELDS
+            and (not body.collections or set(body.collections) == {center.HANDBOOK}),
+            400,
+            "Use criteria with the embedded handbook only",
+        )
+        return q, None
     if body.files is not None:
         check(
             mode in {"auto", "search", "facts"} and not body.model_fields_set & _FILE_FIELDS,
@@ -278,8 +289,23 @@ def _plan(store, db, user, body):
         return q, plan
     separate = None
     if mode == "auto" and not body.attribute and not body.related:
-        readable = user.allowed("files.read")
         scope = set(body.collections or ())
+        readable = user.allowed("files.read")
+        search = user.allowed("search")
+        if (
+            (not scope or scope <= readable)
+            and handbook_terms.files_only(scope or readable, body)
+            and not media.page_request(q)
+            and (handbook_terms.filename(q) or body.filters.get("role") == "illustration")
+        ):
+            return None, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
+        if (
+            center.HANDBOOK in search
+            and not body.model_fields_set & _FILE_FIELDS
+            and not body.filters.keys() & {"filename", "ext"}
+            and handbook_terms.preferred(store, db, search, body)
+        ):
+            return q, None
         if readable and (not scope or scope <= readable):
             separate = _separate(store, db, user, body)
             if not separate and (
@@ -307,7 +333,16 @@ def _context(store, db, user, result, n):
         if cite["collection"] not in user.allowed("text.read"):
             continue
         pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
-        if page := cite.get("page"):
+        if cite["collection"] == center.HANDBOOK and cite.get("handbook", {}).get("test_id"):
+            # Never attach a neighbouring, differently flagged criterion to a
+            # hit. The snippet is the complete verified range in this path.
+            row["context"] = read(
+                store,
+                db,
+                user,
+                TextRequest(**pin, line=cite["line_start"], limit=min(n, len(row["snippet"]))),
+            )
+        elif page := cite.get("page"):
             row["context"] = read(
                 store,
                 db,

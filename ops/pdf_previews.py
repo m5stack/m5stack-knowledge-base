@@ -154,13 +154,17 @@ def write(path, data):
 
 
 def prepare(job):
-    import pypdfium2 as pdfium
-
     target, root, row = job
     digest = row["sha256"]
     raw = read_local(root, f"objects/{digest[:2]}/{digest}", media_bundle.NORMAL)
     require(len(raw) == row["size_bytes"] and sha(raw) == digest, "PDF original changed")
     media_verify.pdf(raw, row)
+    return digest, _render_pdf(target, digest, raw)
+
+
+def _render_pdf(target, digest, raw):
+    import pypdfium2 as pdfium
+
     dest = object_dir(target, digest)
     dest.mkdir(parents=True)
     pages = []
@@ -175,7 +179,7 @@ def prepare(job):
                 page.close()
             write(dest / f"{index + 1}.webp", data)
             pages.append(meta)
-    return digest, Document(size_bytes=len(raw), pages=pages)
+    return Document(size_bytes=len(raw), pages=pages)
 
 
 def verify(path, expected):
@@ -238,6 +242,55 @@ def build(bundle: Path, dest: Path, review: Review, workers=2, *, reuse=None, su
     return {**summary, "reused": len(selected) - len(jobs), "omitted": omitted}
 
 
+def extend_handbook(folder, expected, dest, review, products):
+    """Combine the pinned product-only library with this exact handbook edition."""
+    from ops.handbook_bundle import load_bundle, read_page
+
+    require(not dest.exists() and not dest.is_symlink(), "Preview path is in use")
+    edition = load_bundle(folder)
+    require(edition.target == expected, "Handbook snapshot changed")
+    decisions = review.decisions or {}
+    omitted = Counter()
+    documents = {}
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".preview-") as stage:
+        root = Path(stage)
+        for digest, document in products.index.documents.items():
+            require(
+                decisions.get(digest) == "approved" and digest not in REJECTED,
+                "Rebuild product previews after a policy change",
+            )
+            target = object_dir(root, digest)
+            target.mkdir(parents=True)
+            for n in range(1, len(document.pages) + 1):
+                _, raw = products.frame(digest, n)
+                write(target / f"{n}.webp", raw)
+            documents[digest] = document.model_dump()
+        for page in edition.pages:
+            if page.role != "manual":
+                continue
+            digest = page.sha256
+            require(digest not in documents, "Duplicate manual in handbook")
+            if digest in REJECTED or decisions.get(digest) != "approved":
+                omitted["not_approved"] += 1
+                continue
+            if page.media.method not in METHODS or not page.media.text_sha256:
+                omitted["no_text_receipt"] += 1
+                continue
+            raw = read_page(folder, page)
+            inspection = {"pages": page.media.pages, "encrypted": False, "copyable": True}
+            if not media_verify.pdf(raw, inspection):
+                omitted["restricted"] += 1
+                continue
+            documents[digest] = _render_pdf(root, digest, raw).model_dump()
+        data = serialize({"format": FORMAT, "renderer": RENDERER, "documents": documents})
+        path = root / "previews.json"
+        write(path, data)
+        summary = verify(path, sha(data))
+        require(not dest.exists() and not dest.is_symlink(), "Preview path is in use")
+        root.rename(dest)
+    return {**summary, "reused": len(products.index.documents), "omitted": dict(omitted)}
+
+
 def local_path(path: Path):
     # Canonicalize parents (e.g. macOS /tmp), never follow the final entry.
     require(path.name not in ("", ".", ".."), "Expected a filename")
@@ -257,12 +310,27 @@ def main():
     create.add_argument("--reuse-sha256")
     create.add_argument("--supplement", type=Path)
     create.add_argument("--supplement-sha256")
+    extra = sub.add_parser("handbook", allow_abbrev=False)
+    extra.add_argument("bundle", type=Path)
+    extra.add_argument("output", type=Path)
+    extra.add_argument("--target", required=True)
+    extra.add_argument("--review-file", required=True, type=Path)
+    extra.add_argument("--products", required=True, type=Path)
+    extra.add_argument("--products-sha256", required=True)
     validate = sub.add_parser("verify", allow_abbrev=False)
     validate.add_argument("manifest", type=Path)
     validate.add_argument("--sha256", required=True)
     args = parser.parse_args()
     if args.action == "verify":
         summary = verify(local_path(args.manifest), args.sha256)
+    elif args.action == "handbook":
+        summary = extend_handbook(
+            local_path(args.bundle),
+            args.target,
+            local_path(args.output),
+            Review.load(local_path(args.review_file)),
+            Library.load(local_path(args.products), args.products_sha256),
+        )
     else:
         require(
             bool(args.reuse) == bool(args.reuse_sha256), "Reuse requires both a manifest and its digest"
