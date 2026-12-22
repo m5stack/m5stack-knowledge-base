@@ -227,7 +227,7 @@ def create_app(store: Store | None = None):
                     request.state.audit,
                 )
             except (sqlite3.Error, OSError) as exc:
-                request_audit.log.error("Request audit unavailable (%s)", type(exc).__name__)
+                request_audit.log_failure(exc)
                 response = JSONResponse(
                     {"detail": "Audit unavailable. Check state before repeating a change."},
                     status_code=503,
