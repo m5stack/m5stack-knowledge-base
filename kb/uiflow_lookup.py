@@ -58,7 +58,7 @@ def intent(text, *, scoped=False):
     if not 2 <= len(text) <= 180:
         return False
     english = not re.search(r"[\u3400-\u9fff]", text)
-    if english and not terms.english_request(text, component=component(text)):
+    if english and not terms.english_request(text, component=component(text), scoped=scoped):
         return False
     text = fold(text)
     safe = text.replace("服务器", "").replace("服务端", "").replace("固件版本", "")

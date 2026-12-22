@@ -156,6 +156,7 @@ _GLOSS = {
     "非阻塞": "nonblocking",
     "阻塞": "blocking",
     "文字标签": "label",
+    "标题": "title",
     "逆时针方向": "counterclockwise",
     "顺时针方向": "clockwise",
     "存在状态": "presence status",
@@ -304,6 +305,8 @@ _GLOSS = {
     "模拟": "analog",
     "输入": "input",
     "输出": "output",
+    "极性": "polarity",
+    "反相": "invert",
     "输入值": "input value",
     "输出值": "output value",
     "引脚": "pin",
@@ -454,6 +457,8 @@ _GLOSS = {
     "矩形": "rect",
     "三角形": "triangle",
     "线段": "line",
+    "线条": "line",
+    "线宽": "line width",
     "图片": "image",
     "宽度": "width",
     "高度": "height",
@@ -701,6 +706,7 @@ _COMBINED = re.compile(
     r"(?:读取|获取|读出).{0,16}(?:并|和|同时|再|然后|之后)(?:写|设|改|清)|读写|输入(?:和|与|、)输出|"
     r"(?:设置|设定|调整|改|写入).{0,16}(?:再|并|和|然后|之后)(?:查|看|读|获取|判断|验证|检查)|"
     r"(?:设置|设定|调整|改|写入).{0,16}后.{0,6}(?:怎么办|是否|会怎样|会发生)|"
+    r"(?:保存|存入).{0,24}(?:之前|之后|随后|再|[前后时](?:如何|怎么|怎样|能否|是否))|"
     r"不支持|无法|不是要|不要|而非|不想|不允许|"
     r"(?:并且?|随后|然后|之后再|顺便|顺带|(?:做完|完成|执行|成功|结束)再)"
     r"(?:停用|启用|关闭|打开|清除|取消|删除|获取|读取|写入|修改|设置|更改|恢复|重启)"
@@ -797,7 +803,7 @@ _READ_AS = re.compile(r"([上下]一个[^,?]{0,16})读成(?!功)")
 
 def oral(text):
     """Additional wording for a previously restricted UIFlow lookup only."""
-    return _SHORT_READ.search(text) or _NOT_A_READ.search(text)
+    return _SHORT_READ.search(text) or _NOT_A_READ.search(text) or "反相" in text
 
 
 def asked(text):
@@ -932,7 +938,7 @@ def verbatim_action(text):
     return ""
 
 
-def english_request(text, *, component=False):
+def english_request(text, *, component=False, scoped=False):
     """Avoid claiming an ordinary product question from the presence of a verb alone."""
     status = _EN_STATE.search(text.strip())
     if (
@@ -970,6 +976,8 @@ def english_request(text, *, component=False):
         and re.search(r"\b(?:make|paint|recolou?r|estimate)\b", plain, re.ASCII)
         or re.search(r"\b(?:find out|look up|checking)\b", plain, re.ASCII)
         or set(_SEGMENT.findall(plain)) & _EN_ACT.keys()
+        or scoped
+        and re.search(r"\binvert\b", plain, re.ASCII)
         or (component or class_terms(names))
         and verbatim_action(plain)
         or _EN_LEVEL.search(plain)
@@ -1001,7 +1009,19 @@ def _command(leaf, prose):
         return "callback"
     if first not in _OPERATIONS and split and split[-1] in {"on", "off"}:
         return _DECLARATION_VERBS[split[-1]]
+    if (
+        first in {"invert", "set"}
+        and "invert" in split
+        and re.match(r"^(?:inverts?\b|反转|反相)", fold(prose), re.ASCII)
+    ):
+        return "invert"
     if first == "set":
+        # A setter prefix can wrap a different imperative. Check the
+        # requested effect in the name and the opening of the description.
+        if split[1:2] == ["save"] and re.match(
+            r"^(?:saves?\b|保存|(?:将|把)[^。?，,\n]{1,48}保存[到至])", fold(prose), re.ASCII
+        ):
+            return "save"
         if len(split) == 2 and split[1] in {"publish", "subscribe", "unsubscribe", "tare"}:
             return split[1]
         if len(split) > 2 and split[1] == "continuous" and split[2] in {"stop", "start"}:
@@ -1102,6 +1122,8 @@ class Need:
     quantities: frozenset[tuple[str, str]] = frozenset()
     contextual: bool = False
     verbatim: bool = False
+    untranslated: tuple[str, ...] = ()
+    simple_save: bool = True
 
 
 _CURRENT_ADJECTIVE = re.compile(
@@ -1125,6 +1147,14 @@ _SETTINGS = {
     "termination",
     "baseline",
 }
+
+
+def _current_adjective(match):
+    # Preserve coordinated nouns such as 'voltage and current coefficients'.
+    terms = match.string[: match.start()].lower().rsplit(None, 2)
+    if len(terms) > 1 and terms[-1] in {"and", "or"} and terms[-2] in _QUANTITIES:
+        return match[0]
+    return ""
 
 
 def _phrase(text, verbatim=False):
@@ -1205,7 +1235,7 @@ def _english_need(text):
     if literal:
         text = re.sub(r"\binto\b", "to", text)
     phrase = _phrase(text, literal)
-    text = _CURRENT_ADJECTIVE.sub("", text)
+    text = _CURRENT_ADJECTIVE.sub(_current_adjective, text)
     text = re.sub(r"\b(?:actual\s+)?(\w+(?:\s+\w+)?)\s+back\b", r"\1 readback", text)
     state = _EN_STATE.search(text.strip())
     if (
@@ -1255,8 +1285,71 @@ def _english_need(text):
     if "button" in fields and "currently" in tokens and "down" in fields:
         fields = (fields - {"down"}) | {"status"}
     return Need(
-        verb, fields, set(), not fields, phrase, _quantities(text, fields), verbatim=bool(literal)
+        verb,
+        fields,
+        set(),
+        not fields,
+        phrase,
+        _quantities(text, fields),
+        verbatim=bool(literal),
+        simple_save=verb != "save" or not re.search(r"\b(?:just|if|then|only|before|after)\b", text),
     )
+
+
+def _untranslated_object(text, fields):
+    """An incidental match on the device alone cannot prove an unknown field."""
+    if fields:
+        # Some of the words may only describe the owner of the property.
+        # Only check a wholly untranslated possessive complement here.
+        _, separator, text = text.rpartition("的")
+        if not separator or _SEGMENT.search(text):
+            return ()
+    rest = re.sub(r"^\s*麻烦|请问|(?:从|在)哪[儿里]?|一下|[呢吗呀啊](?=[?!.]?$)", " ", text)
+    # Some short verb patterns begin inside a question word (么查, 何设).
+    # Separate it first, so its first character cannot join a preceding noun.
+    rest = re.sub(r"(?:应?该)?(怎么|如何|怎样)", r" \1", rest)
+    rest = _DIRECTION.sub(" ", rest)
+    rest = _VERBS["get"].sub(" ", _VERBS["set"].sub(" ", rest))
+    rest = _SEGMENT.sub(" ", _LEAD.sub(" ", _REQUEST.sub(" ", rest)))
+    return tuple(re.findall(r"[\u3400-\u9fff]{2,}", rest.replace("的", " ")))
+
+
+def _plain_save(text):
+    """Do not turn a sequence or an unrecognized destination into a single save."""
+    if re.search("只|仅|单独", text):
+        return False
+    text = _REQUEST.sub(" ", text).strip().removeprefix("我")
+    if lead := _LEAD.match(text):
+        text = text[lead.end() :]
+    rest = _VERBS["save"].sub(" ", text, count=1)
+    return not re.search(r"[^\s的把将和与至到用呢吗?。!、]", _SEGMENT.sub(" ", rest))
+
+
+def _inversion(text):
+    """Only an explicit axis or signal inversion, never arithmetic on a reading."""
+    if "反" in text:
+        item = _REQUEST.sub(" ", text).strip(" ?!.。").removeprefix("我").removesuffix("用")
+        if lead := _LEAD.match(item):
+            item = item[lead.end() :].strip()
+        item = re.sub("^(?:把|将|让|设置)", "", item).strip()
+        kind = r"取反|反相|反转"
+        if not (m := re.fullmatch(rf"(?:{kind})(.+)|(.+?)(?:{kind})", item)):
+            return None
+        target = (m[1] or m[2]).strip()
+    elif "invert" in text and not _EN_REJECT.search(text):
+        phrase = _phrase(text)
+        if phrase[:1] != ("invert",):
+            return None
+        target = " ".join(phrase[1:])
+    else:
+        return None
+    if axis := re.fullmatch(r"([xyz])\s*(?:轴|axis)", target):
+        fields = frozenset({axis[1], "axis"})
+    elif re.fullmatch(r"(?:输入|输出)(?:极性)?|(?:input|output)(?: polarity)?", target):
+        fields = words(target)
+    else:
+        return None
+    return Need("invert", fields, grams(text), False)
 
 
 def need(text):
@@ -1270,6 +1363,8 @@ def need(text):
         re.ASCII,
     ):
         return None
+    if inversion := _inversion(text):
+        return inversion
     if not re.search(r"[\u3400-\u9fff]", text):
         return _english_need(text)
     if _NOT_A_READ.search(text):
@@ -1379,7 +1474,17 @@ def need(text):
             )
             and not re.search(r"如果|必须|没|不能|才|条件|版本|之前|之后|时候|除了|仅|只", text)
         )
-    return Need(verb, fields, grams(text), bare, quantities=quantities, contextual=contextual)
+    untranslated = _untranslated_object(text, fields) if verb in {"get", "set"} and not bare else ()
+    return Need(
+        verb,
+        fields,
+        grams(text),
+        bare,
+        quantities=quantities,
+        contextual=contextual,
+        untranslated=untranslated,
+        simple_save=verb != "save" or _plain_save(text),
+    )
 
 
 def _forms(wanted, printed, prose=""):
@@ -1465,6 +1570,10 @@ def _described_action(need, command, prose):
 
 def score(need, leaf, prose, owner, intro="", annotation=""):
     """A declaration and its own prose must support the whole operation."""
+    if need.untranslated:
+        literal = prose.replace("的", "")
+        if any(noun not in literal for noun in need.untranslated):
+            return None
     if need.verbatim:
         if not _stated_action(need, leaf, prose):
             return None
@@ -1492,6 +1601,17 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         and len(need.fields) > 1
         and re.search(r"(?i)\bas (?:the )?(?:active|current)\b|作为(?:活动|当前)", prose)
     )
+    if need.verb == "invert":
+        # A read/write flag still answers read requests. Only an explicit
+        # write in its own prose can also supply the inversion operation.
+        if leaf == "invert" and re.match(
+            r"^(?:(?:read|get) or set\b[^.]{1,48}\binvert\b|读取或设置[^。]{1,48}反相)",
+            fold(prose),
+            re.ASCII,
+        ):
+            command = "invert"
+        if command != "invert":
+            return None
     described = need.verb and need.verb != command and _described_action(need, command, prose)
     if need.verb and need.verb != command and not (binary_setting or level or destination or described):
         return None
@@ -1500,9 +1620,31 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         return None
     printed = _forms(need.fields, words_in_name(leaf))
     # "the current mode" says nothing about electrical current.
-    explanation = words(_CURRENT_ADJECTIVE.sub("", prose))
+    explanation = words(_CURRENT_ADJECTIVE.sub(_current_adjective, prose))
+    nested_save = command == "save" and _SPLIT.split(leaf, maxsplit=1)[0].casefold() == "set"
+    if (command == "invert" or nested_save) and re.search(
+        r"\b(?:no|not|never|without|except|instead|unless|cannot)\b|不|无法|除外|例外",
+        fold(prose),
+        re.ASCII,
+    ):
+        return None
+    if command == "invert":
+        directions = {"x", "y", "z", "input", "output"}
+        required = need.fields & directions
+        if required != explanation & directions or (printed & directions) - required:
+            return None
+    if nested_save:
+        # Saving a calibration coefficient is not saving a measurement.
+        target = printed - {"set", "save"}
+        if not need.simple_save or not target or not target <= need.fields & explanation:
+            return None
+        # Avoid implying that a combined save affects only one channel.
+        if (need.fields & _QUANTITIES or "current" in need.phrase) and (
+            explanation & _QUANTITIES
+        ) - need.fields:
+            return None
     if annotation:
-        explanation |= words(_CURRENT_ADJECTIVE.sub("", annotation))
+        explanation |= words(_CURRENT_ADJECTIVE.sub(_current_adjective, annotation))
     explanation = _forms(need.fields, explanation, prose)
     # Usually filler, these can be the requested object themselves. Do not
     # substitute setting up an interface for writing data through it.
@@ -1539,9 +1681,32 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         explanation |= {"degree"}
     subject = words_in_name(owner)
     qualifiers = printed - {"get", "read", "check", "is", "has", "set", "write", need.verb} - subject
-    # A threshold or calibration coefficient is not a reading of the
-    # underlying quantity. Require the extra setting to have been requested.
-    if command == "get" and need.fields & _QUANTITIES:
+    # A dimension of a subpart (e.g. a border) cannot prove a request
+    # about the entire object, even if both descriptions use the same words.
+    if (
+        command in {"get", "set"}
+        and need.fields & printed & {"width", "height"}
+        and qualifiers - need.fields - {"style"} - set(name_parts(owner)[-1:])
+    ):
+        return None
+    # Do not silently switch to a command dedicated to a group of outputs.
+    if command == need.verb == "set" and need.fields & _QUANTITIES:
+        if (
+            (qualifiers & {"all", "multiple", "two"})
+            - need.fields
+            - {quantifier for quantifier, _ in need.quantities}
+        ):
+            return None
+        # Setting a sampling rate, mode or calibration that mentions a
+        # measurement cannot establish a setter for that measurement.
+        if need.fields <= _QUANTITIES:
+            parts = _SPLIT.split(leaf)
+            end = -2 if len(parts) > 1 and words_in_name(parts[-1]) & {"value", "mv", "ma"} else -1
+            if not need.fields <= words_in_name(parts[end]):
+                return None
+    # A threshold or calibration coefficient is distinct from the underlying
+    # quantity in both directions. Require the setting to have been requested.
+    if (command == "get" or command == need.verb == "set") and need.fields & _QUANTITIES:
         settings = qualifiers & _SETTINGS
         if re.match(
             r"(?i)^(?:(?:get|read|return)s? (?:the )?|获取|读取|返回)(?:max(?:imum)?\b|min(?:imum)?\b|(?:允许的)?最[大小])",
@@ -1553,6 +1718,8 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
     # A bare request for electric current cannot be answered by the
     # "current <other property>" convention in identifiers either.
     if "current" in need.fields and "current" in printed:
+        if "当前" in prose and "current" not in explanation:
+            return None
         parts = _SPLIT.sub(" ", leaf).casefold().split()
         if "current" in parts:
             tail = words(" ".join(parts[parts.index("current") + 1 :]))
