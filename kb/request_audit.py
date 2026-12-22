@@ -180,12 +180,16 @@ def _writer(store, stack):
     db = primary(WAIT_MS)
     if db is not None:
         return db, "manifest"
+    if isinstance(store, _Session):
+        store.check_location()
     deadline = time.monotonic() + QUEUE_SECONDS
     delay = 0.005
     while True:
         # Short slices let the manifest resume accepting requests before a
         # contended queue consumes the entire acquisition budget.
         wait = min(0.125, max(0, deadline - time.monotonic()))
+        if isinstance(store, _Session):
+            store.check_location()
         try:
             queue, _ = stack.enter_context(_pending(store, create=True, timeout=wait))
             return queue, "queue"
@@ -213,6 +217,8 @@ def _commit(store, events):
     try:
         with ExitStack() as stack:
             db, target = _writer(store, stack)
+            if target == "queue" and isinstance(store, _Session):
+                store.check_location()
             acquired = time.monotonic()
             stage = target + "_insert"
             for event in events:
@@ -223,6 +229,8 @@ def _commit(store, events):
                 if result.rowcount != 1:
                     raise sqlite3.DatabaseError("Incomplete request audit")
             stage = target + "_commit"
+        if target == "queue" and isinstance(store, _Session):
+            store.check_location()
     except (sqlite3.Error, OSError) as exc:
         exc.audit_stage = getattr(exc, "audit_stage", stage)
         exc.audit_elapsed_ms = round((time.monotonic() - start) * 1000)
@@ -261,24 +269,42 @@ class _Session:
         self.stack = ExitStack()
         self.db = None
         self.identity = None
+        self.sidecars = {}
 
-    def _check(self):
+    def check_location(self):
         info = self.path.lstat()
         if not stat.S_ISREG(info.st_mode) or (
             self.identity and not os.path.samestat(self.identity, info)
         ):
             raise OSError("Audit manifest changed")
         self.identity = info
+        for path, original in self.sidecars.items():
+            if not os.path.samestat(original, path.lstat()):
+                raise OSError("Audit WAL changed")
+
+    def _pin(self):
+        # SQLite creates the sidecars on its first read. A checkpoint may
+        # legitimately truncate a WAL, never replace an open descriptor.
+        self.db.execute(f"PRAGMA busy_timeout={WAIT_MS}")
+        self.db.execute("PRAGMA user_version").fetchall()
+        if self.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+            for suffix in ("-wal", "-shm"):
+                path = self.path.with_name(self.path.name + suffix)
+                st = path.lstat()
+                if not stat.S_ISREG(st.st_mode):
+                    raise OSError("Invalid audit WAL")
+                self.sidecars[path] = st
 
     @contextmanager
     def connect(self):
         try:
-            self._check()
+            self.check_location()
             if self.db is None:
                 self.db = self.stack.enter_context(self.store.connect())
-                self._check()
+                self._pin()
+                self.check_location()
             yield self.db
-            self._check()
+            self.check_location()
         except BaseException:
             self.close()
             raise
@@ -286,6 +312,7 @@ class _Session:
     def close(self):
         self.db = None
         self.stack.close()
+        self.sidecars.clear()
 
 
 class _Group:

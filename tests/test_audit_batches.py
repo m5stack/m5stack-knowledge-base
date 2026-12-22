@@ -220,18 +220,39 @@ def test_group_reuses_idle_connection_and_fails_closed_on_swap(store, admin, mon
             with transaction(db):
                 pass
         assert len(opened) == 1
-        check = journal._Session._check
+        check = journal._Session.check_location
 
         def changed(self):
             raise OSError("Audit manifest changed")
 
-        monkeypatch.setattr(journal._Session, "_check", changed)
+        monkeypatch.setattr(journal._Session, "check_location", changed)
         assert not writer.submit("test", "read", 200, {}).result(5)
-        monkeypatch.setattr(journal._Session, "_check", check)
+        monkeypatch.setattr(journal._Session, "check_location", check)
         assert writer.submit("test", "read", 200, {}).result(5)
         assert len(opened) == 2
         assert len(events(db)) == before + 5
     assert opened == closed
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm"])
+@pytest.mark.parametrize("replace_file", [False, True])
+def test_group_rejects_replaced_journal_after_checkpoint(store, admin, suffix, replace_file):
+    with store.connect() as db, journal.group(store, 8) as writer:
+        n = len(events(db))
+        assert writer.submit("test", "read", 200, {}).result(5)
+        assert tuple(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()) == (0, 0, 0)
+        assert writer.submit("test", "read", 201, {}).result(5)
+        assert tuple(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()) == (0, 0, 0)
+        path = store.root / ("manifest.sqlite" + suffix)
+        saved = store.root / "held-journal"
+        path.rename(saved)
+        try:
+            if replace_file:
+                path.touch(mode=0o600)
+            assert not writer.submit("test", "read", 202, {}).result(5)
+        finally:
+            saved.replace(path)
+        assert len(events(db)) == n + 2
 
 
 def test_disconnect_and_shutdown_keep_admitted_rows(store, admin, monkeypatch):
