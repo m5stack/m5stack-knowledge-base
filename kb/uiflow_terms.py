@@ -24,6 +24,7 @@ _SAME = {
     "percentage": "percent",
     "character": "char",
     "bandwidth": "bw",
+    "draw": "drawing",
     "number": "num",
     "frequency": "freq",
     "address": "addr",
@@ -108,6 +109,8 @@ _GLOSS = {
     "偏移": "offset",
     "样式": "style",
     "对齐": "align",
+    "批量": "batch",
+    "绘制": "draw",
     "按下": "pressed",
     "字符": "character",
     "前导码": "preamble",
@@ -189,6 +192,8 @@ _GLOSS = {
     "模拟": "analog",
     "输入": "input",
     "输出": "output",
+    "输入值": "input value",
+    "输出值": "output value",
     "引脚": "pin",
     "管脚": "pin",
     "端口": "port",
@@ -390,6 +395,12 @@ _ADDRESS = re.compile(
     r"(?<![a-z0-9])(gpio|pin|channel|port|引脚|通道|端口)\s*[-_#:]?\s*(\d+)\b", re.ASCII
 )
 _COMMON = frozenset(("data", "current_state", "info", "device", "configuration", "each"))
+
+
+def name_parts(value):
+    """Title constituents without synonym expansion or dropping digits."""
+    value = re.sub(r"(?i)v(?=\d)", " v", value)
+    return re.findall(r"[a-z]+|\d+|\+", _SPLIT.sub(" ", value).casefold())
 
 
 def words(text):

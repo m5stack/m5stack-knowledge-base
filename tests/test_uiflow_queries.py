@@ -905,11 +905,22 @@ def test_class_in_declaration_not_in_title_or_an_unrelated_code_block(library):
     assert find(query)["results"][0]["citation"]["asset_id"] == match["asset_id"]
     assert not find("UIFlow2 RelayBus_V3 如何读取输出状态")["results"]
     assert not find(query, allowed=[match | {"indexed_revision": 3}])["results"]
-    add(
+    second = add("### RelayBus_V2.get_frequency()", family="software", subject="Second adapter")
+    assert (
+        find(query, allowed=[match, second])["results"][0]["citation"]["asset_id"] == match["asset_id"]
+    )
+    conflict = add(
+        "### RelayBus_V2.get_output()\n\nRead output voltage.",
+        family="software",
+        subject="Other adapter",
+    )
+    assert not find(query, allowed=[match, conflict])["results"]
+    duplicate = add(
         "### RelayBus_V2.get_output()\n\nRead output status.",
         family="software",
         subject="Secondary driver",
     )
+    assert not find(query, allowed=[match, duplicate])["results"]
     assert not find(query)["results"]
     assert find(query, allowed=[match])["outcome"] == "found"
 
@@ -1036,3 +1047,127 @@ def test_accessory_power_operations_do_not_become_host_controls(library):
     row = find("UIFlow2 PanelPWMUnit 如何判断电池是否正在充电")["results"][0]
     assert row["citation"]["asset_id"] == panel["asset_id"]
     assert not find("UIFlow2 PanelPWMUnit 如何关闭充电")["results"]
+
+
+def test_driver_titles_can_reorder_parts_only_when_the_page_proves_the_class(library):
+    add, find = library
+    content = (
+        "# 6Pulse Driver Unit\n\n## Pulse6DriverUnit\n\n"
+        "### Pulse6DriverUnit.get_position()\n\nGet the position."
+    )
+    refs = {"family": "unit", "subject": "6Pulse Driver Unit"}
+    doc = add(content, **refs)
+    for name in ("6Pulse Driver Unit", "Pulse6DriverUnit", "Unit 6Pulse Driver"):
+        row = find("UIFlow2 " + name + " 怎么获取位置")["results"][0]
+        assert row["citation"]["asset_id"] == doc["asset_id"]
+    for name in ("5Pulse Driver Unit", "6Pulse Driver Pro Unit", "6Pulse Driver Unit V9"):
+        assert not find("UIFlow2 " + name + " 如何查看位置")["results"], name
+    for changed in (
+        content.replace("# 6Pulse", "# 5Pulse"),
+        content.replace("## Pulse6DriverUnit", "## unrelated"),
+        content.replace("Pulse6DriverUnit", "Pulse9DriverUnit"),
+        content + "\n\n### AnotherUnit.get_position()\n\nRead it.",
+        content + "\n\n## class AnotherUnit",
+    ):
+        bad = add(changed, **refs)
+        assert not find("UIFlow2 6Pulse Driver Unit 怎么读取位置", allowed=[bad])["results"]
+
+
+def test_driver_suffix_needs_a_constructor_and_matching_product(library):
+    add, find = library
+    content = (
+        "# Relay-X Unit\n\n## class RelayUnit_M43\n\n## Constructors\n\n"
+        "### class RelayUnit_M43(i2c)\n\n## Methods\n\n### RelayUnit_M43.get_frequency()\n\nRead frequency."
+    )
+    args = {"subject": "Relay-X Unit", "family": "unit"}
+    doc = add(content, **args)
+    translated = add(
+        "# Relay-X Unit · 中文译文摘录\n\n## Constructors\n\n"
+        "### 说明 · class RelayUnit_M43(i2c)\n\n## Methods\n\n"
+        "### 说明 · RelayUnit_M43.get_frequency()\n\n获取频率。",
+        locale="zh_CN",
+        **args,
+    )
+    ask = "UIFlow2 Relay-X Unit 怎么查询频率"
+    for visible in (doc, translated):
+        row = find(ask, allowed=[visible])["results"][0]
+        assert row["citation"]["asset_id"] == visible["asset_id"]
+    for changed in (
+        content.replace("### class RelayUnit_M43(i2c)", "### initialisation"),
+        content.replace("RelayUnit_M43", "RelayV9Unit"),
+        content.replace("RelayUnit_M43", "OtherUnit_M43"),
+        content.replace("RelayUnit_M43", "RelayProUnit_M43"),
+        content + "\n\n### class RelayUnit_M53(i2c)",
+    ):
+        bad = add(changed, **args)
+        assert not find(ask, allowed=[bad])["results"]
+    for stage in ("Pro", "Lite"):
+        title = f"Relay {stage} Unit"
+        other = add(
+            content.replace("Relay-X Unit", title).replace("RelayUnit_M43", "RelayUnit"),
+            family="unit",
+            subject=title,
+        )
+        assert not find(f"UIFlow2 {title} 怎么查频率", allowed=[other])["results"]
+        assert not find("UIFlow2 Relay Unit 怎么查频率", allowed=[other])["results"]
+
+
+def test_a_published_driver_does_not_imply_another_hardware_revision(library):
+    add, find = library
+    title = "Sensor V9.0 Unit"
+    content = (
+        "# Sensor V9.0 Unit\n\n## class SensorV9Unit\n\n### class SensorV9Unit(bus)\n\n"
+        "### SensorV9Unit.get_temperature()\n\nRead temperature."
+    )
+    doc = add(content, subject=title, family="unit")
+    assert (
+        find("UIFlow2 Sensor V9.0 Unit 如何查温度")["results"][0]["citation"]["asset_id"]
+        == doc["asset_id"]
+    )
+    for name in ("Sensor V9.1 Unit", "Sensor V8 Unit", "Sensor Unit", "Sensor V9.0 Pro Unit"):
+        assert not find(f"UIFlow2 {name} 怎么查温度")["results"]
+    wrong = add(content.replace("SensorV9Unit", "SensorV8Unit"), subject=title, family="unit")
+    assert not find("UIFlow2 Sensor V9.0 Unit 怎么查温度", allowed=[wrong])["results"]
+
+
+def test_setting_a_value_is_different_from_switching_the_pin_mode(library):
+    add, find = library
+    add(
+        "### PortUnit.set_gpio_output()\n\nSet pin as output.\n\n"
+        "### PortUnit.set_gpio_output_value()\n\nSet GPIO output value.",
+        subject="Port Unit",
+        family="unit",
+    )
+    assert (
+        find("UIFlow2 Port Unit 怎么修改 GPIO 输出值")["results"][0]["heading"]
+        == "PortUnit.set_gpio_output_value()"
+    )
+
+
+def test_widget_language_aliases_require_the_ui_namespace(library):
+    add, find = library
+    page = add(
+        "### M5Canvas.begin_draw()\n\nStart batch drawing.\n\n"
+        "### M5Canvas.end_draw()\n\nFinish batch drawing.",
+        subject="M5Canvas",
+        family="m5ui",
+    )
+    for noun in ("M5Canvas", "M5UI 画布", "M5UI Canvas", "LVGL Canvas"):
+        row = find(f"UIFlow2 {noun} 如何开始批量绘制")["results"][0]
+        assert row["citation"]["asset_id"] == page["asset_id"]
+        assert row["heading"] == "M5Canvas.begin_draw()"
+    assert not find("UIFlow2 Canvas 如何开始批量绘制")["results"]
+
+
+def test_a_pin_constraint_on_a_system_api_cannot_force_generic_board_search(library):
+    add, find = library
+    add(
+        "### Stream.get_level()\n\nRead level.\n\n### Stream.set_level(n)\n\nSet the level.",
+        subject="class Stream",
+        family="system",
+    )
+    for direction, expected in (("读取", "get_level"), ("设置", "set_level")):
+        q = f"UIFlow2 class Stream 如何{direction} level"
+        assert find(q)["results"][0]["heading"].startswith("Stream." + expected)
+        for pin in ("GPIO 91", "GPIO91", "管脚 91"):
+            assert not find(q + "（" + pin + "）")["results"]
