@@ -346,6 +346,10 @@ def guide_fields(row):
         return handbook.fields(row)
     if "method_notices" in row:
         return _method_notices(row)
+    if row.get("collection") == "product-protocols" and "guide_notice" in row:
+        if row["guide_notice"] != "check_printer_commands" or row.get("review_required") is not True:
+            raise Failure("invalid_response")
+        return {"guide_notice": "check_printer_commands", "review_required": True}
     if row.get("collection") == "products-docs" and "guide_notice" in row:
         if row["guide_notice"] != "wrong_link":
             raise Failure("invalid_response")

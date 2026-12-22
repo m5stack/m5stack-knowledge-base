@@ -16,7 +16,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 REASONS = frozenset({"wrong_product", "wrong_title", "wrong_example", "claim_conflict"})
-MANUAL = frozenset({"check_title", "check_claim"})
+MANUAL = frozenset({"check_title", "check_claim", "check_uart_pins", "check_printer_commands"})
 HIDE_ALIASES = frozenset({"check_revision", "check_title"})
 NOTICES = MANUAL | {"wrong_link", "check_revision", "check_identifier"}
 
@@ -101,6 +101,16 @@ class GuideReview:
         if self.decisions is None:
             return asset
         path = asset.get("path", "")
+        # One Markdown file can appear as a public tutorial and as a verified
+        # product protocol. Carry a command warning only for the same bytes.
+        if (
+            asset.get("collection") == "product-protocols"
+            and asset.get("source") == "product-media"
+            and path.startswith("static/zh_CN/protocol/")
+            and self.reason(path.removeprefix("static/"), asset.get("sha256"))
+            == "check_printer_commands"
+        ):
+            return dict(asset, guide_notice="check_printer_commands", review_required=True)
         if asset.get("collection") == "products-docs" and path.startswith("static/zh_CN/"):
             # A link to the wrong tutorial is not a defect in product facts.
             if self.reason(path, asset.get("sha256")) == "wrong_link":

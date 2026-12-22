@@ -262,6 +262,8 @@ uv run kb query --lan-readonly 'K033-C 通信协议附件' --mcp |
 
 教程目录中的 `held_for_review` 只计暂缓提供的来源。文件出现 `guide_review` 时，不得用标题推断操作步骤。`guide_notice` 会标记需核对的链接、版次或局部信息。遇到 `check_title`、`check_claim` 时，请查其他可靠来源。不同语言文件应逐一核对型号。
 
+`check_uart_pins` 表示资料间的 UART 引脚方向不一致。`check_printer_commands` 提醒核对打印指令、功能名称和行距参数。两类教程只供主动查阅。相同原文的产品协议也会带打印指令提醒。查询命中协议的指令表时，即使 `limit=1`，服务也会在本版原文中查找同名异码的行，并用 `ambiguous` 提醒。
+
 标准输出为一个 JSON 对象。查看 `content.outcome` 和 `files.outcome` 了解各自的结果。只返回文件时省略 `content`，只返回内容时省略 `files`。总数 `total` 大于返回条数时会显示 `truncated: true`，可以增大显示上限或缩小范围。即使只显示一条，也要先检查是否有冲突或歧义。
 
 | 状态 | 如何使用 |

@@ -96,7 +96,16 @@ def test_review_covers_search_read_and_download(live, store, monkeypatch, tmp_pa
 
 
 @pytest.mark.parametrize(
-    "reason", ["wrong_link", "check_revision", "check_identifier", "check_title", "check_claim"]
+    "reason",
+    [
+        "wrong_link",
+        "check_revision",
+        "check_identifier",
+        "check_title",
+        "check_claim",
+        "check_uart_pins",
+        "check_printer_commands",
+    ],
 )
 def test_link_warning_is_kept_in_results_reads_and_file_records(live, store, reason):  # noqa: F811
     args = {"collections": [CENTER], "filters": {"path": GUIDE}}
@@ -110,7 +119,7 @@ def test_link_warning_is_kept_in_results_reads_and_file_records(live, store, rea
         for name in ("search", "find_files"):
             auto = tool(h, name, collections=[CENTER], q="Magnolia Arduino 快速上手教程")
             examples = [r.get("citation", r)["asset_id"] for r in auto["results"]]
-            if reason in {"check_title", "check_claim"}:
+            if reason in {"check_title", "check_claim", "check_uart_pins", "check_printer_commands"}:
                 assert c["asset_id"] not in examples
             elif reason == "wrong_link":
                 assert c["asset_id"] in examples

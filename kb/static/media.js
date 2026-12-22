@@ -62,6 +62,8 @@ export function guideNotice(item) {
     case 'check_identifier': return '文档中的型号标识不完整，请对照产品页确认完整 SKU。';
     case 'check_title': return '标题和链接指向其他产品，不能据此判断示例适用型号。请查同主题的其他语言版本。';
     case 'check_claim': return '个别说明与产品页有出入，文内链接也需核对。请按正确型号的规格表确认功能。';
+    case 'check_uart_pins': return 'Chain 示例与硬件资料对 GPIO47、GPIO48 的收发方向标注不一致。请核对实际端口、板卡原理图及 TX、RX 方向，再接线或运行示例。';
+    case 'check_printer_commands': return '打印位置与二维码纠错指令混用了同一功能名。行距上限与单字节参数的说明也有出入。请对照原厂指令手册，勿按示例直接下发。';
     default: return '';
   }
 }

@@ -21,7 +21,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 
 ## 查内网文档和产品教程
 
-`guide_review` 仅为目录记录，不可作操作依据。见到 `guide_notice` 时，按提示检查标题、版次、SKU、功能和链接。`check_title` 和 `check_claim` 只能作为待核线索。核对产品与版次后再引用其他语言的资料。
+`guide_review` 仅为目录记录，不可作操作依据。见到 `guide_notice` 时，按提示检查标题、版次、SKU、功能和链接。`check_title` 和 `check_claim` 只能作为待核线索。遇到 `check_uart_pins` 时核对原理图和 TX、RX 方向。遇到 `check_printer_commands` 时核对打印位置、二维码纠错和行距参数，勿直接下发指令。核对产品与版次后再引用其他语言的资料。
 
 1. 问公司服务、AI 工具、账号申请、客户端配置、培训或使用步骤时，用 `{"q":"如何申请 API Key","collections":["internal-docs"],"retrieval":"local","context_chars":2400,"limit":3}`，将问题改为用户原话。没有正文权限时去掉 `context_chars`。不可用内部资料回答无关的产品问题。
 2. 查看文档中心的当前版本、数量和分类用 `{"mode":"catalog","collections":["internal-docs"]}`。查看目录摘要用 `{"collections":["internal-docs"],"filters":{"source":"internal-docs"},"limit":100}`。超过 100 项按实际栏目筛选。产品操作教程另选 `docs-center`，例如 `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}`。

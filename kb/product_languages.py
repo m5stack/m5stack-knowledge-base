@@ -246,7 +246,7 @@ def _command(row):
     values = parsers.reference_cells(row.get("snippet", ""))
     if len(labels) != len(values) or row.get("table_skus"):
         return None
-    for function, command in (("function", "command"), ("機能", "コマンド")):
+    for function, command in (("function", "command"), ("機能", "コマンド"), ("功能", "指令字节串")):
         if labels.count(function) == labels.count(command) == 1:
             name, value = values[labels.index(function)], values[labels.index(command)]
             if name and value:
@@ -279,6 +279,25 @@ def _other_command(db, first, supports):
         if (pair := _command(other)) and pair[0] == printed[0] and pair[1] != printed[1]:
             return sorted((number, line))
     return None
+
+
+def protocol_command(db, result, supports):
+    """A command table may have moved from a product translation into its own protocol."""
+    first = result["results"][0]
+    candidate = {**first, "citation": dict(first["citation"])}
+    _table_context(db, candidate)
+    if not _command(candidate):
+        return
+    first.update(candidate)
+    if lines := _other_command(db, first, supports):
+        first["review_required"] = True
+        result.update(
+            outcome="ambiguous",
+            clarification=(
+                f"本版协议第 {lines[0]} 行和第 {lines[1]} 行对同名功能列出了不同指令。"
+                "请核对章节、参数说明和原厂手册，勿直接下发。"
+            ),
+        )
 
 
 def search(db, assets, q, limit):

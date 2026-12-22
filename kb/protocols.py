@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from . import catalog, identity, knowledge, parsers, titles
+from . import catalog, identity, knowledge, parsers, product_languages, titles
 from .parsers_facts import fold
 
 _FLAGS = re.IGNORECASE | re.ASCII
@@ -622,4 +622,5 @@ def search(db, rows, body):
             break
     if hits:
         result.update(results=hits, outcome="found", total=total)
+        product_languages.protocol_command(db, result, supports)
     return result

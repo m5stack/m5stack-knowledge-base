@@ -85,6 +85,8 @@ python -m kb.cli verify
 |---|---|
 | `wrong_product`、`wrong_example`、`wrong_title`、`claim_conflict` | `guide_review` 标明原因，仅保留目录记录。拒绝原件和直达正文，旧修订也逐一核对 |
 | `check_title`、`check_claim` | 目录可查、指定路径可读，附 `guide_notice`。不自动推荐作为问题答案 |
+| `check_uart_pins` | 资料对同一端口的 TX、RX 描述有差异，请先确认原理图和板卡版次 |
+| `check_printer_commands` | 打印位置、二维码纠错和行距的说明需核对手册。若同一份原文也作为产品协议提供，按路径和摘要同时标明风险 |
 | `check_revision`、`check_identifier`、`wrong_link` | 展示原文并提示核对版次、完整编码或链接。疑似错误的标题或版次不再提供目录别名 |
 | `approved` | 仅放行核实过的同路径同摘要版本 |
 

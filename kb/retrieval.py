@@ -100,6 +100,8 @@ def enrich(db, user, citation, asset, *, store=None, point=None):
             citation["zh_reference"] = zh
     elif asset.get("guide_notice"):
         citation["guide_notice"] = asset["guide_notice"]
+        if asset.get("review_required"):
+            citation["review_required"] = True
     if show_path:
         if asset["collection"] == "uiflow2-docs":
             citation["path"] = asset["path"]
@@ -504,6 +506,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                     result["retrieval"] = semantic.local(body.retrieval, "product_page")
                 else:
                     semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
+            if (
+                not protocol
+                and result["outcome"] == "found"
+                and result["results"]
+                and result["results"][0]["citation"]["collection"] == media.PROTOCOLS
+            ):
+                product_languages.protocol_command(idx, result, lambda *_: True)
             terms = context.get("related_terms", body.q or body.attribute)
             titles.score(idx, terms, result["results"], knowledge._tokens)
             if result.get("identification"):
@@ -536,7 +545,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             verify_index_source(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
-        if cite.get("method_notices"):
+        if cite.get("method_notices") or (cite.get("guide_notice") and cite.get("review_required")):
             row["review_required"] = True
         dimensions.annotate(store, db, user, cite, asset, body.q)
         if (

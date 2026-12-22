@@ -58,7 +58,7 @@
 
 用同一个 `search` 查看 `{"mode":"catalog","collections":["product-languages"]}`，再试 `{"q":"U153 英文和日文产品页"}` 或 `{"q":"K128 英文产品页 Flash"}`。需要核对中文产品页时，还需 `products-docs` 的正文权限。
 
-保留 `review_required` 和 `citation.language_notices`。当 `outcome` 为 `ambiguous`，先读 `clarification`。若列出 `candidate_products`，按用户指定的产品全名填入 `filters.product` 重查。同名指令的编码不同时，核对章节和行号。例如要查 K118 设置组，可问 `K118 英文产品页 "Setting" "Set Print Position"`。
+保留 `review_required` 和 `citation.language_notices`。当 `outcome` 为 `ambiguous`，先读 `clarification`。若列出 `candidate_products`，按用户指定的产品全名填入 `filters.product` 重查。同名指令的编码不同时，核对章节和行号。产品页引用独立协议时，改查 `K118 UART 协议 Set Print Position` 并复核手册。
 
 可用时，将 `citation.zh_reference` 中的 `doc_id`、`asset_id` 和 `revision` 放入 `search` 的 `read`，核对返回的 SHA-256。它定位到中文页开头，规格须另查准确字段。各语言须分别引用行号。`reference_match` 为 `catalog` 或 `candidate` 时显示首段，`passage` 表示有原文关键词命中。
 
@@ -229,7 +229,7 @@ codex mcp add m5kb --url "$BASE_URL/mcp" --bearer-token-env-var M5KB_BEARER
 
 ## 从文档中心查服务和教程
 
-产品教程里，`guide_review` 表示只保留目录记录。不要据此推断接线或运行代码。有 `guide_notice` 时，按提示核对标题、版次、SKU、声明和文内链接。`check_title` 和 `check_claim` 只供主动查阅，需另找依据。不同语言的相同路径也可能对应不同内容。核对产品和完整版本后，引用实际使用的语言和行号。
+产品教程里，`guide_review` 表示只保留目录记录。不要据此推断接线或运行代码。有 `guide_notice` 时，按提示核对标题、版次、SKU、声明和文内链接。`check_title` 和 `check_claim` 只供主动查阅，需另找依据。遇到 `check_uart_pins` 时核对原理图和 TX、RX 方向。遇到 `check_printer_commands` 时核对打印位置、二维码纠错和行距参数，勿直接下发指令。不同语言的相同路径也可能对应不同内容。核对产品和完整版本后，引用实际使用的语言和行号。
 
 打开 `/#center` 可查看内网服务和工具说明。对需要内网资料的 Agent，限定 `internal-docs` 可以防止同名的产品教程参与。只查工具和步骤时，建议用下面第一条。需要核对同步情况时看第二条的 `catalog`。第三条列出已授权目录的标题和摘要，最多取 100 项。更多内容可用实际的 `filters.family` 细分。
 
