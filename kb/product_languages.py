@@ -188,7 +188,7 @@ def _field_order(text):
 def _table_context(db, row):
     """Attach complete printed labels from this revision without selecting a column."""
     value = row.get("snippet", "").strip()
-    if not value.startswith("|") or value.count("|") < 3:
+    if not value.startswith("|") or value.count("|") < 2:
         return
     cite = row["citation"]
     sid, line = cite["asset_id"], cite["line_start"]
@@ -197,18 +197,14 @@ def _table_context(db, row):
     info = db.execute(
         "SELECT header_line FROM table_headers WHERE asset_id=? AND line=?", (sid, line)
     ).fetchone()
+    # Missing associations include malformed first rows and successive
+    # incomplete rows. The separator is not itself an indexed passage.
+    # Never guess a header from an earlier table or a pipe expression.
+    row["table_notice"] = "verify_columns"
     if not info:
-        # A malformed row has no entry. Do not call a header, fenced code
-        # or an unrelated pipe expression a verified table.
-        if db.execute(
-            "SELECT 1 FROM table_headers WHERE asset_id=? AND line=? AND header_line<?",
-            (sid, line - 1, line - 1),
-        ).fetchone():
-            row["table_notice"] = "verify_columns"
         return
     header = info[0]
     first = header + 2
-    row["table_notice"] = "verify_columns"
     if first > line:
         return
     chunks = {}

@@ -269,6 +269,13 @@ def test_localized_columns_pin_the_printed_sku_row_and_reject_ambiguous_shapes(
         "| Property | Sample | Sample |\n"
         "| -- | -- | -- |\n"
         "| Ambiguous | left | right |\n"
+        "\n## Incomplete tables\n\n"
+        "| Property | Sample One | Sample Two |\n"
+        "| -- | -- | -- |\n"
+        "| Indicator | VCC |\n"
+        "| Warning | 1 | 2 | 3 |\n"
+        "| Separator | left \\| middle | right |\n"
+        "| Duplicate | **first** | second |\n"
     )
     _put(docs, EN, BODY + extra)
     folder, pin = revision(docs, tmp_path)
@@ -307,10 +314,13 @@ def test_localized_columns_pin_the_printed_sku_row_and_reject_ambiguous_shapes(
                 query.evidence(row | invalid)
         with pytest.raises(query.Failure):
             query.evidence(row | {"citation": row["citation"] | {"sku_line": citation["line_start"]}})
-        for term in ("Unknown", "Ambiguous"):
+        for term in ("Unknown", "Ambiguous", "Indicator", "Warning", "Separator"):
             entry = ask(client, q=f"Q7 英文产品页 {term}")["results"][0]
             assert query.evidence(entry)["table_notice"] == "verify_columns"
             assert not {"table_skus", "table_header"}.intersection(entry)
+        clean = query.evidence(ask(client, q="Q7 英文产品页 Duplicate")["results"][0])
+        assert clean["snippet"] == "| Duplicate | first | second |"
+        assert clean["table_header"] == "| Property | Sample One | Sample Two |"
 
 
 def test_conflicts_scopes_and_unknown_edition_are_not_ignored(live, key, store):

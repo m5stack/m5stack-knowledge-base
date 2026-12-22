@@ -26,6 +26,8 @@
 
 规格表中的列可能重名。例如 CoreS3 的英文对比表中有两列都写着 CoreS3，下一行分别标明 K128 和 K128-V1B。核对时将 `table_header`、可选的 `table_skus` 和 `snippet` 一起阅读。对应原件的行号分别在 `citation.header_line`、`citation.sku_line` 和 `citation.line_start`。网页可按 SKU 分行展示，展开「查看原文节选」可对照印刷顺序。看到 `table_notice=verify_columns` 或缺少列名时，请回读原表，不要按某一列猜测规格。
 
+表格节选沿用检索正文的格式处理。链接保留文字，换行标记转成分隔符，图片引用或格式符号可能被省略。要核实图片、脚注或 Markdown 标记，请用引用中的修订号回读正文。
+
 ### 核对中文页
 
 有中文产品页正文权限且版本核对通过时，结果提供「核对中文页」。Agent 可从 `citation.zh_reference` 取 `doc_id`、`asset_id`、`revision`，放入 `search` 的 `read` 对象。从第 1 行回读，核对返回的 `citation.sha256` 和 `source_rev`。入口指向产品页开头，具体规格须再定位到对应字段。各语言的行号通常不同。
