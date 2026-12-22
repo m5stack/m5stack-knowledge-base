@@ -50,7 +50,15 @@ def prepare(store):
                 "| Device | Sample | Sample |\n"
                 "| -- | -- | -- |\n"
                 "| SKU | T901 | T902 |\n"
-                "| Sensor | Yes | No |"
+                "| Sensor | Yes | No |\n\n"
+                "## Prepare\n\n"
+                "| Function | Command |\n"
+                "| -- | -- |\n"
+                "| Set Offset | 0x10 |\n\n"
+                "## Execute\n\n"
+                "| Function | Command |\n"
+                "| -- | -- |\n"
+                "| Set Offset | 0x11 |"
                 if loc == "en"
                 else "入力電圧については [REDACTED] を参照してください。"
             )
@@ -228,6 +236,20 @@ def visit(browser, origin, width, output):
         articles.locator(".edition-source summary").click()
         expect(articles.locator(".edition-source")).to_contain_text("| SKU | T901 | T902 |")
         capture("sku-table")
+        q.fill("T901 英文产品页 Set Offset")
+        q.press("Enter")
+        expect(articles).to_have_count(2)
+        warning = area.get_by_text("指令内容不同", exact=False)
+        expect(warning).to_be_visible()
+        expect(choice).to_have_count(0)
+        capture("different-commands")
+        q.fill('T901 英文产品页 "Prepare" "Set Offset"')
+        q.press("Enter")
+        expect(articles).to_have_count(1)
+        expect(articles).to_contain_text("0x10")
+        expect(articles).not_to_contain_text("0x11")
+        expect(warning).to_have_count(0)
+        capture("qualified-command")
         assert not external and not errors, (external, errors)
 
 
