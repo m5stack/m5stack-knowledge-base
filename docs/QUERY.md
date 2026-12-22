@@ -215,6 +215,12 @@ uv run kb query --lan-readonly 'K033-C 通信协议附件' --mcp |
 
 若有 `citation.dimension_drawing`，`line` 是同一篇产品页引用图纸的行，其他字段定位已核对的图纸原件。在网页上点“核对尺寸图”。Agent 可用 `asset_id` 读取详情并核对 `source_citation`，下载后核对 `sha256`。图纸链接与表格行分开引用。没有权限或图纸已变更时，不能沿用旧的核对意见。
 
+### 核对来自其他语言产品页的附件
+
+在同一个入口问「U153 的 I2C 时序图」或「K144 包装图」。`match_scope=timing_diagram` 的 PDF 可按物理页读图和文字。`match_scope=packaging_reference` 只供核对包装外观，不能用来确定当前标配。优先看核验后的文件类型，原始链接的扩展名可能有误。
+
+有权阅读产品页时，`source_reference` 可显示引用页的语种、版本、行列和摘要。它是出处记录，不能作为 `source_citation` 传给正文回读，文件自身仍可按授权和修订取件。目录、详情、下载和原页导出的客户端会保留已核准的出处。不要把引用页的语言当作 PDF 内文语言。
+
 ### 按用途找图片
 
 可以试试 `AtomS3 IMU 三轴方向图`、`AtomS3 下载模式动图`、`StamPLC 低电平接线图`、`A177 第十四张装配图`。序号按原文中符合条件的图片排序，和实际安装步骤编号可能不同。`media.reviewed_caption` 来自与原件摘要绑定的逐项复核。`shared_dimension_bytes=true` 说明其他产品也引用了同一张尺寸图。核对图上标注的部件和产品规格表，再报告整机尺寸。

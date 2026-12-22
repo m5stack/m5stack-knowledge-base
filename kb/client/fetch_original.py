@@ -233,6 +233,59 @@ def design_fields(row):
     return {"shared_design_bytes": True}
 
 
+def language_fields(row):
+    """A localized product-page position is metadata, never a download or text target."""
+    scope = row.get("match_scope")
+    if scope not in ("packaging_reference", "timing_diagram"):
+        if "source_reference" in row:
+            raise Failure("invalid_response")
+        return {}
+    photo = scope == "packaging_reference"
+    if (
+        row.get("collection") != ("product-images" if photo else "product-pdfs")
+        or row.get("role") != ("gallery" if photo else "other")
+        or row.get("source") != "product-media"
+        or not isinstance(row.get("media"), dict)
+        or row["media"].get("role") != row["role"]
+        or "context" in row["media"]
+        or {"source_citation", "source_citations", "protocol_origin"} & row.keys()
+    ):
+        raise Failure("invalid_response")
+    result = {"match_scope": scope}
+    if photo:
+        result["review_required"] = True
+    if "source_reference" not in row:
+        return result
+    ref = row["source_reference"]
+    required = {"repo", "source_rev", "locale", "sha256", "line", "column", "line_sha256"}
+    if (
+        not isinstance(ref, dict)
+        or not required <= ref.keys() <= required | {"path_in_repo"}
+        or "source_unavailable" in row
+        or ref["repo"] != "nuxt-m5-docs"
+        or ref["locale"] != ("en" if photo else "ja")
+        or not isinstance(ref["source_rev"], str)
+        or not re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", ref["source_rev"])
+        or ref["source_rev"] != row.get("source_rev")
+        or not all(isinstance(ref[k], str) and SHA.fullmatch(ref[k]) for k in ("sha256", "line_sha256"))
+        or not all(type(ref[k]) is int and 1 <= ref[k] <= 16777216 for k in ("line", "column"))
+    ):
+        raise Failure("invalid_response")
+    if "path_in_repo" in ref:
+        path = ref["path_in_repo"]
+        if (
+            not isinstance(path, str)
+            or not path.startswith(f"static/{ref['locale']}/")
+            or not path.endswith(".md")
+            or len(path) > 1024
+            or not path.isprintable()
+            or "\\" in path
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+        ):
+            raise Failure("invalid_response")
+    return {**result, "source_reference": ref}
+
+
 def _method_notices(row):
     items = row["method_notices"]
     sha = row.get("sha256")
@@ -577,6 +630,7 @@ def file_results(body):
         ):
             raise Failure("invalid_response")
         item.update(guide_fields(row), **distribution(row), **design_fields(row))
+        item.update(language_fields(row))
         if "pdf_preview" in row:
             from .preview import available
 
@@ -647,6 +701,8 @@ def original(http, mcp, identifier, sha):
         raise Failure("identity_mismatch")
     distribution(asset)
     design_fields(asset)
+    language_fields(asset)
+    guide_fields(asset)
     if asset["availability"] != "available" or "source_review" in asset:
         raise Failure("not_available")
     if asset["sha256"] != sha:
@@ -665,6 +721,7 @@ def deliver(http, asset, output):
         "outcome": "verified",
         **{k: asset[k] for k in ("asset_id", "sha256", "size_bytes")},
         **guide_fields(asset),
+        **language_fields(asset),
         **design_fields(asset),
         **distribution(asset),
     }

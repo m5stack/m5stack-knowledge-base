@@ -75,6 +75,23 @@ export function uiFlowLabel(asset) {
   return '';
 }
 
+export function attachmentLabel(asset) {
+  if (asset?.match_scope === 'packaging_reference') return '包装外观参考';
+  if (asset?.match_scope === 'timing_diagram') return '通信时序图';
+  return '';
+}
+
+export function attachmentNote(asset) {
+  const label = attachmentLabel(asset);
+  if (!label) return '';
+  const ref = asset.source_reference;
+  const page = ref?.locale === 'ja' ? '日文产品页' : ref?.locale === 'en' ? '英文产品页' : '';
+  const location = page && positive(ref.line) ? `${page}第 ${ref.line} 行引用。` : '';
+  const warning = asset.match_scope === 'packaging_reference'
+    ? '仅供核对包装外观，不能据此判断当前标配。' : '请按型号和版本核对时序。';
+  return location + warning;
+}
+
 export function contextLabel(media) {
   switch (media?.context) {
     case 'comparison': return '产品对比图';
@@ -163,13 +180,14 @@ export function previewImage(pin) {
   if (!canPreviewImage(pin)) return;
   const { panel, content, signal } = dialog('预览图片', 'picture-viewer');
   const message = status();
-  const role = pin.media.reviewed_caption || contextLabel(pin.media) ||
+  const role = attachmentLabel(pin) || pin.media.reviewed_caption || contextLabel(pin.media) ||
     (Object.hasOwn(mediaRoles, pin.media.role) ? mediaRoles[pin.media.role] : '附图');
   const name = el('h3', '', pin.product ? compact([pin.product, role]) : pin.filename);
   name.title = pin.filename;
   const caption = el('div', 'media-caption', name,
     el('p', 'sub', compact([pin.sku, mediaSummary(pin), bytes(pin.size_bytes), `修订 ${pin.revision}`])),
-    versionNote(pin.media), designNotice(pin) && el('p', 'media-note', designNotice(pin)));
+    versionNote(pin.media), attachmentNote(pin) && el('p', 'media-note', attachmentNote(pin)),
+    designNotice(pin) && el('p', 'media-note', designNotice(pin)));
   const img = el('img');
   img.alt = compact([name.textContent, pin.media.label || pin.media.filename || pin.filename]);
   img.draggable = false;

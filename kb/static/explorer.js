@@ -3,7 +3,7 @@ import { api, button, bytes, canReadFile, canReadText, collectionName, compact, 
 import { writable } from './access.js';
 import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
-import { canPreviewImage, contextLabel, contextNote, designNotice, distributionNotice, guideNotice, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
+import { attachmentLabel, attachmentNote, canPreviewImage, contextLabel, contextNote, designNotice, distributionNotice, guideNotice, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
 import { evidence, readText, relatedPassage } from './evidence.js';
 import { canPreviewPdf } from './pdf-preview.js';
 import { readPdf } from './pdf.js';
@@ -162,10 +162,10 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const center = isPage(asset);
   const owner = asset.protocol_origin || asset;
   const subject = center ? asset.title : compact([asset.subject || owner.product, owner.sku]);
-  const target = centerLabel(asset) || uiFlowLabel(asset) || asset.media?.reviewed_caption || (asset.protocol_origin && '协议页引用的附件')
+  const target = centerLabel(asset) || uiFlowLabel(asset) || attachmentLabel(asset) || asset.media?.reviewed_caption || (asset.protocol_origin && '协议页引用的附件')
     || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)]);
   const warning = sourceReview(asset) || guideNotice(asset) || distributionNotice(asset) || designNotice(asset)
-    || (asset.protocol_origin && '请核对协议中的模块、型号和固件版本。') || contextNote(asset.media);
+    || attachmentNote(asset) || (asset.protocol_origin && '请核对协议中的模块、型号和固件版本。') || contextNote(asset.media);
   const hardware = asset.hardware_version ? '硬件 ' + asset.hardware_version : '';
   const version = asset.version ? '资料 ' + asset.version : '';
   const revision = asset.commit || (center && asset.source_rev);

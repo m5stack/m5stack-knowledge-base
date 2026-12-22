@@ -6,7 +6,7 @@ import { canEdit } from './access.js';
 import { readText } from './evidence.js';
 import { canPreviewPdf } from './pdf-preview.js';
 import { readPdf } from './pdf.js';
-import { canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
+import { attachmentLabel, attachmentNote, canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
   contextLabel, designNotice, distributionNotice, guideNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
 import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, onlinePage } from './center.js';
 
@@ -194,7 +194,7 @@ export function openAsset(id, navigate, selection, expected) {
       const meta = info([
         ['文档标题', center || uiFlow || asset.collection === 'product-protocols' ? asset.title : ''],
         ['所属集合', collectionName(asset.collection)], ['相对路径', asset.path],
-        ['资料类型', centerLabel(asset) || uiFlowLabel(asset) || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)])],
+        ['资料类型', centerLabel(asset) || uiFlowLabel(asset) || attachmentLabel(asset) || contextLabel(asset.media) || compact([kindName(asset.kind), roleName(asset.role)])],
         [linked ? '引用产品' : '适用对象', compact([asset.subject, asset.product !== asset.subject && asset.product || '', asset.sku])],
         ['来源文件名', media && media.filename !== asset.filename ? media.filename : null],
         ['原文标签', media?.label && ![asset.filename, media.filename].includes(media.label) ? media.label : null],
@@ -205,6 +205,10 @@ export function openAsset(id, navigate, selection, expected) {
         ['来源', center ? '' : asset.source === 'upload' ? '授权上传' : linked ? '产品文档同步' : asset.source],
         ['快照', asset.source_rev !== asset.commit && asset.source_rev || ''],
         ['引用页快照', asset.source_citation?.source_rev !== asset.source_rev ? asset.source_citation?.source_rev : null],
+        ['引用位置', asset.source_reference && compact([asset.source_reference.path_in_repo,
+          `第 ${asset.source_reference.line} 行，第 ${asset.source_reference.column} 列`])],
+        ['引用页 SHA-256', asset.source_reference && el('code', '', asset.source_reference.sha256)],
+        ['引用行 SHA-256', asset.source_reference && el('code', '', asset.source_reference.line_sha256)],
         ['出处', shared ? null : asset.evidence_line && compact([collectionName(asset.evidence_collection),
           asset.evidence_path, '第 ' + asset.evidence_line + ' 行'])],
         ['仓库', asset.repo], ['提交', asset.commit], ['仓库内路径', asset.path_in_repo],
@@ -271,8 +275,9 @@ export function openAsset(id, navigate, selection, expected) {
       content.replaceChildren(
         el('div', 'object-heading', icon(iconFor(asset)), el('h3', '', asset.filename), !redacted && stateLabel(asset)),
         media ? el('div', 'media-facts', el('strong', '', mediaSummary(asset)),
-          el('span', '', compact([contextLabel(media) || roleName(media.role), bytes(asset.size_bytes), `修订 ${asset.revision}`]))) : '',
+          el('span', '', compact([attachmentLabel(asset) || contextLabel(media) || roleName(media.role), bytes(asset.size_bytes), `修订 ${asset.revision}`]))) : '',
         versionNote(media),
+        attachmentNote(asset) && el('p', 'media-note', attachmentNote(asset)),
         distributionNotice(asset) && el('p', 'media-note', distributionNotice(asset)),
         designNotice(asset) && el('p', 'media-note', designNotice(asset)),
         guideNotice(asset) && el('p', 'media-note', guideNotice(asset)),

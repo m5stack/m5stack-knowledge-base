@@ -413,6 +413,8 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None, evi
         item["media"] = {k: v for k, v in media.items() if k not in {"text_sha256", "link_sha256"}}
         if proof := item["media"].pop("language_proof", None):
             item["match_scope"] = proof["purpose"]
+            if proof["purpose"] == "packaging_reference":
+                item["review_required"] = True
             if "products-docs" in user.allowed("text.read") and (
                 not evidence_collections or "products-docs" in evidence_collections
             ):

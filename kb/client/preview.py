@@ -4,7 +4,17 @@ import os
 import re
 
 from ..page_image import MAX_EDGE, MAX_FRAME, valid_frame
-from .fetch_original import FILES, ID, SHA, Failure, checked, guard_output, original, save
+from .fetch_original import (
+    FILES,
+    ID,
+    SHA,
+    Failure,
+    checked,
+    guard_output,
+    language_fields,
+    original,
+    save,
+)
 
 
 def _number(header, cap):
@@ -98,6 +108,7 @@ def image(http, asset, page, output):
             "width": width,
             "height": height,
             "format": "webp",
+            **language_fields(asset),
         }
         guard_output(http, result)
         save(
