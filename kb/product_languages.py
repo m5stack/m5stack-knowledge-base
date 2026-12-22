@@ -33,6 +33,13 @@ _EDITION = re.compile(
 _QUOTED = re.compile(r'"[^"]+"|“[^”]+”|「[^」]+」')
 _QUOTE_CHARS = '"“”「」'
 _PAIR = re.compile(r"和|与|及|と|、|/|and", _FLAGS)
+_FIELD_QUESTION = re.compile(
+    r"(?:(?:(?:写|标注|注明|列出)的|的值)\s*)?(?:具体)?"
+    r"(?:是多少|是什么|有哪些|有多少|是啥)(?:呢)?[?？。!！]*$"
+)
+_FIELD_INTRO = re.compile(
+    r"^(?:(?:请问|帮我查|查看|查询|查找|请|(?:里|中|上)?的|(?:里|中|上|の)(?=[a-z0-9\s]|$))\s*)+"
+)
 
 
 def requested(allowed, body):
@@ -101,7 +108,7 @@ def chinese_page(db, user, asset):
     )
 
 
-def _target(assets, q):
+def _target(assets, q, *, field_question=False):
     """Resolve visible names as a conjunction. Never drop an unknown revision or qualifier."""
     if not q:
         return assets, ""
@@ -134,8 +141,13 @@ def _target(assets, q):
     if spans:
         rest = catalog._BRAND.sub(" ", rest)
         rest = re.sub(r"\bsku\s*[:：]?", " ", rest, flags=_FLAGS)
-    rest = _ACTION.sub(" ", rest).strip(" \t\r\n，。！？:：、?.!")
-    rest = re.sub(r"^(?:里|中)?的|^(?:里|中|の)(?=\s|$)", "", rest).strip()
+    if field_question:
+        # Discard only the introduction. Words such as "of" in a printed
+        # English field and the first character of 中心周波数 are significant.
+        rest = _FIELD_INTRO.sub("", rest.strip())
+    else:
+        rest = _ACTION.sub(" ", rest).strip(" \t\r\n，。！？:：、?.!")
+        rest = re.sub(r"^(?:里|中)?的|^(?:里|中|の)(?=\s|$)", "", rest).strip()
     if _EDITION.search(rest):
         return [], ""
     return assets, " ".join([rest, *phrases]).strip()
@@ -169,9 +181,32 @@ def _support(text):
     return accepts
 
 
+def _field_label(text):
+    return fold(" ".join(text.strip(_QUOTE_CHARS).split()))
+
+
+def _printed_field(db, text):
+    """Require a whole label and a data row bound to a header in this revision."""
+    label = _field_label(text)
+
+    def accepts(row, owner):
+        cells = parsers.reference_cells(row["snippet"].strip())
+        if len(cells) < 2 or not cells[1] or fold(cells[0]) != label:
+            return False
+        return (
+            db.execute(
+                "SELECT 1 FROM table_headers WHERE asset_id=? AND line=?",
+                (row["asset_id"], row["line_start"]),
+            ).fetchone()
+            is not None
+        )
+
+    return accepts
+
+
 def _field_order(text):
     """Prefer a printed field over prose about the field. Keep its original BM25 score."""
-    label = fold(" ".join(text.strip(_QUOTE_CHARS).split()))
+    label = _field_label(text)
 
     def order(row):
         content = row["snippet"].strip()
@@ -302,9 +337,14 @@ def protocol_command(db, result, supports):
 
 def search(db, assets, q, limit):
     """Search only the authorized posting list. Do not promote translations to facts."""
-    scope, rest = _target(assets, q)
+    # Match before quoted phrases are moved to the end by _target. Removing
+    # a question ending is safe only for a whole field on a resolved product.
+    ending = _FIELD_QUESTION.search(q)
+    if ending:
+        q = q[: ending.start()].rstrip()
+    scope, rest = _target(assets, q, field_question=bool(ending))
     missing = {"results": [], "total": 0, "outcome": "insufficient_evidence"}
-    if not scope:
+    if not scope or (ending and not rest):
         return missing
     if rest:
         supports = _support(rest)
@@ -321,13 +361,15 @@ def search(db, assets, q, limit):
     # Offer an introduction for each visible owner, never a guessed spec.
     if ambiguous:
         rest, supports = "", None
+    elif ending and len(owners) != 1:
+        return missing
     items, count = knowledge._passages(
         db,
         {a["asset_id"]: a for a in scope},
         rest,
         limit,
         only_first=not rest,
-        support=supports,
+        support=_printed_field(db, rest) if ending and rest else supports,
         prefer_row=_field_order(rest) if rest else None,
     )
     if not items:
