@@ -233,6 +233,15 @@ function canReview(request, data) {
     && [resolved.product, resolved.sku].some(value => typeof value === 'string' && value.trim());
 }
 
+function methodRetryHint(request, data) {
+  if (!request.q || data.degraded || data.clarification || data.files
+      || !['insufficient_evidence', 'not_found'].includes(data.outcome)
+      || !person.search_collections.includes('uiflow2-docs')) return false;
+  if (request.collections) return request.collections.length === 1 && request.collections[0] === 'uiflow2-docs';
+  return /(?:^|[^\w.+-])uiflow\s*2(?:\.0)?(?![\w.+-])/i.test(request.q)
+    && ['scope', 'identifier', 'requested', 'disabled', 'insufficient_support'].includes(data.retrieval?.reason);
+}
+
 // Keep the reader's open disclosures and focus on an unchanged row. A new
 // source, changed score or different grant must render a fresh closed row.
 function keepEvidence(previous, next) {
@@ -621,6 +630,9 @@ export function explorer(mode, navigate, source) {
       if (insufficient && !hasGaps) {
         note.push(data.retrieval?.reason === 'product_page' && data.clarification
           ? '证据不足。' + data.clarification : '证据不足，当前资料无法确认结论。');
+      }
+      if (unified && !count && !hasGaps && methodRetryHint(target.request, data)) {
+        note.push('查 UIFlow2 方法时，核对类名大小写，写明具体操作或“类名.方法名”。保留型号和版本等条件。更多查法见「检索说明」。');
       }
       if (gaps.length) {
         const details = gaps.slice(0, 8).map(([product, keys]) =>

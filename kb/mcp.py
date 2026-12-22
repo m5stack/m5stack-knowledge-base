@@ -165,7 +165,13 @@ def list_tools(store, user):
             if media.UIFLOW in primary:
                 desc += (
                     " For UIFlow2 APIs use a qualified method or name the class and operation"
-                    ' in "uiflow2-docs". Check citation.method_notices for translation warnings.'
+                    ' in "uiflow2-docs". On ambiguous follow clarification. For parameter ranges'
+                    " use Class.method and the argument name, without a sample call."
+                    " If missing, keep all constraints and check the exact class spelling."
+                    " Only for public questions with explicitly authorized external model use,"
+                    " a separate retrieval=semantic query naming UIFlow2, one class and action"
+                    " may return method_candidate. Never retry automatically. Verify the declaration."
+                    " Check citation.method_notices for translation warnings."
                     " Where provided, verify the English declaration via the notice's english reference."
                 )
             if media.UIFLOW in files:

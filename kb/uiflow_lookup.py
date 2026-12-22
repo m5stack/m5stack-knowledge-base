@@ -401,7 +401,18 @@ def _source(asset):
     )
 
 
-_QUALIFIED_CALL = r"(?P<method>[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+)(?:\(\))?(?![\w.])"
+# Capture pasted signatures and calls, including tuple defaults, so a range
+# question cannot fall through to a lexical hit on a worked example.
+_QUALIFIED_CALL = (
+    r"(?P<method>[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+)"
+    r"(?:\s*\((?P<arguments>[^()]*(?:\([^()]*\)[^()]*)*)\))?(?![\w.])"
+)
+_INLINE_CALL = re.compile(rf"(?<![\w.]){_QUALIFIED_CALL}", re.ASCII)
+_RANGE_CUE = re.compile(
+    r"取值|范围|最[大小]值|上限|下限|哪些值|什么值|有(?:什么|哪些)限制|"
+    r"\b(?:(?:valid|allowed|parameter) range|range (?:of|for)|minimum|maximum|allowed values)\b",
+    re.ASCII | re.IGNORECASE,
+)
 # Restrict omitted methods to a single class-like spelling. A bare noun or
 # an all-caps hardware abbreviation is not enough to redirect a question.
 _CLASS = r"(?P<owner>(?=[A-Z]\w*[a-z])(?=[A-Z]\w*[A-Z])[A-Z]\w{2,63})(?![\w.])"
@@ -412,7 +423,7 @@ _ASK_RANGE = re.compile(
     + r"\s*(?:的|中|里)?\s*(?:(?:支持|可以)?(?:把|将)|参数)?\s*"
     + _FIELD
     + r"\s*(?:参数)?\s*的?\s*"
-    r"(?:(?:取值|有效)?范围(?:是什么|是多少)?|最[大小]值(?:是多少)?|"
+    r"(?:(?:取值|有效)?范围(?:是什么|是多少)?|最[大小]值(?:是多少)?|有哪些取值|有(?:哪些|什么)限制|"
     r"(?:最[多少])?(?:能不能|能否|能|可以?|允许|支持)?"
     r"(?:填入?|传入?|写(?:入|成)?|设(?:置)?[为成]|取|(?=哪些值|什么值))\s*"
     r"(?:哪些值|什么值|多少|几|负数|[-+]?\d+)\s*吗?)",
@@ -451,6 +462,19 @@ def parameter_request(text):
         return None
     text = " ".join(text.split()).rstrip("?。!").strip()
     return _ASK_RANGE.fullmatch(text) or _EN_RANGE.fullmatch(text)
+
+
+def _pasted_range(text):
+    # Quoted code, politeness or extra qualifiers may prevent a complete
+    # parse. A range cue outside the call can prompt clarification only.
+    if "(" not in text or not _RANGE_CUE.search(text):
+        return False
+    for call in _INLINE_CALL.finditer(text):
+        if (call["arguments"] or "").strip():
+            prose = text[: call.start()] + " " + text[call.end() :]
+            if _RANGE_CUE.search(prose) and not _BLOCK.search(fold(prose)):
+                return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -506,8 +530,19 @@ def _parameter_rows(db, allowed, name, field=""):
 def parameter_bounds(db, assets, text):
     """Prefer a declared argument's own printed range over examples or adjacent arguments."""
     request = parameter_request(text)
-    if not request:
+    if not request and not _pasted_range(text):
         return None
+    if not request or (request["arguments"] or "").strip():
+        # A literal call may impose extra conditions. Do not silently discard
+        # them or infer the admissible values from that call.
+        return ParameterFocus(
+            {},
+            "",
+            set(),
+            {},
+            "请用“类名.方法名 的 参数名 取值范围是多少？”重查，省略括号和示例值。"
+            "若有特定条件，请保留条件并核对声明。",
+        )
     method, owner, field = request["method"], request["owner"], request["field"]
     allowed = {
         sid: a
@@ -536,7 +571,8 @@ def parameter_bounds(db, assets, text):
                     "",
                     set(),
                     {},
-                    f"多个方法都使用这个参数。请指定完整的类名.方法名。可选 {choices}。",
+                    "多个方法都使用这个参数。请将问题中的类名替换为完整的类名.方法名，"
+                    f"保留参数名。可选 {choices}。",
                 )
             return missing
         method = methods[0]

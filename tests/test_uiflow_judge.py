@@ -13,7 +13,7 @@ from kb.app import create_app
 from kb.db import transaction
 from kb.originals import publish, stage
 from kb.worker import run
-from tests.test_center_api import tool
+from tests.test_center_api import rpc, tool
 from tests.test_models import seed, settings
 from tests.test_semantic import Probe, ask
 
@@ -97,6 +97,23 @@ def test_semantic_only_cites_the_exact_original_and_uses_no_vector(store, reader
             "BeaconUnit.arrivals() Find out if someone has just arrived.",
             "BeaconUnit.count() Count all visitors.",
         }
+
+
+def test_parameter_clarification_and_method_retry_guidance_stay_local(store, reader):
+    client, probe = reader
+    reference(store, "primary", DOC.replace("arrivals()", "arrivals(delay=10)"))
+    tools = rpc(client, "tools/list")["tools"]
+    desc = next(t["description"] for t in tools if t["name"] == "search")
+    assert "Class.method" in desc and "method_candidate" in desc
+    assert "explicitly authorized" in desc and "Never retry automatically" in desc
+    q = "UIFlow2 BeaconUnit.arrivals(delay=10) 的 delay 取值范围是多少？"
+    for mode in ("local", "auto", "semantic"):
+        args = {"q": q, "collections": [API], "retrieval": mode, "limit": 1}
+        response = ask(client, **args)
+        assert response == tool(client, "search", **args)
+        assert response["outcome"] == "ambiguous" and not response["results"]
+        assert "括号" in response["clarification"]
+    assert not probe.requests
 
 
 @pytest.mark.parametrize(

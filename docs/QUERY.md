@@ -53,9 +53,11 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 开发者可直接输入 `UIFlow2 IMU 怎么读取加速度`。如果知道 API 名称，用 `UIFlow2 IMU.getAccel`。问题涉及同名硬件、示例和 API 时可限定 `"collections":["uiflow2-docs"]`。限定组件名、操作方向、版本或引脚后仍缺证时，请核实型号、库版本和方法拼写。
 
-需要核对参数范围时，把完整方法名和参数名一起写入问题。以 `ByteButtonUnit.set_led_brightness(num, brightness)` 为例，分别查询 `num` 和 `brightness`。前者指 LED 序号，后者指亮度。核对返回的参数行、单位和版本。未识别的参数、互相矛盾的声明或缺少明确范围时，可能没有结果。不要从相邻参数、示例值或默认值推算边界。文档声明不能证明设备运行时会自动限制数值。
+需要核对参数范围时，用 `类名.方法名` 和参数名提问，省略括号与调用示例。例如 `UIFlow2 ByteButtonUnit.set_led_brightness 的 brightness 取值范围是多少？`。把 `brightness` 换成 `num` 可另查 LED 序号。核对返回的参数行、单位和版本。未识别的参数、互相矛盾的声明或缺少明确范围时，可能没有结果。不要从相邻参数、示例值或默认值推算边界。文档声明不能证明设备运行时会自动限制数值。
 
-只记得类名时也可以问“UIFlow2 ByteButtonUnit 的 brightness 取值范围是多少？”。手册中的 LED 和指示灯设置都使用这个参数。出现 `outcome=ambiguous` 时，请根据 `clarification` 补全方法名再查。系统仅在可读手册中能定位到唯一方法和明确范围时才会代为补全。
+只记得类名时也可以问“UIFlow2 ByteButtonUnit 的 brightness 取值范围是多少？”。手册中的 LED 和指示灯设置都使用这个参数。出现 `outcome=ambiguous` 时，先按 `clarification` 确认具体用途。如果要控制 LED，将原问题中的 `ByteButtonUnit` 替换为 `ByteButtonUnit.set_led_brightness`，其余内容保持不变。系统仅在可读手册中能定位到唯一方法和明确范围时才会代为补全。
+
+方法问题缺少证据时，先核对类名大小写和操作方向，保留所有硬件和版本条件。`related=true` 仅用于产品页。只有问题可公开、用户明确允许外部模型时，才可自行改用 `retrieval="semantic"` [查找候选方法](RETRIEVAL-V2.md)。写明 UIFlow2、一个完整类名和动作。自动模式不会执行这一步。若 `retrieval.reason=method_candidate`，请按 `citation` 回读英文声明，保留 `review_required`，原文不足时继续标注缺证。
 
 搜索 `UIFlow2 ATOMGPSBase.get_latitude` 时，中文段落可能出现 `citation.method_notices`。每条提示含 `method`、`reason`、`line_start` 和 `line_end`，仅适用于对应修订和原文行。看到「核对英文声明」可打开英文正文。程序可从提示中的 `english` 取四个定位字段，仍然调用 `search`。
 

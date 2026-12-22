@@ -204,6 +204,54 @@ def journey(browser, width, shots, limited=False):
     expect(results.locator(".route-report")).to_contain_text("本地检索")
     expect(results.locator("blockquote")).to_have_text(PAGE["snippet"])
     button(form, "重置").click()
+    gap = {
+        "outcome": "insufficient_evidence",
+        "results": [],
+        "total": 0,
+        "retrieval": {"route": "local", "reason": "scope", "judge": False, "embedding": False},
+    }
+    operation = "UIFlow2 Probe 怎么读取数值？"
+    hint = "核对类名大小写"
+    ask(operation, gap)
+    if limited:
+        expect(results).not_to_contain_text(hint)
+    else:
+        expect(results).to_contain_text(hint)
+        expect(results).not_to_contain_text("不适用语义检索")
+        count = len(mock.sent)
+        button(form, "检索说明").press("Enter")
+        detail = page.get_by_role("dialog")
+        expect(detail).to_contain_text("仅当问题可公开且允许发给外部模型")
+        expect(detail).to_contain_text("自动模式不会执行这一步")
+        page.keyboard.press("Escape")
+        expect(detail).to_have_count(0)
+        assert len(mock.sent) == count
+        expect(form.get_by_role("radio", name="自动")).to_be_checked()
+        ask("UIFlow2-coder", gap)
+        expect(results).not_to_contain_text(hint)
+        scope.select_option(INTERNAL)
+        ask(operation, gap)
+        expect(results).not_to_contain_text(hint)
+        scope.select_option(FLOW)
+        form.get_by_role("radio", name="仅本地").check()
+        request = ask("Probe 的取值范围", {**gap, "outcome": "not_found"})
+        assert request["retrieval"] == "local"
+        expect(results).to_contain_text(hint)
+        expect(results).not_to_contain_text("发送给")
+        capture("method-gap")
+        prompt = "请将问题中的类名替换为完整的类名.方法名，保留参数名。"
+        ask(operation, {**gap, "outcome": "ambiguous", "clarification": prompt})
+        expect(results).to_contain_text(prompt)
+        expect(results).not_to_contain_text(hint)
+        count = len(mock.sent)
+        button(results, "补充问题").press("Enter")
+        expect(q).to_be_focused()
+        expect(q).to_have_value(operation)
+        expect(scope).to_have_value(FLOW)
+        expect(form.get_by_role("radio", name="仅本地")).to_be_checked()
+        form.get_by_role("radio", name="自动").check()
+        assert len(mock.sent) == count
+    button(form, "重置").click()
     if limited:
         ask("无原件权限", answer(TOPIC))
         expect(results.locator(".topic-examples")).to_have_count(0)

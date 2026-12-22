@@ -130,6 +130,46 @@ def test_explicit_parameter_range_uses_the_field_not_an_example(index, question,
 
 
 @pytest.mark.parametrize(
+    "question",
+    [
+        "SignalProbe.route(port, delay=0) 的 port 取值范围是多少？",
+        "SignalProbe.route(port, delay=0) 的 unknown 有哪些取值？",
+        "SignalProbe.route(1, delay=10) 里 delay 参数最大值是多少？",
+        "SignalProbe.route（port, delay=(0, 1)） 的 port 能不能填 0？",
+        "What is the valid range for port in SignalProbe.route(port, delay=0)?",
+        "请问 `SignalProbe.route(port, delay=0)` 的 `port` 取值范围是多少？",
+        "SignalProbe.route(port, delay=0) 的 port 取值范围是？",
+        "SignalProbe.route(port, delay=0) 的 Port 取值范围是多少？",
+        "What's the allowed range for port in `SignalProbe.route(1, delay=10)`?",
+    ],
+)
+def test_pasted_arguments_ask_for_the_parameter_not_an_example(index, question):
+    page = add(index, "args", CONFIG.replace("(1 to 4)", ""))
+    assert uiflow.explicit("UIFlow2 " + question)
+    answer = knowledge.query(index, [page], {"q": "UIFlow2 " + question, "limit": 1}, "search")
+    assert answer["outcome"] == "ambiguous" and not answer["results"]
+    assert "括号" in answer["clarification"] and "参数" in answer["clarification"]
+    assert "delay=0" not in answer["clarification"]
+    assert not search(index, [page], "SignalProbe.route() 的 port 取值范围是多少？")
+    found = search(index, [page], "SignalProbe.route() 的 delay 取值范围是多少？")
+    assert found[0]["citation"]["line_start"] == 9
+
+
+def test_ordinary_call_and_tutorial_are_not_parameter_ranges(index):
+    page = add(index, "args", CONFIG)
+    for question in (
+        "SignalProbe.route(1, delay=10)",
+        "SignalProbe.route(1) 示例教程下载",
+        "SignalProbe.route(1) 调整范围教程下载",
+        "SignalProbe.set_range(10)",
+        "SignalProbe.maximum(10)",
+        'SignalProbe.write("取值范围")',
+        "What does SignalProbe.range(10) return?",
+    ):
+        assert uiflow_lookup.parameter_bounds(index, {"args": page}, question) is None
+
+
+@pytest.mark.parametrize(
     "question,line",
     [
         ("SignalProbe 的 port 取值范围是多少？", 7),
@@ -151,6 +191,7 @@ def test_argument_without_verb_needs_one_current_method(index, question, line):
     response = knowledge.query(index, [page, extra], {"q": "UIFlow2 " + question, "limit": 3}, "search")
     assert response["outcome"] == "ambiguous" and not response["results"]
     assert "SignalProbe.route、SignalProbe.stop" in response["clarification"]
+    assert "替换" in response["clarification"] and "参数名" in response["clarification"]
     assert search(index, [page], question) == hits
 
 
@@ -284,6 +325,14 @@ def test_parameter_lookup_across_tutorials_and_api_via_http_and_mcp(store, admin
     monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{CENTER},{api}")
     q = "UIFlow2 PanelUnit.set_led_brightness 的 brightness 取值范围是多少？"
     with session(create_app(store)) as h:
+        for opts in ({}, {"collections": [api]}):
+            for field in ("brightness", "unknown"):
+                pasted = q.replace(" 的 brightness", f"(num, brightness) 的 {field}")
+                args = dict(q=pasted, limit=1, retrieval="local", **opts)
+                answer = h.post("/api/v1/search", json=args).raise_for_status().json()
+                assert answer == tool(h, "search", **args)
+                assert answer["outcome"] == "ambiguous" and not answer["results"]
+                assert "括号" in answer["clarification"]
         for question, expected, number in [
             (q, second, 6),
             (q.replace("的 brightness", "的 num"), first, 5),

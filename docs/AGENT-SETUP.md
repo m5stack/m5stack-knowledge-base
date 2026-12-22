@@ -40,7 +40,9 @@
 
 用同一个 `search` 查看 `{"mode":"catalog","collections":["product-languages"]}`，再试 `{"q":"U153 英文和日文产品页"}` 或 `{"q":"K128 英文产品页 Flash"}`。需要核对中文产品页时，还需 `products-docs` 的正文权限。
 
-保留 `review_required` 和 `citation.language_notices`。当 `outcome` 为 `ambiguous`，按用户指定的产品全名填入 `filters.product` 重查。可用时，将 `citation.zh_reference` 中的 `doc_id`、`asset_id` 和 `revision` 放入 `search` 的 `read`，核对返回的 SHA-256。它定位到中文页开头，规格须另查准确字段。各语言须分别引用行号。`reference_match` 为 `catalog` 或 `candidate` 时显示首段，`passage` 表示有原文关键词命中。
+保留 `review_required` 和 `citation.language_notices`。当 `outcome` 为 `ambiguous`，先读 `clarification`。若列出 `candidate_products`，按用户指定的产品全名填入 `filters.product` 重查。同名指令的编码不同时，核对章节和行号。例如要查 K118 设置组，可问 `K118 英文产品页 "Setting" "Set Print Position"`。
+
+可用时，将 `citation.zh_reference` 中的 `doc_id`、`asset_id` 和 `revision` 放入 `search` 的 `read`，核对返回的 SHA-256。它定位到中文页开头，规格须另查准确字段。各语言须分别引用行号。`reference_match` 为 `catalog` 或 `candidate` 时显示首段，`passage` 表示有原文关键词命中。
 
 对照表有同名列时，按 `table_header` 和可选的 `table_skus` 核对 `snippet`。用 `citation.header_line`、`citation.sku_line` 和 `citation.line_start` 定位相应原文行。遇到 `table_notice=verify_columns` 请先回读表格，无法确认列与型号的对应关系时保留疑问。
 
@@ -78,6 +80,11 @@ kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在
 ### 查 UIFlow2、协议和示例
 
 只知道功能时，试试 `{"q":"UIFlow2 IMU 怎么读取加速度","collections":["uiflow2-docs"]}`。把板卡、扩展件名称和代号写全。先看命中方法的声明和返回值，再决定它是否满足问题。
+
+1. 查不到时，保留型号、版本、引脚等条件，核对类名大小写、读写方向和触发时机。已知方法名可直接查 `UIFlow2 IMU.getAccel`。`related=true` 用于产品页，不适用于 API 方法。
+2. 查参数范围请用 `UIFlow2 ByteButtonUnit.set_led_brightness 的 brightness 取值范围是多少？`。出现 `ambiguous` 时，先按 `clarification` 确认方法。用完整的类名和方法名替换原问题中的类名，保留参数名，省略括号和调用示例。示例值与默认值不能证明有效范围。
+3. 只有问题可公开、用户明确允许使用外部模型时，才可另发 `{"q":"UIFlow2 I2C 怎么拿总线上所有应答设备的地址列表？","collections":["uiflow2-docs"],"retrieval":"semantic"}` 这类请求。写明 UIFlow2、一个完整类名和动作。自动模式不会请 JEV 补找方法。不得自动重试或更改用户的本地限制。
+4. 若 `retrieval.reason=method_candidate`，将 `review_required=true` 的片段作为候选。从同一条 `citation` 复制 `doc_id`、`asset_id`、`revision` 和 `line_start`，单独传给 `search` 的 `read`，最后一项改名为 `line`。核对同一修订下的声明、参数、返回值和适用条件。缺少 `text.read` 权限或原文仍不明确时，说明待核对。
 
 `UIFlow2 ATOMGPSBase.get_latitude` 是一个需要复核译文的例子。检查 `citation.method_notices`。中文引用若附有 `english`，可复制其中的 `doc_id`、`asset_id`、`revision` 并把 `line_start` 作为 `line` 传给 `search.read`。比较同一版的声明、参数和返回值，保留各自的来源。只搜中文、另一语言未命中或没有正文权限时，不会附带跨语言引用。两版都有疑点时，注明需要进一步核对。
 
