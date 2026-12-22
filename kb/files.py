@@ -6,6 +6,7 @@ import hmac
 import json
 import re
 import sqlite3
+from bisect import bisect_left
 from typing import Literal
 from urllib.parse import quote
 
@@ -121,6 +122,7 @@ def _refresh_catalog(cache, db):
                 changed.add(media.PROTOCOLS)
             cache.pop("pdf_proofs", None)
             cache.pop("portal_index", None)
+            cache.pop("directories", None)
             for key in changed:
                 cache["collections"].pop(key, None)
                 cache["parts"].pop(key, None)
@@ -133,12 +135,16 @@ def _refresh_catalog(cache, db):
     cache.update(version=version, counts=counts, collections={}, views={}, parts={})
 
 
-def by_collection(store, db, allowed, *, indexed=False):
+def by_collection(store, db, allowed, *, indexed=False, browse=False):
     """Decode each authorized collection once per manifest/index generation.
 
     The caller has already computed a fresh allowlist. Only the raw rows for
     those collections participate. All projections and grants stay request-local.
+    Browsing selects the default releases of a single collection before
+    partitioning by display path. It never uses the search postings.
     """
+    if browse and (indexed or len(allowed) != 1):
+        raise ValueError("Browsing requires one collection without search postings")
     if not allowed:
         return []
     with store.catalog_lock:
@@ -186,6 +192,12 @@ def by_collection(store, db, allowed, *, indexed=False):
                     asset["is_current"] = asset.get("commit") == heads[collection]
                 groups[collection].append(asset)
             sections.update(groups)
+        if browse:
+            (name,) = allowed
+            directories = store.catalog.setdefault("directories", {})
+            if name not in directories:
+                directories[name] = _DirectoryIndex(filter_assets(sections[name], {}))
+            return directories[name]
         if not indexed:
             return [item for name in allowed for item in sections[name]]
         parts = store.catalog["parts"]
@@ -787,6 +799,38 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     return result
 
 
+def _display_path(row):
+    if row["collection"] == "uiflow2-docs":
+        return row["path"]
+    return row.get("path_in_repo") or row["path"]
+
+
+class _DirectoryIndex:
+    """One raw reference per visible release, one key per direct parent.
+
+    Only store source paths. Missing paths, intermediate prefixes, cursors,
+    projected results and access decisions never populate the index.
+    """
+
+    def __init__(self, rows):
+        groups = {}
+        for row in rows:
+            # Preserve release order, which can differ from display path order.
+            groups.setdefault(_display_path(row).rpartition("/")[0], []).append(row)
+        self.files = {parent: tuple(group) for parent, group in groups.items()}
+        self.parents = tuple(sorted(self.files))
+
+    def folders(self, prefix):
+        folders = set()
+        for i in range(bisect_left(self.parents, prefix), len(self.parents)):
+            parent = self.parents[i]
+            if not parent.startswith(prefix):
+                break
+            if parent:
+                folders.add(parent[len(prefix) :].partition("/")[0])
+        return folders
+
+
 @consistent_read
 def directory(store, db, user: Identity, query: Directory, *, snapshot):
     filters = {k: v for k, v in {"author": query.author, "doc_date": query.doc_date}.items() if v}
@@ -796,22 +840,27 @@ def directory(store, db, user: Identity, query: Directory, *, snapshot):
     prefix = path + "/" if path else ""
     if query.commit:
         filters["commit"] = query.commit
-    rows = filter_assets(by_collection(store, db, allowed), filters)
-    folders = set()
-    files = []
-    for row in rows:
-        display = (
-            row["path"]
-            if row["collection"] == "uiflow2-docs"
-            else row.get("path_in_repo") or row["path"]
-        )
-        if display.startswith(prefix):
-            name, slash, _ = display[len(prefix) :].partition("/")
-            if slash:
-                folders.add(name)
-            else:
-                files.append(row)
-    items = [{"name": n, "path": prefix + n} for n in sorted(folders)] + files
+    if filters:
+        # Author ambiguity and pinned commits must see the full collection
+        # before release selection. Never cache a filtered subset.
+        folders = set()
+        files = []
+        for row in filter_assets(by_collection(store, db, allowed), filters):
+            display = _display_path(row)
+            if display.startswith(prefix):
+                name, slash, _ = display[len(prefix) :].partition("/")
+                if slash:
+                    folders.add(name)
+                else:
+                    files.append(row)
+    else:
+        index = by_collection(store, db, allowed, browse=True)
+        folders = index.folders(prefix)
+        files = index.files.get(path, ())
+    items = files
+    if folders:
+        items = [{"name": n, "path": prefix + n} for n in sorted(folders)]
+        items.extend(files)
     results, cursor = page(db, user, query, generation, items)
     pages = {}
     return {
