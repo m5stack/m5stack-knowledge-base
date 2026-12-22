@@ -185,6 +185,29 @@ def _field_label(text):
     return fold(" ".join(text.strip(_QUOTE_CHARS).split()))
 
 
+def table_dividers(db, sid, first=1, last=parsers.MAX_LINES):
+    """Find stranded Markdown separators, including those with a new column count.
+
+    The indexed table's own divider is absent from chunks. A second table
+    without a blank line may leave its divider in the preceding table's body.
+    """
+    for line, snippet in db.execute(
+        """SELECT line_start,snippet FROM chunks
+           WHERE asset_id=? AND line_start BETWEEN ? AND ? AND line_start=line_end
+           AND instr(snippet,'|')>0 AND instr(snippet,'-')>0 ORDER BY line_start""",
+        (sid, first, last),
+    ):
+        parts = snippet.strip().strip("|").split("|")
+        if len(parts) > 1 and all(parsers._REFERENCE_DIVIDER.fullmatch(s) for s in parts):
+            yield line
+
+
+def _table_row(db, sid, line, text):
+    row = {"snippet": text, "citation": {"asset_id": sid, "line_start": line, "line_end": line}}
+    _table_context(db, row)
+    return row
+
+
 def _printed_field(db, text):
     """Require a whole label and a data row bound to a header in this revision."""
     label = _field_label(text)
@@ -193,13 +216,9 @@ def _printed_field(db, text):
         cells = parsers.reference_cells(row["snippet"].strip())
         if len(cells) < 2 or not cells[1] or fold(cells[0]) != label:
             return False
-        return (
-            db.execute(
-                "SELECT 1 FROM table_headers WHERE asset_id=? AND line=?",
-                (row["asset_id"], row["line_start"]),
-            ).fetchone()
-            is not None
-        )
+        if row["line_start"] != row["line_end"]:
+            return False
+        return "table_header" in _table_row(db, row["asset_id"], row["line_start"], row["snippet"])
 
     return accepts
 
@@ -240,7 +259,8 @@ def _table_context(db, row):
         return
     header = info[0]
     first = header + 2
-    if first > line:
+    # The row immediately before a new divider is a heading, not a value.
+    if first > line or any(table_dividers(db, sid, first, line + 1)):
         return
     chunks = {}
     for n, text in db.execute(
@@ -306,11 +326,7 @@ def _other_command(db, first, supports, *, aliases=False):
         if (not aliases and printed[0] not in fold(row["snippet"])) or not supports(row, None):
             continue
         number = row["line_start"]
-        other = {
-            "snippet": row["snippet"],
-            "citation": {"asset_id": sid, "line_start": number, "line_end": number},
-        }
-        _table_context(db, other)
+        other = _table_row(db, sid, number, row["snippet"])
         # Exact command lookups already bound each row to the same query.
         # "Set X" and "Set Y" may share a short label but disagree on bytes.
         if (pair := _command(other)) and (aliases or pair[0] == printed[0]) and pair[1] != printed[1]:

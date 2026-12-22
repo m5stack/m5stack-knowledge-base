@@ -173,6 +173,13 @@ def commands(store, client, key):
 | 地址 | 字段 | 地址 | 字段 |
 | --- | --- | --- | --- |
 | 0x16 | MODE_R | 0x17 | WIDTH_R |
+
+| 地址 | 名称 | 权限 |
+| --- | --- | --- |
+| 0x20 | CONFIG_READ | R |
+Example | Value
+--- | ---
+| 0x21 | CONFIG_BAD | W |
 """
     with store.connect() as db, transaction(db):
         db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (PROTOCOLS,))
@@ -325,6 +332,12 @@ def test_section_is_retained_when_selecting_a_paired_address(commands):
         (row,) = answer["results"]
         assert row["heading"] == section and row["table_cell"]["value"] == address
     assert commands("M992 MODE_R", limit=1)["outcome"] == "ambiguous"
+
+
+def test_a_new_divider_ends_the_previous_register_table(commands):
+    data = commands("M992 CONFIG_READ 寄存器地址")
+    assert data["results"][0]["table_cell"]["value"] == "0x20"
+    assert not commands("M992 CONFIG_BAD 寄存器地址")["results"]
 
 
 def test_incomplete_or_conflicting_commands_are_never_guessed(commands):

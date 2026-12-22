@@ -22,6 +22,18 @@ Peak output current is mentioned here before the table. Startup voltage is prose
 | **Peak output current** | 180 mA |
 | Field of view | 92 degrees |
 | Idle current | 6 mA |
+| Example | Expected |
+| - | - |
+| Stale reading | 17 mA |
+
+| Parameter | Value | Value |
+| --- | --- | --- |
+| Repeated reading | 5 mA | 6 mA |
+
+| Parameter | Value | Value |
+| --- | --- | --- |
+| SKU | Q7 | Q8 |
+| Qualified reading | 7 mA | 8 mA |
 """
 )
 JAPANESE = (
@@ -69,6 +81,16 @@ def test_chinese_field_questions_retain_printed_text_and_exact_lines(live):
         text = ENGLISH if expected == EN else JAPANESE
         assert cite["line_start"] == cite["line_end"] == text.splitlines().index(line) + 1
         assert row["table_header"] == text.splitlines()[cite["header_line"] - 1]
+
+
+def test_field_questions_need_a_complete_header_in_the_same_table(live):
+    for term in ("Example", "Stale reading", "Repeated reading"):
+        answer = ask(live, q=f"Q7 英文产品页的 {term} 是多少？", limit=1)
+        assert answer["outcome"] == "insufficient_evidence" and not answer["results"], term
+    answer = ask(live, q="Q7 英文产品页的 Qualified reading 是多少？", limit=1)
+    (row,) = answer["results"]
+    assert row["table_skus"] == "| SKU | Q7 | Q8 |" and row["review_required"]
+    assert row["snippet"] == "| Qualified reading | 7 mA | 8 mA |"
 
 
 def test_missing_or_qualified_fields_do_not_turn_into_page_introductions(live):
