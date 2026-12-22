@@ -17,9 +17,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, lan, models, review_policy, vectors
+from . import __version__, lan, models, request_audit, review_policy, vectors
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
-from .db import Store, advance, audit, check, digest, setting, transaction
+from .db import Store, advance, busy, check, digest, setting, transaction
 
 BASE = "/api/v1"
 STATIC = Path(__file__).parent / "static"
@@ -61,11 +61,6 @@ def authenticate(store, authorization, cookie):
         return identify(db, session=cookie)
 
 
-def record(store, actor, action, code, fields):
-    with store.connect() as db:
-        audit(db, actor, action, code, **fields)
-
-
 def create_app(store: Store | None = None):
     store = store or Store.from_env()
     network = lan.Access.from_env()
@@ -102,7 +97,8 @@ def create_app(store: Store | None = None):
             except sqlite3.Error:
                 # Optional optimization only. Leave health checks on the live path.
                 idle.close()
-            yield
+            with request_audit.replay(store):
+                yield
 
     app = FastAPI(
         title="M5Stack Knowledge Base",
@@ -201,6 +197,10 @@ def create_app(store: Store | None = None):
                     check(length.isdecimal() and len(length) < 16, 411, "Content-Length required")
                     check(int(length) <= cap, 413, "Request too large")
             response = await call_next(request)
+        except sqlite3.OperationalError as exc:
+            if not busy(exc):
+                raise
+            response = JSONResponse({"detail": "Library busy"}, status_code=503)
         except HTTPException as exc:
             response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             if (
@@ -217,14 +217,21 @@ def create_app(store: Store | None = None):
             route = getattr(request.scope.get("route"), "path", "auth")
             action = getattr(request.state, "operation", request.method + " " + route)
             awaiting_audit = time.perf_counter()
-            await run_in_threadpool(
-                record,
-                store,
-                getattr(request.state, "actor", actor),
-                action,
-                getattr(request.state, "result", response.status_code),
-                request.state.audit,
-            )
+            try:
+                await run_in_threadpool(
+                    request_audit.record,
+                    store,
+                    getattr(request.state, "actor", actor),
+                    action,
+                    getattr(request.state, "result", response.status_code),
+                    request.state.audit,
+                )
+            except (sqlite3.Error, OSError) as exc:
+                request_audit.log.error("Request audit unavailable (%s)", type(exc).__name__)
+                response = JSONResponse(
+                    {"detail": "Audit unavailable. Check state before repeating a change."},
+                    status_code=503,
+                )
             if timings and actor != "anonymous" and response.status_code == 200:
                 response.headers["Server-Timing"] = (
                     f"app;dur={(awaiting_audit - started) * 1000:.3f}, "

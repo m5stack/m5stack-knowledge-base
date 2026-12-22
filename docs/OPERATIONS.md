@@ -451,6 +451,10 @@ run="$(mktemp -d "$base/backup.XXXXXXXX")"
 
 `kb backup` 在线复制 SQLite 清单，从副本中清除会话，逐件检查并复制仍留存的原件，包括历史修订。备份包括 `snapshot.sqlite`、`backup.json` 和原件，含授权摘要、来源策略与审计。未关闭的原件故障或标记为 `unavailable` 的修订会阻止创建、校验和恢复相应备份。先按[修复步骤](#原件缺失或损坏)处理故障。已有健康备份仍可用于修复当前库的原件丢失。
 
+**请求审计的延迟。** 从 v3.3.1 起，HTTP 请求审计遇到清单写锁时可先写入 `KB_HOME/pending-audit.sqlite`。API 进程每半秒尝试合并，每批 256 条，重启后会续传。管理员看到的编号是入表顺序，回溯请求请看时间戳。若出现 `Cannot merge pending request audit`，检查存储空间、文件权限和 SQLite 完整性。若返回 `Audit unavailable`，先核对操作是否已提交，再决定是否重试。
+
+`kb backup` 在副本中补入未合并记录，恢复时以最新授权库及其待合并审计为准。直接迁移运行目录须先停服，完整保留该文件与同名的 WAL 等伴随文件，权限仅限服务用户。回退到早期版本前暂停流量，保留新版本 API，确认队列文件不存在或 `SELECT count(*) FROM pending` 已归零，再停服切换。不要手工清空队列。
+
 **需另行保存**版本化代码、依赖锁、服务单元、环境配置、证书、私钥和模型凭据。密钥使用独立的机密存储。派生的 `index.sqlite` 在恢复时重建。模型数据库也不在 `kb backup` 中。
 
 若启用了 [PDF 审核](PRODUCT-MEDIA.md#按摘要决定-pdf-原件与正文能否提供) 或 [教程复核](CENTER-SYNC.md)，同时保留 `KB_PDF_REVIEW_FILE` 和 `KB_GUIDE_REVIEW_FILE` 实际指向的文件及各自摘要，另存最新撤回和审核变更。单独保留环境变量名无法恢复审核决定。重新开放服务前按当前决定核对以下行为。

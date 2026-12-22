@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 
 from . import knowledge, pdf_text
-from .db import Store, advance, canonical, generation, now, transaction, uid
+from .db import Store, advance, busy, canonical, generation, now, transaction, uid
 from .originals import ASSET, as_asset, extraction, indexable, lookup, queue, verified_bytes
 from .parsers import pdf_pages
 
@@ -48,13 +49,18 @@ def reindex(db, actor, collection=None, doc_id=None):
     return count
 
 
+_ELIGIBLE = "status='pending' OR (status='processing' AND updated_at<?)"
+
+
 def claim(db):
     stale = (datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="milliseconds")
+    # Empty polls must not queue behind a writer. This read is only a hint:
+    # another worker can win before BEGIN IMMEDIATE, so select again under the lock.
+    if not db.execute(f"SELECT 1 FROM jobs WHERE {_ELIGIBLE} LIMIT 1", (stale,)).fetchone():
+        return None
     with transaction(db):
         row = db.execute(
-            """SELECT * FROM jobs WHERE status='pending'
-                         OR (status='processing' AND updated_at<?) ORDER BY created_at,rowid LIMIT 1""",
-            (stale,),
+            f"SELECT * FROM jobs WHERE {_ELIGIBLE} ORDER BY created_at,rowid LIMIT 1", (stale,)
         ).fetchone()
         if not row:
             return None
@@ -116,22 +122,64 @@ def parse_source(store, db, item, data):
     return pdf_pages(item, pages)
 
 
-def process(store, db, job):
+def _retry(wait, operation, /, *args):
+    delay = 0.25
+    while True:
+        try:
+            return operation(*args)
+        except sqlite3.DatabaseError as exc:
+            if not wait or not busy(exc):
+                raise
+        # Each operation has already left its transaction. Keep the caller's
+        # SQLite timeout intact and never spin on immediate SQLITE_LOCKED.
+        if delay == 0.25:
+            print("Index worker waiting for a SQLite lock.", file=sys.stderr, flush=True)
+        time.sleep(delay)
+        delay = min(5, delay * 2)
+
+
+def _prepare(store, db, job):
     item = lookup(db, job["asset_id"])
     if not is_current(item):
-        return finish(store, db, job)
+        return None, None
     try:
         data = verified_bytes(store, db, item)
-        parsed = parse_source(store, db, item, data)
+        return parse_source(store, db, item, data), None
     except HTTPException:
-        return finish(store, db, job, error="original_unavailable")
-    except Exception:  # noqa: BLE001
+        return None, "original_unavailable"
+    except Exception as exc:
+        if busy(exc):
+            raise
         # Parsers can raise format-specific exceptions containing untrusted document data.
-        return finish(store, db, job, error="parse_failed")
+        return None, "parse_failed"
+
+
+def process(store, db, job, *, wait=False):
+    # Retry publication with the same ticket and parsed data. finish() rechecks
+    # both the ticket and revision even after a long wait or a concurrent reindex.
+    parsed, error = _retry(wait, _prepare, store, db, job)
     try:
-        return finish(store, db, job, parsed)
-    except (sqlite3.DatabaseError, OSError):
-        return finish(store, db, job, error="index_unavailable")
+        return _retry(wait, finish, store, db, job, parsed, error)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        if busy(exc) or parsed is None:
+            raise
+        return _retry(wait, finish, store, db, job, None, "index_unavailable")
+
+
+def _withdrawn(db, index):
+    retired = [
+        row[0]
+        for row in db.execute(
+            """SELECT asset_id FROM assets
+               WHERE doc_id IN (SELECT doc_id FROM documents WHERE deleted_at IS NOT NULL)"""
+        )
+    ]
+    if not retired:
+        return []
+    return index.execute(
+        "SELECT asset_id FROM extracted WHERE asset_id IN (SELECT value FROM json_each(?))",
+        (canonical(retired),),
+    ).fetchall()
 
 
 def prune_withdrawn(db, index):
@@ -140,28 +188,25 @@ def prune_withdrawn(db, index):
     Restarting after either commit is harmless. A later publication at the
     same path has a different document ID. Keep every live document's history.
     """
-    with transaction(db):
-        retired = [
-            row[0]
-            for row in db.execute(
-                """SELECT asset_id FROM assets JOIN documents USING(doc_id)
-                   WHERE deleted_at IS NOT NULL"""
-            )
-        ]
-        if not retired:
-            return
-        with transaction(index):
-            stale = index.execute(
-                "SELECT asset_id FROM extracted WHERE asset_id IN (SELECT value FROM json_each(?))",
-                (canonical(retired),),
-            ).fetchall()
-            for row in stale:
-                knowledge.discard(index, row[0])
+    # A new worker, or a catalog change unrelated to withdrawals, should be
+    # able to finish an empty poll without taking either database's write lock.
+    if not _withdrawn(db, index):
+        return
+    with transaction(db), transaction(index):
+        stale = _withdrawn(db, index)
+        for row in stale:
+            knowledge.discard(index, row[0])
         if stale:
             advance(db, "index_generation")
 
 
 def run(store: Store, *, once=False):
+    # Opening WAL connections and initializing the derived tables can also
+    # collide with a writer. The explicit drain keeps its original timeout.
+    return _retry(not once, _work, store, once)
+
+
+def _work(store, once):
     counts = {}
     # Keep the derived database open while idle, without holding a transaction.
     # The last SQLite connection otherwise removes and recreates WAL sidecars
@@ -171,15 +216,15 @@ def run(store: Store, *, once=False):
             knowledge.init_index(keeper)
         checked = None
         while True:
-            job = claim(db)
+            job = _retry(not once, claim, db)
             if not job:
-                current = generation(db).catalog
+                current = _retry(not once, generation, db).catalog
                 if current != checked:
-                    prune_withdrawn(db, keeper)
+                    _retry(not once, prune_withdrawn, db, keeper)
                     checked = current
                 if once:
                     return counts
                 time.sleep(1)
                 continue
-            outcome = process(store, db, job)
+            outcome = process(store, db, job, wait=not once)
             counts[outcome] = counts.get(outcome, 0) + 1

@@ -111,6 +111,14 @@ INITIAL = {
 }
 
 
+def busy(exc):
+    """Match primary and extended SQLite lock codes without parsing messages."""
+    return isinstance(exc, sqlite3.DatabaseError) and getattr(exc, "sqlite_errorcode", 0) & 0xFF in (
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+    )
+
+
 @contextmanager
 def transaction(db):
     db.execute("BEGIN IMMEDIATE")
@@ -259,10 +267,14 @@ def consistent_read(operation):
     return perform
 
 
-def audit(db, actor: str, action: str, result: int, **data):
+AUDIT_INSERT = """INSERT INTO audit(timestamp,actor,action,result,collection,doc_id,revision,
+                   asset_id,job_id,size_bytes,query_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)"""
+
+
+def audit_values(actor: str, action: str, result: int, **data):
     fields = ("collection", "doc_id", "revision", "asset_id", "job_id", "size_bytes", "query_hash")
-    db.execute(
-        """INSERT INTO audit(timestamp,actor,action,result,collection,doc_id,revision,
-               asset_id,job_id,size_bytes,query_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-        (now(), actor, action, result, *(data.get(k) for k in fields)),
-    )
+    return (now(), actor, action, result, *(data.get(k) for k in fields))
+
+
+def audit(db, actor: str, action: str, result: int, **data):
+    db.execute(AUDIT_INSERT, audit_values(actor, action, result, **data))
