@@ -367,6 +367,32 @@ def journey(browser, width, shots, limited=False):
         protocol["table_header"] + "\n" + protocol["snippet"]
     )
     capture("protocol")
+    passage = {
+        "type": "passage",
+        "review_required": True,
+        "snippet": "0x61 至 0x62",
+        "citation": {
+            k: v for k, v in protocol["citation"].items() if k not in {"column", "header_line"}
+        },
+    }
+    for state, reason, notice in [
+        ("conflict", "channel_order", "两处颜色顺序不同。"),
+        ("insufficient_evidence", "reserved_address", "寄存器位于保留区。"),
+    ]:
+        ask(
+            "设置颜色的顺序",
+            {
+                **answer(passage),
+                "retrieval": {"reason": "product_protocol", "route": "local", "requested": "auto"},
+                "protocol_review": reason,
+                "clarification": notice,
+                "outcome": state,
+            },
+        )
+        expect(page.get_by_text(notice, exact=False)).to_be_visible()
+        expect(results.locator(".review-required")).to_contain_text("固件版本和读写条件")
+        expect(values).to_have_count(0)
+        capture("protocol-" + state)
     ask("缺少依据", answer({**protocol, "snippet": "| 方向 | 0x61 | 0x62 | — |"}))
     expect(values).to_have_count(0)
     expect(results.locator("blockquote")).to_contain_text("P2 地址")

@@ -374,6 +374,43 @@ def topic_examples(card):
     return {"scope": "topic_only", "source": origin, "items": items}
 
 
+def _protocol_review(result, body, mode):
+    review = body["protocol_review"]
+    outcomes = {
+        "context": {"found", "ambiguous"},
+        "channel_order": {"conflict"},
+        "response_field": {"conflict"},
+        "firmware_scope": {"insufficient_evidence"},
+        "reserved_address": {"insufficient_evidence"},
+        "readback": {"insufficient_evidence"},
+        "device_behavior": {"insufficient_evidence"},
+    }
+    route = result.get("retrieval", {})
+    if (
+        mode != "search"
+        or route.get("reason") != "product_protocol"
+        or route.get("route") != "local"
+        or route.get("embedding")
+        or route.get("judge")
+        or not isinstance(review, str)
+        or result["outcome"] not in outcomes.get(review, ())
+        or not result["results"]
+        or any(
+            row["type"] != "passage"
+            or row["citation"]["collection"] != "product-protocols"
+            or row.get("review_required") is not True
+            or "table_cell" in row
+            for row in result["results"]
+        )
+    ):
+        raise Failure("invalid_response")
+    result["protocol_review"] = review
+    if result["outcome"] != "found":
+        result.update(strings(body, ("clarification",)))
+        if not result.get("clarification", "").strip():
+            raise Failure("invalid_response")
+
+
 def content(http, args):
     mode = "facts" if args.facts else "search"
     query = {"q": args.question, "filters": args.filters, "limit": args.limit}
@@ -431,6 +468,8 @@ def content(http, args):
         if args.retrieval and result["retrieval"]["requested"] != args.retrieval:
             raise Failure("invalid_response")
     route = result.get("retrieval", {})
+    if "protocol_review" in body:
+        _protocol_review(result, body, mode)
     if route.get("reason") == "handbook":
         if route["route"] != "local" or route["embedding"] or route["judge"] or "files" in body:
             raise Failure("invalid_response")

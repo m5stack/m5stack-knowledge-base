@@ -621,7 +621,11 @@ export function explorer(mode, navigate, source) {
     } else {
       if (clarify) note.push(data.clarification || '请说明要查询的型号或使用条件。');
       const facts = data.trace?.find(hop => hop.step === 'facts')?.outcome;
-      if (data.outcome === 'conflict' || facts === 'conflict') note.push('资料有冲突，请核对各条证据。');
+      const protocolNotice = data.retrieval?.reason === 'product_protocol' && data.protocol_review
+        && typeof data.clarification === 'string' && data.clarification;
+      if (data.outcome === 'conflict' || facts === 'conflict') {
+        note.push(protocolNotice ? '资料有冲突。' + protocolNotice : '资料有冲突，请核对各条证据。');
+      }
       const coverage = data.coverage || data.structured_coverage;
       const missingAttributes = coverage?.missing_attributes || {};
       const gaps = Object.entries(missingAttributes);
@@ -631,7 +635,7 @@ export function explorer(mode, navigate, source) {
       if (data.structured_coverage && hasGaps) note.push('相关原文尚未补全结构化规格。');
       const insufficient = data.outcome === 'insufficient_evidence' || facts === 'insufficient_evidence';
       if (insufficient && !hasGaps) {
-        note.push(data.retrieval?.reason === 'product_page' && data.clarification
+        note.push((protocolNotice || (data.retrieval?.reason === 'product_page' && data.clarification))
           ? '证据不足。' + data.clarification : '证据不足，当前资料无法确认结论。');
       }
       if (unified && !count && !hasGaps && methodRetryHint(target.request, data)) {

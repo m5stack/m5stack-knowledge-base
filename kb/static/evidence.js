@@ -232,6 +232,7 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
       c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
         : c.collection === 'component-notes' ? '请核对原表位置、芯片型号和工作模式。不能据此判定板卡兼容性。'
+        : c.collection === 'product-protocols' ? '请对照协议原文，核对型号、固件版本和读写条件。'
         : result.scores?.jev != null ? '候选原文尚未确认，请核对来源和适用条件。' : '相关规格原文，请核对字段和适用条件。'));
   } else if (result.matched_condition) {
     const values = el('dl', 'condition-values',

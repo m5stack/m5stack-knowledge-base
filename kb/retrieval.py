@@ -24,6 +24,7 @@ from . import (
     portal,
     product_languages,
     product_pages,
+    protocol_context,
     protocols,
     read_schedule,
     semantic,
@@ -364,16 +365,22 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     if protocol_eligible and not (inline or notes):
         column = not protocol and protocols.possible_column(body.q)
         command = not body.include_history and command_tables.possible(body.q)
-        if column or command:
+        contextual = not body.include_history and protocol_context.possible(body.q)
+        if column or command or contextual:
             # Only a current, authorized protocol can supply an implicit match.
             members = by_collection(store, db, [media.PROTOCOLS], indexed=True)
             scoped = filter_assets(members, body.filters, body.include_history)
             current = [a for a in scoped if ready(a)]
             if column:
                 protocol = protocols.implied(current, body.q)
-            if command and current:
+            if (command or contextual) and current:
                 try:
-                    command_result = command_tables.lookup(store, current, body)
+                    if command:
+                        command_result = command_tables.lookup(store, current, body)
+                    if contextual and (
+                        not command_result or command_result["outcome"] == "insufficient_evidence"
+                    ):
+                        command_result = protocol_context.lookup(store, current, body) or command_result
                 except sqlite3.DatabaseError:
                     return _index_unavailable(body, index_generation, related)
                 protocol = protocol or command_result is not None

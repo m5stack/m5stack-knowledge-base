@@ -210,3 +210,34 @@ def test_at_control_protocol_and_exact_heading(ask):
     reply = ask("M991 的 AT 控制协议 模块接口")
     assert reply["results"][0]["citation"]["line_start"] == 3
     assert not ask("M991 的 UART 协议 模块接口")["results"]
+
+
+@pytest.mark.parametrize("suffix", ["上电", "开机后", "重启后"])
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "P2 0x25 极性",  # Address is from the adjacent P1 column.
+        "P2 Wire_B 触发输入 0x23",  # Address from P1 instead of P2.
+        "I2C 协议 DEMO_CFG",  # Printed only within a code fence.
+        "I2C 协议 0x7F",  # Same code fence, asked by address.
+        "I2C 协议 LONG_CFG",  # Truncated table entry, not a complete cell.
+        "MOTOR_CFG 0x89",  # 0x89 is the first row's value, not its address.
+        "0x42 ADC_INPUT",  # ADC_INPUT is at 0x89, not 0x42.
+    ],
+)
+def test_table_selector_keeps_address_role(ask, suffix, selector):
+    result = ask(f"M994-R {selector} {suffix}默认值是多少？", limit=1)
+    assert result["outcome"] != "found"
+
+
+@pytest.mark.parametrize("suffix", ["上电", "开机后", "重启后"])
+def test_duplicate_key_ambiguity_before_limit(ask, suffix):
+    result = ask(f"M994-R I2C 协议 0xA0 {suffix}默认值是多少？", limit=1)
+    assert result["outcome"] != "found"
+
+
+def test_valid_column_unchanged(ask):
+    result = ask("M994-R P2 0x24 极性默认值", limit=1)
+    assert result["outcome"] == "found"
+    (row,) = result["results"]
+    assert row["table_cell"]["value"] == "0（低）" and row["citation"]["column"] == 5
