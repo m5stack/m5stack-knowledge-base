@@ -6,6 +6,7 @@ import json
 import os
 import re
 from collections import Counter
+from functools import lru_cache
 from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -253,9 +254,32 @@ def target_rows(db, sha):
             yield as_asset(row)
 
 
-def _attachment(store, db, user, binding):
+def _file_pin(store, candidate):
     from .originals import blob_path
 
+    path = blob_path(store, candidate["sha256"])
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != candidate["size_bytes"]:
+            return
+    except OSError:
+        return
+    return {
+        k: candidate[k]
+        for k in (
+            "collection",
+            "doc_id",
+            "asset_id",
+            "revision",
+            "sha256",
+            "size_bytes",
+            "source_rev",
+            "distribution_notice",
+        )
+        if k in candidate
+    }
+
+
+def _attachment(store, db, user, binding):
     allowed = user.allowed("files.read")
     if not (allowed and binding.get("sha256")):
         return
@@ -273,30 +297,8 @@ def _attachment(store, db, user, binding):
         roles = ("illustration",) if image else MANUAL_ROLES
         if candidate["availability"] != "available" or candidate.get("role") not in roles:
             continue
-        path = blob_path(store, candidate["sha256"])
-        try:
-            if (
-                path.is_symlink()
-                or not path.is_file()
-                or path.stat().st_size != candidate["size_bytes"]
-            ):
-                continue
-        except OSError:
+        if not (pinned := _file_pin(store, candidate)):
             continue
-        pinned = {
-            k: candidate[k]
-            for k in (
-                "collection",
-                "doc_id",
-                "asset_id",
-                "revision",
-                "sha256",
-                "size_bytes",
-                "source_rev",
-                "distribution_notice",
-            )
-            if k in candidate
-        }
         return dict(
             pinned,
             title=candidate.get("title") or candidate["filename"],
@@ -306,6 +308,75 @@ def _attachment(store, db, user, binding):
             alias=binding["sha256"] != binding["source_sha256"],
             truncated=bool(candidate.get("handbook", {}).get("truncated")),
         )
+
+
+@lru_cache(maxsize=256)
+def _part_number(model):
+    # Accept punctuation at a letter/number boundary (e.g. DC-81, DC_81).
+    # Do not truncate a suffix, guess a family wildcard, or split a run of digits.
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{2,31}", model) or not re.search(r"\d", model):
+        return None
+    groups = re.findall(r"[a-z]+|\d+", model)
+    return re.compile(r"(?<![a-z0-9])" + r"[-_ ]?".join(groups) + r"(?![a-z0-9])")
+
+
+def _catalog_matches(store, db, user, asset):
+    """Suggest independently reviewed product PDFs, without claiming a source binding."""
+    from .files import by_collection
+
+    if (
+        asset["role"] != "chip"
+        or asset.get("revision") != asset.get("current_revision")
+        or asset.get("original_sha256")
+        or not asset.get("aliases")
+        or asset["handbook"]["status"] != "published"
+        or any(b["action"] != "pending" for b in asset["handbook"]["bindings"])
+        or "datasheets" not in user.allowed("files.read")
+        or not store.pdf_review.decisions
+    ):
+        return []
+    model = re.split(r"[/、]", asset["aliases"][0], maxsplit=1)[0].strip().casefold()
+    part = _part_number(model)
+    if (
+        part is None
+        or not db.execute(
+            "SELECT 1 FROM collections WHERE id='datasheets' AND channel='sync'"
+        ).fetchone()
+    ):
+        return []
+    names = {b["title"].casefold() for b in asset["handbook"]["bindings"]}
+    found = {}
+    for a in by_collection(store, db, ["datasheets"]):
+        if (
+            a.get("source") != "product-media"
+            or a.get("role") != "component"
+            or a.get("ext") != "pdf"
+            or a.get("availability") != "available"
+            or not re.fullmatch(r"[^/\\\x00-\x1f\x7f]{1,252}\.pdf", a["filename"], re.IGNORECASE)
+            or store.pdf_review.decisions.get(a.get("sha256")) not in ("approved", "intranet_only")
+            or not re.fullmatch("[0-9a-f]{40}", a.get("source_rev") or "")
+        ):
+            continue
+        name = a["filename"].casefold()
+        exact = name in names
+        if not exact and not part.search(name):
+            continue
+        if not (pin := _file_pin(store, a)):
+            continue
+        rank = (not exact, name, a["asset_id"])
+        sha = a["sha256"]
+        if sha not in found or rank < found[sha][0]:
+            found[sha] = (
+                rank,
+                dict(
+                    pin,
+                    role="component",
+                    filename=a["filename"],
+                    match="filename" if exact else "model",
+                    review_required=True,
+                ),
+            )
+    return [pin for _, pin in sorted(found.values())[:5]]
 
 
 def details(store, db, user, asset, *, show_path, point=None):
@@ -345,6 +416,8 @@ def details(store, db, user, asset, *, show_path, point=None):
             manuals.append(entry)
     if files:
         public["attachments"] = files
+    if matches := _catalog_matches(store, db, user, asset):
+        public["catalog_matches"] = matches
     if manuals:
         public["manuals"] = manuals
         statuses = {m["status"] for m in manuals}

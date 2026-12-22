@@ -113,6 +113,34 @@ CHIP = passage(
         ],
     },
 )
+MATCH = {
+    **{
+        k: PIN[k]
+        for k in ("collection", "doc_id", "asset_id", "revision", "source_rev", "sha256", "size_bytes")
+    },
+    "role": "component",
+    "filename": PIN["title"],
+    "match": "filename",
+    "review_required": True,
+    "distribution_notice": "intranet_only",
+}
+PENDING = passage(
+    "待补芯片",
+    "手册名称待核对。",
+    role="chip",
+    family="元件",
+    handbook={
+        "status": "published",
+        "manual_status": "pending",
+        "manuals": [{"title": PIN["title"], "status": "pending"}],
+        "catalog_matches": [
+            MATCH,
+            MATCH,
+            {**MATCH, "collection": "private", "asset_id": "hidden", "sha256": "4" * 64},
+            {**MATCH, "review_required": False, "asset_id": "bad", "sha256": "5" * 64},
+        ],
+    },
+)
 MASKED = passage(
     "示例流程",
     "请填写 [REDACTED]。",
@@ -324,6 +352,9 @@ def visit(browser, width, output, limited=False):
         expect(button(view, "读正文")).to_have_count(0)
         expect(button(view, "查看原件")).to_have_count(0)
         expect(view.locator(".handbook-attachments")).to_have_count(0)
+        send(button(view, "查询"), [PENDING])
+        expect(view.locator(".handbook-attachments")).to_have_count(0)
+        expect(view).not_to_contain_text("产品库候选手册")
         assert not mock.errors
         mock.account["search_collections"] = ["products-docs"]
         count = len(mock.sent)
@@ -430,6 +461,24 @@ def visit(browser, width, output, limited=False):
     role.select_option("chip")
     expect(status).to_have_value("")
     expect(priority).to_have_value("")
+    assert "criteria" not in send(submit, [PENDING])
+    matches = view.get_by_role("region", name="产品库候选手册")
+    expect(matches.get_by_role("listitem")).to_have_count(1)
+    expect(matches).to_contain_text("同文件名")
+    expect(matches).to_contain_text("仅限公司内部查阅")
+    expect(rows).to_contain_text("待补充")
+    expect(view.get_by_role("region", name="关联附件")).to_have_count(0)
+    capture("candidates")
+    alternative = button(matches, PIN["title"])
+    mock.pin = {**PIN, "title": "Renamed.pdf"}
+    alternative.press("Enter")
+    expect(pop).to_contain_text("候选手册已变更或不可用")
+    expect(button(pop, "下载")).to_have_count(0)
+    close()
+    mock.pin = PIN
+    alternative.press("Enter")
+    expect(pop).to_contain_text("限制复制")
+    close()
     assert "criteria" not in send(submit, [])
     expect(view).to_contain_text("没有符合条件的结果")
     assert send(button(view, "重置"), [TEST]) == browse

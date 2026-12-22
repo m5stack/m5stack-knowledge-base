@@ -52,6 +52,8 @@
 
 附件按原件权限单独返回。手册复用已有版本时，`handbook.attachments` 里的 `role` 表示本次引用用途，`target_role` 表示原件类型。核对授权集合、修订、大小和 SHA-256。带内部查阅标记的文件或摘录不得发往外部模型。详见[嵌软资料的检索与更新](https://github.com/m5stack/m5stack-knowledge-base/blob/main/docs/EMBEDDED-HANDBOOK.md)。
 
+芯片条目只登记了文件名或尚未提供手册时，查看 `handbook.catalog_matches`。这些是产品库独立收录的候选资料。用自己的权限核对原件摘要、芯片完整后缀和修订版。保留候选文件自身的引用和待复核提示，原站条目仍为待补。功耗工具说明可用 `{"q":"功耗台架测量边界","collections":["embedded-handbook"],"filters":{"role":"reference"}}` 查询。默认门限只适用于对应工具版本。
+
 ### 对照英日产品页
 
 用同一个 `search` 查看 `{"mode":"catalog","collections":["product-languages"]}`，再试 `{"q":"U153 英文和日文产品页"}` 或 `{"q":"K128 英文产品页 Flash"}`。需要核对中文产品页时，还需 `products-docs` 的正文权限。

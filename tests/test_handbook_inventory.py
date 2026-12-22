@@ -13,6 +13,7 @@ from kb.app import create_app
 from kb.center import HANDBOOK
 from kb.pdf_review import Review
 from ops import pdf_previews as render
+from tests import test_handbook_candidates as alternatives
 from tests import test_handbook_sync as sync
 from tests import test_lan as lan
 from tests.test_handbook_source import _ORIGIN
@@ -72,6 +73,29 @@ def test_full_inventory_then_incremental_update(reviewed, site, candidate, monke
     report = run(updated, second, later["target"])
     assert report["status"] == "pass", report
     assert report["counts"]["other_revision"] == 6 and report["counts"]["at_target"] == 2
+
+
+@pytest.mark.parametrize("name,reason", [("MUX-9_v3.pdf", "filename"), ("MUX9_en.pdf", "model")])
+def test_catalog_suggestion_verifies_bytes_separately_from_pending_manual(
+    reviewed, site, candidate, monkeypatch, name, reason
+):
+    site.chips[0]["manuals"] = [{"name": "MUX-9_v3.pdf", "status": "pending"}]
+    with reviewed.connect() as db:
+        alternatives.sheet(reviewed, db, name, site.files[sync.PDF])
+    item = candidate()
+    target = item.prepare(existing=sync._inventory(reviewed))["target"]
+    item.apply(reviewed)
+    worker.run(reviewed, once=True)
+    report = run(reviewed, item, target)
+    assert report["status"] == "pass", report
+    counts = report["counts"]
+    assert counts["candidate_originals"] == counts["chips_with_candidates"] == 1
+    assert counts["candidate_" + reason] == counts["manual_pending"] == 1
+    assert counts["candidate_bytes"] == len(site.files[sync.PDF])
+    assert not counts.get("manual_reference")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", HANDBOOK)
+    denied = run(reviewed, item, target)
+    assert denied["status"] == "pass" and "candidate_originals" not in denied["counts"]
 
 
 def test_physical_pages_preview_manifest_and_duplicate_names(

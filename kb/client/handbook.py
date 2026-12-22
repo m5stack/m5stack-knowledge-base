@@ -56,6 +56,21 @@ class _Manual(_Public):
     same_file: bool = False
 
 
+class _CatalogMatch(_Public):
+    collection: Literal["datasheets"]
+    role: Literal["component"]
+    doc_id: Identifier
+    asset_id: Identifier
+    revision: Positive
+    sha256: Digest
+    filename: Short
+    source_rev: str = Field(pattern=r"^[a-f0-9]{40}$")
+    size_bytes: Positive
+    distribution_notice: Literal["intranet_only"] | None = None
+    match: Literal["model", "filename"]
+    review_required: bool
+
+
 class _Details(_Public):
     key: str = Field(pattern=r"^(doc|feature|chip|page|manual|image)-[a-f0-9]{24}$")
     status: Literal["published", "confirmed", "review", "unreviewed"]
@@ -69,6 +84,7 @@ class _Details(_Public):
     attachments: list[_Attachment] = Field(default_factory=list, max_length=128)
     manuals: list[_Manual] = Field(default_factory=list, max_length=128)
     manual_status: ManualStatus | None = None
+    catalog_matches: list[_CatalogMatch] = Field(default_factory=list, max_length=5)
 
 
 class _Citation(_Pin):
@@ -137,6 +153,29 @@ def fields(raw):
             resolved += 1
     pins = sum(f.attachment_role == "manual" for f in info.attachments)
     if info.manual_status != aggregate or resolved != pins:
+        raise Failure("invalid_response")
+    matches = info.catalog_matches
+    if matches and (
+        row.role != "chip"
+        or row.redacted
+        or info.status != "published"
+        or aggregate not in (None, "pending")
+        or info.attachments
+        or len({m.sha256 for m in matches}) != len(matches)
+        or len({m.asset_id for m in matches}) != len(matches)
+        or any(
+            not m.review_required
+            or m.asset_id == row.asset_id
+            or not m.filename.casefold().endswith(".pdf")
+            or "/" in m.filename
+            or "\\" in m.filename
+            or (
+                m.match == "filename"
+                and m.filename.casefold() not in {x.title.casefold() for x in info.manuals}
+            )
+            for m in matches
+        )
+    ):
         raise Failure("invalid_response")
     return row.model_dump(exclude_unset=True, exclude_none=True)
 

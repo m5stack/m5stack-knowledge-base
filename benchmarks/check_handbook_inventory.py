@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -226,6 +227,48 @@ def _metadata(row, page):
         require(not page.original_sha256 and row["source_url"] == expected_url, "invalid_source_link")
 
 
+def _candidates(http, page, entries, counts):
+    """Prove each separate catalog suggestion against the product original."""
+    require(
+        page.role == "chip"
+        and page.aliases
+        and page.handbook.status == "published"
+        and not page.original_sha256
+        and all(b.action == "pending" for b in page.handbook.bindings)
+        and isinstance(entries, list)
+        and 1 <= len(entries) <= 5,
+        "unexpected_candidates",
+    )
+    titles = {b.title.casefold() for b in page.handbook.bindings}
+    model = re.split(r"[/、]", page.aliases[0], maxsplit=1)[0].casefold()
+    parts = re.findall(r"\d+|[a-z]+", model)
+    require(parts and any(p.isdigit() for p in parts), "invalid_candidate_model")
+    pattern = re.compile(r"(?<![a-z0-9])" + r"[-_ ]?".join(parts) + r"(?![a-z0-9])")
+    seen = set()
+    for entry in entries:
+        row = _detail(http, entry["asset_id"])
+        name = row["filename"].casefold()
+        exact = name in titles
+        require(
+            row["role"] == "component"
+            and row["collection"] == "datasheets"
+            and row["source"] == "product-media"
+            and row["ext"] == "pdf"
+            and row["sha256"] not in seen
+            and (exact or pattern.search(name)),
+            "wrong_candidate",
+        )
+        seen.add(row["sha256"])
+        expected = {k: row[k] for k in (*_IDENTITY, "filename", "size_bytes", "role") if k in row}
+        expected.update(match="filename" if exact else "model", review_required=True)
+        require(canonical(entry) == canonical(expected), "candidate_pin")
+        base.verify_original(http, SimpleNamespace(sha256=row["sha256"]), _pin(row))
+        counts["candidate_originals"] += 1
+        counts["candidate_bytes"] += row["size_bytes"]
+        counts["candidate_" + expected["match"]] += 1
+    counts["chips_with_candidates"] += 1
+
+
 def _bindings(http, page, row, local, external, manuals, counts):
     """Check each label but expect only one downloadable pin per distinct digest."""
     info = page.handbook
@@ -298,6 +341,10 @@ def _bindings(http, page, row, local, external, manuals, counts):
             if len(statuses) == 1
             else ("new" if statuses == {"reference", "new"} else "review")
         )
+    if "catalog_matches" in row["handbook"]:
+        entries = row["handbook"]["catalog_matches"]
+        _candidates(http, page, entries, counts)
+        expected["catalog_matches"] = entries
     match(row, {"handbook": expected}, "handbook_mismatch")
 
 

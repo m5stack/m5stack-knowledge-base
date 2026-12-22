@@ -109,9 +109,45 @@ export function handbookNotice(asset, review = false) {
   return note;
 }
 
+function catalogMatches(asset, open) {
+  const data = asset.handbook || {};
+  const rows = data.catalog_matches;
+  if (asset.role !== 'chip' || data.status !== 'published' || asset.redacted
+    || !canReadFile('datasheets') || !Array.isArray(rows) || rows.length > 5
+    || (data.manual_status && data.manual_status !== 'pending')
+    || (data.manuals || []).some(row => row.status !== 'pending')) return;
+  const links = el('ul');
+  const seen = new Set();
+  for (const pin of rows) {
+    if (pin?.collection !== 'datasheets' || pin.role !== 'component' || pin.review_required !== true
+      || !['filename', 'model'].includes(pin.match) || !/^[^/\\\x00-\x1f]+\.pdf$/i.test(pin.filename || '')
+      || (pin.distribution_notice && pin.distribution_notice !== 'intranet_only')
+      || !/^[a-f0-9]{40}$/.test(pin.source_rev || '') || !/^[a-f0-9]{64}$/.test(pin.sha256 || '')
+      || ![pin.asset_id, pin.doc_id].every(id => /^[\w-]+$/.test(id || '')) || pin.asset_id === asset.asset_id
+      || !['revision', 'size_bytes'].every(k => Number.isSafeInteger(pin[k]) && pin[k] > 0)
+      || seen.has(pin.sha256) || seen.has(pin.asset_id)) continue;
+    seen.add(pin.sha256);
+    seen.add(pin.asset_id);
+    const file = button(el('span', '', pin.filename),
+      () => open(pin.asset_id, null, { pin, role: 'component', title: '候选手册' }), 'text', 'file');
+    file.dataset.pin = JSON.stringify([pin.doc_id, pin.asset_id, pin.revision, pin.source_rev,
+      pin.size_bytes, pin.sha256, pin.filename]);
+    links.append(el('li', '', el('span', 'topic-kind', pin.match === 'filename' ? '同文件名' : '含型号'),
+      el('div', '', file, pin.distribution_notice && el('p', 'media-note', '仅限公司内部查阅'))));
+  }
+  if (!links.childElementCount) return;
+  const heading = '产品库候选手册';
+  const box = el('section', 'topic-examples handbook-attachments', el('h4', '', heading),
+    el('p', 'review-required', '仅按文件名或型号匹配。请核对芯片后缀、修订版和适用范围。'), links);
+  box.setAttribute('aria-label', heading);
+  return box;
+}
+
 export function handbookAttachments(asset, open) {
   const pins = asset.handbook?.attachments;
-  if (asset.collection !== HANDBOOK || !Array.isArray(pins)) return;
+  if (asset.collection !== HANDBOOK) return;
+  if (!pins || !pins.length) return catalogMatches(asset, open);
+  if (!Array.isArray(pins)) return;
   const links = el('ul');
   const seen = new Set();
   const content = new Set();
