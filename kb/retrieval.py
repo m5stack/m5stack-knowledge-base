@@ -266,6 +266,14 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         and not related
         and uiflow.explicit(body.q)
     ):
+        if (
+            center.INTERNAL in allowed
+            and not (body.collections or body.filters or body.include_history)
+            and (review := portal.run_review(body.q))
+        ):
+            guide = _guides(store, db, user, body, snapshot, center.INTERNAL, None, instruction=review)
+            if guide["results"]:
+                return guide
         # Example pages frequently mention the same class name. A declared
         # API or built-in operation requires evidence from the API manual.
         allowed = ["uiflow2-docs"]

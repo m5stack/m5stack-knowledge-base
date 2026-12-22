@@ -166,6 +166,21 @@ _CHANGED = re.compile(
     r"(?:改过|修改|更新|替换|编辑|删除|重新上传).{0,18}(?:文件|资源|代码|配置|版本|图片)"
     r".{0,48}(?:是否|还能|还算|有效|能否|怎么办|需要|重新|会不会)"
 )
+_EDITED_CODE = re.compile(
+    r"(?:改[了过动完]|修改|更改|调整|更新|替换)[^,。?;]{0,10}?(?:脚本|代码)|"
+    r"(?:脚本|代码)[^,。?;]{0,6}?(?:改[了过动完]|修改|更改|调整|更新|替换|变化)"
+)
+_PRIOR_OUTPUT = re.compile(
+    r"(?:旧|原来|之前|此前|先前|[上前]一?[版轮次回个])的?(?:截图|画面|快照|预览(?:图|结果)?|运行结果|测试结果)"
+)
+_REVALIDATE = re.compile(
+    r"复测|重测|验收|证据|有效|算数|沿用|复用|继续|结果|(?:还|仍)(?:然)?(?:能|可(?:以)?)?用"
+)
+_REGENERATE = re.compile(r"重新(?:生成|创建)(?:代码|资源)?快照")
+_RUN_LINKS = re.compile(
+    r"现在|是否|可以|能否|可否|本次|这次|本轮|此次|当前|需要|要不要|使用|作为|"
+    r"[还把将当作来用能可不吗呢了后时在的并,?。!\s]"
+)
 _ART = re.compile(r"产品图|图片|图像|照片|配图|\b(?:photos?|images?|pictures?)\b", re.ASCII)
 _EDIT = re.compile(
     r"标注|蒙版|抠图|局部重绘|框选|\b(?:annotat(?:e|ing|ions?)|mask(?:ing)?)\b", re.ASCII
@@ -655,10 +670,36 @@ def guide_request(q):
 
 
 def _guide_matches(request, asset, row, text):
-    """Require the relevant passage from a visible, indexed library guide."""
-    if not row or not any(_LIBRARY.search(fold(asset.get(key))) for key in ("title", "family")):
+    """Require the relevant passage from a visible, indexed guide."""
+    if not row:
         return False
     passage = row["heading"] + " " + row["snippet"]
+    if request in {"retest", "snapshot"}:
+        # The service and platform must occur in this passage. Aliases,
+        # separate sections and a preview label cannot establish a rule.
+        names = _names(_terms(text))
+        statements = [
+            part
+            for part in re.split(r"(?<=[。!?！？])|\n", row["snippet"])
+            if not part.rstrip().endswith(("?", "？"))
+        ]
+        body = "\n".join(statements)
+        if (
+            len(names) < 2
+            or not names <= _terms(row["heading"] + " " + body)
+            or _HEADING.fullmatch(body)
+            or not _EDITED_CODE.search(body)
+        ):
+            return False
+        if request == "snapshot":
+            return bool(_REGENERATE.search(body) or re.search(r"(?:生成|创建)新的?快照", body))
+        return any(
+            _PRIOR_OUTPUT.search(part)
+            and re.search(r"沿用|复用|有效|无效|失效|作废|当作|作为|用于|算作", part)
+            for part in statements
+        )
+    if not any(_LIBRARY.search(fold(asset.get(key))) for key in ("title", "family")):
+        return False
     if request in {"fields", "option", "diagnostic", "viewer"} and _HEADING.fullmatch(row["snippet"]):
         return False
     if request == "fields":
@@ -779,6 +820,7 @@ def local_request(q: str, *, include_lookup=True) -> bool:
         or (_access_issue(text) or _STATUS.search(text) and _STATUS_REPORT.search(text))
         and not _technical_request(text)
         or _workspace_privacy(text)
+        or run_review(text)
         or _TOOL_PAIR.fullmatch(text)
         or library_help(text)
         or include_lookup
@@ -786,6 +828,29 @@ def local_request(q: str, *, include_lookup=True) -> bool:
         or _SCORING.search(text)
         or (_RESERVATION.search(text) and _DEVICE.search(text))
     )
+
+
+def run_review(q: str) -> str | None:
+    """Changing a script can be background to a question about the validity of a prior run."""
+    text = fold(q)
+    edit = _EDITED_CODE.search(text)
+    if not edit or _HARDWARE.search(text) or _DELIVERY.search(text):
+        return None
+    if re.search(r"方法|接口|函数|调用|参数|教程|示例|\bapi\b|\w+\.\w+", text, re.ASCII):
+        return None
+    # Keep unrecognized qualifiers. A question about retention, resolution
+    # or a device property cannot be answered by a repeat-run policy.
+    target = text[edit.end() :]
+    if _REGENERATE.search(target) and not _RUN_LINKS.sub("", _REGENERATE.sub("", target)):
+        return "snapshot"
+    action, prior = _PRIOR_OUTPUT.subn("", target)
+    if (
+        prior == 1
+        and _REVALIDATE.search(action)
+        and not _RUN_LINKS.sub("", _REVALIDATE.sub("", action))
+    ):
+        return "retest"
+    return None
 
 
 def procedure(q: str) -> bool:
@@ -2003,6 +2068,10 @@ def search(
             ranked = _rank(db, query) if query.pages and query.words else []
     if instruction:
         ranked = [(a, row) for a, row in ranked if _guide_matches(instruction, a, row, query.raw)]
+    elif request == "selection":
+        # An explicitly scoped lookup skips the automatic guide probe.
+        # Keep other service results but put instructions for this object first.
+        ranked.sort(key=lambda item: _guide_matches(request, *item, query.raw), reverse=True)
     if field and not re.search(r"(?:怎么|如何)用", q):
         # A troubleshooting checklist can mention the field without
         # defining it. Prefer the passage that explains its value.
