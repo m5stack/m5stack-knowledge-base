@@ -21,6 +21,67 @@ def normalized(text):
     return _DASH.sub("-", text)
 
 
+# Keep edition markers distinct from ordinary Japanese words such as
+# プロトコル. An unconsumed marker is significant even when a later tokenizer
+# accepts only Latin words and Han characters.
+_KANA = {
+    "ミニ": ("mini",),
+    "プラス": ("plus",),
+    "プロ": ("pro",),
+    "ライト": ("lite",),
+    "マックス": ("max",),
+    "ウルトラ": ("ultra",),
+    "ツー": ("2", "ii"),
+    "スリー": ("3", "iii"),
+}
+_MARKER = re.compile(r"[\u2160-\u217f]|(?<![ァ-ヿ])(?:" + "|".join(_KANA) + r")(?![ァ-ヿ])")
+_ROMAN = dict(zip("ⅱⅲⅳⅴⅵⅶⅷⅸ", "23456789", strict=True))
+
+
+def edition_marker(text):
+    return _MARKER.search(text) is not None
+
+
+def edition_spellings(labels, text):
+    """Match a localized suffix only between two complete, visible product titles.
+
+    No inferred part numbers, versions, paths, platform digits or abbreviated
+    product names. A collision with a declared spelling keeps that spelling.
+    """
+    if not edition_marker(text):
+        return {}
+    owners = defaultdict(set)
+    for group in labels.values():
+        for product in group:
+            name = " ".join(product.casefold().split())
+            owners[name].add(product)
+    aliases = {}
+    for m in _MARKER.finditer(text):
+        marker = m[0]
+        if marker in _ROMAN:
+            forms = (_ROMAN[marker], unicodedata.normalize("NFKC", marker))
+        else:
+            forms = _KANA.get(marker, ())
+        if not forms or not m.start() or text[m.start() - 1] not in " -":
+            continue
+        before = text[: m.start() - 1]
+        for base in owners:
+            if len(base) < 3 or not before.endswith(base):
+                continue
+            alias = base + text[m.start() - 1 : m.end()]
+            if alias in labels:
+                continue
+            matches = {
+                name
+                for form in forms
+                for sep in ("", "-", " ")
+                for name in owners.get(base + sep + form, ())
+            }
+            if len(matches) == 1:
+                aliases[alias] = matches
+    return aliases
+
+
 def _key(text):
     return text.replace(" ", "").replace("-", "")
 

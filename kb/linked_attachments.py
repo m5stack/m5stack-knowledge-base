@@ -128,7 +128,11 @@ def _owner(assets, text):
     if len(hits) != 1:
         return None
     start, end, key = hits[0]
-    if len(labels[key]) != 1 or catalog._WRONG_SERIES.search(text[:start]):
+    if (
+        len(labels[key]) != 1
+        or catalog._WRONG_SERIES.search(text[:start])
+        or identity.edition_marker(text[:start] + " " + text[end:])
+    ):
         return None
     # A suffix on the product that was not consumed by the visible
     # model must not turn into a coincidentally matching file revision.

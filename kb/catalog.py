@@ -463,7 +463,7 @@ def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[
     # Only literal substrings can appear in _word_spans. Other consumers
     # also inspect unmentioned labels to disambiguate SKU or file aliases.
     spoken = has_spoken_label(text)
-    all_labels = not mentions_only or spoken
+    all_labels = not mentions_only or spoken or identity.edition_marker(text)
     if isinstance(assets, CatalogView) and not spoken:
         names = {
             label: values for label, values in assets.labels.items() if all_labels or label in text
@@ -478,6 +478,7 @@ def _labels(assets: list[dict], text: str = "", *, mentions_only=False) -> dict[
         # An alias must never shadow an exact model in the same visible catalog.
         names.update(canonical)
     if text:
+        names.update(identity.edition_spellings(names, text))
         inferred = identity.spellings(assets, text, _skus)
         if inferred:
             # A component or field after a declared identifier is not a new
@@ -1182,7 +1183,7 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     if len(intent.products) == 1:
         intent.add("product", next(iter(intent.products)))
     remaining = _without(text, spans)
-    if has_spoken_label(remaining):
+    if has_spoken_label(remaining) or identity.edition_marker(remaining):
         intent.inconsistent = True
     return remaining
 
