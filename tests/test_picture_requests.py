@@ -46,8 +46,10 @@ def image(
     } | changes
 
 
-def select(q, rows, **options):
-    return picture_requests.select(catalog.CatalogView(rows), FileQuery(q=q, **options))
+def select(q, rows, *, drawings=(), **options):
+    return picture_requests.select(
+        catalog.CatalogView(rows), FileQuery(q=q, **options), drawings=drawings
+    )
 
 
 def only(q, rows, target, **options):
@@ -589,3 +591,173 @@ def test_a_mistyped_first_picture_is_not_replaced_by_a_later_one(mime):
 )
 def test_an_image_property_or_camera_task_is_not_delivery(ask):
     assert not picture_requests.requested("Aster-Deck の" + ask)
+
+
+def sheet(line, name, **changes):
+    return (
+        image(
+            line,
+            "schematic",
+            name,
+            evidence_collection=media.PRODUCTS,
+            evidence_source_rev="2" * 40,
+            source_rev="3" * 40,
+        )
+        | changes
+    )
+
+
+def pdf(stem, role="mainboard", label="原理图 PDF", **changes):
+    return (
+        sheet(
+            10,
+            stem + ".pdf",
+            role=role,
+            collection=media.DRAWINGS,
+            kind="schematic_pdf",
+            mime="application/pdf",
+            media={"role": "schematic", "label": label},
+        )
+        | changes
+    )
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "给我 Aster-Deck 的主板原理图图片",
+        "下载 Aster-Deck 主机原理图预览图",
+        "Aster-Deck のメイン基板の回路図の画像をください。",
+        "Please send the main board schematic image of Aster-Deck.",
+    ],
+)
+def test_role_is_proven_by_the_exact_owned_link_and_never_serves_the_pdf(ask):
+    first = sheet(20, "sheet_v2_page_01.png")
+    second = sheet(21, "sheet_v2_page_02.png")
+    bottom = sheet(22, "sound.png")
+    rows = [second, bottom, first]
+    main = pdf("sheet_v2", "mainboard")
+    proofs = catalog.CatalogView([pdf("sound", "accessory", "底板原理图 PDF"), main])
+    before = deepcopy([*rows, *proofs])
+    assert picture_requests.needs_drawings(ask)
+    result = select(ask, rows, drawings=proofs)
+    assert result["outcome"] == "found" and result["results"] == [first, second]
+    assert result["resolved_filters"]["role"] == "schematic"
+    assert select(ask, rows, drawings=proofs, selection="one")["outcome"] == "ambiguous"
+    assert select(ask, rows)["outcome"] == "not_found"
+    for key in ("asset_id", "filename", "path"):
+        assert not select(ask, rows, drawings=proofs, filters={key: bottom[key]})["results"]
+    for noun in ("配件", "底板"):
+        only(f"Z987 的{noun}原理图图片", rows, bottom, drawings=proofs)
+    assert not select("Aster-Deck 的灯板原理图图片", rows, drawings=proofs)["results"]
+    assert [*rows, *proofs] == before
+
+
+def test_drawing_proof_cannot_cross_a_scope_source_or_model():
+    ask = "Aster-Deck 的主板原理图图片"
+    target = sheet(15, "front.png")
+    binding = pdf("front")
+    only(
+        ask,
+        [target],
+        target,
+        drawings=[binding],
+        collections=[media.IMAGES, media.DRAWINGS],
+        evidence_collections=[media.DRAWINGS],
+    )
+    for options in ({"collections": [media.IMAGES]}, {"evidence_collections": [media.PRODUCTS]}):
+        assert select(ask, [target], drawings=[binding], **options)["outcome"] == "not_found"
+    for invalid in (
+        {"source": "custom"},
+        {"availability": "missing"},
+        {"deleted": True},
+        {"lifecycle": "superseded"},
+        {"revision": 1, "current_revision": 2},
+        {"collection": media.PDFS},
+        {"kind": "document"},
+        {"mime": "image/png"},
+        {"sku": "Z987-X"},
+        {"product": "Aster-Deck X"},
+        {"evidence_path": "other.md"},
+        {"evidence_collection": "product-languages"},
+        {"evidence_source_rev": "4" * 40},
+        {"source_rev": "4" * 40},
+        {"evidence_line": 0},
+        {"evidence_sha256": "5" * 64},
+        {"media": {"role": "schematic", "grouped": True}},
+        {"media": {"role": "schematic", "legacy": True}},
+    ):
+        assert not select(ask, [target], drawings=[binding | invalid], include_history=True)["results"]
+    for field in ("version", "hardware_version", "commit"):
+        assert not select(ask, [target | {field: "1"}], drawings=[binding | {field: "2"}])["results"]
+
+
+def test_unproven_roles_conflicting_stems_and_different_revisions_never_win():
+    ask = "Aster-Deck 的主板原理图图片"
+    target = sheet(15, "trace_v2_page_01.png")
+    main = pdf("trace_v2")
+    only(ask, [target], target, drawings=[main])
+    for ambiguous in (
+        [pdf("trace_v1")],
+        [pdf("trace")],
+        [pdf("trace_v2", "module")],
+        [pdf("trace_v2", "mainboard", "底板原理图 PDF")],
+        [main, pdf("trace_v2", "base")],
+        [main, pdf("trace_v2_page_01", "accessory")],
+    ):
+        assert not select(ask, [target], drawings=ambiguous)["results"]
+    labeled = sheet(24, "main_board_schematic_page_01.png")
+    only(ask, [labeled], labeled)
+    wrong = pdf("main_board_schematic", "accessory")
+    assert not select(ask, [labeled], drawings=[wrong])["results"]
+    assert not select("Z987 底座原理图图片", [sheet(5, "module_base_V2.png")])["results"]
+
+
+def test_a_component_sequence_cannot_skip_a_sheet_of_unknown_role():
+    a, b, c = sheet(5, "one.png"), sheet(6, "two.png"), sheet(7, "three.png")
+    rows = [c, b, a]
+    ask = "Z987 第一张主板原理图图片"
+    assert not select(ask, rows, drawings=[pdf("two")])["results"]
+    proofs = [pdf("one", "base"), pdf("two"), pdf("three")]
+    only(ask, rows, b, drawings=proofs)
+    only("Z987 底座原理图图片", rows, a, drawings=proofs)
+    assert not select(ask, rows, drawings=proofs, filters={"filename": c["filename"]})["results"]
+    assert not select("Z987 主板和底座原理图图片", rows, drawings=proofs)["results"]
+
+
+def test_only_a_printed_expansion_board_is_an_expansion_board():
+    x = sheet(5, "control.png")
+    y = sheet(6, "unit.png")
+    proof = pdf("control", "expansion", "嵌入式控制模组原理图 PDF")
+    declared = pdf("unit", "expansion", "Ext Board 原理图 PDF")
+    q = "Z987 扩展板原理图图片"
+    only(q, [x, y], y, drawings=[proof, declared])
+    assert not select(q, [x], drawings=[proof])["results"]
+    assert not select("Z987 底板原理图图片", [y], drawings=[declared])["results"]
+
+
+def test_schematic_image_lists_require_the_exact_role_and_one_source_album():
+    a, b = image(3, "schematic"), image(8, "schematic")
+    block = image(2, "schematic", "X_Block_Diagram.png")
+    rows = [b, block, a]
+    q = "给我 Aster-Deck 的原理图图片"
+    result = select(q, rows)
+    assert result["outcome"] == "found" and result["results"] == [a, b]
+    only("Aster-Deck 第一张原理图图片", rows, a)
+    assert select(q, rows, selection="one")["outcome"] == "ambiguous"
+    assert select(q, [a, b | {"evidence_path": "other.md"}])["outcome"] == "ambiguous"
+    assert not select(q, [block])["results"]
+    for other in (q, "Aster-Deck 主板原理图 PDF", "Aster-Deck 主板相册", "Aster-Deck 的底座原理图"):
+        assert not picture_requests.needs_drawings(other)
+
+
+def test_a_delivery_article_does_not_consume_a_product_edition():
+    base = image(5, "schematic", product="Base Fern")
+    revision = image(6, "schematic", product="Base Fern A", sku="Z987-A")
+    q = "Send me a schematic image of Base Fern, PNG only."
+    only(q, [base, revision], base)
+    ask = q.replace("Fern", "Fern A")
+    only(ask, [base, revision], revision)
+    assert not select(ask, [base])["results"]
+    for qualifier in ("WebP only.", "anything except PNG.", "only the second one."):
+        assert not select(q.replace("PNG only.", qualifier), [base])["results"]

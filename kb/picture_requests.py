@@ -20,7 +20,8 @@ _FLAGS = re.ASCII | re.IGNORECASE
 _DRAWING = re.compile(
     r"(?:(?P<dimension>(?:外形|产品)?尺寸图|(?:外形)?寸法図|\bdimensions?(?: drawing| diagram)?\b)|"
     r"(?P<schematic>原理图|电路图|回路図|\bschematics?\b))"
-    r"\s*(?:的?\s*(?:图片|原图)|[のを]?\s*画像(?:ファイル|データ|として|で)?|\b(?:images?|pictures?)\b)",
+    r"\s*(?:的?\s*(?:图片|原图|预览图)|[のを]?\s*画像(?:ファイル|データ|として|で)?|"
+    r"\b(?:preview\s+)?(?:images?|pictures?)\b)",
     _FLAGS,
 )
 _FOREIGN = re.compile(
@@ -102,7 +103,7 @@ _NUMBERED = re.compile(
 _IMAGE_FORMAT = re.compile(
     rf"\b(?:in|as)\s+(?:the\s+)?(?:original\s+)?({media._FORMAT.pattern})(?:\s+format)?(?:\s+only)?\b"
     r"(?=\s*(?:$|[.?!,;。]|\b(?:of|for)\b))|"
-    rf"({media._FORMAT.pattern})\s+format(?:\s+only)?\b|"
+    rf"({media._FORMAT.pattern})\s+(?:format(?:\s+only)?|only)\b|"
     rf"({media._FORMAT.pattern})\s*格式(?=\s*[。.!！]*$)|"
     rf"(?:只接受|只要)\s*({media._FORMAT.pattern})(?:\s*格式)?|"
     rf"({media._FORMAT.pattern})\s*(?:の原本|形式)で",
@@ -233,6 +234,38 @@ _PARTS = re.compile(
     r"零(?:部)?件(?:总览|一览|全览|全家福)|(?:全部|所有)零(?:部)?件|\ball[ -]parts\b", _FLAGS
 )
 _ACCESSORIES = {"clip": "夹子", "kit": "套件", "stand": "支架", "base": "底座", "keyboard": "键盘"}
+
+# Use the same part distinctions as the printed schematic links. An expansion
+# role alone also covers embedded controllers, and an accessory can be any of
+# several boards. Keep those narrower names tied to explicit labels.
+_BOARD_PARTS = {
+    "mainboard": re.compile(
+        rf"主机板|{catalog._BOARD}|核心部分|主基板|メイン(?:基板|ボード)|\bmain-board\b", _FLAGS
+    ),
+    "base": re.compile(catalog._BASE, _FLAGS),
+    "accessory": re.compile(r"配件|付属品|\baccessor(?:y|ies)\b", _FLAGS),
+    "expansion": re.compile(
+        r"[拓扩]展板|拡張(?:基板|ボード)|\b(?:ext(?:ension)?|expansion)[ _-]+board\b", _FLAGS
+    ),
+}
+_ACCESSORY_PARTS = tuple(pattern for role, pattern in media._PARTS if role == "accessory")
+
+
+def _board_parts(text):
+    for role, pattern in _BOARD_PARTS.items():
+        if pattern.search(text):
+            yield role, pattern
+    for pattern in _ACCESSORY_PARTS:
+        if pattern.search(text):
+            yield "accessory", pattern
+
+
+def needs_drawings(q: str) -> bool:
+    """A component on an explicit schematic image may need its visible PDF label."""
+    if not requested(q):
+        return False
+    text = _text(q)
+    return _role(text) == "schematic" and any(_board_parts(text))
 
 
 def _parts_owner(assets, text):
@@ -373,8 +406,13 @@ def _eligible(row, role, terms, text):
         return info.get("context") == "illustrated_manual" and not terms
     if info.get("context") or info.get("language_proof"):
         return False
+    if role == "schematic":
+        # A block diagram can sit in the schematic section of a product page.
+        label = " ".join((catalog._value(row, "filename"), info.get("label") or ""))
+        if media._BLOCK_DIAGRAM.search(label.replace("_", " ")):
+            return False
     if role in {"dimension", "schematic"}:
-        return not terms
+        return not terms and info.get("role", role) == role
     caption = _canonical((info.get("reviewed_caption") or "").casefold())
     # Some approved captions name individual sensors rather than their
     # category. Only reuse a category explicitly bound by the media policy.
@@ -481,7 +519,103 @@ def _consistent_type(row):
     return mime == "image/" + ext
 
 
-def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
+def _source_page(row):
+    """A product, SKU and exact source snapshot, shared only by its own links."""
+    info = row.get("media") or {}
+    line = row.get("evidence_line")
+    if (
+        info.get("role") != "schematic"
+        or any(info.get(k) for k in ("grouped", "legacy", "context", "language_proof"))
+        or row.get("evidence_collection") != media.PRODUCTS
+        or type(line) is not int
+        or line < 1
+        or not re.fullmatch("[a-f0-9]{64}", row.get("evidence_sha256") or "")
+    ):
+        return None
+    key = tuple(
+        row.get(k)
+        for k in (
+            "product",
+            "sku",
+            "evidence_path",
+            "evidence_sha256",
+            "evidence_source_rev",
+            "source_rev",
+        )
+    )
+    retired = row.get("lifecycle") == "superseded" or row.get("is_current") is False
+    return (*key, retired) if all(key) else None
+
+
+def _drawing_links(drawings, query):
+    links = defaultdict(list)
+    if any(
+        scope and media.DRAWINGS not in scope
+        for scope in (query.collections, query.evidence_collections)
+    ):
+        return links
+    for row in catalog.filter_assets(drawings, {}, query.include_history):
+        if (
+            row.get("collection") == media.DRAWINGS
+            and row.get("source") == "product-media"
+            and row.get("kind") == "schematic_pdf"
+            and row.get("availability") == "available"
+            and row.get("mime") == "application/pdf"
+            and catalog._fold(catalog._value(row, "ext")) == "pdf"
+            and (page := _source_page(row))
+        ):
+            stem, _, ext = catalog._fold(catalog._value(row, "filename")).rpartition(".")
+            if stem and ext == "pdf":
+                links[page, stem].append(row)
+    return links
+
+
+def _named_parts(row):
+    info = row.get("media") or {}
+    label = info.get("label") or ""
+    if label == (info.get("filename") or catalog._value(row, "filename")):
+        # "base" is also used inside filenames of ordinary module circuits.
+        label = re.sub(r"\bbase\b", " ", label.replace("_", " "), flags=_FLAGS)
+    label += " " + (info.get("reviewed_caption") or "")
+    # The printed label may begin with the model's own name, e.g. "X Base".
+    label = catalog._fold(label).replace("_", " ")
+    owner = catalog._fold(row.get("product")).replace("_", " ")
+    return set(_board_parts(label.replace(owner, " ")))
+
+
+def _matches_part(row, part, links):
+    """Return None for an unproven association, including conflicting roles."""
+    if not (page := _source_page(row)):
+        return None
+    stem, _, ext = catalog._fold(catalog._value(row, "filename")).rpartition(".")
+    if not stem or ext != catalog._fold(catalog._value(row, "ext")):
+        return None
+    # Only strip a terminal page suffix, retaining every version and model
+    # token. The full stem may also be a real PDF name; do not break that tie.
+    stems = {stem, re.sub(r"[_ -]page[_ -]0*[1-9][0-9]*$", "", stem)}
+    proofs = [r for name in stems for r in links.get((page, name), ())]
+    if len(proofs) > 1:
+        return None
+    labels = _named_parts(row)
+    roles = set()
+    if proofs:
+        proof = proofs[0]
+        for key in ("hardware_version", "version", "commit"):
+            if row.get(key) and proof.get(key) and not catalog._equal(key, row[key], proof[key]):
+                return None
+        labels |= _named_parts(proof)
+        roles.add(proof.get("role"))
+    roles.update(role for role, _ in labels)
+    if len(roles) != 1 or sum(p in _ACCESSORY_PARTS for _, p in labels) > 1:
+        return None
+    if part[0] not in roles:
+        return False
+    if part[0] == "expansion" or part[1] in _ACCESSORY_PARTS:
+        return True if part in labels else None
+    return True
+
+
+def select(assets: catalog.CatalogView, query: FileQuery, *, drawings=()) -> dict | None:
     """Select raw image rows. Leave projection, delivery and pagination to files."""
     if not requested(query.q):
         return None
@@ -500,7 +634,8 @@ def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
     # and CAN may instead identify an edition, signal or interface.
     if text != original:
         text = re.sub(
-            r"^(?:me\s+)?(?:a|an|any)\s+(?=(?:product|photos?|pictures?|images?|pinout|gif|copy)\b)",
+            r"^(?:me\s+)?(?:a|an|any)\s+(?=(?:product|photos?|pictures?|images?|"
+            r"schematics?|dimensions?|pinout|gif|copy)\b)",
             "",
             text,
             flags=_FLAGS,
@@ -528,6 +663,11 @@ def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
         return missing()
     if role in {"dimension", "schematic"} and len(_DRAWING.findall(text)) != 1:
         return missing()
+    parts = list(_board_parts(text)) if role == "schematic" else []
+    if len(parts) > 1:
+        return missing()
+    if parts:
+        text = parts[0][1].sub(" ", text)
     positions = [_position(m) for m in _ORDINAL.finditer(text)]
     # Remove the number only after identifying the complete model. Retain
     # the image noun for role checks and do not accept a revision as an index.
@@ -586,6 +726,13 @@ def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
         )
         and _eligible(row, role, terms, text)
     ]
+    if parts and rows:
+        links = _drawing_links(drawings, query)
+        matches = [_matches_part(row, parts[0], links) for row in rows]
+        # A missing assignment could renumber all of the following sheets.
+        if positions and None in matches:
+            return missing()
+        rows = [row for row, match in zip(rows, matches, strict=True) if match]
     rows.sort(key=lambda r: (r.get("product", ""), r.get("evidence_line") or 0, r.get("path", "")))
     uncertain_order = False
     if positions:
@@ -598,10 +745,11 @@ def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
     result = {"outcome": "found", "results": rows, "resolved_filters": filters}
     list_album = (
         not positions
-        and role == "gallery"
+        and role in {"gallery", "dimension", "schematic"}
         and query.selection is None
-        and not re.search(r"一张|那张|这张|发张", text)
+        and not re.search(r"一张|那张|这张|发张|[一1]枚|\b(?:one|single)\b", text, _FLAGS)
         and len({_album(r) for r in rows}) == 1
+        and len({r.get("evidence_line") for r in rows}) == len(rows)
     )
     if (
         uncertain_order
