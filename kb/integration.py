@@ -16,8 +16,8 @@ PACKAGE = Path(__file__).parent
 # Only these exact release files may be shared. A maintainer must review changed
 # bytes before updating the corresponding SHA-256. Never walk a user's Skill tree.
 MEMBERS = {
-    "docs/AGENT-SETUP.md": "1407c25af6fcadd346a3b53d5dc69d7b2d4f1b9b2576dbdd4528c407b37f446e",
-    "skills/m5stack-knowledge-base/SKILL.md": "4cfb57b657b9d87faaa64368b0d181004949a9b9a2a8efc189332b76fa152b5f",
+    "docs/AGENT-SETUP.md": "5c2378f043b2c5f88eecf600a38d6b127507e7cd218912e41053bd4e3b4dde28",
+    "skills/m5stack-knowledge-base/SKILL.md": "a4b7e43e15c0902f3c3ce4119b340b1d593b09724356d1e80cdd688e8803c481",
     "skills/m5stack-knowledge-base/agents/openai.yaml": "5469c66049ff7b4ab3ed1c6869df5810e123ea7a89fdccc647817449e1bac75c",
     "skills/m5stack-knowledge-base/scripts/mcp_client.py": "b10b96261888cc1814f25dd97a245c007806454ce1f5dab7c31ddfe4bbed2ad4",
 }

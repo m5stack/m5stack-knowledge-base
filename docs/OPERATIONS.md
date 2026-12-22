@@ -40,7 +40,7 @@ KB_HOST=127.0.0.1
 KB_PORT=8443
 ```
 
-API 另读可选的 `config/lan.env` 与 `config/models.env`。[解析进程](../ops/m5kb-worker.service)独立处理本地队列。[标题向量进程](../ops/m5kb-titles.service)读取 `config/models.env`，仅在启用标题嵌入后启动。API 与标题进程还共用可选的 `config/review.env`，用于提供审核文件路径。三个单元共享 `state`，各自设置 `KB_HOME`。不要在某一个环境文件中单独覆盖它。环境文件中使用实际绝对路径，`$HOME` 等 shell 变量不会展开。
+API 另读可选的 `config/lan.env`、`config/models.env` 与 `config/pdf-previews.env`。可独立启用[PDF 原页预览](PDF-PREVIEWS.md#部署与验证)。[解析进程](../ops/m5kb-worker.service)独立处理本地队列。[标题向量进程](../ops/m5kb-titles.service)读取 `config/models.env`，仅在启用标题嵌入后启动。API 与标题进程还共用可选的 `config/review.env`，用于提供审核文件路径。三个单元共享 `state`，各自设置 `KB_HOME`。不要在某一个环境文件中单独覆盖它。环境文件中使用实际绝对路径，`$HOME` 等 shell 变量不会展开。
 
 ```sh
 install -m 600 ops/m5kb*.service "$HOME/.config/systemd/user/"

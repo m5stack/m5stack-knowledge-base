@@ -308,6 +308,15 @@ HTTP 的 `POST /api/v1/search` 和 MCP 的 `search` 使用同一个开关 `relat
 
 响应中 `related: true` 与每条 `review_required: true` 表示供人核对的原文。此时 `found` 只说明找到了段落。请核对原文、修订和工况，缺少依据时仍应回答缺证。索引降级、读取权限不足或来源改变时，不要沿用先前的结果补出数值。
 
+## 核对图纸和扫描页
+
+网页中从引用点「读第 N 页」，用「查看原页」和「查看文字」切换。已核对的产品 PDF 可直接保存引用页，参见[权限、摘要和页码](PDF-PREVIEWS.md)。
+
+```sh
+uv run kb query --lan-readonly --retrieval local 'SHT40 手册里的 Humidity 在第几页' |
+  uv run kb read --lan-readonly --from-query 1 --page-image ./humidity.webp
+```
+
 ## 从检索结果直接读原文
 
 读正文还需要对应集合的 `text.read` 权限。以下命令选中第一条证据，从引用所在行附近开始读。两段命令都可以选择 HTTP 或追加 `--mcp`。

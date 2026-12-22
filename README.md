@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v3.2.1 · 内部试点**　[产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v3.3.0 · 内部试点**　[PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 

@@ -44,6 +44,15 @@
 
 查页时可问 `{"q":"SHT40 手册里的 Humidity 在第几页"}`。从 HTTP 的 `results` 或 MCP 的 `structuredContent.results` 引用中复制 `doc_id`、`asset_id`、`revision` 和 `page`，例如 `{"read":{"doc_id":"DOC_ID","asset_id":"ASSET_ID","revision":1,"page":1,"limit":4000}}`。物理页从 1 开始，含封面和空白页，可能与印刷页码不同。下一次保留 `page`，把 `read.next_offset` 作为 `offset`，直至为空。不要同时传 `page` 和 `line`。`citation.extraction` 标明 `text` 或 `ocr`。尺寸、引脚、寄存器及电气参数必须回看原图，机器识别可能出错。受限、空白或无法提取的文件可以按文件名查找，`media.method` 标明情况。
 
+网页读者可从引用切换「查看原页」与「查看文字」。文件记录含 `pdf_preview` 时，已配置只读客户端的 Agent 可只取指定物理页。先检查所选引用和修订，页图用于核对表头、符号或扫描文字。回答时保留 PDF 名称、修订和物理页号，精密尺寸仍需核对原件。
+
+```sh
+kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在第几页' |
+  kb read --lan-readonly --mcp --from-query 1 --page-image ./humidity.webp
+```
+
+`kb read` 同时要求正文与文件读取权限。已确认文件和页码时，可只用 `kb get --lan-readonly --asset-id "$asset_id" --sha256 "$sha256" --pdf-page 1 --output ./page.webp`，仅需文件权限。指定新路径，核对输出的 `original_sha256` 和 `page_sha256`。二进制内容经已配置的同一 HTTPS 服务按需取回。MCP 查询本身不下载图片，禁止自动转发外部模型。
+
 确认 `availability` 与 `distribution_notice`。`reference_only` 只提供来源，`source_only` 表示原件的使用范围待确认。此时可以回读产品页的 `source_citation`，不提供原件下载或正文。`intranet_only` 仅供公司内部查阅，勿外传或交给外部模型。文件的复制权限与上述范围分别检查。
 
 手册的完整文件名可能含空格、括号和版本号，请保留原样。例如 `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}`。若 `files.distinct_originals=1`，多条出处对应同一版字节，可任选一份已授权原件核验下载。回答适用型号时要回读具体出处。产品页和内嵌协议可以共享同一份附件。
