@@ -18,6 +18,8 @@ MAX_TEXT = 16 * 1024 * 1024
 MAX_PAGES = 1000
 MAX_LINES = 250_000
 MAX_CHUNKS = 100_000
+_DIVIDER = re.compile(r"\s*:?-{2,}:?\s*")
+_REFERENCE_DIVIDER = re.compile(r"\s*:?-+:?\s*")
 
 
 @dataclass(frozen=True)
@@ -288,6 +290,10 @@ def _table(
 
 def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start=1, markdown=False):
     """Group short adjacent lines. Never cross page, heading or table row boundaries."""
+    # Translations include single-dash alignment cells. Support them from
+    # this collection's first publication without changing established
+    # indexes or the extraction of authoritative product facts.
+    divider = _REFERENCE_DIVIDER if asset.get("collection") == "product-languages" else _DIVIDER
     heading = ""
     fence = None
     comment = False
@@ -343,7 +349,7 @@ def _segments(parsed: Parsed, lines: list[str], asset: dict, *, page=None, start
                         if (
                             "|" in sep
                             and len(sep) < 8192
-                            and all(re.fullmatch(r"\s*:?-{2,}:?\s*", cell) for cell in sep.split("|"))
+                            and all(divider.fullmatch(cell) for cell in sep.split("|"))
                         ):
                             header = _cells(raw)
                             header_line = n

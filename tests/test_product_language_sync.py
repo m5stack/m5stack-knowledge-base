@@ -6,7 +6,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from kb import vectors, worker
+from kb import parsers, vectors, worker
 from kb.app import create_app
 from kb.center import LANGUAGES
 from kb.client import fetch_original, query
@@ -321,6 +321,33 @@ def test_localized_columns_pin_the_printed_sku_row_and_reject_ambiguous_shapes(
         clean = query.evidence(ask(client, q="Q7 英文产品页 Duplicate")["results"][0])
         assert clean["snippet"] == "| Duplicate | first | second |"
         assert clean["table_header"] == "| Property | Sample One | Sample Two |"
+
+
+def test_translations_accept_a_short_alignment_divider_without_reinterpreting_existing_collections():
+    text = (
+        b"| register | len | meaning | values |\n"
+        b"| :--: | :-: | :----------- | :-- |\n"
+        b"| 0x40 | 3 | read status | X <br> Y <br> state |\n"
+        b"\n"
+        b"~~~\n"
+        b"| pin | gpio |\n"
+        b"| :-: | :-: |\n"
+        b"| CS | 22 |\n"
+        b"~~~\n"
+        b"\n"
+        b"| setting | value |\n"
+        b"| : | :-: |\n"
+        b"| CS | 33 |\n"
+    )
+    localized = parsers.parse({"ext": "md", "collection": LANGUAGES}, text)
+    assert localized.table_headers == {3: 1}
+    assert not localized.facts
+    row = next(p for p in localized.passages if p.line_start == 3)
+    assert row.line_end == 3 and row.snippet == "| 0x40 | 3 | read status | X / Y / state |"
+    for existing in (PRODUCTS, "docs-center", "uiflow2-docs", "internal-docs"):
+        parsed = parsers.parse({"ext": "md", "collection": existing}, text)
+        assert not parsed.table_headers
+        assert parsed.passages[0].line_end == 3
 
 
 def test_conflicts_scopes_and_unknown_edition_are_not_ignored(live, key, store):
