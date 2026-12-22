@@ -198,6 +198,30 @@ def test_unrelated_range_questions_do_not_become_parameter_requests():
         assert uiflow_lookup.parameter_request(q) is None
 
 
+def test_large_class_can_put_the_only_declaration_after_many_unrelated_entries(index):
+    pad = "\n\n".join(
+        f"### SignalProbe.read_{i}(delay)\n\n- param int delay: Wait time (0-8)." for i in range(280)
+    )
+    page = add(index, "probe", pad + "\n\n" + CONFIG)
+    docs = {"probe": page}
+    query = "SignalProbe 的 port 参数范围是多少?"
+    focus = uiflow_lookup.parameter_bounds(index, docs, query)
+    assert focus.method == "SignalProbe.route"
+    assert search(index, [page], query)[0]["snippet"].endswith("(1 to 4).")
+    docs["more"] = add(index, "more", "### SignalProbe.stop(port)")
+    assert not uiflow_lookup.parameter_bounds(index, docs, query).pages
+
+
+def test_inconsistent_declaration_is_not_a_choice_or_proof_of_another_method(index):
+    extra = "### SignalProbe.start(speed)\n\n- param int port: Input port (1-8)."
+    page = add(index, "probe", CONFIG + "\n\n" + extra)
+    q = "UIFlow2 SignalProbe 的 port 有效范围"
+    reply = knowledge.query(index, [page], {"q": q, "limit": 3}, "search")
+    assert reply["outcome"] == "ambiguous" and not reply["results"]
+    assert "SignalProbe.start" not in reply["clarification"]
+    assert not search(index, [page], "SignalProbe.start 的 port 有效范围")
+
+
 @pytest.mark.parametrize(
     "question,index_in_group",
     [

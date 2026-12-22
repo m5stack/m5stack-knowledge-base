@@ -6,6 +6,20 @@ a counterpart's text, path, asset identity, or an inferred replacement value.
 
 # File SHA-256 -> (method, declaration, last supporting line, review category)
 _REVIEWED = {
+    # The parameter names disagree within each edition. Neither translation
+    # resolves the discrepancy, so these are deliberately absent from _PAIRS.
+    "14e9ed8a165ede464deffa893dac9819947d3fef6d8388a655eb19c275e36596": (
+        ("VibratorHAT.set_duty", 70, 74, "conflict"),
+    ),
+    "def28dba8a4606896a7f2e97cdd7c03d1dd80c1b7aa84c3933484b36fdd3867d": (
+        ("VibratorHAT.set_duty", 70, 74, "conflict"),
+    ),
+    "848d032f75e765bb265976c3b10bdd4ab9a8a0b96ac73995d5407e02ae95041d": (
+        ("QRCodeModule.set_continuous_decode_delay", 321, 325, "conflict"),
+    ),
+    "51fa4ec59a27532a9b585f62b4349f74a9d4256db4b9db5aeedeb4c154afa182": (
+        ("QRCodeModule.set_continuous_decode_delay", 321, 325, "conflict"),
+    ),
     "4f9c11b330fd7d503c41b86f15b322d75ca9a64e333b01f8c12865e83b2d0330": (
         ("ATOMGPSBase.get_latitude", 134, 137, "conflict"),
         ("ATOMGPSBase.get_longitude", 144, 147, "conflict"),

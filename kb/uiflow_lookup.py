@@ -292,12 +292,31 @@ def _declaring_methods(rows, owner, field, signature):
         label = _HEADING.match(row["heading"])
         if not label or label[1] != owner:
             continue
-        if signature.search(row["heading"]) or any(
+        listed = any(
             (param := _PARAMETER.match(line)) and param[1] == field
             for line in row["snippet"].splitlines()
-        ):
+        )
+        declared = signature.search(row["heading"])
+        if listed and "(" in row["heading"] and not declared:
+            # A different argument in the printed signature invalidates the
+            # choice. Dropping just this method could create a false winner.
+            return []
+        if declared or listed:
             found.add(label[2])
     return sorted(owner + "." + name for name in found)
+
+
+def _parameter_rows(db, allowed, name, field=""):
+    """Limit the relevant rows, not the first methods in the whole class."""
+    tokens = re.sub(r"[._]+", " ", name)
+    return db.execute(
+        """SELECT c.id, c.asset_id, c.heading, c.snippet, c.line_start, c.line_end FROM chunks_fts
+           JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e ON c.asset_id=e.asset_id
+           WHERE chunks_fts MATCH ? AND c.asset_id IN (SELECT value FROM json_each(?))
+             AND e.parser=? AND (c.snippet GLOB '### *' OR c.snippet GLOB '- *')
+             AND (instr(c.heading, ?) OR instr(c.snippet, ?)) LIMIT 129""",
+        (f'heading : "{tokens}"', json.dumps(list(allowed)), PARSER_VERSION, field, field),
+    ).fetchall()
 
 
 def parameter_bounds(db, assets, text):
@@ -316,22 +335,14 @@ def parameter_bounds(db, assets, text):
         if owner
         else MethodFocus({}, "", {})
     )
-    limit = 512 if owner else 128
-    tokens = re.sub(r"[._]+", " ", method or owner)
-    rows = db.execute(
-        """SELECT c.id, c.asset_id, c.heading, c.snippet, c.line_start, c.line_end FROM chunks_fts
-           JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e ON c.asset_id=e.asset_id
-           WHERE chunks_fts MATCH ? AND c.asset_id IN (SELECT value FROM json_each(?))
-             AND e.parser=? AND (c.snippet GLOB '### *' OR c.snippet GLOB '- *') LIMIT ?""",
-        (f'heading : "{tokens}"', json.dumps(list(allowed)), PARSER_VERSION, limit + 1),
-    ).fetchall()
-    if len(rows) > limit:
-        return missing
     headings, sources, hits = {}, set(), {}
     marked, ranges = set(), set()
     declared = structured = False
     signature = re.compile(rf"[(,]\s*\[?\*{{0,2}}{field}\s*(?=[:,=)\]])", re.ASCII)
     if owner:
+        rows = _parameter_rows(db, allowed, owner, field)
+        if len(rows) > 128:
+            return missing
         methods = _declaring_methods(rows, owner, field, signature)
         if len(methods) != 1:
             if 2 <= len(methods) <= 4 and all(len(m) <= 96 for m in methods):
@@ -345,6 +356,11 @@ def parameter_bounds(db, assets, text):
                 )
             return missing
         method = methods[0]
+    # Recheck the entire method in every visible locale. Filtering for the
+    # argument here would hide conflicting or incomplete declarations.
+    rows = _parameter_rows(db, allowed, method)
+    if len(rows) > 128:
+        return missing
     for row in rows:
         sid, heading = row["asset_id"], row["heading"]
         label = _HEADING.match(heading)

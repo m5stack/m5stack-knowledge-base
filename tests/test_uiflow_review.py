@@ -16,6 +16,49 @@ from tests.test_uiflow_navigation import (
 )
 
 
+@pytest.mark.parametrize(
+    "method,first,last,digests",
+    [
+        (
+            "VibratorHAT.set_duty",
+            70,
+            74,
+            (
+                "14e9ed8a165ede464deffa893dac9819947d3fef6d8388a655eb19c275e36596",
+                "def28dba8a4606896a7f2e97cdd7c03d1dd80c1b7aa84c3933484b36fdd3867d",
+            ),
+        ),
+        (
+            "QRCodeModule.set_continuous_decode_delay",
+            321,
+            325,
+            (
+                "848d032f75e765bb265976c3b10bdd4ab9a8a0b96ac73995d5407e02ae95041d",
+                "51fa4ec59a27532a9b585f62b4349f74a9d4256db4b9db5aeedeb4c154afa182",
+            ),
+        ),
+    ],
+)
+def test_source_parameter_mismatch_in_both_editions(method, first, last, digests):
+    for sha in digests:
+        asset = {
+            "sha256": sha,
+            "availability": "available",
+            "role": "api_reference",
+            "collection": "uiflow2-docs",
+        }
+        for line in (first - 1, first, last, last + 1):
+            item = {"line_start": line, "line_end": line}
+            uiflow_review.annotate(item, asset)
+            if line in (first, last):
+                assert item["review_required"] is True
+                assert item["method_notices"] == [
+                    {"method": method, "line_start": first, "line_end": last, "reason": "conflict"}
+                ]
+            else:
+                assert "method_notices" not in item
+
+
 def test_warning_survives_both_protocols_and_does_not_edit_the_original(
     release,  # noqa: F811
     store,

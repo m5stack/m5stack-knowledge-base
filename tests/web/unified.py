@@ -288,6 +288,7 @@ def journey(browser, width, shots, limited=False):
     expect(results.locator(".evidence h3")).to_have_text(method)
     expect(results.locator(".evidence blockquote")).to_have_text("读取数值。")
     expect(results.locator(".evidence .media-note")).to_contain_text("第 4–7 行")
+    expect(results.locator(".evidence .media-note")).to_contain_text("核对英文原文和对应版本的实现")
     expect(button(results, "核对英文声明")).to_have_count(0)
     capture("reviewed")
     protocol = {

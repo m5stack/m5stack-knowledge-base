@@ -45,7 +45,7 @@ export function sourceReview(item) {
 export function guideNotice(item) {
   if (item?.collection === 'uiflow2-docs' && item.method_notices?.length) {
     const reasons = {
-      conflict: '中文摘录与方法声明不符，请核对英文原文。',
+      conflict: '说明与方法声明不符，请核对英文原文和对应版本的实现。',
       omitted_range: '中文摘录未列出完整取值范围，请核对英文参数说明。',
       omitted_qualifier: '中文说明省略了限定条件，请核对英文方法和参数。',
       uncertain_rendering: '原文的数值范围排版存疑，请先核对对应版本的实现。'
