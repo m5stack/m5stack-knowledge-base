@@ -11,6 +11,8 @@ from PIL import Image
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 
+from benchmarks import check_media_delivery as checks
+from benchmarks import check_pdf_previews as visual
 from benchmarks.replay_files import service
 from kb import pdf_previews as lib
 from kb.app import create_app
@@ -143,6 +145,34 @@ def test_page_bytes_and_metadata(prepared, key, monkeypatch):
             ).status_code
             == 401
         )
+
+
+def test_independent_reader_checks_both_catalogs_and_original_digest(prepared, monkeypatch):
+    store = prepared[0]
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setattr(checks, "COLLECTIONS", ("datasheets",))
+    monkeypatch.setattr(visual, "PDFS", "datasheets")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "datasheets")
+    idx = store.pdf_previews.root / "previews.json"
+    with pytest.raises(checks.Mismatch, match="wrong_manifest_digest"):
+        visual.index(idx, "0" * 64)
+    docs = visual.index(idx, lib.sha(idx.read_bytes()))
+    with session(create_app(store)) as h:
+        verify = checks.Reader(h, checks.Pace(73))
+        visual.verify(verify, docs)
+        assert verify.counts["unique_physical_pages"] == verify.counts["frames"] == 2
+        assert verify.counts["eligible_bindings"] == verify.counts["get_original_file_pairs"] == 1
+        assert verify.counts["stale_denied"] == 2
+        next(iter(docs.values()))["pages"][0]["sha256"] = "1" * 64
+        with pytest.raises(checks.Mismatch, match="wrong_header_x-page-sha256"):
+            visual.verify(checks.Reader(h, checks.Pace(73)), docs)
+    with session(
+        create_app(replace(store, pdf_review=Review({prepared[3]["sha256"]: "source_only"})))
+    ) as h:
+        verify = checks.Reader(h, checks.Pace(73))
+        visual.verify(verify, {})
+        assert verify.counts["denied"] == 1 and verify.counts["frames"] == 0
 
 
 def test_pins_and_collection_permissions(prepared, key):
