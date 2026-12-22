@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
+from time import sleep
 from typing import TYPE_CHECKING, NamedTuple
 
 from fastapi import HTTPException
@@ -224,12 +225,24 @@ def generation(db):
     return Generation(int(row[0]), int(row[1]))
 
 
+def _settle(db, last, used_index):
+    # Workers publish one revision per commit. If two complete reads have
+    # already raced commits, wait for a quiet interval before the last try.
+    # No transaction, lock, delayed write or extra search/model attempt here.
+    for _ in range(4):
+        sleep(0.025)
+        current = generation(db)
+        if current.catalog == last.catalog and (not used_index or current.index == last.index):
+            break
+        last = current
+
+
 def consistent_read(operation):
     """Retry only a changing read view. Never retry writes, 409s or obsolete cursors."""
 
     @wraps(operation)
     def perform(store, db, user, *args, **kwargs):
-        for _ in range(3):
+        for attempt in range(3):
             before = generation(db)
             result = operation(store, db, user, *args, **kwargs, snapshot=before)
             after = generation(db)
@@ -238,6 +251,9 @@ def consistent_read(operation):
             used_index = "index_generation" in result or "trace" in result
             if before.catalog == after.catalog and (not used_index or before.index == after.index):
                 return result
+            if attempt == 1:
+                _settle(db, after, used_index)
+                user.recheck(db)
         raise HTTPException(409, "Results changed, repeat query")
 
     return perform
