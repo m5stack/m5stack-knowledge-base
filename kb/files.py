@@ -23,8 +23,10 @@ from . import (
     linked_attachments,
     media,
     pdf_previews,
+    picture_requests,
     protocol_files,
     read_schedule,
+    structure_requests,
     uiflow_examples,
     uiflow_review,
 )
@@ -704,6 +706,25 @@ def _page_choices(db, user, assets, query, raw, result):
     result.update(choices)
 
 
+def visual_target(allowed, query):
+    """Narrow the view to the requested original. General guides retain their own path."""
+    q = query.q
+    if (
+        not q
+        or query.include_history
+        or query.collections
+        and set(query.collections) & center.GUIDES
+        or query.filters.keys() & {"repo", "path_in_repo", "family", "locale"}
+        or re.search(r"验收|厂测|交付|测试标准|文档中心|入门教程|guide for", q, re.IGNORECASE)
+    ):
+        return None
+    if "design-sources" in allowed and structure_requests.requested(q):
+        return "design-sources", structure_requests
+    if media.IMAGES in allowed and picture_requests.requested(q):
+        return media.IMAGES, picture_requests
+    return None
+
+
 def named_attachment(store, db, allowed, query):
     """A visible product and explicit file request can override an incidental guide hint."""
     if (
@@ -743,10 +764,18 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     protocol = attachment and attachment[0] != {media.MANUALS} and protocol_files.request(query.q)
     example = uiflow_examples.request(query.q)
     inventory = inventory_target(store, db, allowed, query)
+    visual = None
+    handbook = handbook_terms.files_only(allowed, query)
+    if not (literal or inventory or protocol or example or handbook) and (
+        target := visual_target(allowed, query)
+    ):
+        name, resolver = target
+        visual_assets = by_collection(store, db, [name], indexed=True)
+        visual = resolver.select(visual_assets, query)
     guide = None
-    if handbook_terms.files_only(allowed, query):
+    if handbook:
         guide = center.HANDBOOK
-    elif not (attachment or example):
+    elif not (attachment or example or visual):
         if product_languages.requested(allowed, query):
             guide = center.LANGUAGES
         elif not (literal or inventory):
@@ -754,7 +783,9 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             if guide == center.CENTER and named_attachment(store, db, allowed, query):
                 guide = None
     installer = not (guide or literal or example) and attachment_words.executable(query.q)
-    if installer and "exe" not in BINARY_TYPES:
+    if visual is not None:
+        assets, result = visual_assets, visual
+    elif installer and "exe" not in BINARY_TYPES:
         # EXE files are not in the archive allowlist. In particular do not
         # substitute a flash image or a similarly named document.
         assets = ()
@@ -835,7 +866,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             _inventory_page(store, user, query, inventory, assets, result)
     if (
         result["outcome"] == "not_found"
-        and not (guide or example or inventory or literal or installer)
+        and not (guide or example or inventory or literal or installer or visual)
         and (topic := linked_attachments.target(query))
     ):
         names = [c for c in requested_collections if c in topic.names]
@@ -845,7 +876,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     if (
         result["outcome"] == "not_found"
         and user.allowed("search")
-        and not (guide or example or protocol or installer)
+        and not (guide or example or protocol or installer or visual)
     ):
         from .retrieval import follow_component
 

@@ -28,7 +28,15 @@ from .catalog import (
     shared_target,
 )
 from .db import check, consistent_read
-from .files import FileQuery, by_collection, find_files, inventory_target, named_attachment, named_file
+from .files import (
+    FileQuery,
+    by_collection,
+    find_files,
+    inventory_target,
+    named_attachment,
+    named_file,
+    visual_target,
+)
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers_facts import fold, requested_keys
 from .retrieval import (
@@ -133,13 +141,13 @@ def _file_request(q):
     }
 
 
-def _implicit_file(store, db, user, scope, body):
+def _implicit_file(store, db, user, scope, body, *, visual=False):
     q = body.q
     if not q.strip() or scope.intersection(center.GUIDES):
         return False
     if inventory_target(store, db, scope or user.allowed("files.read"), body):
         return True
-    if not _file_request(q):
+    if not visual and not _file_request(q):
         if uiflow.explicit(q) or _REFERENCE.match(q) or not attachment_words.requested(q):
             return False
         # Generic delivery wording alone can still mean a tutorial. Require
@@ -362,8 +370,27 @@ def _plan(store, db, user, body):
             and (handbook_terms.filename(q) or body.filters.get("role") == "illustration")
         ):
             return None, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
+        visual = False
+        if (
+            readable
+            and (not scope or scope <= readable)
+            and (target := visual_target(scope or readable, body))
+            and not uiflow.explicit(q)
+            and not _REFERENCE.match(q)
+            and not portal.procedure(q)
+            and not media.page_request(q)
+            and not named_file(q)
+        ):
+            name, resolver = target
+            visible = by_collection(store, db, [name], indexed=True)
+            visual = bool(
+                names_in_query(visible, q)
+                or body.filters.keys() & {"product", "sku"}
+                or (resolver.select(visible, body) or {}).get("results")
+            )
         if (
             center.HANDBOOK in search
+            and not visual
             and not body.model_fields_set & _FILE_FIELDS
             and not body.filters.keys() & {"filename", "ext"}
             and handbook_terms.preferred(store, db, search, body)
@@ -376,13 +403,13 @@ def _plan(store, db, user, body):
         ):
             return q, None
         if readable and (not scope or scope <= readable):
-            separate = _separate(store, db, user, body)
+            separate = None if visual else _separate(store, db, user, body)
             if not separate and (
                 body.selection
                 or body.cursor
                 or body.evidence_collections
                 or body.filters.keys() & {"filename", "ext"}
-                or _implicit_file(store, db, user, scope, body)
+                or _implicit_file(store, db, user, scope, body, visual=visual)
             ):
                 mode = "files"
     if mode == "files" or separate:

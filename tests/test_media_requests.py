@@ -290,3 +290,24 @@ def test_shape_and_service_overlap_respects_lookup_type_and_scope(site, monkeypa
 )
 def test_design_questions_stay_in_text_search(question):
     assert not unified._file_request(question)
+
+
+def test_original_page_order_survives_name_sorting_and_filtering(store, admin, tmp_path, monkeypatch):
+    text = fixtures.PHOTO.replace("![Face](board.jpg)", "![Face](z.jpg)\n![Back](a.jpg)")
+    folder = fixtures.bundle(tmp_path, monkeypatch, text)
+    fixtures.sync_products(store, folder)
+    fixtures.pack(folder, {"z.jpg": fixtures.png(), "a.jpg": fixtures.png(2)})
+    fixtures.apply(store, folder)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{media.PRODUCTS},{media.IMAGES}")
+    with session(create_app(store)) as http:
+        for q in ["想要 Point 产品相册的第二张图。", "Show me the second photo in the Point album."]:
+            answer = ask(http, q=q)
+            (row,) = answer["files"]["results"]
+            assert row["source_citation"]["line_start"] == 4
+            assert http.get(row["links"]["original"]).content == fixtures.png(2)
+            for settings in [{"sku": "U2"}, {"filename": "z.png"}, {"ext": "gif"}]:
+                assert not ask(http, q=q, filters=settings)["files"]["results"]
+        for q in ["求 Point 产品相册的第三张图", "给我 Point Plus 产品相册第一张图"]:
+            assert not ask(http, q=q).get("files", {}).get("results")

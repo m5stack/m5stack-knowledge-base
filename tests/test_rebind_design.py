@@ -216,3 +216,33 @@ def test_folder_requires_page_bytes_and_exact_revision(tmp_path):
     page.unlink()
     page.symlink_to(real)
     assert reference(store, data, ref, cite) is None
+
+
+def test_structures_on_guest_http_and_mcp(edition, store, monkeypatch):
+    from kb.app import create_app
+    from tests.test_lan import HOST, session
+    from tests.test_unified import ask
+
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "products-docs,design-sources,licenses")
+    with session(create_app(store)) as http:
+        for q in (
+            f"装到面板上前想确认一下干涉，可以给我 {NAME} 的 STL 文件吗？",
+            f"Can you share the {NAME} STL file for a fit check?",
+            f"{NAME} の STL ファイルはどこですか？",
+        ):
+            files = ask(http, q=q)["files"]
+            assert files["outcome"] == "found"
+            (row,) = files["results"]
+            assert row["source_references"][0]["citation"]["line_start"] == 10
+            assert row["source_citation"]["line_start"] == 13
+            assert http.get(row["links"]["original"]).content == mesh()
+        for query in [
+            {"q": f"{NAME} A 的 STL 文件"},
+            {"q": f"给我 {NAME} 的左臂 STL 文件"},
+            {"q": f"给我 {NAME} 的 STL 文件", "filters": {"ext": "step"}},
+            {"q": f"给我 {NAME} 的 STL 文件", "collections": ["products-docs"]},
+        ]:
+            result = ask(http, **query)
+            assert not result.get("files", {}).get("results")
