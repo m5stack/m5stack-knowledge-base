@@ -18,16 +18,15 @@ export async function pinnedFile(pin, signal) {
 
 // For in-page binary previews reject the body before decoding if it exceeds
 // the verified catalogue size, even without a Content-Length header.
-async function exactBytes(asset, signal) {
-  const response = await apiResponse(downloadPath(asset), { signal });
+export async function exactBytes(response, size) {
   const declared = response.headers.get('content-length');
   const reader = response.body?.getReader();
   const error = new Error('原件长度不符，已停止取件。');
-  if (!reader || response.status !== 200 || (declared !== null && Number(declared) !== asset.size_bytes)) {
+  if (!reader || response.status !== 200 || (declared !== null && Number(declared) !== size)) {
     await reader?.cancel();
     throw error;
   }
-  const bytes = new Uint8Array(asset.size_bytes);
+  const bytes = new Uint8Array(size);
   let offset = 0;
   try {
     while (true) {
@@ -46,7 +45,9 @@ async function exactBytes(asset, signal) {
 }
 
 export async function getBytes(asset, signal, preview = false) {
-  const data = preview ? await exactBytes(asset, signal) : await api(downloadPath(asset), { signal, binary: true });
+  const path = downloadPath(asset);
+  const data = preview ? await exactBytes(await apiResponse(path, { signal }), asset.size_bytes)
+    : await api(path, { signal, binary: true });
   const name = isCopy(asset) ? '副本' : '原件';
   if (preview && (!asset.sha256 || !globalThis.crypto?.subtle)) throw new Error('无法校验原件摘要。');
   if (asset.size_bytes != null && data.byteLength !== asset.size_bytes) throw new Error(name + '长度不符，已停止取件。');

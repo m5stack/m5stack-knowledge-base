@@ -4,6 +4,8 @@ import { canDownload, downloadButton, getBytes } from './transfer.js';
 export { canDownload, downloadButton, getBytes, requestDownload } from './transfer.js';
 import { canEdit } from './access.js';
 import { readText } from './evidence.js';
+import { canPreviewPdf } from './pdf-preview.js';
+import { readPdf } from './pdf.js';
 import { canPreviewImage, mediaNotice, mediaRoles, mediaSummary, previewImage, productImage, productPdf,
   contextLabel, designNotice, distributionNotice, guideNotice, sourceReview, uiFlowLabel, versionNote } from './media.js';
 import { catalogNotice, centerLabel, copyNotice, isCopy, isPage, onlinePage } from './center.js';
@@ -216,12 +218,16 @@ export function openAsset(id, navigate, selection, expected) {
       const structure = /\.stl$/i.test(asset.filename);
       const structureNote = structure ? structureNotice(asset) : '';
       const previewable = canPreviewImage(asset);
+      const pagePreview = canPreviewPdf(asset);
       const readable = !review && canReadText(asset.collection) && asset.availability === 'available'
         && asset.parse_status === 'ready' && (!pdf || ['text', 'mixed', 'ocr'].includes(media.method));
       if (previewable) actions.append(button('预览图片', () => previewImage(asset), 'primary', 'picture'));
       if (pdf && readable) actions.append(button('读正文', () => readText(asset), 'primary', 'book'));
+      if (pagePreview) actions.append(button('查看原页', () => readPdf(asset, { visual: true }),
+        readable ? 'outline' : 'primary', 'picture'));
       if (canDownload(asset)) {
-        actions.append(downloadButton(asset, message, previewable || (pdf && readable) ? 'outline' : 'primary', signal));
+        const secondary = previewable || pagePreview || (pdf && readable);
+        actions.append(downloadButton(asset, message, secondary ? 'outline' : 'primary', signal));
         if (textFile && asset.size_bytes <= previewLimit) {
           actions.append(button(redacted ? '预览副本' : '预览原件', () => preview(asset), 'outline', 'file'));
         }

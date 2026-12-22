@@ -1,6 +1,7 @@
 import { api, button, canReadFile, canReadText, compact, dialog, el, idPart, input,
-  notify, run, setBusy, status } from './core.js';
-import { distributionNotice, pageCitation, productPdf, versionNote } from './media.js';
+  notify, run, status } from './core.js';
+import { designNotice, distributionNotice, pageCitation, productPdf, versionNote } from './media.js';
+import { canPreviewPdf, pageImage, pageViewer, previewFile } from './pdf-preview.js';
 import { getBytes, pinnedFile, requestDownload } from './transfer.js';
 
 const segmentSize = 8000;
@@ -38,21 +39,25 @@ function downloadPdf(pin, pages, message, signal) {
   return btn;
 }
 
-export function readPdf(pin) {
-  if (!canReadText(pin.collection)) return;
+export function readPdf(pin, { visual = false } = {}) {
   const cited = pageCitation(pin);
-  if (!cited && (!productPdf(pin) || !['text', 'mixed', 'ocr'].includes(pin.media.method))) return;
+  const readable = canReadText(pin.collection) && (cited || (productPdf(pin)
+    && pin.parse_status === 'ready' && ['text', 'mixed', 'ocr'].includes(pin.media.method)));
+  let preview = !cited && canPreviewPdf(pin) ? pin : null;
+  if (visual ? !preview : !readable) return;
   const pages = cited ? pin.pages : pin.media.pages;
   const origin = cited ? pin.page : 1;
-  const { panel, content, signal } = dialog('阅读正文', 'reader pdf-reader');
+  const title = () => visual ? 'PDF 原页预览' : '阅读正文';
+  const { panel, content, signal } = dialog(title(), 'reader pdf-reader');
   const message = status();
+  const transfer = status();
   const summary = el('div', 'media-caption', el('h3', '', pin.filename || pin.path),
     el('p', 'sub', compact([pin.product, pin.sku, `修订 ${pin.revision}`, `PDF 共 ${pages} 页`])),
     versionNote(pin.media));
   const header = el('div', 'media-toolbar', summary);
-  if (canReadFile(pin.collection) && pin.links?.original === `/api/v1/files/${pin.asset_id}/original`) {
-    header.append(downloadPdf(pin, pages, message, signal));
-  }
+  const downloadable = canReadFile(pin.collection) && pin.links?.original === `/api/v1/files/${pin.asset_id}/original`;
+  const download = downloadable && downloadPdf(pin, pages, transfer, signal);
+  const heading = panel.querySelector('h2');
   const address = input('page', '', 'number');
   address.min = 1;
   address.max = pages;
@@ -61,7 +66,8 @@ export function readPdf(pin) {
   address.inputMode = 'numeric';
   address.setAttribute('aria-label', 'PDF 页码');
   let number = origin;
-  let pending = false;
+  let active;
+  signal.addEventListener('abort', () => active?.abort(), { once: true });
   let current;
   let earlier = [];
   const prev = button('上一页', () => load(number - 1));
@@ -78,7 +84,14 @@ export function readPdf(pin) {
   const position = el('strong');
   position.setAttribute('aria-live', 'polite');
   const source = el('span', 'pdf-method');
-  const details = el('div', 'pdf-position', position, source, locate);
+  const toggle = button('', () => {
+    if (!preview || !readable) return;
+    visual = !visual;
+    const resume = !visual && current?.citation.page === number;
+    load(number, resume ? current.offset : null, resume ? earlier : [], !resume && cited && number === origin);
+  }, 'outline pdf-switch');
+  toggle.hidden = !preview || !readable;
+  const details = el('div', 'pdf-position', position, source, toggle, locate);
   const controls = el('div', 'pdf-controls', details, navigation);
   const prior = button('上一段', () => load(number, earlier.at(-1), earlier.slice(0, -1)), 'text');
   const more = button('下一段', () => load(number, current.next_offset, [...earlier, current.offset]), 'text');
@@ -86,14 +99,16 @@ export function readPdf(pin) {
   const segment = el('div', 'actions pdf-segment', lines, prior, more);
   const body = el('div', 'reading');
   const note = el('p', 'sub pdf-caution');
+  const viewer = pageViewer(panel, signal, delta => load(number + delta));
   note.hidden = segment.hidden = true;
-  content.append(header, controls, message, note, segment, body);
+  content.append(header, transfer, controls, message, el('div', 'pdf-tools', note, viewer.tools),
+    segment, body, viewer.frame);
 
-  async function pagePart(n, offset) {
+  async function pagePart(n, offset, request) {
     const params = new URLSearchParams({ page: n, limit: segmentSize, asset_id: pin.asset_id });
     if (offset != null) params.set('offset', offset);
     const path = `/docs/${idPart(pin.doc_id)}/revisions/${idPart(pin.revision)}/text`;
-    const part = await api(path + '?' + params, { signal });
+    const part = await api(path + '?' + params, { signal: request });
     if (!consistent(pin, part, n, pages, offset, current)) throw new Error('正文页码或修订与引用不一致，请重新查询。');
     return part;
   }
@@ -130,35 +145,56 @@ export function readPdf(pin) {
   }
 
   async function load(n, offset = null, history = [], locateLine = false) {
-    if (pending || signal.aborted || !integer(n) || n < 1 || n > pages) return;
-    pending = true;
+    if (signal.aborted || !panel.open || !integer(n) || n < 1 || n > pages) return;
+    active?.abort();
+    active = new AbortController();
+    const request = active.signal;
     number = n;
     address.value = n;
-    address.readOnly = true;
     position.textContent = `第 ${n} 页`;
+    heading.textContent = title();
+    if (download && visual && download.previousElementSibling !== heading) heading.after(download);
+    if (download && !visual && download.parentNode !== header) header.append(download);
+    panel.classList.toggle('pdf-visual', visual);
+    toggle.textContent = visual ? '查看文字' : '查看原页';
+    viewer.clear(visual);
+    body.hidden = visual;
     body.replaceChildren();
     panel.scrollTop = 0;
     segment.hidden = note.hidden = true;
     source.textContent = '';
     prev.disabled = n === 1;
     next.disabled = n === pages;
-    const buttons = [prev, go, next, prior, more, locate];
-    for (const btn of buttons) setBusy(btn, true);
-    notify(message, '正在读取指定修订…');
     try {
+      if (visual) {
+        const ocr = preview.media.ocr_pages?.includes(n) || (current?.citation.page === n
+          && current.citation.extraction === 'ocr');
+        note.textContent = [distributionNotice(preview), designNotice(preview),
+          ocr ? '本页文字经 OCR 识别，请核对数值和符号。' : '',
+          '页图仅供核对，不能替代 PDF 原件或用作加工依据。'].join('');
+        note.hidden = false;
+        notify(message, '正在核对原件修订和页图…');
+        const image = await pageImage(preview, n, request);
+        if (request.aborted || !panel.open) return;
+        source.textContent = `${image.naturalWidth} × ${image.naturalHeight} px`;
+        notify(message);
+        viewer.show(image);
+        return;
+      }
+      notify(message, '正在读取指定修订…');
       const back = [...history];
-      let part = await pagePart(n, offset);
+      let part = await pagePart(n, offset, request);
       // A citation may start far down a long page. Follow returned offsets,
       // with a cap on automatic requests and explicit controls after that.
       while (locateLine && pin.line_start > part.citation.line_end && part.next_offset != null && back.length < 4) {
         back.push(part.offset);
-        const continuation = await pagePart(n, part.next_offset);
+        const continuation = await pagePart(n, part.next_offset, request);
         if (continuation.page_end_offset !== part.page_end_offset || continuation.total !== part.total) {
           throw new Error('本页正文范围已变化，请重新查询。');
         }
         part = continuation;
       }
-      if (signal.aborted || !panel.open) return;
+      if (request.aborted || !panel.open) return;
       if (locateLine && (pin.line_start < part.citation.line_start ||
           (pin.line_start > part.citation.line_end && part.next_offset == null))) {
         throw new Error('无法在该页核对引用行，请重新查询。');
@@ -167,15 +203,28 @@ export function readPdf(pin) {
       earlier = back;
       render(part, locateLine);
     } catch (error) {
-      if (signal.aborted || !panel.open) return;
+      if (request.aborted || !panel.open) return;
+      active.abort();
       body.replaceChildren();
-      segment.hidden = note.hidden = true;
-      notify(message, error.message, 'error', button('重试', () => load(n, offset, history, locateLine)));
-    } finally {
-      pending = false;
-      address.readOnly = false;
-      for (const btn of buttons) setBusy(btn, false);
+      const restore = document.activeElement === viewer.frame;
+      viewer.clear(false);
+      segment.hidden = true;
+      note.hidden = !visual;
+      const reason = visual ? '无法核对本页预览，请重试或下载 PDF 查看。' : error.message;
+      const retry = button('重试', () => load(n, offset, history, locateLine));
+      notify(message, reason, 'error', retry);
+      if (restore) retry.focus();
     }
   }
   load(origin, null, [], cited);
+  if (cited && downloadable) {
+    // Capability lookup must never block reading or prefetch page images.
+    previewFile(pin, signal).then(file => {
+      if (!file || signal.aborted || !panel.open) return;
+      preview = file;
+      toggle.hidden = false;
+      const version = versionNote(file.media);
+      if (version) summary.append(version);
+    }).catch(() => {}); // Older services or changed grants: keep the text reader.
+  }
 }

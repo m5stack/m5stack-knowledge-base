@@ -5,6 +5,8 @@ import { labels, makeQuery } from './query.js';
 import { canDownload, downloadButton, iconFor, openAsset, parseStates, roleName, stateLabel } from './original.js';
 import { canPreviewImage, contextLabel, contextNote, designNotice, distributionNotice, guideNotice, mediaSummary, previewImage, sourceReview, uiFlowLabel } from './media.js';
 import { evidence, readText, relatedPassage } from './evidence.js';
+import { canPreviewPdf } from './pdf-preview.js';
+import { readPdf } from './pdf.js';
 import { retrievalMode, retrievalReport } from './scores.js';
 import { batchActions } from './batch.js';
 import { centerLabel, centerQuery, isCopy, isPage } from './center.js';
@@ -172,10 +174,13 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   const actions = el('div', 'actions');
   if (!ambiguous && canDownload(asset)) {
     const download = downloadButton(asset, message);
-    if (canPreviewImage(asset)) {
+    const pdf = canPreviewPdf(asset);
+    if (pdf || canPreviewImage(asset)) {
       actions.classList.add('quick-preview');
-      const preview = button('预览', () => previewImage(asset), 'text');
-      preview.setAttribute('aria-label', '预览图片');
+      const preview = pdf ? button('原页', () => readPdf(asset, { visual: true }), 'text')
+        : button('预览', () => previewImage(asset), 'text');
+      preview.setAttribute('aria-label', pdf ? '查看原页' : '预览图片');
+      preview.setAttribute('aria-description', compact([asset.filename, `修订 ${asset.revision}`]));
       download.setAttribute('aria-label', '下载');
       download.title = '下载';
       download.replaceChildren(icon('download'));
