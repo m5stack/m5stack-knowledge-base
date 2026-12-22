@@ -79,6 +79,9 @@ def test_explicit_uiflow_operation_can_precede_tutorial_routing(q):
         "UIFlow2 Wi-Fi 6 支持",
         "UIFlow2 开发板支持 Wi-Fi 6 吗",
         "UIFlow2 开发板支持蓝牙吗",
+        "UIFlow2 的 Display.drawString 第四个参数能填颜色吗？想改字色要查什么方法？",
+        "UIFlow 2.0 的 M5.Display.drawString() 第 4 个入参如何设置？",
+        "UIFlow2 how do I set the fourth argument of Display.drawString()?",
     ],
 )
 def test_generic_files_products_other_releases_and_tutorials_stay_distinct(q):

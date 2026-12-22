@@ -133,6 +133,16 @@ def explicit(q: str) -> bool:
     marker = _VERSION.search(text)
     if not marker or unsupported_release(text):
         return False
+    # A positional argument question can need a worked explanation from
+    # another guide. Keep that guide eligible alongside the API manual.
+    if re.search(r"[a-z_]\w*(?:\.[a-z_]\w*)+", text, re.ASCII | re.IGNORECASE) and re.search(
+        r"第\s*[一二三四五六七八九十0-9]+\s*个?\s*(?:入参|参数)"
+        r"|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|"
+        r"\d+(?:st|nd|rd|th))\s+(?:argument|param(?:eter)?)\b",
+        text,
+        re.ASCII | re.IGNORECASE,
+    ):
+        return False
     return _api_intent(_VERSION.sub(" ", text).strip())
 
 
