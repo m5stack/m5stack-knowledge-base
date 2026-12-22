@@ -7,7 +7,7 @@ from pydantic import Field
 
 from . import __version__, media
 from .access import Collection, Model, Short
-from .center import CENTER, INTERNAL, overview
+from .center import CENTER, INTERNAL, LANGUAGES, overview
 from .db import canonical, digest
 from .files import (
     Directory,
@@ -207,11 +207,19 @@ def list_tools(store, user):
                     " For PDF pages, pass citation doc_id, asset_id, revision and physical page"
                     " in read. Keep page when passing next_offset as offset. Verify OCR on the original."
                 )
+        if LANGUAGES in primary and name == "search":
+            desc += (
+                ' For English or Japanese product pages use collections=["product-languages"],'
+                ' the exact SKU and filters.locale "en" or "ja". Use mode="catalog" with only'
+                " that collection for the current snapshot. Resolve shared SKUs with filters.product."
+                " Cite the language and lines. Review these references before making any specification claim."
+            )
         if CENTER in primary:
             if name == "search":
                 desc += (
                     ' For public device tutorials, register manuals or downloads, set collections=["docs-center"].'
-                    " Call docs_center for locale, role and family filters. For software downloads, "
+                    ' Use mode="catalog" with that collection for locale, role and family filters.'
+                    " For software downloads, "
                     "use family=download with locale=multi. Request surrounding steps with read."
                     " Check guide_notice before following links or applying steps. A guide_review"
                     " record cannot support instructions."

@@ -159,6 +159,9 @@ export function agentGuide(navigate) {
               '。只看目录信息可用 ', el('code', '', '{"mode":"catalog","collections":["internal-docs"]}'), '。'),
           has('search') && person.search_collections.includes('docs-center') &&
             el('p', '', '只查公开产品教程时，在 search 中限定 docs-center。'),
+          has('search') && person.search_collections.includes('product-languages') &&
+            el('p', '', '核对英文和日文产品页时，可用 ', el('code', '', '{"q":"U153 英文和日文产品页"}'),
+              '。要限定单一语言，在 product-languages 集合中指定 locale。规格另查中文产品页。'),
           has('search') && el('p', '', '只查规格可传 ', el('code', '', '"mode":"facts"'), '。'),
           has('search') && has('text.read') && el('p', '', '加上 ', el('code', '', '"context_chars":2400'),
             ' 可同时查看前三条结果中有权读取的正文。继续核对时，把引用中的 doc_id、revision、asset_id 和行号 line 放入 ',

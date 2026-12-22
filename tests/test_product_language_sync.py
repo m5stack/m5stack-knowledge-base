@@ -18,6 +18,7 @@ from ops import product_language_sync as sync
 from ops import product_sync
 from tests.test_center_api import tool
 from tests.test_lan import HOST, session
+from tests.test_mcp_write import rpc
 from tests.test_product_language_source import BODY, JA, SUFFIX, _put, _snapshot
 from tests.test_product_language_source import docs as docs  # noqa: PLC0414 - re-export the shared pytest fixture
 
@@ -242,9 +243,15 @@ def test_conflicts_scopes_and_unknown_edition_are_not_ignored(live, key, store):
     assert not ask(live, q="Q7 英文产品页", filters={"locale": "ja"})["results"]
     assert not ask(live, q="Q7", collections=[LANGUAGES], filters={"product": "Unknown"})["results"]
     only = key(scopes=["search"], search_collections=[LANGUAGES])
+    description = rpc(live, only)["search"]["description"]
+    assert LANGUAGES in description and "filters.locale" in description
+    assert "filters.product" in description and "docs-center" not in description
+    inventory = rpc(live, only, "search", {"collections": [LANGUAGES], "mode": "catalog"})
+    assert inventory["catalog"]["facets"]["locale"] == {"en": 1, "ja": 1}
     target = live.post("/api/v1/search", json={"q": "Q7 英文产品页"}, headers=only).json()["results"][0]
     assert "links" not in target["citation"]
     zh = key(scopes=["search"], search_collections=[PRODUCTS])
+    assert LANGUAGES not in rpc(live, zh)["search"]["description"]
     denied = live.post("/api/v1/search", headers=zh, json={"q": "Q7", "collections": [LANGUAGES]})
     assert denied.status_code == 403
     found = live.post("/api/v1/search", headers=zh, json={"q": "Q7 英文产品页"})
