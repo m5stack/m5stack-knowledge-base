@@ -6,6 +6,7 @@ import html
 import io
 import json
 import re
+import unicodedata
 from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -69,6 +70,38 @@ def _plain(s: str) -> str:
 def _cells(line: str) -> list[str]:
     line = line.strip().removeprefix("|").removesuffix("|")
     return [_plain(x.replace(r"\|", "|")) for x in re.split(r"(?<!\\)\|", line)]
+
+
+def reference_cells(line: str) -> list[str]:
+    """Literal cells for review. Never split ambiguous or partial rows."""
+    if (
+        not isinstance(line, str)
+        or not line.startswith("|")
+        or not line.endswith("|")
+        or "\\|" in line
+        or len(line.splitlines()) != 1
+    ):
+        return []
+    return [part.strip() for part in line[1:-1].split("|")]
+
+
+def reference_shape(header: str, row: str, skus: str | None = None) -> bool:
+    """Validate the shape of a printed excerpt without choosing a product."""
+    names, values = map(reference_cells, (header, row))
+    if not 2 <= len(names) == len(values) <= 12 or not all(names) or not values[0]:
+        return False
+    labels = names
+    if skus is not None:
+        labels = reference_cells(skus)
+        if len(labels) != len(names) or not all(labels) or labels[0].casefold() != "sku":
+            return False
+    elif values[0].casefold() == "sku":
+        # This is the printed SKU row itself. No other label row is needed.
+        labels = values
+        if not all(labels):
+            return False
+    unique = {unicodedata.normalize("NFKC", v).casefold() for v in labels[1:]}
+    return len(unique) == len(labels) - 1
 
 
 def _unit(value: str) -> str | None:

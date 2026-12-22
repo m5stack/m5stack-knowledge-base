@@ -32,6 +32,45 @@ function protocolValues({ type, citation: c, table_header: header, table_cell: t
   return list;
 }
 
+function referenceTable(result) {
+  const { citation: c, snippet, table_header: header, table_skus: skus } = result;
+  if (c?.collection !== 'product-languages' || result.table_notice || !Number.isSafeInteger(c.header_line)
+    || !Number.isSafeInteger(c.line_start) || c.header_line < 1
+    || !(c.header_line + 2 <= c.line_start && c.line_start === c.line_end)
+    || ('table_skus' in result) !== ('sku_line' in c)
+    || ('sku_line' in c && !(skus && c.sku_line === c.header_line + 2 && c.sku_line < c.line_start))) return;
+  const rows = skus ? [header, skus, snippet] : [header, snippet];
+  if (rows.some(s => typeof s !== 'string' || !/^\|.*\|$/.test(s) || s.includes('\\|'))) return;
+  const matrix = rows.map(s => s.slice(1, -1).split('|').map(v => v.trim()));
+  const size = matrix[0].length;
+  if (size < 2 || size > 12 || matrix.some(r => r.length !== size || !r[0]) || matrix[0].some(v => !v)
+    || (skus && matrix[1][0].toUpperCase() !== 'SKU')) return;
+  const labels = matrix[1][0].toUpperCase() === 'SKU' ? matrix[1] : matrix[0];
+  const keys = labels.slice(1).map(v => v.normalize('NFKC').toUpperCase());
+  if (keys.some(v => !v) || new Set(keys).size !== size - 1) return;
+  // Put each labelled SKU on its own row, preserving printed order and
+  // all cells. A model name alone need not identify a hardware revision.
+  const view = skus ? matrix[0].map((_, i) => matrix.map(row => row[i])) : matrix;
+  const lines = [c.header_line, c.sku_line, c.line_start].filter(Boolean).join('、');
+  const table = el('table', 'edition-table reference-table');
+  const caption = el('caption', '', '原表第 ' + lines + ' 行' + (skus ? ' · 按 SKU 分行' : ''));
+  const head = el('thead'), body = el('tbody');
+  view.forEach((row, i) => {
+    const tr = el('tr');
+    row.forEach((value, j) => {
+      const cell = el(i && j ? 'td' : 'th', '', value);
+      if (!i || !j) cell.scope = i ? 'row' : 'col';
+      tr.append(cell);
+    });
+    (i ? body : head).append(tr);
+  });
+  table.append(caption, head, body);
+  if (skus) table.classList.add('by-sku');
+  const wrap = el('div', 'table-wrap edition-wrap', table);
+  wrap.tabIndex = 0;
+  return el('div', 'edition-view', wrap);
+}
+
 // This is a small, rectangular source excerpt, never general Markdown or HTML.
 // Preserve all columns, even when only one variant was requested.
 function comparisonTable(result) {
@@ -199,7 +238,10 @@ export function evidence(result, openAsset, { browse = false } = {}) {
   if (!review && result.condition) body.append(el('p', 'sub', '适用条件　' + result.condition));
   if (result.snippet && (review || result.type !== 'fact')) {
     const protocol = c.collection === 'product-protocols' && typeof result.table_header === 'string';
-    const table = comparisonTable(result) || (!review && protocolValues(result));
+    const table = referenceTable(result) || comparisonTable(result) || (!review && protocolValues(result));
+    if (c.collection === 'product-languages' && (result.table_notice || (result.table_header && !table))) {
+      body.append(el('p', 'media-note', '请打开正文核对原表的列名与型号，当前节选无法可靠对应各列。'));
+    }
     let snippet = result.snippet;
     if (declaration) {
       const [first, ...lines] = snippet.split('\n');
@@ -207,7 +249,9 @@ export function evidence(result, openAsset, { browse = false } = {}) {
         snippet = lines.join('\n').trimStart();
       }
     }
-    const original = el('blockquote', '', protocol ? result.table_header + '\n' + snippet : snippet);
+    const printed = protocol || c.collection === 'product-languages'
+      ? [result.table_header, result.table_skus, snippet].filter(Boolean).join('\n') : snippet;
+    const original = el('blockquote', '', printed);
     if (table) body.append(table, el('details', 'edition-source', el('summary', '', '查看原文节选'), original));
     else if (c.dimension_drawing?.line === c.line_start && /^(?:<img\b|!?\[)/i.test(result.snippet)) {
       body.append(el('details', 'edition-source', el('summary', '', '查看图纸引用原文'), original));

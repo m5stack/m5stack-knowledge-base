@@ -185,6 +185,65 @@ def _field_order(text):
     return order
 
 
+def _table_context(db, row):
+    """Attach complete printed labels from this revision without selecting a column."""
+    value = row.get("snippet", "").strip()
+    if not value.startswith("|") or value.count("|") < 3:
+        return
+    cite = row["citation"]
+    sid, line = cite["asset_id"], cite["line_start"]
+    if line != cite["line_end"]:
+        return
+    info = db.execute(
+        "SELECT header_line FROM table_headers WHERE asset_id=? AND line=?", (sid, line)
+    ).fetchone()
+    if not info:
+        # A malformed row has no entry. Do not call a header, fenced code
+        # or an unrelated pipe expression a verified table.
+        if db.execute(
+            "SELECT 1 FROM table_headers WHERE asset_id=? AND line=? AND header_line<?",
+            (sid, line - 1, line - 1),
+        ).fetchone():
+            row["table_notice"] = "verify_columns"
+        return
+    header = info[0]
+    first = header + 2
+    row["table_notice"] = "verify_columns"
+    if first > line:
+        return
+    chunks = {}
+    for n, text in db.execute(
+        """SELECT line_start,snippet FROM chunks
+             WHERE asset_id=? AND line_start IN (?,?,?) AND line_start=line_end""",
+        (sid, header, first, line),
+    ):
+        if n in chunks:  # Long lines are split into overlapping snippets.
+            return
+        chunks[n] = text
+    if chunks.get(line) != value or header not in chunks:
+        return
+
+    # Only the first data row in this very table can distinguish names
+    # shared by two or more columns.
+    skus = None
+    codes = parsers.reference_cells(chunks.get(first, ""))
+    if first < line and codes and codes[0].casefold() == "sku":
+        if not db.execute(
+            "SELECT 1 FROM table_headers WHERE asset_id=? AND line=? AND header_line=?",
+            (sid, first, header),
+        ).fetchone():
+            return
+        skus = chunks[first]
+    if not parsers.reference_shape(chunks[header], value, skus):
+        return
+    if skus:
+        row["table_skus"] = skus
+        cite["sku_line"] = first
+    row.pop("table_notice")
+    row["table_header"] = chunks[header]
+    cite["header_line"] = header
+
+
 def search(db, assets, q, limit):
     """Search only the authorized posting list. Do not promote translations to facts."""
     scope, rest = _target(assets, q)
@@ -220,6 +279,8 @@ def search(db, assets, q, limit):
     for row in items:
         row["review_required"] = True
         row["reference_match"] = "candidate" if ambiguous else "passage" if rest else "catalog"
+        if rest:
+            _table_context(db, row)
     result = {"results": items, "total": count, "outcome": "found"}
     if ambiguous:
         result.update(

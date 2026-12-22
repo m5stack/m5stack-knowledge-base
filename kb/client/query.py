@@ -219,6 +219,34 @@ def evidence(row):
         location["sha256"] = cite["sha256"]
     if "header_line" in location and location["header_line"] >= location["line_start"]:
         raise Failure("invalid_response")
+    if location["collection"] == "product-languages":
+        if "table_notice" in row:
+            if row["table_notice"] != "verify_columns" or "table_header" in row:
+                raise Failure("invalid_response")
+            item["table_notice"] = "verify_columns"
+        if ("table_skus" in row) != ("sku_line" in cite) or ("table_header" in row) != (
+            "header_line" in location
+        ):
+            raise Failure("invalid_response")
+        if "header_line" in location and (
+            location["header_line"] + 2 > location["line_start"]
+            or location["line_start"] != location["line_end"]
+            or not parsers.reference_shape(
+                row["table_header"], row.get("snippet"), row.get("table_skus")
+            )
+        ):
+            raise Failure("invalid_response")
+        if "sku_line" in cite:
+            line = cite["sku_line"]
+            if (
+                type(line) is not int
+                or location.get("header_line") != line - 2
+                or line >= location["line_start"]
+                or not isinstance(row["table_skus"], str)
+            ):
+                raise Failure("invalid_response")
+            item["table_skus"] = row["table_skus"]
+            location["sku_line"] = line
     if "table_cell" in row:
         item["table_cell"] = _protocol_cell(row, location)
     if "match_scope" in row:

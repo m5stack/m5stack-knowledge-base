@@ -255,6 +255,64 @@ def test_localized_passages_with_exact_identity_and_no_facts(live, store):
         }
 
 
+def test_localized_columns_pin_the_printed_sku_row_and_reject_ambiguous_shapes(
+    store, docs, tmp_path, admin, monkeypatch
+):
+    extra = (
+        "\n## Product Comparison\n\n"
+        "| Device | Sample One | Sample One |\n"
+        "| -- | -- | -- |\n"
+        "| SKU | Q7 | Q7-V1 |\n"
+        "| Sensor | present | absent |\n"
+        "| Unknown | missing cell |\n"
+        "\n## Another table\n\n"
+        "| Property | Sample | Sample |\n"
+        "| -- | -- | -- |\n"
+        "| Ambiguous | left | right |\n"
+    )
+    _put(docs, EN, BODY + extra)
+    folder, pin = revision(docs, tmp_path)
+    publish_chinese(store, docs, folder)
+    apply(store, folder, pin)
+    assert worker.run(store, once=True) == {"ready": 3}
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", LANGUAGES)
+    with session(create_app(store)) as client:
+        row = ask(client, q="Q7 英文产品页 Sensor")["results"][0]
+        labels = query.evidence(row)
+        assert labels["table_header"] == "| Device | Sample One | Sample One |"
+        assert labels["table_skus"] == "| SKU | Q7 | Q7-V1 |"
+        citation = labels["citation"]
+        assert citation["line_start"] == citation["sku_line"] + 1 == citation["header_line"] + 3
+        raw = (BODY + extra).splitlines()
+        for k, pos in (
+            ("snippet", "line_start"),
+            ("table_header", "header_line"),
+            ("table_skus", "sku_line"),
+        ):
+            assert row[k] == raw[citation[pos] - 1]
+        assert row["review_required"] and "value" not in row
+        for invalid in (
+            {"table_skus": "| SKU | Q7 |"},
+            {"table_skus": "| SKU | Q7 | Ｑ７ |"},
+            {"table_skus": "| SKU | Q7 | |"},
+            {"table_skus": None},
+            {"table_header": "| Device | One | |"},
+            {"table_header": "| Device | Q7 | Q7-V1"},
+            {"table_notice": "verify_columns"},
+            {"citation": row["citation"] | {"header_line": None}},
+        ):
+            with pytest.raises(query.Failure):
+                query.evidence(row | invalid)
+        with pytest.raises(query.Failure):
+            query.evidence(row | {"citation": row["citation"] | {"sku_line": citation["line_start"]}})
+        for term in ("Unknown", "Ambiguous"):
+            entry = ask(client, q=f"Q7 英文产品页 {term}")["results"][0]
+            assert query.evidence(entry)["table_notice"] == "verify_columns"
+            assert not {"table_skus", "table_header"}.intersection(entry)
+
+
 def test_conflicts_scopes_and_unknown_edition_are_not_ignored(live, key, store):
     for q in (
         "Q70 英文产品页",

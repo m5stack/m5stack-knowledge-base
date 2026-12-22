@@ -46,7 +46,11 @@ def prepare(store):
             path = f"{loc}/unit/Entry One.md"
             title = "Sample Module" if loc == "en" else "モジュールの使い方"
             text = (
-                "The supply voltage is printed on the case."
+                "The supply voltage is printed on the case.\n\n"
+                "| Device | Sample | Sample |\n"
+                "| -- | -- | -- |\n"
+                "| SKU | T901 | T902 |\n"
+                "| Sensor | Yes | No |"
                 if loc == "en"
                 else "入力電圧については [REDACTED] を参照してください。"
             )
@@ -214,6 +218,16 @@ def visit(browser, origin, width, output):
         q.press("Enter")
         expect(articles).to_have_count(2)
         capture("both")
+        q.fill("T901 英文产品页 Sensor")
+        q.press("Enter")
+        table = articles.locator(".reference-table")
+        expect(table.locator("tbody tr")).to_have_count(2)
+        expect(table.locator("tbody tr").first.locator("td")).to_have_text(["T901", "Yes"])
+        expect(table.locator("tbody tr").last.locator("td")).to_have_text(["T902", "No"])
+        expect(table.locator("caption")).to_contain_text("按 SKU 分行")
+        articles.locator(".edition-source summary").click()
+        expect(articles.locator(".edition-source")).to_contain_text("| SKU | T901 | T902 |")
+        capture("sku-table")
         assert not external and not errors, (external, errors)
 
 

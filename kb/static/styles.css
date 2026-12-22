@@ -425,6 +425,14 @@ table button { white-space: nowrap; }
 td { max-width: 360px; min-width: 100px; width: auto; overflow-wrap: anywhere; }
 td:not(:has(button)) { min-width: 132px; }
 .edition-view .edition-table td { min-width: 0; }
+.reference-table caption { caption-side: top; }
+.reference-table.by-sku { width: min(100%, 590px); table-layout: fixed; }
+.reference-table.by-sku tbody td:nth-child(2) { font: 13px/1.45 var(--m5-font-mono); }
+@media (max-width: 550px) {
+  .reference-table.by-sku :is(th, td) { padding: 8px 5px; font-size: 13px; }
+  .reference-table.by-sku tbody td:nth-child(2) { font-size: 12px; }
+  .reference-table.by-sku tbody td:last-child { text-align: center; }
+}
 .edition-view .edition-toggle { display: none; }
 @media (max-width: 700px) {
   .edition-view .edition-toggle { display: inline-flex; padding-inline: 0; font-size: 13px; }
