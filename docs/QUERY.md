@@ -22,6 +22,7 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 查通信协议 | `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？"}` |
 | 查芯片寄存器 | `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"]}` |
 | 查 UIFlow2 方法 | `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` |
+| 查参数声明 | `{"q":"UIFlow2 ByteButtonUnit.set_led_brightness 的 brightness 取值范围是多少？","retrieval":"local"}` |
 | 取 Python 示例或积木工程 | `{"q":"下载 UIFlow2 示例 cores3_digi_clock_example.py 原件"}` 或 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}` |
 | 同时查内容和文件 | `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}` |
 | 分别限定两个目标 | `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}` |
@@ -51,6 +52,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 ### UIFlow2 方法和译文
 
 开发者可直接输入 `UIFlow2 IMU 怎么读取加速度`。如果知道 API 名称，用 `UIFlow2 IMU.getAccel`。问题涉及同名硬件、示例和 API 时可限定 `"collections":["uiflow2-docs"]`。限定组件名、操作方向、版本或引脚后仍缺证时，请核实型号、库版本和方法拼写。
+
+需要核对参数范围时，把完整方法名和参数名一起写入问题。以 `ByteButtonUnit.set_led_brightness(num, brightness)` 为例，分别查询 `num` 和 `brightness`。前者指 LED 序号，后者指亮度。核对返回的参数行、单位和版本。未识别的参数、互相矛盾的声明或缺少明确范围时，可能没有结果。不要从相邻参数、示例值或默认值推算边界。文档声明不能证明设备运行时会自动限制数值。
 
 搜索 `UIFlow2 ATOMGPSBase.get_latitude` 时，中文段落可能出现 `citation.method_notices`。每条提示含 `method`、`reason`、`line_start` 和 `line_end`，仅适用于对应修订和原文行。看到「核对英文声明」可打开英文正文。程序可从提示中的 `english` 取四个定位字段，仍然调用 `search`。
 
