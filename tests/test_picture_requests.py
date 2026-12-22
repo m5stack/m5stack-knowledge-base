@@ -1,0 +1,373 @@
+"""Natural picture requests over synthetic, explicitly authorized catalogs."""
+
+from copy import deepcopy
+
+import pytest
+
+from kb import catalog, media, picture_requests
+from kb.files import FileQuery
+
+
+def image(
+    line,
+    role="gallery",
+    name=None,
+    *,
+    product="Aster-Deck",
+    sku="Z987",
+    caption="",
+    context=None,
+    **changes,
+):
+    filename = name or f"photo{line}.png"
+    info = {"role": role, "label": filename}
+    if caption:
+        info["reviewed_caption"] = caption
+    if context:
+        info["context"] = context
+    ext = filename.rsplit(".", 1)[1]
+    return {
+        "collection": media.IMAGES,
+        "source": "product-media",
+        "kind": "image",
+        "asset_id": f"{sku}-{line}-{filename}",
+        "availability": "available",
+        "product": product,
+        "sku": sku,
+        "role": role,
+        "media": info,
+        "path": f"{sku}/{role}/{filename}",
+        "filename": filename,
+        "ext": ext,
+        "mime": f"image/{ext}",
+        "evidence_path": f"{product}.md",
+        "evidence_line": line,
+        "evidence_sha256": "1" * 64,
+    } | changes
+
+
+def select(q, rows, **options):
+    return picture_requests.select(catalog.CatalogView(rows), FileQuery(q=q, **options))
+
+
+def only(q, rows, target, **options):
+    answer = select(q, rows, **options)
+    assert answer["outcome"] == "found"
+    (row,) = answer["results"]
+    assert row is target
+    return answer
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "能帮我拿 Aster Deck 产品相册里第二张照片吗？",
+        "Z987 相册里的第 2 张原图",
+        "Can you send the second image in the Aster-Deck gallery?",
+        "Aster-Deck のアルバムの２枚目の写真をください。",
+    ],
+)
+def test_gallery_ordinals_follow_the_source_before_pagination(q):
+    first, second = image(5, name="z.png"), image(6, name="a.png")
+    other = image(3, sku="Z987-P", product="Aster-Deck Pro")
+    rows = [second, image(1, "tutorial"), other, first, image(9)]
+    before = deepcopy(rows)
+    answer = only(q, rows, second, limit=1)
+    assert answer["resolved_filters"]["role"] == "gallery"
+    assert rows == before
+
+
+def test_filters_do_not_renumber_the_album_or_expand_the_authorized_view():
+    first, second = image(6), image(7, name="rear.webp")
+    rows = [second, first]
+    q = "Aster-Deck 产品相册第一张图"
+    assert (
+        only(q, rows, first, filters={"sku": "Z987", "ext": ".PNG"})["resolved_filters"]["ext"] == "png"
+    )
+    for filters in [
+        {"product": "Aster-Deck Pro"},
+        {"sku": "Z987-A"},
+        {"role": "manual"},
+        {"kind": "document"},
+        {"asset_id": second["asset_id"]},
+        {"ext": "webp"},
+        {"filename": "rear.webp"},
+        {"path": second["path"]},
+        {"hardware_version": "1.1"},
+        {"version": "v4"},
+    ]:
+        assert select(q, rows, filters=filters)["outcome"] == "not_found"
+    assert select(q + " WebP", rows)["outcome"] == "not_found"
+    assert select(q, rows, collections=[media.PDFS])["outcome"] == "not_found"
+    with pytest.raises(ValueError, match="unsupported file filter"):
+        select(q, rows, filters={"unrecognized": "value"})
+
+
+def test_visibility_provenance_and_scope_are_not_recovered_from_other_documents():
+    q = "Orchid 的相册第一张"
+    item = image(10)
+    for fields in [
+        {"deleted": True},
+        {"current_revision": 3, "revision": 2},
+        {"collection": media.PDFS},
+        {"lifecycle": "superseded"},
+        {"source": "custom"},
+        {"availability": "missing"},
+    ]:
+        shadow = image(8, aliases=["Orchid"], **fields)
+        assert select(q, [item, shadow])["outcome"] == "not_found"
+    assert select("Z987 相册第一张", [item | {"sku": None}])["outcome"] == "not_found"
+    assert select("Aster-Deck 相册第二张", [item])["outcome"] == "not_found"
+    assert select("相册第一张", [item])["outcome"] == "not_found"
+    only("相册第一张", [item], item, filters={"sku": "Z987"})
+
+
+def test_an_ordinal_requires_a_unique_source_line_and_original_page():
+    for q in ("第零张", "第10张", "第1张和第2张", "2th photo"):
+        assert select("Z987 相册 " + q, [image(5), image(6)])["outcome"] == "not_found"
+    duplicate_line = [image(10), image(10, name="other.png")]
+    two_pages = [image(3), image(9, evidence_path="different.md")]
+    for rows in (duplicate_line, two_pages):
+        answer = select("Z987 相册第一张", rows, limit=1)
+        assert answer["outcome"] == "ambiguous" and len(answer["results"]) == 2
+        assert answer["clarification"]
+    assert select("Z987 相册第一张", [image(5), image(None)])["outcome"] == "not_found"
+
+
+def test_listing_order_is_stable_and_shared_skus_still_need_page_review():
+    rows = [image(i) for i in range(16, 3, -1)]
+    assert select("列出 Z987 相册中的原图", rows)["results"] == rows[::-1]
+    assert select("Z987 相册", rows, selection="one")["outcome"] == "ambiguous"
+    only("Z987 相册第十二张", rows, rows[1])
+    only("Z987 相册最后一张", rows, rows[0])
+    shared = image(3, sku="Z987/Z987-B", media={"grouped": True})
+    assert select("Z987-B 相册第一张", [shared]) is None
+    assert select("Aster-Deck 相册第一张", [shared], filters={"sku": "Z987"})["outcome"] == "not_found"
+    package = image(7, media={"language_proof": {"purpose": "packaging_reference"}})
+    assert select("列出 Z987 相册中的原图", [package, *rows]) is None
+    only("Z987 相册第一张", [package, *rows], rows[-1])
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "Aster",
+        "Aster-Deck S",
+        "Aster-Deck ＰＲＯ",
+        "Aster-Deck v1.2",
+        "Aster-Deck‐Max",
+        "Aster-Deck++",
+        "Aster-Deck 2",
+        "Aster-Deck Z987-X",
+        "Z987-X",
+        "Z987.1",
+        "Z987-Z987",
+        "Z987 和 Z988",
+        "Z987 Aster-Deck Pro",
+    ],
+)
+def test_variants_and_contradictory_codes_do_not_inherit_an_album(model):
+    base = image(5, title=f"also fits {model}", caption=f"{model} 产品照片")
+    other = image(6, product="Aster-Deck Pro", sku="Z988")
+    rows = [base, other] if model in ("Z987 和 Z988", "Z987 Aster-Deck Pro") else [base]
+    assert select(f"{model} 产品相册第一张", rows)["outcome"] == "not_found"
+
+
+def test_explicit_identity_takes_precedence_over_nearby_products_and_aliases():
+    a = image(4, aliases=["Petal"])
+    b = image(3, product="Aster-Deck v2.0", sku="Z987-V2", aliases=["Petal"])
+    only("Ａｓｔｅｒ－Ｄｅｃｋ v2.0 相册第一张", [a, b], b)
+    only("Z987-V2 相册第一张", [a, b], b)
+    assert select("Petal 相册第一张", [a, b])["outcome"] == "ambiguous"
+    only("Petal 相册第一张", [a, b], a, filters={"sku": "Z987"})
+    assert select("Z987 相册第一张", [a, b], filters={"sku": "Z987-V2"})["outcome"] == "not_found"
+
+
+def test_manual_uses_only_illustrated_pages_in_source_order():
+    manual = [image(line, "manual", context="illustrated_manual") for line in (33, 40)]
+    other = [image(2), image(11, "manual", context="protocol_section"), image(12, "manual")]
+    rows = other + manual[::-1]
+    only("请发我 Aster-Deck 使用说明书中的第二张图", rows, manual[-1])
+    only("First figure from the Aster-Deck user manual", rows, manual[0])
+    assert select("Aster-Deck 手册图片", rows)["outcome"] == "ambiguous"
+    assert not select("Z987 手册第一张图", other)["results"]
+    assert not select("Z987 手册第三张图", rows)["results"]
+
+
+def test_animated_action_and_button_both_bind_to_reviewed_image():
+    first = image(60, "illustration", "flow.gif", caption="长按 AUX 按键进入下载模式")
+    second = image(65, "illustration", "flow2.gif", caption="按 AUX2 按键进入下载模式")
+    static = image(20, "illustration", caption=first["media"]["reviewed_caption"])
+    weak = image(30, "illustration", "aux_download_mode.gif", title="长按 AUX 按键进入下载模式")
+    rows = [second, static, weak, first]
+    only("给我 Aster-Deck 长按 AUX 进下载模式的动图", rows, first)
+    assert select("Can I get the Aster-Deck download mode GIF?", rows)["outcome"] == "ambiguous"
+    for wrong in [
+        [weak],
+        [static],
+        [second],
+        [first | {"mime": "image/png"}],
+        [image(15, "illustration", "wrong.gif", caption="按 AUX 按键进入下载模式")],
+    ]:
+        assert not select("Aster-Deck 长按 AUX 进下载模式的动图", wrong)["results"]
+
+
+def test_one_animation_is_not_evidence_of_multiple_actions():
+    start = image(30, "illustration", "on.gif", caption="开机操作")
+    end = image(31, "illustration", "off.gif", caption="关机说明")
+    both = image(34, "illustration", "both.gif", caption="开机、关机和复位")
+    assert select("Z987 开关机动画", [start, end])["outcome"] == "not_found"
+    only("Z987 开关机动画", [start, end, both], both)
+    only("Show the Z987 power off GIF", [start, end], end)
+    assert not select("Z987 组装动图", [both])["results"]
+
+
+def test_controller_installation_and_axis_orientation_are_not_interchangeable():
+    cpu = image(31, "illustration", "build.gif", caption="安装 Nova 系列主控")
+    other = image(32, "illustration", "another.gif", caption="安装 NovaX 主控")
+    axis = image(39, "illustration", caption="IMU 三轴方向")
+    blade = image(25, "illustration", caption="旋翼安装方向")
+    only("Nova 主机怎么装进 Aster-Deck，想看安装动画。", [cpu, other], cpu)
+    assert not select("Z987 的 Nova 主控安装动图", [other])["results"]
+    only("Aster-Deck IMU 三轴方向示意图", [axis, blade], axis)
+    assert not select("Aster-Deck 的 IMU 三轴方向图", [blade])["results"]
+
+
+def test_specific_wiring_requires_wiring_proof_and_the_exact_signal():
+    high = image(30, "diagram", caption="高电平信号输入传感器接线方式")
+    low = image(31, "diagram", caption="低电平信号输入传感器接线方式")
+    topology = image(32, "diagram", caption="模块内部拓扑")
+    only("Z987 高电平接线示意图", [low, high, topology], high)
+    only("Z987 低电平传感器接线图", [low, high, topology], low)
+    assert not select("Z987 接线图", [topology])["results"]
+    assert not select("Z987 低电平接线图", [high])["results"]
+    addon = image(
+        44, "diagram", product="Oriole NC", sku="B451", caption="Oriole 与 Oriole NC 的连接图"
+    )
+    bare = image(55, "diagram", product="Oriole", sku="B450", caption="连接示意图")
+    only("Oriole 搭配 NC 扩展板的连接示意图", [bare, addon], addon)
+    assert not select("Oriole 搭配 RS 扩展板的连接示意图", [bare, addon])["results"]
+
+
+def test_pinout_can_only_serve_a_component_when_it_is_explicitly_covered():
+    main = image(51, "pinout")
+    switch = image(52, "pinout", caption="DIP Switch 开关的引脚分布")
+    only("请给我一张 Aster-Deck 的 PinMap", [main], main)
+    only("Aster Deck のピン配置図をください。", [main], main)
+    only("Z987 的 DIP 开关引脚图，能给我吗？", [main, switch], switch)
+    assert not select("想找 Z987 的 DIP 开关引脚示意图", [main])["results"]
+    assert not select("Z987 底板管脚映射图，发张图吧", [main, switch])["results"]
+
+
+def test_accessory_identity_and_parts_overview_require_independent_evidence():
+    parent = image(8, "illustration", product="Birch", caption="旋翼安装方向")
+    kit = image(5, "illustration", product="Birch Accessory Kit", sku="Z456", caption="旋翼安装方向")
+    only("Birch 配件套装的旋翼安装方向图", [parent, kit], kit)
+    assert not select("Birch 配件包的旋翼安装方向图", [parent])["results"]
+    fields = {"product": "Birch Fold Stand", "sku": "Z457", "caption": "机械装配步骤"}
+    all_parts = image(12, "illustration", "frame_all_parts.png", **fields)
+    assembly = image(9, "illustration", "assembly-01.png", **fields)
+    only("Fold Stand 这套支架，求 Birch 的零件一览图。", [parent, all_parts, assembly], all_parts)
+    assert not select("Birch Fold Stand 零件总览图", [assembly])["results"]
+    assert not select("Birch Fold Stand 零件总览图", [all_parts | {"media": {}}])["results"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Aster-Deck 支持 GIF 动画吗？",
+        "怎么用 Aster-Deck 显示图片？",
+        "GIF 播放速度能调吗？",
+        "Aster-Deck 的 PinMap",
+        "给我 Aster-Deck 的 PinMap",
+        "Aster-Deck 引脚图",
+        "Aster-Deck 的 PinMap 里 SDA 对应哪一脚？",
+        "引脚图中 UART 电压是多少？",
+        "参考这张接线图怎么连接？",
+        "Aster-Deck 连接图在哪一页？",
+        "根据引脚图，SDA 接哪里？",
+        "Aster-Deck 用户手册",
+        "Aster-Deck 说明书里的电流参数",
+        "Aster-Deck 用户手册 PDF 的图",
+        "原理图 PNG",
+        "外壳尺寸图",
+        "Aster-Deck 产品相册包装照",
+        "Aster-Deck 新旧版对比图",
+        "UIFlow2 相册中的相机照片",
+        "知识库如何下载相册原图",
+        "显示屏上如何播放 GIF？",
+        "GIF の使い方",
+        "どのピンを使うか教えてください",
+        "Get manual.png",
+        "download_mode.gif",
+        "Can this sensor take pictures?",
+        "What is the pinout?",
+        "Does this board support GIF?",
+        "Show me how to display a GIF",
+        "Where can I find pictures taken by the camera?",
+        "How do I put this board into download mode?",
+        "How many pictures are in the gallery?",
+    ],
+)
+def test_ordinary_questions_other_delivery_routes_and_filenames_are_untouched(q):
+    assert not picture_requests.requested(q)
+    assert select(q, [image(5)]) is None
+
+
+@pytest.mark.parametrize("model", ["Module Display", "Arduino Violet", "Display 2.1"])
+def test_a_visible_product_name_can_contain_a_programming_term(model):
+    original = image(15, product=model)
+    only(f"{model} 相册第一张原图", [original], original)
+
+
+def test_destination_is_not_an_attachment_owner_or_source_role():
+    item = image(2, name="outside.webp")
+    manual = image(6, "manual", context="illustrated_manual")
+    only("Z987 产品照片 WebP，放进产品手册", [manual, item], item)
+
+
+def test_an_illustration_subject_requires_an_exact_reviewed_caption():
+    plant = image(8, "illustration", caption="传动机构示意图")
+    unknown = image(10, "illustration", title="传动机构示意图")
+    other = image(12, "illustration", caption="电机驱动框图")
+    only("发我 Z987 的传动机构示意图", [unknown, other, plant], plant)
+    assert not select("Z987 传动机构示意图", [unknown, other])["results"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "照片存在哪个文件夹？",
+        "怎么安装图像库",
+        "Arduino 里怎么播放动画？",
+        "Display the GIF on this board",
+        "Can I display a product photo on this board?",
+        "设备的引脚图标是什么意思？",
+        "这份用户手册里图像传感器有哪些配置？",
+    ],
+)
+def test_the_picture_is_not_an_input_to_a_procedure(q):
+    assert not picture_requests.requested(q)
+
+
+@pytest.mark.parametrize("condition", ["CAN", "I", "A", "IN", "ON", "ANY"])
+def test_english_filler_words_are_not_silently_removed_after_an_owner(condition):
+    plain = image(5, "diagram", caption="设备的连接示意图")
+    q = f"Aster-Deck {condition} 接线图"
+    assert not select(q, [plain])["results"]
+    if condition == "CAN":
+        bus = image(8, "diagram", caption="CAN 总线连接示意图")
+        only(q, [plain, bus], bus)
+
+
+def test_an_sku_prefix_and_article_do_not_change_the_owner():
+    item = image(22)
+    only("求 SKU: Z987 的相册第一张图", [item], item)
+    only("Could you give me a product picture of Aster-Deck?", [item], item)
+
+
+def test_a_file_filter_cannot_resolve_an_unordered_pair_on_the_same_line():
+    rows = [image(5), image(5, name="blue.png")]
+    answer = select("Aster-Deck 产品首图", rows, filters={"filename": "blue.png"})
+    assert answer["results"] == [rows[1]]
+    assert answer["outcome"] == "ambiguous"

@@ -1,0 +1,480 @@
+"""Resolve requests for original product pictures from the authorized image view.
+
+The image role, source caption and source line are different kinds of evidence.
+A filename never identifies a product. A unique GIF does not prove an action.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from typing import TYPE_CHECKING
+
+from . import catalog, editions, identity, media
+
+if TYPE_CHECKING:
+    from .files import FileQuery
+
+_FLAGS = re.ASCII | re.IGNORECASE
+_FOREIGN = re.compile(
+    r"原理图|电路图|尺寸|框图|时序图|图纸|包装|对比|比较|协议|寄存器|代码|教程|控件|"
+    r"数据手册|规格书|图像处理|生成|绘制|作图|截图|拍摄|摄像头拍|烧录|知识库|服务中心|"
+    r"\b(?:schematics?|dimensions?|packaging|comparison|pdf|zip|datasheets?|"
+    r"uiflow[\d.]*|python|examples?|tutorials?|protocol|block diagram)\b|"
+    r"\.(?:gif|jpe?g|webp|png|bmp|svg)\b",
+    _FLAGS,
+)
+_INFORMATION = re.compile(
+    r"为何|为什么|多少|多久|多大|几个|几张|需要接|对应哪|接哪|什么|是否|支持|规格|"
+    r"分辨率|尺寸|电压|电流|格式|大小|参数|示例|哪[一几]?页|哪些|哪个(?!文件)|"
+    r"图(?:里|中|上)(?!的?[第那])|按图|根据|参照|解释|如何使用|转换|能不能用|"
+    r"兼容|处理|播放|显示(?!器|屏)|加载|上传|拍照|读取|传输|保存到|存在哪个|图片编辑|"
+    r"何[本個枚]|どのピン|使い方|教えて|"
+    r"\b(?:what|why|which|does|support\w*|resolution|format|pixels?|how many|"
+    r"how much|according to|based on|save[ds]?|stored|captured|render|"
+    r"display\s+(?:an?|the|my|this|images?|gifs?|photos?|pictures?)|"
+    r"play|convert|generate|upload|resize|edit|create|take)\b",
+    _FLAGS,
+)
+_HOW = re.compile(r"如何|怎么|怎样|どう|\bhow\b", _FLAGS)
+_DELIVER = re.compile(
+    r"求|找|给|提供|发我|发张|来张|拿到|想看|想要|存一下|在哪|哪里|一张|下载|"
+    r"ください|下さい|見たい|どこ|\b(?:show|send|share|give|get|find|where|want|need)\b",
+    _FLAGS,
+)
+_PIN = re.compile(
+    r"(?:端口|管脚|引脚|针脚|脚位)(?:说明|定义|映射|排列|配置|分布|示意)?|"
+    r"\bpin[ -]?(?:out|map|mapping|layout)\b|ピン(?:配置|配列|アサイン)",
+    _FLAGS,
+)
+_WIRING = re.compile(
+    r"(?:接线|配线|连接|连线|接続|配線)(?:方式|示意|参考)?(?=图|図|配图|图片)|"
+    r"\b(?:wiring|connection)(?: diagram)?\b",
+    _FLAGS,
+)
+_MANUAL = re.compile(
+    r"(?:产品|用户|使用|操作|安装|电子说明)?(?:说明书|手册)|取扱説明書|\b(?:user['’]?s? )?manual\b",
+    _FLAGS,
+)
+_GALLERY = re.compile(
+    r"产品图库|产品相册|相册|アルバム|製品写真|\b(?:product pictures?|album)\b|"
+    + media._GALLERY.pattern,
+    _FLAGS,
+)
+_GIF = re.compile(r"动图|动画|アニメーション|\b(?:gifs?|animations?)\b", _FLAGS)
+_FIGURE = re.compile(
+    r"图(?!书|层|案|像|标|形|纸)|照片|図|画像|写真|\b(?:pictures?|photos?|images?|diagrams?|figures?)\b",
+    _FLAGS,
+)
+_ILLUSTRATION = re.compile(
+    r"灯序|灯珠编号|三轴|方向|朝向|接线|装配|组装|安装|零(?:部)?件|开关机|下载模式|示意图|插图|图示|"
+    r"\b(?:assembly|orientation|download mode)\b",
+    _FLAGS,
+)
+_ORDINAL = re.compile(
+    media._ORDINAL.pattern
+    + r"|([0-9]{1,3})\s*枚目|\b(first|second|third|fourth|fifth|[0-9]{1,3}(?:st|nd|rd|th))\b|"
+    r"首图|主图|第一幅|最后一张",
+    _FLAGS,
+)
+_WORDS = ("first", "second", "third", "fourth", "fifth")
+
+
+def _text(q):
+    return identity.normalized(catalog._query_text(q))
+
+
+def _role(text):
+    if _MANUAL.search(text):
+        return "manual"
+    if _PIN.search(text):
+        return "pinout"
+    if _WIRING.search(text):
+        return "diagram"
+    if _GALLERY.search(text) or re.search(r"照片|\b(?:pictures?|photos?)\b", text, _FLAGS):
+        return "gallery"
+    if _GIF.search(text) or _ILLUSTRATION.search(text):
+        return "illustration"
+
+
+def requested(q: str) -> bool:
+    """Require a picture object, not a question about a device or its pin values."""
+    if not q or len(q) > 2048:
+        return False
+    text = _text(q)
+    if (
+        _FOREIGN.search(text)
+        or _INFORMATION.search(text)
+        or media._PICTURE_DETAIL.search(text)
+        or media._IMAGE_SPEC.search(text)
+        or media.page_request(text)
+        or media.image_task(text)
+    ):
+        return False
+    if _HOW.search(text):
+        # A drawing may be the explicit second clause or the object of
+        # "showing how to ...". Never infer it from a how-to alone.
+        tail = re.split(r"[,，。?？;；]", text.rstrip(" ?？。!！"))[-1]
+        if not (
+            _DELIVER.search(tail)
+            and (_FIGURE.search(tail) or _GIF.search(tail))
+            and not _HOW.search(tail)
+            or re.search(r"\b(?:showing|of) how to\b", text, _FLAGS)
+            and _DELIVER.search(text)
+        ):
+            return False
+    role = _role(text)
+    if not role:
+        return False
+    if _GALLERY.search(text) or _GIF.search(text) or media._FORMAT.search(text):
+        return True
+    if role == "pinout":
+        # Bare "pinout" can mean a pin assignment, and a bare drawing
+        # may also be available as a PDF. Preserve their normal routes.
+        if re.search(r"图片|原图|[一那这]张|図|画像|\b(?:pictures?|images?|photos?)\b", text, _FLAGS):
+            return True
+        return bool(_FIGURE.search(text) and _DELIVER.search(text))
+    return bool(
+        _FIGURE.search(text) and (role != "gallery" or _DELIVER.search(text) or _ORDINAL.search(text))
+    )
+
+
+def _position(m):
+    if m[1] or m[2]:
+        return media._number(m[1] or m[2])
+    if m[3] in _WORDS:
+        return _WORDS.index(m[3]) + 1
+    if m[3]:
+        n = int(m[3][:-2])
+        suffix = "th" if 11 <= n % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return n if m[3].endswith(suffix) else 0
+    return -1 if m[0] == "最后一张" else 1
+
+
+def _names(assets, text):
+    """Only admit separator changes at word boundaries in a visible full title."""
+    labels = catalog._labels(assets, text, mentions_only=True)
+    phrases = identity._phrases(text)
+    inferred = defaultdict(set)
+    for name in {p for group in assets.labels.values() for p in group}:
+        shape = identity._shape(name)
+        if not shape or len(shape[0]) < 4:
+            continue
+        for original, label in phrases.get(shape[0], ()):
+            if original not in labels and identity._seams(label, identity._CUT) <= shape[1]:
+                inferred[original].add(name)
+    labels.update(inferred)
+    return labels
+
+
+_PARTS = re.compile(
+    r"零(?:部)?件(?:总览|一览|全览|全家福)|(?:全部|所有)零(?:部)?件|\ball[ -]parts\b", _FLAGS
+)
+_ACCESSORIES = {"clip": "夹子", "kit": "套件", "stand": "支架", "base": "底座", "keyboard": "键盘"}
+
+
+def _parts_owner(assets, text):
+    """A kit name can precede the family in a separate clause.
+
+    Both parts of the exact title and the accessory noun are required.
+    Do not interpret an independently named product as a suffix.
+    """
+    choices = []
+    for name in assets.owners:
+        family, _, part = name.partition(" ")
+        noun = _ACCESSORIES.get(part.split(" ")[-1])
+        if (
+            not noun
+            or noun not in text
+            or family not in text
+            or part not in text
+            or " " not in part
+            or part in assets.labels
+            or family in assets.skus
+        ):
+            continue
+        spans = catalog._word_spans(text, [family, part])
+        if [label for _, _, label in spans] != [part, family]:
+            continue
+        rest = catalog._without(text, spans)
+        rest, count = re.subn(r"[这那](?:个|套|款)" + noun, " ", rest)
+        if count == 1:
+            choices.append(name + " " + rest)
+    return choices[0] if len(choices) == 1 else text
+
+
+def _compound(assets, text):
+    """Expand a translated accessory name only into a complete declared product."""
+    text = re.sub(r"配件(?:包|套装|套件)", " accessory kit ", text)
+    text = " ".join(text.split())
+    if _PARTS.search(text):
+        text = _parts_owner(assets, text)
+    if _WIRING.search(text):
+        # Require the *complete* board name, including the interface token.
+        def board(m):
+            name = m[1] + " " + m[2]
+            if name in assets.owners and m[2] not in assets.labels:
+                return name
+            return m[0]
+
+        text = re.sub(
+            r"(?<![\w.+/-])([\w.-]+)\s*(?:加|搭配|配上)\s*([a-z]{2,6})\s*[拓扩]展板",
+            board,
+            text,
+            flags=_FLAGS,
+        )
+    return text
+
+
+# Match action and component terms against the reviewed description, not the
+# title or subject (which often just repeat the product and filename).
+_EQUIVALENTS = [
+    (re.compile(pattern, _FLAGS), term)
+    for pattern, term in (
+        (r"开关机|开机[、和与/]关机", "开机 关机"),
+        (r"\bpower[ -]?on\b", "开机"),
+        (r"\b(?:power[ -]?off|shutdown)\b", "关机"),
+        (r"(?:进入?|切换到)?下载模式|\bdownload[ -]mode\b", "下载模式"),
+        (r"(?:灯珠|灯)(?:排列顺序|顺序|编号)", "灯序"),
+        (r"组装|\bassembly\b", "装配"),
+        (r"主机", "主控"),
+        (r"按住", "长按"),
+        (r"按下", "按"),
+        (r"(?<=电平)(?=传感器)", " "),
+        (r"(?:三轴|3轴|坐标轴)的?(?:方向|朝向)", "三轴方向"),
+        (r"\bimu (?:axis |axes )?orientation\b", "imu 三轴方向"),
+    )
+]
+
+
+def _canonical(text):
+    for pattern, word in _EQUIVALENTS:
+        text = pattern.sub(word, text)
+    return text
+
+
+_FRAMING = re.compile(
+    r"产品(?:介绍|页(?:面)?|文档)|(?:文档|手册)(?:中|里|上)|原来的|原始|原件|"
+    r"原图|(?<!装)配图|示意图|图片|照片|那张|这张|一张|有个|演示|操作|对照|参考|"
+    r"发给我|给我|发我|帮我|能否|能不能|可以|麻烦|需要|查找|下载链接|链接|下载(?!模式|程序)|"
+    r"看下|一下|找出来|看看|找下|在哪[里儿]?|哪里|请问|拿到|列出|全部|所有|"
+    r"请|想|我|用|要|找|拿|发|给|求|存|看|有|吗|呢|吧|能|它|的|里|[中上](?=的|\s)|张|图|"
+    r"を|の|ください|下さい|見たい|画像|図|写真|"
+    r"(?:['’]s\b)|\b(?:(?:in|on) the|where do i|(?:could|can) (?:i|you)|the|please|of|for|from|show|showing|"
+    r"send|give|share|copy|get|find|me|how to|put|into|to|images?|pictures?|photos?|"
+    r"diagrams?|figures?|where|is|are|original|product|page|files?|all|list)\b",
+    _FLAGS,
+)
+_CONTEXT = re.compile(
+    r"(?:给)?\s*(?:画|做|设计)(?:转接板|外壳|机壳|支架)(?=\s*[,，。])|"
+    r"(?:是)?怎么(?:排(?:列)?|连(?:接)?|装进|装入)|(?:跟|和|与)(?=设备)|"
+    r"[,，]\s*(?:用于|用来|放进|插入)(?:产品|展示|介绍)?(?:页面?|文档|演示|宣传册|手册)[。?？]*$"
+)
+_NOUN = {"manual": _MANUAL, "pinout": _PIN, "diagram": _WIRING, "gallery": _GALLERY}
+_TERM = re.compile(r"[a-z0-9]+(?:[-.+/][a-z0-9]+)*|[\u3400-\u9fff]+")
+
+
+def _terms(text, role):
+    if _PARTS.search(text):
+        text = _PARTS.sub(" 零件总览 ", re.sub(r"还没装|尚未装配", " ", text))
+    if role in _NOUN:
+        text = _NOUN[role].sub(" ", text)
+    text = _GIF.sub(" ", media._FORMAT.sub(" ", _ORDINAL.sub(" ", text)))
+    text = _canonical(text)
+    text = _FRAMING.sub(" ", text)
+    if re.search(r"""[^\s,，。！？?!:：;；、.()"“”]""", _TERM.sub(" ", text)):
+        return None
+    terms = _TERM.findall(text)
+    # An unbound variant or SKU in the query cannot be justified by a
+    # picture caption, even if that caption mentions a related model.
+    if editions.codes(text) or any(
+        re.fullmatch(r"v?\d+(?:\.\d+)*|adv|s", t) or catalog._EXTRA_VARIANT.fullmatch(" " + t)
+        for t in terms
+    ):
+        return None
+    return tuple(terms)
+
+
+def _eligible(row, role, terms, text):
+    if row.get("role") != role:
+        return False
+    info = row.get("media") or {}
+    if role == "manual":
+        return info.get("context") == "illustrated_manual" and not terms
+    if info.get("context") or info.get("language_proof"):
+        return False
+    caption = _canonical((info.get("reviewed_caption") or "").casefold())
+    # Some approved captions name individual sensors rather than their
+    # category. Only reuse a category explicitly bound by the media policy.
+    if caption:
+        for kind, pattern, label in media._REVIEWED:
+            if (
+                kind == role
+                and pattern.search(text)
+                and media.matching_attachments([row], {media.IMAGES}, text)
+            ):
+                caption += " " + _canonical(label.casefold())
+    if role == "diagram" and not re.search("接线|连接|配线|连线", caption):
+        return False
+    for term in terms:
+        if term == "零件总览":
+            if not (
+                _PARTS.search(caption)
+                or "装配" in caption
+                and re.search(r"(?:^|[_ -])all[_ -]parts\.", catalog._value(row, "filename"), _FLAGS)
+            ):
+                return False
+        elif term.isascii():
+            if not re.search(r"(?<![\w+.\/-])" + re.escape(term) + r"(?![\w+.\/-])", caption, _FLAGS):
+                return False
+        elif term not in caption:
+            return False
+    return True
+
+
+def _at_position(rows, pos):
+    if not pos:
+        return []
+    pages = defaultdict(list)
+    for row in rows:
+        key = tuple(
+            row.get(k) for k in ("product", "evidence_path", "evidence_sha256", "evidence_source_rev")
+        )
+        pages[key].append(row)
+    result = []
+    for page in pages.values():
+        if not all(isinstance(r.get("evidence_line"), int) and r["evidence_line"] > 0 for r in page):
+            continue
+        if pos > len(page):
+            continue
+        line = page[pos - 1 if pos > 0 else -1]["evidence_line"]
+        result.extend(r for r in page if r["evidence_line"] == line)
+    return result
+
+
+def _visible_images(assets, history):
+    # Filter before discovering aliases. A missing or foreign row must not
+    # introduce a name for a different attachment from the same product.
+    rows = [
+        r
+        for r in assets
+        if r.get("collection") == media.IMAGES
+        and r.get("source") == "product-media"
+        and r.get("kind") == "image"
+        and r.get("availability", "available") == "available"
+    ]
+    if not isinstance(assets, catalog.CatalogView) or len(rows) != len(assets):
+        assets = catalog.CatalogView(rows)
+    return assets if history else assets.default_releases
+
+
+def select(assets: catalog.CatalogView, query: FileQuery) -> dict | None:
+    """Select raw image rows. Leave projection, delivery and pagination to files."""
+    if not requested(query.q):
+        return None
+    filters = catalog._validate(query.filters)
+
+    def missing():
+        return {"outcome": "not_found", "resolved_filters": filters, "results": []}
+
+    if query.collections and media.IMAGES not in query.collections:
+        return missing()
+    history = query.include_history or catalog._pinned(filters)
+    assets = _visible_images(assets, history)
+    original = _text(query.q)
+    text = catalog.delivery_target(original).strip()
+    # Only remove an article at a delivery prefix. Isolated A, I, IN, ON
+    # and CAN may instead identify an edition, signal or interface.
+    if text != original:
+        text = re.sub(
+            r"^(?:me\s+)?(?:a|an|any)\s+(?=(?:product|photos?|pictures?|images?|pinout|gif|copy)\b)",
+            "",
+            text,
+            flags=_FLAGS,
+        )
+    text = _compound(assets, text)
+    labels = _names(assets, text)
+    spans = catalog._model_spans(text, labels.keys() | assets.skus.keys())
+    codes = {label for _, _, label in spans if label in assets.skus}
+    if codes - assets.codes.keys():
+        # Member of a shared SKU page. Only the old page-level route can
+        # independently verify its source page and attach review_required.
+        return None
+    names = [labels[label] for _, _, label in spans if label in labels]
+    owners = set.intersection(*names) if names else set()
+    if len(codes) > 1 or (names and not owners):
+        return missing()
+    if not owners and not codes and not filters.keys() & {"asset_id", "path", "product", "sku"}:
+        return missing()
+    text = _CONTEXT.sub(" ", catalog._without(text, spans))
+    if codes:
+        text = re.sub(r"\bsku\b", " ", text, flags=_FLAGS)
+    role = _role(text)
+    if not role:
+        return missing()
+    positions = [_position(m) for m in _ORDINAL.finditer(text)]
+    formats = {m[0].casefold().replace("jpeg", "jpg") for m in media._FORMAT.finditer(text)}
+    if _GIF.search(text):
+        formats.add("gif")
+    terms = _terms(text, role)
+    if len(positions) > 1 or len(formats) > 1 or terms is None:
+        return missing()
+    if role == "illustration" and not terms and not _GIF.search(text):
+        return None
+    if len(owners) == 1:
+        filters.setdefault("product", next(iter(owners)))
+    if codes:
+        code = codes.pop()
+        if "sku" in filters and filters["sku"].casefold() != code:
+            return missing()
+        filters["sku"] = assets.skus[code]
+    filters.setdefault("role", role)
+    if formats:
+        ext = formats.pop()
+        if "ext" in filters and filters["ext"] != ext:
+            return missing()
+        filters["ext"] = ext
+    # A filename, format or asset filter cannot turn the third photo into
+    # the first. Check these constraints against the selected ordinal.
+    scope = {k: v for k, v in filters.items() if k in {"product", "sku", "role"}}
+    candidates = catalog.filter_assets(assets, scope, history)
+    # Preserve the existing album list and its language-proof annotations.
+    if (
+        role == "gallery"
+        and not positions
+        and any(r.get("media", {}).get("language_proof") for r in candidates)
+    ):
+        return None
+    rows = [
+        row
+        for row in candidates
+        if (not owners or row.get("product") in owners)
+        and (
+            "sku" not in filters
+            or filters["sku"].casefold() in {s.casefold() for s in catalog._skus(row)}
+        )
+        and _eligible(row, role, terms, text)
+    ]
+    rows.sort(key=lambda r: (r.get("product", ""), r.get("evidence_line") or 0, r.get("path", "")))
+    if positions:
+        rows = _at_position(rows, positions[0])
+    uncertain_order = bool(positions) and len(rows) > 1
+    rows = catalog.filter_assets(rows, filters, query.include_history)
+    if filters.get("ext") == "gif":
+        rows = [r for r in rows if r.get("mime", "image/gif") == "image/gif"]
+    if not rows:
+        return missing()
+    result = {"outcome": "found", "results": rows, "resolved_filters": filters}
+    list_album = (
+        not positions
+        and role == "gallery"
+        and query.selection is None
+        and not re.search(r"一张|那张|这张|发张", text)
+        and len({r.get("product") for r in rows}) == 1
+    )
+    unresolved_owner = len(owners) > 1 and not filters.keys() & {"product", "sku"}
+    if query.selection != "list" and (
+        unresolved_owner or uncertain_order or len(rows) > 1 and not list_album
+    ):
+        result.update(outcome="ambiguous", clarification="请确认具体型号、图片用途或原文中的顺序。")
+    return result
