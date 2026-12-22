@@ -403,7 +403,14 @@ def _rank(items, text):
         snippet = item.row["snippet"]
         if wants_code and primary and any(t.startswith("0x") for t in item.literal):
             item.score *= 1.24
-        if _contained(snippet, hexes, values):
+        # A payload range cannot corroborate a register lookup, even if
+        # an error code in the same paragraph names its upper bound.
+        interval_codes = (
+            set()
+            if "寄存" in question and re.search(r"数值为|掩码|错误码|地址错误|数据值", snippet)
+            else hexes
+        )
+        if _contained(snippet, interval_codes, values):
             item.score += 22.0
         if item.cells:
             if bits and re.fullmatch(r"bit\s*[0-7]", item.cells[0]):

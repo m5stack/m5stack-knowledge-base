@@ -111,7 +111,6 @@ def _specific(rest):
 _VERSION = re.compile(
     r"\bv?(\d+(?:\.\d+)*)\s*(?:版(?:本)?(?:的)?)?\s*固件|固件\s*(?:版本)?\s*v?(\d+(?:\.\d+)*)\b", _FLAGS
 )
-_REV = re.compile(r"\bv?(\d+(?:\.\d+)+)\b|\bv(\d+)\b", _FLAGS)
 _PORT = re.compile(r"^(?:uart|spi|i2c)\d+$")
 _WEAK = pp.word_set(
     "状态 数据 触发 中断 主机 设备 查询 清除 默认 控制 设置 返回 表示 模式 指令 协议 读到 低位 "
@@ -173,7 +172,9 @@ def _anchors(rows, text):
     codes = set(protocol_review._ADDRESS.findall(text))
     firmware = {a or b for a, b in _VERSION.findall(text)}
     ports = {s for s in terms if _PORT.fullmatch(s)}
-    if firmware and not firmware <= {a or b for p in rows for a, b in _REV.findall(p.row["snippet"])}:
+    if firmware and not firmware <= {
+        a or b for p in rows for a, b in _VERSION.findall(p.row["scope"] + " " + p.row["snippet"])
+    }:
         return []
     if firmware:
 
@@ -258,7 +259,9 @@ def _observations(rest):
     if written := _WRITE_DATA.search(text):
         return rest[: written.start(1)] + " " + rest[written.end(1) :], ""
     if seen := _OBSERVED.search(text):
-        if protocol_review._ADDRESS.search(text[: seen.start()]):
+        if protocol_review._ADDRESS.search(text[: seen.start()]) or re.search(
+            r"(?:从|来自)\s*(?:寄存器|地址)?\s*0x[\da-f]+\b", text[seen.end() :], re.ASCII
+        ):
             # The preceding register, never a byte read from it, is the selector.
             return rest[: seen.start("value")] + " " + rest[seen.end("value") :], ""
         if protocol_review._ADDRESS.fullmatch(seen["value"]):

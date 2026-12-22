@@ -20,7 +20,11 @@ _FRAME = re.compile(
 )
 _EXAMPLE = re.compile(r"示例|例子|举例|\b(?:example|sample|demo)\b", _FLAGS)
 _VERSION = re.compile(r"\b(v\d+(?:\.\d+)*)\s*(?:版(?:本)?(?:的)?)?\s*固件", _FLAGS)
-_SCOPE = re.compile(r"\b([a-z]+\d[\w.]*)\s*固件.{0,8}(?:另[一有]|不适用|不兼容|不支持)", _FLAGS)
+_SCOPE = re.compile(
+    r"\b([a-z]+\d[\w.]*)\s*固件.{0,8}(?:另[一有](?:套|一套)?(?:命令集|协议)|"
+    r"(?:不适用|不兼容|不支持)(?:本文|本页|本协议|此协议))",
+    _FLAGS,
+)
 _CONDITIONAL = re.compile(
     r"模式|条件|版本|固件|仅在|仅限|适用|若|选择|废止|弃用|旧版|新版|已删除|[vV]\d|\b(?:mode|when|if|deprecated)\b",
     _FLAGS,
@@ -207,7 +211,7 @@ def reserved(row, addresses, question=""):
             and edition != set(_VERSION.findall(question))
         ):
             continue
-        if re.search(r"位|字节|bit|byte|掩码|数据值|取值|[a-z]flag", clause):
+        if re.search(r"位|字节|bit|byte|掩码|数据值|取值|[a-z]flag|地址错误|错误码|返回码", clause):
             continue
         if row.table:
             key = row.cells[0] if row.cells else ""
@@ -219,11 +223,11 @@ def reserved(row, addresses, question=""):
             continue
         else:
             key = clause
-        if not pp._HEX_RANGE.search(key) and len(_ADDRESS.findall(key)) != 1:
+        if pp._HEX_RANGE.search(key):
+            if pp._contained(key, {int(t, 16) for t in addresses}, ()):
+                return True
             continue
-        if addresses.intersection(_ADDRESS.findall(key)) or pp._contained(
-            key, {int(t, 16) for t in addresses}, ()
-        ):
+        if len(matches := _ADDRESS.findall(key)) == 1 and matches[0] in addresses:
             return True
     return False
 
@@ -293,7 +297,7 @@ def _hardware_limit(text, row, addresses):
         if (
             re.search(r"当前|此刻|现在|反推", text)
             and re.search(r"只表示.{0,50}初始化.{0,44}(?:不表示|可修改|不能)", line)
-            and any("_" in t and t in row.literal for t in pp._terms(text))
+            and any("_" in t and t in pp._terms(line) for t in pp._terms(text))
         ):
             return Notice(
                 "insufficient_evidence",
@@ -372,7 +376,7 @@ def review(text, rows, selected):
                     "出厂默认值无法确认此设备的当前配置，请从设备读回。",
                     (row,),
                 )
-            if re.search(r"固定|提前|保证|毫秒|延迟", text) and re.search(
+            if re.search(r"固定|提前|保证|毫秒|延迟|一定|先后顺序", text) and re.search(
                 r"以实际固件.{0,6}为准", line
             ):
                 return Notice(
