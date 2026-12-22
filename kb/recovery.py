@@ -12,9 +12,13 @@ import shutil
 import sqlite3
 import stat
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from itertools import combinations, groupby
 from pathlib import Path
+from threading import Event
+
+from fastapi import HTTPException
 
 from . import knowledge, pdf_index, request_audit, review_policy
 from .db import Store, advance, audit, canonical, check, now, setting, transaction
@@ -215,26 +219,76 @@ def verify_backup(source: Path, *, expected: str | None = None):
     return {**report, "pinned": expected is not None}
 
 
+def _copy_workers():
+    # Each worker holds two directory chains of three descriptors and at most
+    # two files. Leave room for SQLite, standard streams and the interpreter.
+    if os.name == "posix":
+        import resource
+
+        limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        if limit != resource.RLIM_INFINITY:
+            return max(1, min(8, (limit - 16) // 8))
+    return 8
+
+
+@contextmanager
+def _copy_input(context):
+    # Only translate failures opening and validating the source. A destination
+    # write or fsync must propagate its own error, e.g. ENOSPC.
+    with ExitStack() as stack:
+        try:
+            opened = stack.enter_context(context)
+        except OSError:
+            check(False, 409, "Missing or damaged source object")
+        yield opened
+
+
+def _copy_bucket(source, dest, prefix, entries, stopped):
+    if stopped.is_set():
+        return
+    with (
+        _copy_input(_bucket(source, prefix)) as inputs,
+        _bucket(dest, prefix, create=True) as outputs,
+    ):
+        for sha, size in entries:
+            if stopped.is_set():
+                return
+            with _copy_input(_checked_object(inputs, sha, size)) as (reader, _):
+                copied = _copy_object(reader, outputs, sha)
+            # Reopen and hash the staged bytes, checking that the directory
+            # entry still points at the independent file we just synced.
+            try:
+                with _checked_object(outputs, sha, size) as (_, actual):
+                    unchanged = _state(actual) == _state(copied)
+            except (OSError, HTTPException):
+                unchanged = False
+            check(unchanged, 409, "Copy verification failed")
+        os.fsync(outputs)
+
+
 def copy_objects(db, source, dest):
+    """Copy into the private staging tree shared by full backups and restores."""
     blobs = _restorable_objects(db)
-    for sha, size in blobs:
-        src = blob_path(source, sha)
-        dst = blob_path(dest, sha)
-        check(
-            not src.parent.is_symlink() and valid_blob(src, sha, size),
-            409,
-            "Missing or damaged source object",
-        )
-        dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with src.open("rb") as read, dst.open("xb") as out:
-            shutil.copyfileobj(read, out)
-            out.flush()
-            os.fsync(out.fileno())
-            os.fchmod(out.fileno(), 0o400)
-        check(valid_blob(dst, sha, size), 409, "Copy verification failed")
-        sync_dir(dst.parent)
-    if blobs:
-        sync_dir(dest.root / "sources")
+    # Inventory is sorted by digest. Materialize groupby results on the database
+    # thread before handing at most 256 independent directories to the pool.
+    groups = [(prefix, list(map(tuple, batch))) for prefix, batch in _buckets(blobs)]
+    if groups:
+        parent = dest.root / "sources"
+        parent.mkdir(mode=0o700, exist_ok=True)
+        stopped = Event()
+        with ThreadPoolExecutor(max_workers=_copy_workers()) as pool:
+            try:
+                pending = [
+                    pool.submit(_copy_bucket, source.root, dest.root, prefix, batch, stopped)
+                    for prefix, batch in groups
+                ]
+                for done in as_completed(pending):
+                    done.result()
+            finally:
+                # Let active copies close their descriptors before staging
+                # cleanup, even when a worker failed or the user interrupted.
+                stopped.set()
+        sync_dir(parent)
     return _report(db, blobs)
 
 
@@ -586,42 +640,50 @@ def _backup(store, target, reuse=None):
     return report
 
 
+def _rebuild_batch(store, db, idx, rows, counts):
+    for row in rows:
+        item = as_asset(row)
+        if item["availability"] != "available" or not indexable(
+            item["collection"], item["path"], item.get("media")
+        ):
+            continue
+        historical = item["revision"] != item["current_revision"]
+        if historical and item["parse_status"] != "ready":
+            continue
+        data = verified_bytes(store, db, item)
+        try:
+            parsed = parse_source(store, db, item, data)
+        except ValueError:
+            check(item["parse_status"] != "ready", 409, "Previously indexed text failed recovery")
+            counts["failed"] += 1
+            state = "failed"
+        else:
+            knowledge.publish(idx, item, parsed)
+            state = "ready"
+            counts["history" if historical else "ready"] += 1
+        db.execute(
+            "UPDATE assets SET parse_status=?,indexed_version=? WHERE asset_id=?",
+            (state, knowledge.PARSER_VERSION if state == "ready" else None, item["asset_id"]),
+        )
+        db.execute(
+            """UPDATE jobs SET status=?,updated_at=?,claim=NULL WHERE asset_id=?
+                   AND status IN ('pending','processing')""",
+            (state, now(), item["asset_id"]),
+        )
+
+
 def rebuild(store):
     """Build a fresh derived database in a private restore destination."""
     ensure_index(store)
     counts = {"ready": 0, "failed": 0, "history": 0}
     with store.connect() as db, store.connect(index=True) as idx:
         rows = db.execute(ASSET + "ORDER BY asset_id").fetchall()
-        for row in rows:
-            item = as_asset(row)
-            if item["availability"] != "available" or not indexable(
-                item["collection"], item["path"], item.get("media")
-            ):
-                continue
-            historical = item["revision"] != item["current_revision"]
-            if historical and item["parse_status"] != "ready":
-                continue
-            data = verified_bytes(store, db, item)
-            try:
-                parsed = parse_source(store, db, item, data)
-            except ValueError:
-                check(item["parse_status"] != "ready", 409, "Previously indexed text failed recovery")
-                counts["failed"] += 1
-                state = "failed"
-            else:
-                with transaction(idx):
-                    knowledge.publish(idx, item, parsed)
-                state = "ready"
-                counts["history" if historical else "ready"] += 1
-            db.execute(
-                "UPDATE assets SET parse_status=?,indexed_version=? WHERE asset_id=?",
-                (state, knowledge.PARSER_VERSION if state == "ready" else None, item["asset_id"]),
-            )
-            db.execute(
-                """UPDATE jobs SET status=?,updated_at=?,claim=NULL WHERE asset_id=?
-                       AND status IN ('pending','processing')""",
-                (state, now(), item["asset_id"]),
-            )
+        # Only the unpublished restore target is touched. Keep manifest and FTS
+        # commits bounded, and never expose either database if any batch fails.
+        batch_size = 64
+        for offset in range(0, len(rows), batch_size):
+            with transaction(db), transaction(idx):
+                _rebuild_batch(store, db, idx, rows[offset : offset + batch_size], counts)
         advance(db, "index_generation")
         check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Index check failed")
         check(pdf_index.validated_count(idx, complete=True) is not None, 409, "Invalid PDF page index")
