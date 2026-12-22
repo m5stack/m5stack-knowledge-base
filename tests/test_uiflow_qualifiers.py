@@ -22,6 +22,62 @@ def _methods(db, page, question):
 
 
 @pytest.mark.parametrize(
+    "question",
+    [
+        "Which Button method checks if a long press is still in progress?",
+        "Which I2C function reads a specified number of bytes from a register?",
+    ],
+)
+def test_operation_phrase_cannot_erase_an_unknown_controller(question):
+    assert not uiflow._operation(question).board
+    assert uiflow._operation(question.rstrip("?") + " on Atlas Z?").board == "atlasz"
+
+
+@pytest.mark.parametrize(
+    "question,want",
+    [
+        ("IMU 怎么确认启动时有没有探测到惯性传感器？", "IMU.isEnabled"),
+        ("IMU 开机时是否被识别到了？", "IMU.isEnabled"),
+        ("How do I check if the IMU was detected during initialization?", "IMU.isEnabled"),
+        ("IMU 怎样知道上次开机时有没有探测到惯性传感器？", None),
+        ("IMU 如何查询上个月初始化时是否检测到传感器？", None),
+        ("IMU 如何获得上次测量的磁场？", None),
+        ("IMU 如何初始化？", "M5.begin"),
+        ("Which IMU method returns all magnetometer axes as a tuple?", "IMU.getMag"),
+        ("Which IMU method returns a magnetometer tuple on Atlas Z?", None),
+    ],
+)
+def test_initialization_action_and_detection_result_remain_separate(db, question, want):
+    doc = add(
+        db,
+        "motion",
+        """### M5.begin()
+
+Initialize the IMU during startup.
+
+### IMU.isEnabled()
+
+Return true if an IMU was detected during M5.begin().
+
+### IMU.getMag()
+
+Get the tuple of x, y and z magnetometer readings.
+
+### IMU.log()
+
+开机时检查惯性传感器。
+""",
+        subject="IMU",
+        family="hardware",
+    )
+    rows = search(db, [doc], question)
+    if not want:
+        assert not rows
+    else:
+        assert rows and rows[0]["heading"].startswith(want + "(")
+
+
+@pytest.mark.parametrize(
     "question, expected",
     [
         ("FieldProbe 如何读取摄氏温度？", "get_temperature"),

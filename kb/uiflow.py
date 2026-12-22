@@ -353,7 +353,7 @@ def _action(subject, phrase):
             return "magnetic"
         if has(r"加速度|\baccel\w*\b"):
             return "acceleration"
-        if has(r"检测|可用|启用|\b(?:enabled|detected|present|available)\b"):
+        if has(r"检测|探测到|识别到|可用|启用|\b(?:enabled|detected|present|available)\b"):
             return "enabled"
         if has(r"型号|类型|\btype\b"):
             return "type"
@@ -461,6 +461,14 @@ def _controller(text, topic):
         text = re.sub(r"\bepd\b", " ", text, flags=re.ASCII)
     if topic == "touch":
         text = re.sub(_TOPICS["display"] + r"|\b[xy]\b", " ", text, flags=re.ASCII)
+    if topic == "imu":
+        # These describe the result or the detection phase, not a controller.
+        # A board name and all of its suffixes still have to match the table.
+        text = re.sub(r"\b(?:all|axes|tuple|during|startup|boot|sensor)\b", " ", text, flags=re.ASCII)
+    if topic == "button":
+        text = re.sub(r"\bin progress\b", " ", text, flags=re.ASCII)
+    if topic == "i2c":
+        text = re.sub(r"\b(?:a )?(?:(?:given|specified) )?number of bytes\b", " ", text, flags=re.ASCII)
     words = re.findall(r"[a-z0-9]+", uiflow_lookup.without_operands(text))
     model = []
     previous = -2
@@ -551,7 +559,11 @@ def _operation(text):
         actions = _comparison(raw, phrase)
     else:
         action = _action(topic, _words(raw))
-        if topic in {"imu", "button"} and re.search(r"初始化|启动|\binitializ", phrase, re.ASCII):
+        if (
+            topic in {"imu", "button"}
+            and not (topic == "imu" and action == "enabled")
+            and re.search(r"初始化|启动|\binitializ", phrase, re.ASCII)
+        ):
             action = "initialize"
         if not (
             action
