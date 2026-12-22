@@ -250,6 +250,13 @@ _SHARED = frozenset(
     ]
 )
 _IDENTIFIER_PAIR = re.compile(r"\b([a-z0-9]{2,})[ -]+([a-z0-9]{2,})\b", re.ASCII)
+_SERVICE_LABEL = re.compile(
+    r"([a-z]{2,20})?([\u3400-\u9fff]{2,8})(中心|平台|工作台|控制台|看板|服务台|服务|知识库|自动化|模拟器)"
+)
+_COMPOUND = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+_NAVIGATION = re.compile(
+    r"(?:[\s的用?。!,]|说明|接入说明|接入教程|教程|入门|指南|文档|入口|查看|怎样|是|guide|tutorial)*"
+)
 _CLIENTS = {"桌面", "网页", "手机", "命令行"}
 _RUNTIME = {"运行", "开机", "关机", "在线", "离线", "休眠", "断开", "重启", "退出", "断网"}
 _HOST_STATE = re.compile(
@@ -958,6 +965,75 @@ def _page(a, index=_uncached):
     return _Page(a, title, title | index(sid, " ".join(aliases)), _names(title))
 
 
+def _service_labels(asset, compact):
+    """Use a single visible declaration, never a combination of token postings."""
+    aliases = asset.get("aliases") or ()
+    title = fold(asset.get("title"))
+    for alias in aliases:
+        if not 4 <= len(alias) <= 40:
+            continue
+        label = fold(alias)
+        key = label.replace(" ", "").replace("-", "")
+        if match := _SERVICE_LABEL.fullmatch(key):
+            prefix, subject, kind = match.groups()
+            if kind not in _COMMON or subject not in _COMMON:
+                if key in compact:
+                    yield label, [prefix, subject + kind] if prefix else [key]
+                # A mixed-name suffix is usable alone only when the title confirms it.
+                if prefix and subject + kind in title and subject + kind in compact:
+                    yield subject + kind, [subject + kind]
+        if (
+            len(key) == 4
+            and key in title
+            and (key[:2] not in _COMMON or key[2:] not in _COMMON)
+            and re.fullmatch(r"[\u3400-\u9fff]{4}", key)
+        ):
+            # Require both the short and long forms; never invent an abbreviation.
+            short = key[::2]
+            if short in aliases:
+                for name in (short, key):
+                    if name in compact:
+                        yield name, [name]
+        if key not in compact or not key.isascii() or not key.isalpha():
+            continue
+        parts = [p.lower() for p in _COMPOUND.findall(alias)]
+        if (
+            2 <= len(parts) <= 5
+            and "".join(parts) == key
+            and not center_search._PLATFORM.fullmatch(key)
+            and not center_search.intent(key)
+            and any(p not in _SHARED and not _GENERIC.fullmatch(p) for p in parts)
+        ):
+            yield label, parts
+
+
+def _service_mentions(pages, raw):
+    """Protect whole names before stop-word removal. Only simple lookups pin a guide."""
+    compact = re.sub(r"[\s-]", "", raw)
+    navigation = set()
+    name = ""
+    services = {}
+    text = raw
+    for page in pages:
+        for label, parts in _service_labels(page.asset, compact):
+            pattern = r"[\s-]*".join(map(re.escape, parts))
+            if parts[0].isascii():
+                pattern = r"(?<![a-z0-9_])" + pattern
+            if parts[-1].isascii():
+                pattern += r"(?![a-z0-9_])"
+            if not (match := re.search(pattern, raw)):
+                continue
+            sid = page.asset["asset_id"]
+            if len(label) > len(services.get(sid, "")):
+                services[sid] = label
+            text = re.sub(pattern, label, text)
+            rest = raw[: match.start()] + " " + raw[match.end() :]
+            if _NAVIGATION.fullmatch(_NOISE.sub(" ", _LOCAL.sub(" ", rest))):
+                navigation.add(sid)
+                name = label
+    return services, navigation, name or text
+
+
 class _Query:
     def __init__(self, assets, q, index=_uncached):
         self.source_terms = index
@@ -971,7 +1047,8 @@ class _Query:
         self.phrase = _phrase(q)
         self.absent = m[1] if (m := _ABSENT.search(self.raw.rstrip("?。!"))) else ""
         self.options = _options(q) if _VIEW_HELP.search(self.raw) else frozenset()
-        text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
+        self.services, self.navigation, text = _service_mentions(self.pages, self.raw)
+        text = _NOISE.sub(" ", _LOCAL.sub(" ", text))
         self.directory = self.raw == "文档中心" or bool(
             _LOCAL.search(self.raw)
             and _DIRECTORY.fullmatch(text)
@@ -1105,6 +1182,10 @@ class _Query:
             # not share an independent identifier in the full-text index.
             self.names = {w for w in self.names if _UNITS.get(w, w) != unit}
         self.required = self.names | (self.words & _INTERFACES)
+        # A shared action alone cannot move a question to a different manual.
+        # Keep the name and action together for non-navigation requests too.
+        if len(self.services) == 1:
+            self.required.update(self.words & _terms(next(iter(self.services.values()))))
         if self.library:
             self.required.add("知识库")
         self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
@@ -1310,7 +1391,7 @@ class _Query:
         if self.library or self.catalog_task:
             specificity += 2 * bool(direct & {"历史", "分享", "告警"})
         return (
-            self.exact(page),
+            2 if self.exact(page) else int(page.asset["asset_id"] in self.navigation),
             len(matched) + bool(named) + bool(clients) + bool(specific) + bool(topic) + specificity,
             bool(section and section == self.phrase),
             len(primary) if topic else 0,
@@ -1332,7 +1413,8 @@ def mentions_service(assets, q):
     """Apply local-only handling to mixed product questions, even with a product filter."""
     query = _Query(assets, q)
     names = (query.names & query.labels) - _SHARED
-    return any(not knowledge._BRAND.fullmatch(w) for w in names)
+    # A board-shaped name may also be a declared internal service alias.
+    return bool(query.services) or any(not knowledge._BRAND.fullmatch(w) for w in names)
 
 
 def _authority_terms(text):
@@ -1379,7 +1461,7 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         return False
     if query.tool and passages:
         return passages(query)
-    if any(query.exact(p) for p in query.pages):
+    if query.navigation or any(query.exact(p) for p in query.pages):
         return True
     if query.library and not query.names:
         return True
@@ -1517,6 +1599,12 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         return True
     if unknown:
         return False
+    if (
+        query.services
+        and not (public or boards or _technical_request(query.raw))
+        and any(p.asset["asset_id"] in query.services and query.names <= p.labels for p in query.pages)
+    ):
+        return True
     if {"文档", "反馈"} <= query.words and any(
         {"文档", "反馈"} <= p.title and query.names <= p.labels for p in query.pages
     ):
@@ -1544,7 +1632,11 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     hits = query.words & labels
     if "翻译" in hits and "文档" in query.words and any("翻译" in p.title for p in query.pages):
         return True
-    if hits & {"技能", "配音", "生图", "抓取", "培训", "课件", "知识库"}:
+    if (
+        hits & {"配音", "生图", "抓取", "培训", "课件", "知识库"}
+        or "技能" in hits
+        and "技能" in query.raw
+    ):
         return True
     if "密钥" in query.words and query.words & {"复制", "注册", "分发", "切换", "api"}:
         return True
