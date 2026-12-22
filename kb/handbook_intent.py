@@ -47,6 +47,42 @@ _DEVELOPMENT = re.compile(
 )
 
 
+_SUPPORT = re.compile(
+    r"售后|服务中心|报修|返修|维修进度|服务工单|(?:申请|预约|排队|取消).{0,12}测试|"
+    r"测试.{0,12}(?:预约|排队|排期)|(?:工单|任务).{0,12}(?:排队|进度|取消|撤回)|"
+    r"\b(?:service centre|service center|repair request|support ticket|test reservation)\b",
+    re.ASCII | re.IGNORECASE,
+)
+_PROGRAM = re.compile(
+    r"\b(?:arduino|micropython|python|sdk|esp[- ]?idf|javascript)\b.{0,26}"
+    r"(?:库|示例|回调|监听|事件|代码|\b(?:example|code|library|callback|function|event)\b)",
+    re.ASCII | re.IGNORECASE,
+)
+_PRODUCT_FILE = re.compile(
+    r"原理图|电路图|采样电路|检测电路|滤波电路|接线图|图纸下载|压缩包|\.zip\b|"
+    r"(?:pdf|附件|原件).{0,12}(?:在哪|哪找|有吗|吗|链接|下载)|"
+    r"(?:给我|下载|哪里|哪有|哪里有|找下|有没有|附带|有无).{0,32}(?:pdf|附件|原件)",
+    re.IGNORECASE,
+)
+_DEVICE_SPEC = re.compile(
+    r"(?:分辨率|量程|精度|采样率|电流范围).{0,14}(?:能到|支持|多少|多高|上限|下限|规格)|"
+    r"(?:支持|规格).{0,12}(?:量程|精度|分辨率|采样率)"
+)
+_TEST_SCOPE = re.compile(
+    r"验收|验证|校准|台架|空载|测试标准|合格|审核|判据|标定|重点项|测几次|怎么测|限值"
+)
+
+
+def other_task(text):
+    return bool(_SUPPORT.search(text) or _PROGRAM.search(text))
+
+
+def device_question(text):
+    return bool(
+        not _TEST_SCOPE.search(text) and (_PRODUCT_FILE.search(text) or _DEVICE_SPEC.search(text))
+    )
+
+
 @lru_cache(maxsize=256)
 def measurement(text):
     """A weak local-routing signal. Never infer the result of a real test."""
@@ -54,5 +90,5 @@ def measurement(text):
         len(text) <= 512
         and _METHOD.search(text)
         and _METRIC.search(text)
-        and not _DEVELOPMENT.search(text)
+        and not (_DEVELOPMENT.search(text) or device_question(text) or other_task(text))
     )

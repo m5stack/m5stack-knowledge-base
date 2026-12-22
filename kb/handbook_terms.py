@@ -7,7 +7,7 @@ from functools import lru_cache
 
 from . import handbook_quantities as measures
 from .center import HANDBOOK
-from .handbook_intent import measurement
+from .handbook_intent import device_question, measurement, other_task
 from .parsers_facts import fold
 
 # This high-precision first pass runs before file routing. An individual device
@@ -123,7 +123,7 @@ def _feature_question(q):
 
 _WIRE_FIELD = re.compile(
     r"(?:串口|数据|应答|响应|返回|回复|接收|发送|协议|上报|指令)(?:数据)?(?:包|帧)|"
-    r"寄存器|字节|回包|帧头|帧尾|返回码|指令码|0x[\da-f]+|at\+|"
+    r"指令.{0,10}参数|命令.{0,10}格式|寄存器|字节|回包|帧头|帧尾|返回码|指令码|0x[\da-f]+|at\+|"
     r"\b(?:packet|payload|frame|byte|register|opcode)\b",
     re.IGNORECASE | re.ASCII,
 )
@@ -186,13 +186,17 @@ def preferred(store, db, allowed, body):
                 return True
     if not requested(body):
         return False
-    if (
-        body.collections
-        or body.filters
-        or (_explicit(body.q) and not _feature_question(body.q))
-        or _EXPLICIT.search(body.q)
-    ):
+    if body.collections or body.filters or _EXPLICIT.search(body.q):
         return True
+    q = body.q
+    explicit = _explicit(q) and not _feature_question(q)
+    # A request for a visible product attachment or command argument can
+    # mention tests, specifications or constraints. Do not infer handbook
+    # intent from those words when the named product is authorized.
+    if explicit and not device_question(q):
+        if re.search("验收|判据|审核|重点|验证|厂测|生产测试|测试标准", q):
+            return True
+        return not _visible_packet(store, db, allowed, body)
     if _visible_packet(store, db, allowed, body):
         return False
     if "products-docs" not in allowed:
@@ -231,6 +235,8 @@ def requested(body):
         return True
     if _REPO_FLOW.search(q):
         return True
+    if other_task(q) and not _FLOW.search(q):
+        return False
     if _OTHER.search(q) and not ("规范" in q or "适配" in q):
         return False
     if _FLOW.search(q) or _CHIP.search(q) or _TOOL.search(q):
