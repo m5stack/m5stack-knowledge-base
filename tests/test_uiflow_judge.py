@@ -11,6 +11,8 @@ from kb import models
 from kb.access import revoke
 from kb.app import create_app
 from kb.db import transaction
+from kb.originals import publish, stage
+from kb.worker import run
 from tests.test_center_api import tool
 from tests.test_models import seed, settings
 from tests.test_semantic import Probe, ask
@@ -90,7 +92,7 @@ def test_semantic_only_cites_the_exact_original_and_uses_no_vector(store, reader
     assert all(p["model"] == models.JUDGE for p in probe.requests)
     for req in probe.requests:
         state = json.loads(req["state"])
-        assert state["question"] == Q
+        assert state["question"] == Q.removeprefix("UIFlow2 ")
         assert set(state["evidence"].values()) == {
             "BeaconUnit.arrivals() Find out if someone has just arrived.",
             "BeaconUnit.count() Count all visitors.",
@@ -230,3 +232,52 @@ def test_duplicate_declaration_within_a_page_cannot_be_selected(store, reader):
     result = ask(client, Q, retrieval="semantic")
     assert not result["results"]
     assert all("arrivals(" not in p["state"] for p in probe.requests)
+
+
+def test_shared_platform_label_does_not_hide_other_services(store, tmp_path, admin, key):
+    # A reader can see both the internal workflow guide and the public API.
+    # Only the stand-alone platform marker may be removed from the question.
+    internal = "internal-docs"
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT INTO collections VALUES (?, 'sync', 1)", (internal,))
+        path = "Orbit/Guide.md"
+        publish(
+            db,
+            internal,
+            "orbit",
+            {
+                "source": internal,
+                "repo": internal,
+                "source_rev": "e" * 40,
+                "path": path,
+                "path_in_repo": "doc/" + path,
+                "family": "Orbit",
+                "title": "Orbit 搭配 UIFlow2",
+                "aliases": ["UIFlow2", "Orbit", "uiflow2-coder"],
+                "locale": "zh_CN",
+                "role": "tutorial",
+            },
+            stage(store, path, "# Orbit 搭配 UIFlow2\n\nInternal instructions.".encode()),
+        )
+    assert run(store, once=True) == {"ready": 1}
+    reference(store, "primary")
+    probe = Probe()
+    probe.pick = "arrived"
+    cfg = replace(settings(tmp_path), collections=frozenset([API]))
+    rt = models.Runtime(store.root, cfg, transport=httpx.MockTransport(probe))
+    headers = key(scopes=["search"], search_collections=[API, internal])
+    with TestClient(create_app(replace(store, models=rt)), headers=headers) as h:
+        for q in (
+            Q + " orbit",
+            Q + " 内网服务",
+            "UIFlow2-coder " + Q,
+            Q.replace("UIFlow2", "UIFlow2-coder"),
+        ):
+            ask(h, q, collections=[API], retrieval="semantic")
+        assert not probe.requests
+        found = ask(h, Q, collections=[API], retrieval="semantic")
+        assert found["retrieval"]["reason"] == "method_candidate"
+        assert len(probe.requests) == 1
+        packet = probe.requests[0]["state"]
+        assert json.loads(packet)["question"] == Q.removeprefix("UIFlow2 ")
+        assert "Internal instructions" not in packet and "Orbit" not in packet

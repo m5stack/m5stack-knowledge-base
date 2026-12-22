@@ -21,7 +21,7 @@ _SOURCES = frozenset(
         "additional RST declarations",
     )
 )
-_MARKER = re.compile(r"\buiflow\s*2(?:\.0)?\b", re.ASCII | re.IGNORECASE)
+_MARKER = re.compile(r"(?<![\w.+-])uiflow\s*2(?:\.0)?(?![\w.+-])", re.ASCII | re.IGNORECASE)
 _EXCLUDE = re.compile(
     r"[_/\\@<>{}\[\]()=+#\x60]|[\w]\.\w|\b(?:pro|plus|mini|lite|adv|version|release|"
     r"board|gpio|pin|instead|except|without|not|after|before|only|both|and then|simultaneously)\b"
@@ -42,10 +42,13 @@ class Choice:
     text: str
 
 
-def _target(idx, scoped, q):
-    rest, count = _MARKER.subn(" ", q)
-    if count != 1 or len(q) > 180 or _EXCLUDE.search(rest):
-        return None
+def public_question(q):
+    """Remove only a stand-alone platform token, never a name like UIFlow2-coder."""
+    text, count = _MARKER.subn(" ", q)
+    return text.strip() if count == 1 and len(q) <= 180 and not _EXCLUDE.search(text) else ""
+
+
+def _target(idx, scoped, rest):
     if not re.search(
         r"[?？]|如何|怎么|哪个|哪种|\b(?:which|how|what)\b", rest, re.ASCII | re.IGNORECASE
     ):

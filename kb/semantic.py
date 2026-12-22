@@ -329,12 +329,25 @@ def _change(result, body, ctx, choices, decision):
 def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
     rt = store.models
     reason = _policy(rt, ctx, result, body, mode)
+    outbound = body.q
+    if not reason and ctx.get("method_gap"):
+        # The platform itself is also a staff guide label. Only review a
+        # public method question after removing that token from the actual
+        # payload. Check both forms and keep all other private labels local.
+        outbound = uiflow_judge.public_question(body.q)
+        if (
+            not outbound
+            or portal.local_request(outbound)
+            or portal.tool_name(outbound)
+            or not titles.public_text(outbound)
+        ):
+            reason = "input_policy"
     if not reason and portal.COLLECTION in user.allowed("search"):
         from .files import by_collection
 
         # An explicit product filter restricts results, not the input text.
         # Only this reader's own approved labels can influence the decision.
-        if portal.mentions_service(by_collection(store, db, [portal.COLLECTION]), body.q):
+        if portal.mentions_service(by_collection(store, db, [portal.COLLECTION]), outbound):
             reason = "input_policy"
     meta = result["retrieval"] = local(body.retrieval, reason or "scope")
     if reason:
@@ -352,7 +365,7 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
             raise Unavailable("catalog_changed")
 
     try:
-        question = body.q.strip()
+        question = outbound.strip()
         rest = ctx["rest"].strip()
         deadline = time.monotonic() + rt.settings.timeout
         if ctx.get("method_gap"):
