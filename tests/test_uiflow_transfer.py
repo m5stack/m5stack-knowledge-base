@@ -130,6 +130,75 @@ def test_explicit_parameter_range_uses_the_field_not_an_example(index, question,
 
 
 @pytest.mark.parametrize(
+    "question,line",
+    [
+        ("SignalProbe 的 port 取值范围是多少？", 7),
+        ("SignalProbe delay 的范围", 9),
+        ("SignalProbe 里 delay 可以填多少？", 9),
+        ("What is the allowed range for delay in SignalProbe?", 9),
+    ],
+)
+def test_argument_without_verb_needs_one_current_method(index, question, line):
+    page = add(index, "probe", CONFIG)
+    extra = add(index, "private", CONFIG.replace("route", "stop"))
+    assert uiflow.explicit("UIFlow2 " + question)
+    assert uiflow.unsupported_api("UIFlow3 " + question)
+    hits = search(index, [page], question)
+    assert hits and hits[0]["citation"]["line_start"] == line
+    assert {h["citation"]["line_start"] for h in hits} <= {3, line}
+    # Another visible declaration changes the answer. A prior query must not
+    # populate an owner-wide cache that could disclose an excluded method.
+    response = knowledge.query(index, [page, extra], {"q": "UIFlow2 " + question, "limit": 3}, "search")
+    assert response["outcome"] == "ambiguous" and not response["results"]
+    assert "SignalProbe.route、SignalProbe.stop" in response["clarification"]
+    assert search(index, [page], question) == hits
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "\n\n### SignalProbe.repeat(port)\n\nAnother method.",
+        "\n\n### SignalProbe.repeat\n\n- param int port: Destination.",
+        "\n\n### SignalProbe.repeat\n\n- param int port: Destination (1 to 4).",
+        "\n\n### SignalProbe.repeat\n\n- param int port: Destination (2 to 8).",
+    ],
+)
+def test_other_overloads_can_lack_bounds(index, suffix):
+    page = add(index, "probe", CONFIG + suffix)
+    assert not search(index, [page], "SignalProbe 的 port 参数范围是多少？")
+    assert search(index, [page], "SignalProbe.route 的 port 参数范围是多少？")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "SignalProbe 的 index 取值范围是多少？",
+        "SignalProbe port_id 的范围",
+        "SignalProbeV3 的 port 有效范围",
+        "What is the range for port in SignalPROBE?",
+    ],
+)
+def test_unknown_owner_or_parameter_asks_for_the_declaration(index, question):
+    page = add(index, "probe", CONFIG)
+    answer = knowledge.query(index, [page], {"q": "UIFlow2 " + question, "limit": 3}, "search")
+    assert answer["outcome"] == "ambiguous" and not answer["results"]
+    assert "类名.方法名" in answer["clarification"]
+
+
+def test_unrelated_range_questions_do_not_become_parameter_requests():
+    for q in (
+        "SignalProbe 下载文件的范围",
+        "SignalProbe.delay 取值范围",
+        "USB port 的范围",
+        "其他手册的 SignalProbe port 的范围",
+        "SignalProbe 还有 delay 和 port 的范围",
+        "SignalProbeOldport的范围",
+        "SignalProbe port 范围并给出例子",
+    ):
+        assert uiflow_lookup.parameter_request(q) is None
+
+
+@pytest.mark.parametrize(
     "question,index_in_group",
     [
         ("PanelUnit.set_lamp 的 level 取值范围是多少？", 1),
@@ -209,6 +278,17 @@ def test_parameter_lookup_across_tutorials_and_api_via_http_and_mcp(store, admin
                 assert read["text"] == expected
         for bad in (q.replace("的 brightness", "的 distance"), q.replace("PanelUnit", "OtherUnit")):
             assert not tool(h, "search", q=bad)["results"]
+        shorthand = q.replace(".set_led_brightness", "")
+        for opts in ({}, {"collections": [api]}):
+            for field in ("brightness", "index"):
+                args = dict(q=shorthand.replace("brightness", field), limit=1, **opts)
+                answer = h.post("/api/v1/search", json=args).raise_for_status().json()
+                assert answer == tool(h, "search", **args)
+                if field == "index":
+                    assert answer["outcome"] == "ambiguous" and answer["results"] == []
+                    assert "参数" in answer["clarification"]
+                else:
+                    assert answer["results"][0]["snippet"] == second
         assert not tool(h, "search", q=q, filters={"locale": "zh_CN"})["results"]
         for row in tool(h, "search", q=q, collections=[CENTER])["results"]:
             assert row["citation"]["collection"] == CENTER

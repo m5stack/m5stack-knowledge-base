@@ -55,6 +55,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 需要核对参数范围时，把完整方法名和参数名一起写入问题。以 `ByteButtonUnit.set_led_brightness(num, brightness)` 为例，分别查询 `num` 和 `brightness`。前者指 LED 序号，后者指亮度。核对返回的参数行、单位和版本。未识别的参数、互相矛盾的声明或缺少明确范围时，可能没有结果。不要从相邻参数、示例值或默认值推算边界。文档声明不能证明设备运行时会自动限制数值。
 
+只记得类名时也可以问“UIFlow2 ByteButtonUnit 的 brightness 取值范围是多少？”。手册中的 LED 和指示灯设置都使用这个参数。出现 `outcome=ambiguous` 时，请根据 `clarification` 补全方法名再查。系统仅在可读手册中能定位到唯一方法和明确范围时才会代为补全。
+
 搜索 `UIFlow2 ATOMGPSBase.get_latitude` 时，中文段落可能出现 `citation.method_notices`。每条提示含 `method`、`reason`、`line_start` 和 `line_end`，仅适用于对应修订和原文行。看到「核对英文声明」可打开英文正文。程序可从提示中的 `english` 取四个定位字段，仍然调用 `search`。
 
 ```json

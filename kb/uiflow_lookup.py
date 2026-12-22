@@ -217,9 +217,13 @@ def _source(asset):
 
 
 _QUALIFIED_CALL = r"(?P<method>[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+)(?:\(\))?(?![\w.])"
+# Restrict omitted methods to a single class-like spelling. A bare noun or
+# an all-caps hardware abbreviation is not enough to redirect a question.
+_CLASS = r"(?P<owner>(?=[A-Z]\w*[a-z])(?=[A-Z]\w*[A-Z])[A-Z]\w{2,63})(?![\w.])"
+_TARGET = rf"(?:{_QUALIFIED_CALL}|{_CLASS})"
 _FIELD = r"(?P<field>[a-z]\w{0,47})(?!\w)"
 _ASK_RANGE = re.compile(
-    _QUALIFIED_CALL
+    _TARGET
     + r"\s*(?:的|中|里)?\s*(?:(?:支持|可以)?(?:把|将)|参数)?\s*"
     + _FIELD
     + r"\s*(?:参数)?\s*的?\s*"
@@ -233,7 +237,7 @@ _EN_RANGE = re.compile(
     r"(?i:what is the (?:valid |allowed )?range (?:of|for) )"
     + _FIELD
     + r"(?i: (?:in|for|on) )"
-    + _QUALIFIED_CALL,
+    + _TARGET,
     re.ASCII,
 )
 _NUMBER = r"(?:0x[0-9a-f]+|[-+]?\d+(?:\.\d+)?)"
@@ -259,7 +263,7 @@ def _bounds(text):
 
 def parameter_request(text):
     """Use the same complete question to choose the manual and to locate its evidence."""
-    if "." not in text or len(text) > 180:
+    if len(text) > 180:
         return None
     text = " ".join(text.split()).rstrip("?。!").strip()
     return _ASK_RANGE.fullmatch(text) or _EN_RANGE.fullmatch(text)
@@ -271,6 +275,7 @@ class ParameterFocus:
     method: str
     headers: set
     parameters: dict
+    clarification: str = ""
 
     def matches(self, row, _owner=None):
         return row["id"] in self.parameters or row["id"] in self.headers
@@ -279,32 +284,67 @@ class ParameterFocus:
         return row["id"] in self.headers, self.pages[row["asset_id"]].get("locale") == "zh_CN"
 
 
+def _declaring_methods(rows, owner, field, signature):
+    # A second method using the same argument also counts when its bounds
+    # are missing. Never break a tie by picking the more detailed method.
+    found = set()
+    for row in rows:
+        label = _HEADING.match(row["heading"])
+        if not label or label[1] != owner:
+            continue
+        if signature.search(row["heading"]) or any(
+            (param := _PARAMETER.match(line)) and param[1] == field
+            for line in row["snippet"].splitlines()
+        ):
+            found.add(label[2])
+    return sorted(owner + "." + name for name in found)
+
+
 def parameter_bounds(db, assets, text):
     """Prefer a declared argument's own printed range over examples or adjacent arguments."""
     request = parameter_request(text)
     if not request:
         return None
-    method, field = request["method"], request["field"]
+    method, owner, field = request["method"], request["owner"], request["field"]
     allowed = {
         sid: a
         for sid, a in assets.items()
         if a.get("collection") == "uiflow2-docs" and a.get("role") == "api_reference"
     }
-    missing = MethodFocus({}, "", {})
-    tokens = re.sub(r"[._]+", " ", method)
+    missing = (
+        ParameterFocus({}, "", set(), {}, "请补充 UIFlow2 的类名.方法名和参数原名，再查取值范围。")
+        if owner
+        else MethodFocus({}, "", {})
+    )
+    limit = 512 if owner else 128
+    tokens = re.sub(r"[._]+", " ", method or owner)
     rows = db.execute(
         """SELECT c.id, c.asset_id, c.heading, c.snippet, c.line_start, c.line_end FROM chunks_fts
            JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e ON c.asset_id=e.asset_id
            WHERE chunks_fts MATCH ? AND c.asset_id IN (SELECT value FROM json_each(?))
-             AND e.parser=? AND (c.snippet GLOB '### *' OR c.snippet GLOB '- *') LIMIT 129""",
-        (f'heading : "{tokens}"', json.dumps(list(allowed)), PARSER_VERSION),
+             AND e.parser=? AND (c.snippet GLOB '### *' OR c.snippet GLOB '- *') LIMIT ?""",
+        (f'heading : "{tokens}"', json.dumps(list(allowed)), PARSER_VERSION, limit + 1),
     ).fetchall()
-    if len(rows) > 128:
+    if len(rows) > limit:
         return missing
     headings, sources, hits = {}, set(), {}
     marked, ranges = set(), set()
     declared = structured = False
     signature = re.compile(rf"[(,]\s*\[?\*{{0,2}}{field}\s*(?=[:,=)\]])", re.ASCII)
+    if owner:
+        methods = _declaring_methods(rows, owner, field, signature)
+        if len(methods) != 1:
+            if 2 <= len(methods) <= 4 and all(len(m) <= 96 for m in methods):
+                choices = "、".join(methods)
+                return ParameterFocus(
+                    {},
+                    "",
+                    set(),
+                    {},
+                    f"多个方法都使用这个参数。请指定完整的类名.方法名。可选 {choices}。",
+                )
+            return missing
+        method = methods[0]
     for row in rows:
         sid, heading = row["asset_id"], row["heading"]
         label = _HEADING.match(heading)
@@ -341,6 +381,8 @@ def parameter_bounds(db, assets, text):
     ):
         return missing
     if not hits:
+        if owner:
+            return missing
         # A signature may document its constraints in prose. Preserve normal
         # retrieval for that field, never substitute it for an unknown argument.
         if marked and re.search("哪些值|什么值", text):

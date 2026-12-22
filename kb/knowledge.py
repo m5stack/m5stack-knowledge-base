@@ -1351,6 +1351,14 @@ def query(
         and request.get("q")
         and (guide := uiflow.operation_focus(db, scope, request["q"]))
     ):
+        if isinstance(guide, uiflow_lookup.ParameterFocus) and guide.clarification:
+            return {
+                "resolved_filters": resolved,
+                "outcome": "ambiguous",
+                "clarification": guide.clarification,
+                "total": 0,
+                "results": [],
+            }
         # Bind the unmodified action and controller before general prose
         # tokenization drops words like "is" (current state) and "was" (event).
         matches, total = (

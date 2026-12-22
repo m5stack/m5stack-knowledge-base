@@ -158,6 +158,8 @@ def unsupported_api(q):
 
 def _api_intent(query):
     if bounds := uiflow_lookup.parameter_request(query):
+        if bounds["owner"]:
+            return True
         query = bounds["method"]
     if call := _CALL.fullmatch(_wrapper(query)):
         name = call[1].casefold()
@@ -743,11 +745,11 @@ def operation_focus(db, assets, q):
     named = marker or (
         not _RELEASE.search(q) and all(a["collection"] == "uiflow2-docs" for a in assets.values())
     )
-    if not marker and not re.search(r"[\u3400-\u9fff]", q) and not (named and uiflow_lookup.intent(q)):
-        return None
     text = _VERSION.sub(" ", q)
     if named and (bounds := uiflow_lookup.parameter_bounds(db, assets, text)):
         return bounds
+    if not marker and not re.search(r"[\u3400-\u9fff]", q) and not (named and uiflow_lookup.intent(q)):
+        return None
     op = _operation(text)
     if named and not _CALL.fullmatch(_wrapper(text.strip().rstrip("?。!"))):
         req = uiflow_methods.request(text)
