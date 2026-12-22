@@ -403,6 +403,7 @@ name = "m5stack-knowledge-base"
 version = "3.6.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pypdf" },
@@ -422,6 +423,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.0,<5" },
     { name = "fastapi", specifier = ">=0.120,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "pypdf", specifier = ">=6.4,<8" },

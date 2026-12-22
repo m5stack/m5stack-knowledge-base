@@ -9,6 +9,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import Mock
 
+import anyio
 import pytest
 
 from kb import recovery
@@ -370,3 +371,84 @@ def test_pin_rejects_changed_existing_file_during_first_read(tmp_path, monkeypat
                 saved.replace(path)
         assert writer.submit("test", "second", 200, {}).result(5)
         assert [r[0] for r in idle.execute("SELECT action FROM audit")] == ["second"]
+
+
+def test_saturated_audit_queue_leaves_workers_available(store, admin, monkeypatch):
+    monkeypatch.setenv("KB_AUDIT_BATCH_SIZE", "2")
+    entered, release = threading.Event(), threading.Event()
+    commit = journal._commit
+
+    def hold(session, rows):
+        entered.set()
+        assert release.wait(8)
+        commit(session, rows)
+
+    async def flood(writer):
+        n = anyio.to_thread.current_default_thread_limiter().total_tokens + 8
+        responses = await asyncio.gather(
+            *(journal.dispatch(writer, writer.store, "test", "read", 200, {}) for _ in range(n))
+        )
+        assert all(responses)
+        return len(responses)
+
+    monkeypatch.setattr(journal, "_commit", hold)
+    with session(create_app(store)) as http, store.connect() as db, ThreadPoolExecutor(2) as pool:
+        count = len(events(db))
+        writer = http.app_state["audit_writer"]
+        try:
+            jobs = pool.submit(http.portal.call, flood, writer)
+            assert entered.wait(5)
+            until(lambda: writer.pending.full() and writer.admission.locked())
+            assert pool.submit(http.get, "/healthz").result(timeout=2).status_code == 200
+            assert not jobs.done() and len(events(db)) == count
+        finally:
+            release.set()
+        completed = jobs.result(timeout=5)
+        assert len(events(db)) == count + completed
+
+
+def test_cancelled_full_queue_drains_before_shutdown(store, admin, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    commit = journal._commit
+
+    def hold(session, rows):
+        entered.set()
+        assert release.wait(8)
+        commit(session, rows)
+
+    async def start():
+        async with journal.serving(store, 2) as writer:
+            first = writer.submit("test", "read", 200, {"asset_id": "first"})
+            assert await asyncio.to_thread(entered.wait, 3)
+            jobs = [
+                asyncio.create_task(
+                    journal.dispatch(writer, store, "test", "read", 200, {"asset_id": str(i)})
+                )
+                for i in range(10)
+            ]
+            await asyncio.to_thread(until, lambda: writer.pending.full() and writer.admission.locked())
+            for _ in range(2):
+                for job in jobs:
+                    job.cancel()
+                await asyncio.sleep(0)
+
+            async def unblock():
+                await asyncio.sleep(0)
+                assert not writer.closed
+                release.set()
+
+            releasing = asyncio.create_task(unblock())
+        await releasing
+        assert first.result(timeout=0)
+        cancelled = await asyncio.gather(*jobs, return_exceptions=True)
+        assert all(isinstance(exc, asyncio.CancelledError) for exc in cancelled)
+        assert writer.pending.maxsize == 2 and not writer.pending.unfinished_tasks
+
+    monkeypatch.setattr(journal, "_commit", hold)
+    try:
+        asyncio.run(start())
+    finally:
+        release.set()
+    with store.connect() as db:
+        rows = db.execute("SELECT asset_id FROM audit WHERE actor='test'").fetchall()
+        assert sorted(row[0] for row in rows) == [*map(str, range(10)), "first"]

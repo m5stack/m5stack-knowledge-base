@@ -18,8 +18,9 @@ import stat
 import threading
 import time
 from concurrent.futures import Future
-from contextlib import ExitStack, closing, contextmanager, nullcontext
+from contextlib import ExitStack, asynccontextmanager, closing, contextmanager, nullcontext
 
+import anyio
 from starlette.concurrency import run_in_threadpool
 
 from .db import AUDIT_INSERT, audit_values, busy, canonical, transaction, uid
@@ -332,9 +333,70 @@ class _Group:
         self.pending = queue.Queue(maxsize=size)
         self.admission = threading.Lock()
         self.closed = False
+        self.loop = None
+
+    def attach(self):
+        self.loop = asyncio.get_running_loop()
+        self.producer = asyncio.Lock()
+        self.drained = asyncio.Event()
+        self.waiting = 0
+        self.stopping = False
+
+    async def enqueue(self, actor, action, code, fields):
+        loop = asyncio.get_running_loop()
+        if loop is not self.loop:
+            return await run_in_threadpool(self.submit, actor, action, code, fields)
+        if self.stopping:
+            raise OSError("Request audit shut down")
+        # Waiting requests retain their own event. Only one blocking put may
+        # reach the executor, even if storage stalls and the queue stays full.
+        event = audit_values(actor, action, code, **fields)
+        self.waiting += 1
+        cancelled = None
+        try:
+            with anyio.CancelScope(shield=True):
+                while True:
+                    try:
+                        await self.producer.acquire()
+                        break
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+                try:
+                    # Delay direct task cancellation as well as scope cancellation
+                    # until this one put finishes. Never submit the event twice.
+                    admission = loop.run_in_executor(None, self._admit, event)
+                    while not admission.done():
+                        try:
+                            await asyncio.shield(admission)
+                        except asyncio.CancelledError as exc:
+                            cancelled = exc
+                    done = admission.result()
+                finally:
+                    self.producer.release()
+        finally:
+            self.waiting -= 1
+            if self.stopping and not self.waiting:
+                self.drained.set()
+        if cancelled is not None:
+            raise cancelled
+        return done
+
+    async def stop_admission(self):
+        self.stopping = True
+        cancelled = None
+        with anyio.CancelScope(shield=True):
+            while self.waiting:
+                try:
+                    await self.drained.wait()
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
+        if cancelled is not None:
+            raise cancelled
 
     def submit(self, actor, action, code, fields):
-        event = audit_values(actor, action, code, **fields)
+        return self._admit(audit_values(actor, action, code, **fields))
+
+    def _admit(self, event):
         done = Future()
         # A disconnected client must not cancel an admitted database write.
         done.set_running_or_notify_cancel()
@@ -398,14 +460,25 @@ def group(store, size):
         thread.join()
 
 
+@asynccontextmanager
+async def serving(store, size):
+    with group(store, size) as writer:
+        if writer is not None:
+            writer.attach()
+        try:
+            yield writer
+        finally:
+            if writer is not None:
+                await writer.stop_admission()
+
+
 async def dispatch(writer, store, actor, action, code, fields):
     """Await a durable result on this request's own loop, even on the grouped path."""
     try:
         if writer is None or writer.pid != os.getpid() or writer.store is not store:
             await run_in_threadpool(record, store, actor, action, code, fields)
             return True
-        # Admission can block on a full queue. Waiting for fsync consumes no pool slot.
-        done = await run_in_threadpool(writer.submit, actor, action, code, fields)
+        done = await writer.enqueue(actor, action, code, fields)
         return await asyncio.wrap_future(done)
     except (sqlite3.Error, OSError) as exc:
         log_failure(exc)

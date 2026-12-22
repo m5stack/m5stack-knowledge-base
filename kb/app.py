@@ -99,8 +99,9 @@ def create_app(store: Store | None = None):
             except sqlite3.Error:
                 # Optional optimization only. Leave health checks on the live path.
                 idle.close()
-            with request_audit.replay(store), request_audit.group(store, audit_batch_size) as writer:
-                yield {"audit_writer": writer} if writer else None
+            with request_audit.replay(store):
+                async with request_audit.serving(store, audit_batch_size) as writer:
+                    yield {"audit_writer": writer} if writer else None
 
     app = FastAPI(
         title="M5Stack Knowledge Base",
