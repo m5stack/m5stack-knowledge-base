@@ -808,7 +808,13 @@ def as_asset(row):
     item.update(json.loads(item.pop("metadata")))
     item["filename"] = item["path"].rsplit("/", 1)[-1]
     item["ext"] = extension(item["path"])
-    item["mime"] = mimetypes.guess_type(item["filename"])[0] or "application/octet-stream"
+    # This field is part of the public document metadata contract. Some
+    # Python / host MIME registries omit .md or report it as plain text.
+    item["mime"] = (
+        "text/markdown"
+        if item["ext"] == "md"
+        else mimetypes.guess_type(item["filename"])[0] or "application/octet-stream"
+    )
     return item
 
 

@@ -168,6 +168,18 @@ def test_scoped_reader_never_gains_collection_access(store, client, key):
     assert not tool(client, "search", q="Magnolia Arduino 快速上手教程")["results"]
 
 
+@pytest.mark.parametrize("detected", [None, "text/plain"])
+def test_markdown_metadata_is_independent_of_host_mime_registry(live, monkeypatch, detected):
+    monkeypatch.setattr("kb.originals.mimetypes.guess_type", lambda name: (detected, None))
+    result = tool(
+        live, "find_files", collections=[CENTER], selection="list", filters={"product": "Magnolia"}
+    )
+    (row,) = result["results"]
+    assert row["path"] == GUIDE and row["mime"] == "text/markdown"
+    item = live.get("/api/v1/files/" + row["asset_id"]).json()
+    assert item["sha256"] == row["sha256"] and item["mime"] == row["mime"]
+
+
 def test_directory_metadata_download_and_redacted_copy(live):
     full = tool(
         live, "find_files", collections=[CENTER], selection="list", filters={"product": "Magnolia"}
