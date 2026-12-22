@@ -1618,6 +1618,11 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
             return passages(query)
     if hardware or boards and not query.local:
         return False
+    # A file lookup can share both a connector name and "PDF" with unrelated
+    # guides. Keep Japanese drawing requests out of this fuzzy label match.
+    # Exact guide navigation above and the private text route stay unchanged.
+    if passages is None and re.search(r"回路図|寸法図", query.raw):
+        return False
     # An editor setting may share a word with a display API. If the caller
     # has staff guides, require evidence there even for an unfamiliar app.
     if _workspace_privacy(query.raw):

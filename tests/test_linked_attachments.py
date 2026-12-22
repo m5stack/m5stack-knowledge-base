@@ -509,6 +509,56 @@ def test_tutorial_and_handbook_terms_do_not_take_a_named_component_request(
             assert not answer.get("files", {}).get("results")
 
 
+@pytest.mark.parametrize(
+    ("term", "expected"),
+    [("外形寸法図", "outline.pdf"), ("寸法図", "outline.pdf"), ("回路図", "circuit.pdf")],
+)
+def test_board_pdf_outranks_incidental_labels_in_staff_guides(
+    store, tmp_path, admin, monkeypatch, term, expected
+):
+    from kb import worker
+    from ops import portal_source
+    from tests.test_portal_source import commit, repository
+    from tests.test_portal_sync import _apply
+
+    repo = repository(tmp_path)
+    guide = tmp_path / "staff"
+    rev = commit(
+        repo,
+        {
+            "Point.md": "# Point 工作区\n\n打开导出菜单。\n",
+            "PDF.md": "# PDF 阅读工具\n\n在工作区打开材料。\n",
+        },
+    )
+    portal_source.prepare(guide, repo, rev, None)
+    assert _apply(store, guide)["published"] == 2
+    assert worker.run(store, once=True) == {"ready": 2}
+    source = "# Point\n## 尺寸图\n[Point 模型尺寸PDF](outline.pdf)\n## 原理图\n[Point 原理图 PDF](circuit.pdf)\n"
+    directory = media.bundle(tmp_path, monkeypatch, source)
+    media.sync_products(store, directory)
+    originals = {name: media.pdf(name) for name in ("outline.pdf", "circuit.pdf")}
+    media.pack(directory, originals)
+    media.apply(store, directory)
+    worker.run(store, once=True)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", "products-docs,product-pdfs,schematics,internal-docs")
+    with session(create_app(store)) as http:
+        q = f"Point の{term}の PDF を探しています。"
+        for extra in ({}, {"mode": "files"}):
+            answer = ask(http, q=q, retrieval="local", **extra)["files"]
+            assert answer["outcome"] == "found"
+            [item] = answer["results"]
+            assert item["filename"] == expected
+            assert item["source_citation"]["sha256"] == media.sha(source.encode())
+            assert http.get(item["links"]["original"]).content == originals[expected]
+        limited = ask(http, q=q, mode="files", collections=["internal-docs"])
+        assert not limited["files"]["results"]
+        assert not ask(http, q=q.replace("Point", "Point Pro"), mode="files")["files"]["results"]
+        guide = ask(http, q="Point 工作区", mode="files")["files"]["results"]
+        assert [row["collection"] for row in guide] == ["internal-docs"]
+
+
 def test_title_and_code_references_require_one_edition():
     a = row(label="LU451 User Manual", subject="LU451 User Manual")
     b = row(

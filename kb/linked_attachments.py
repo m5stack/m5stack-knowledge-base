@@ -33,7 +33,7 @@ _TARGETS = (
     _target("schematic", r"(?:原理图|电路图|回路図|\b(?:circuit\s+)?schematics?\b)", media.DRAWINGS),
     _target(
         "dimension",
-        r"(?:标|机械|外形|模型)?尺寸(?:图纸?|图)?|外形寸法図|\b(?:mechanical\s+)?dimensions?\b",
+        r"(?:标|机械|外形|模型)?尺寸(?:图纸?|图)?|(?:外形)?寸法図|\b(?:mechanical\s+)?dimensions?\b",
         media.PDFS,
     ),
     _target("pinout", r"\b(?:full\s+)?pin\s*(?:map|out)\b|引脚图", media.PDFS),
