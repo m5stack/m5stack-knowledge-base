@@ -312,8 +312,18 @@ def test_read_and_get_clients_require_a_verified_page(prepared, key, tmp_path, m
             monkeypatch.setattr(sys, "stdin", pipe)
             parsed = read.parse([*flags, "--from-query", "1", "--page-image", str(output)])
             assert parsed.page == 2 and parsed.line is None
+            expected = results["results"][0]["citation"]["sha256"]
+            assert expected == pin["sha256"] and parsed.page_pin == (expected, "datasheets")
+            for invalid in [("a" * 64, "datasheets"), (expected, "wrong")]:
+                parsed.page_pin = invalid
+                with pytest.raises(files.Failure) as rejected:
+                    read.request(h, parsed)
+                assert rejected.value.report["error"] == "identity_mismatch"
+                assert not output.exists()
+            parsed.page_pin = (expected, "datasheets")
             result = read.request(h, parsed)
             assert result["page_image"] == receipt and result["text"].startswith("Pin 7")
+            assert result["citation"]["sha256"] == expected
             assert output.read_bytes() == dest.read_bytes()
             h1 = tmp_path / f"from-ids{mcp}.webp"
             params = read.parse(

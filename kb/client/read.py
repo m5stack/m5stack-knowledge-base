@@ -9,6 +9,7 @@ import httpx
 
 from .fetch_original import (
     ID,
+    SHA,
     Failure,
     Parser,
     checked,
@@ -133,8 +134,15 @@ def parse(argv):
             args.doc_id, args.asset_id = cite["doc_id"], cite["asset_id"]
             args.revision, args.line = cite["revision"], cite["line_start"]
             if args.page_image is not None:
-                if file_index is not None or type(cite.get("page")) is not int:
+                if (
+                    file_index is not None
+                    or type(cite.get("page")) is not int
+                    or not SHA.fullmatch(cite.get("sha256") or "")
+                    or not isinstance(cite.get("collection"), str)
+                    or not cite["collection"]
+                ):
                     raise ValueError
+                args.page_pin = (cite["sha256"], cite["collection"])
                 args.page, args.line = cite["page"], None
             if target:
                 args.source = (target, cite, selection, primary)
@@ -196,7 +204,7 @@ def request(http, args):
     body = {
         k: v
         for k, v in vars(args).items()
-        if v is not None and k not in ("mcp", "source", "lan_readonly", "page_image")
+        if v is not None and k not in ("mcp", "source", "lan_readonly", "page_image", "page_pin")
     }
     source = getattr(args, "source", None)
     if source:
@@ -225,6 +233,9 @@ def request(http, args):
             http.get(path, params={k: v for k, v in body.items() if k not in {"doc_id", "revision"}})
         ).json()
     text, cite = data["text"], data["citation"]
+    pin = getattr(args, "page_pin", None)
+    if pin and pin != (cite.get("sha256"), cite.get("collection")):
+        raise Failure("identity_mismatch")
     start, end = cite["line_start"], cite["line_end"]
     offset, total, following = data["offset"], data["total"], data["next_offset"]
     page = getattr(args, "page", None)
@@ -283,6 +294,7 @@ def request(http, args):
         from .preview import read_image
 
         result["page_image"] = read_image(http, args.mcp, cite, image)
+        result["citation"]["sha256"] = result["page_image"]["original_sha256"]
     return result
 
 

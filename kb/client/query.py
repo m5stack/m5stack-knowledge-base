@@ -209,6 +209,10 @@ def evidence(row):
         location[key] = cite[key]
     if location["line_start"] > location["line_end"]:
         raise Failure("invalid_response")
+    if "page" in location and "sha256" in cite:
+        if not isinstance(cite["sha256"], str) or not SHA.fullmatch(cite["sha256"]):
+            raise Failure("invalid_response")
+        location["sha256"] = cite["sha256"]
     if "header_line" in location and location["header_line"] >= location["line_start"]:
         raise Failure("invalid_response")
     if "table_cell" in row:
