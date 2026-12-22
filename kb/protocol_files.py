@@ -39,6 +39,11 @@ _REFERENCES = re.compile(
 _DIRECT = re.compile(r"产品页|协议章(?:节)?|\bproduct pages?\b", _FLAGS)
 
 
+def nested_request(q):
+    """A product-page link cannot satisfy a reference inside another document."""
+    return bool(_NESTED.search(q) or _REFERENCES.search(q))
+
+
 def request(q):
     if (
         not _TOPIC.search(q)

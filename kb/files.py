@@ -18,6 +18,7 @@ from . import (
     dimensions,
     guide_review,
     handbook_terms,
+    linked_attachments,
     media,
     pdf_previews,
     protocol_files,
@@ -693,6 +694,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     from . import product_languages
 
     allowed = user.restrict("files.read", query.collections, query.filters)
+    requested_collections = allowed
     check(query.q.strip() or query.filters, 400, "Provide q or filters")
     generation = snapshot.catalog
     raw = query.model_dump(exclude_none=True)
@@ -786,6 +788,15 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             result.update(outcome="ambiguous", clarification="请说明要查挂墙底座，还是积木适配件。")
         if inventory and result["outcome"] == "not_found":
             _inventory_page(store, user, query, inventory, assets, result)
+    if (
+        result["outcome"] == "not_found"
+        and not (guide or example or inventory or literal)
+        and (topic := linked_attachments.target(query))
+    ):
+        names = [c for c in requested_collections if c in topic.names]
+        if names and (topic.family != "protocol" or media.PRODUCTS in user.allowed("text.read")):
+            visible = by_collection(store, db, names, indexed=True)
+            result = linked_attachments.select(visible, query, topic) or result
     if (
         result["outcome"] == "not_found"
         and user.allowed("search")

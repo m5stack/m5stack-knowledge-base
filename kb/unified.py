@@ -6,6 +6,7 @@ import re
 import sqlite3
 
 from . import (
+    attachment_words,
     center,
     center_search,
     command_tables,
@@ -48,7 +49,7 @@ _JOIN = re.compile(
 )
 _INTRO = re.compile(
     r"^(?:请)?(?:顺便|同时|另外|一并|再|另|并|也)?(?:请|帮我|能不能|能)?"
-    r"(?:还要|要|给我|发我|把|发一下|找一下|找出|找|查一下|问下|查找|查下|提供|下载|"
+    r"(?:还要|要|给我|发我|把|发一下|找一下|找出|找到|找|查一下|问下|查找|查下|提供|下载|"
     r"(?:(?:and|also)\s+)?(?:find|get|give me|send|show me|download|provide)\s+)",
     re.IGNORECASE | re.ASCII,
 )
@@ -139,7 +140,21 @@ def _implicit_file(store, db, user, scope, body):
     if inventory_target(store, db, scope or user.allowed("files.read"), body):
         return True
     if not _file_request(q):
-        return False
+        if uiflow.explicit(q) or _REFERENCE.match(q) or not attachment_words.requested(q):
+            return False
+        # Generic delivery wording alone can still mean a tutorial. Require
+        # a visible device before treating a service or guide hint as a file.
+        visible = (scope or user.allowed("files.read")) & {
+            media.PRODUCTS,
+            media.DRAWINGS,
+            media.PDFS,
+            media.MANUALS,
+            "design-sources",
+        }
+        if not visible or not names_in_query(
+            by_collection(store, db, sorted(visible), indexed=True), q
+        ):
+            return False
     # Names such as "Download Mode" also look like file requests. Only
     # prefer a printed label on a currently searchable protocol.
     allowed = user.allowed("search")
@@ -221,6 +236,9 @@ def _pair(q):
                 continue
             text = _INTRO.sub("", question).strip()
             phrase = _DELIVER.sub("", _INTRO.sub("", target)).strip().removesuffix(".")
+            polite = phrase.removesuffix("吗").rstrip()
+            if _INTRO.match(target) and _DELIVERABLE.search(polite):
+                phrase = polite
             file = file_location_target(phrase)
             direct = file != phrase or _INTRO.match(target) or _DELIVER.search(target)
             if image_task and not direct and media.has_image(target):

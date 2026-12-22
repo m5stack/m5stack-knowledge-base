@@ -1125,6 +1125,18 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
         for s, name, firmware in topics
         if s and s in topic_text and (not firmware or not _word_spans(s, labels))
     }
+    if subjects and re.search(_SCHEMATIC, text):
+        # An API chapter named IMU or CAN does not identify the subject of
+        # a separate circuit drawing. Only resolve whole drawing subjects.
+        if isinstance(assets, CatalogView):
+            drawn = {
+                name
+                for name in subjects.values()
+                if any(assets[i].get("kind") == "schematic_pdf" for i in assets.subject_rows[name])
+            }
+        else:
+            drawn = {r.get("subject") for r in assets if r.get("kind") == "schematic_pdf"}
+        subjects = {term: name for term, name in subjects.items() if name in drawn}
     _sheet_labels(assets, text, subjects, labels)
     for label in labels:
         if (
@@ -1429,6 +1441,7 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             # Independent names (host + named accessory) require one drawing
             # whose own published caption ties both together. Coordinated
             # alternatives have already been coalesced into a single group.
+            products.update(p["product"] for p in row.get("drawing_sources") or ())
             caption = _spelling(row.get("media", {}).get("label") or "")
             if any(
                 group.isdisjoint(products) and not _word_spans(caption, map(_spelling, group))
@@ -1462,13 +1475,10 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
         and row.get("role") == "accessory"
         and not intent.purpose
         and filters.get("product")
-        and any(
-            term.isascii()
-            and len(term) >= 2
-            and not _word_spans(_fold(filters["product"]), [term])
-            and _word_spans(_fold(row.get("media", {}).get("label")), [term])
-            for term in intent.terms
-        )
+        and len(intent.terms) == 1
+        and intent.terms[0] in {"imu", "led"}
+        and not _word_spans(_fold(filters["product"]), intent.terms)
+        and bool(_word_spans(_fold(row.get("media", {}).get("label")), intent.terms))
     )
     if not _purpose_match(
         row, intent.purpose, _fold(filters.get("product")), related or named_design or named_circuit

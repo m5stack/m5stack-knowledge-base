@@ -309,7 +309,7 @@ def media_terms(q):
         )
     ):
         return None
-    if sheet := attachment_words.component_sheet(q):
+    if not protocol_files.nested_request(q) and (sheet := attachment_words.component_sheet(q)):
         return {MANUALS}, {"kind": "datasheet"}, sheet, False
     if where := protocol_files.request(q):
         return where, {}, q, False

@@ -103,6 +103,12 @@ def test_two_distinct_models_need_their_own_published_label(indexed):
     ]
     q = "Where can I download the Sky Base Wing schematic?"
     assert matches(rows, q, indexed=indexed) == [rows[1]]
+    # A deduplicated drawing can have explicit page proofs instead of a
+    # second copy in the catalog. Related names alone are not proof.
+    shared = dict(rows[2], related_products=["Sky"])
+    assert not matches([rows[0], shared], q, indexed=indexed)
+    shared["drawing_sources"] = [{"product": "Sky", "sku": "T1"}, {"product": "Base Wing", "sku": "T3"}]
+    assert matches([rows[0], shared], q, indexed=indexed) == [shared]
     for value in ["Base Wings", "Base Wing-Plus", None]:
         rows[1]["media"]["label"] = value
         assert not matches(rows, q, indexed=indexed)
@@ -120,6 +126,9 @@ def test_named_part_is_not_a_guess_from_a_filename():
     b = item("T2", "Sky", "schematic_pdf", role="mainboard", subject="Sky")
     q = "Sky 的 IMU 单独有张原理图，能给我下载链接吗？"
     assert matches([a, b], q) == [a]
+    chapter = item("H2", "Programming", subject="IMU", collection="uiflow2-docs")
+    for indexed in (True, False):
+        assert matches([a, b, chapter], q, indexed=indexed) == [a]
     assert matches([a, b], "求 Sky 主板原理图") == [b]
     assert not matches([a, b], q.replace("IMU", "IMU-R"))
     a["media"]["label"] = "Sky daughterboard"
@@ -216,3 +225,10 @@ def test_prefer_one_pdf_for_a_specific_drawing(q, selection, history, expected):
 def test_attachment_query_without_a_file_is_not_an_answer(site, q):
     answer = ask(site, q=q)
     assert answer["files"]["outcome"] == "not_found" and not answer["files"]["results"]
+
+
+@pytest.mark.parametrize("term", ["T058", "U211", "K014", "Mini", "Pro", "V3", "Lite", "XL"])
+def test_unknown_skus_and_editions_are_not_named_subcircuits(term):
+    label = "Sky " + term + " board"
+    a = item("T057", "Sky", "schematic_pdf", role="accessory", subject=label, media={"label": label})
+    assert not matches([a], "求 Sky " + term + " 原理图")
