@@ -16,6 +16,7 @@ from pydantic import Field
 from . import (
     attachment_words,
     center,
+    design_directory,
     dimensions,
     guide_review,
     handbook_terms,
@@ -378,7 +379,13 @@ def _language_reference(store, db, asset, proof):
 
 
 def project(store, db, user, asset, *, links=True, pages=None, filters=None, evidence_collections=None):
-    private = {"indexed_version", "_published_owners", "language_parent_sha256", "handbook"}
+    private = {
+        "indexed_version",
+        "_published_owners",
+        "language_parent_sha256",
+        "handbook",
+        "source_references",
+    }
     item = {k: v for k, v in asset.items() if k not in private}
     uiflow_review.annotate(item, asset)
     # Several separately cited product paths may contain the very same
@@ -510,6 +517,13 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None, evi
                     and not (drawings and item.get("source_unavailable"))
                 ):
                     item.setdefault("source_citation", cite)
+                    if (
+                        item["collection"] == "design-sources"
+                        and item["source_citation"] == cite
+                        and (not evidence_collections or origin in evidence_collections)
+                        and (directory := design_directory.reference(store, asset, ref, cite))
+                    ):
+                        item["source_references"] = [directory]
     if item["availability"] == "available":
         p = blob_path(store, item["sha256"])
         try:

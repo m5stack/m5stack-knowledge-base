@@ -269,6 +269,14 @@ export function openAsset(id, navigate, selection, expected) {
       }
       if (!shared && source?.doc_id && canReadText(source.collection)) {
         actions.append(button('定位来源行', () => readText(source), 'outline', 'book'));
+        const folder = asset.source_references?.find?.(row => row?.purpose === 'design_directory')?.citation;
+        if (structure && source.collection === 'products-docs' && folder
+          && ['collection', 'doc_id', 'asset_id', 'sha256', 'revision', 'source_rev', 'parser_version']
+            .every(key => source[key] && source[key] === folder[key])
+          && Number.isInteger(folder.line_start) && folder.line_start === folder.line_end
+          && folder.line_start > 0 && folder.line_start < source.line_start) {
+          actions.append(button('定位结构目录', () => readText(folder), 'outline', 'book'));
+        }
       }
       if (canEdit(asset) && canDownload(asset)) {
         actions.append(button('编辑文档', () => {

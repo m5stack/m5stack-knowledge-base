@@ -84,8 +84,15 @@ def test_move_only_the_citation_preserving_design_scope(edition, store, client, 
 
     (original,) = fetch()
     assert original["source_citation"]["line_start"] == 13
+    assert original["source_references"] == [
+        {
+            "purpose": "design_directory",
+            "citation": dict(original["source_citation"], line_start=10, line_end=10),
+        }
+    ]
     edition(sku=SKU + "/X456")
-    assert "source_citation" not in fetch()[0]
+    (stale,) = fetch()
+    assert "source_citation" not in stale and "source_references" not in stale
     preview = links.refresh(store)
     assert preview["changes"][0]["to_line"] == 14 and not preview["blocked"]
     assert "source_citation" not in fetch()[0]
@@ -93,6 +100,12 @@ def test_move_only_the_citation_preserving_design_scope(edition, store, client, 
     assert result["published"] == 1 and links.refresh(store)["changes"] == []
     (updated,) = fetch()
     assert updated["source_citation"]["line_start"] == 14
+    assert updated["source_references"] == [
+        {
+            "purpose": "design_directory",
+            "citation": dict(updated["source_citation"], line_start=11, line_end=11),
+        }
+    ]
     assert updated["source_citation"]["source_rev"] == "e" * 40
     assert updated["doc_id"] == original["doc_id"] and updated["revision"] == 2
     for field in ("sha256", "sku", "source_rev", "license_file"):
@@ -103,7 +116,7 @@ def test_move_only_the_citation_preserving_design_scope(edition, store, client, 
     (row,) = client.post(
         "/api/v1/files/search", headers=limited, json={"filters": {"sku": SKU}}
     ).json()["results"]
-    assert "source_citation" not in row and "evidence_path" not in row
+    assert not row.keys() & {"source_citation", "source_references", "evidence_path"}
 
 
 @pytest.mark.parametrize(
@@ -135,3 +148,71 @@ def test_preview_is_bound_to_reviewed_pair(edition, store):
         links.refresh(store, expected=preview["preview_sha256"])
     edition(sku=SKU + "0", rev="a" * 40)
     assert links.refresh(store)["blocked"]
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        (f"[{NAME} 结构文件]", "[A different model 结构文件]"),
+        ("tree/master/", "tree/other/"),
+        ("tree/master/", "tree/master/Elsewhere/"),
+        ("## 结构文件", "## 结构文件\n## Other"),
+        ("## 结构文件", "## 结构文件\n## 结构文件"),
+        ("## 描述", "<!--"),
+        ("## 描述", "```"),
+        ("## 描述", "~~~"),
+        ("## 描述", "<template>"),
+        ("<StlViewer>", "<!--"),
+        ("</StlViewer>", ""),
+        ('<StlItem src="', '<StlItem hidden src="'),
+        ('<StlItem src="', '<StlItem src="../Other.stl" />\n<StlItem src="'),
+        ("SKU:" + SKU, "SKU:" + SKU + "-B"),
+        ("## 描述", "## 描述\n- New lines move the file"),
+    ],
+)
+def test_folder_reference_never_recasts_an_unverified_section(before, after):
+    from kb.design_directory import folder_line
+
+    data = dict(PRODUCT, path=PATH, evidence_line=13)
+    assert folder_line(TEXT, data, SKU) == 10
+    assert before in TEXT
+    assert folder_line(TEXT.replace(before, after), data, SKU) is None
+
+
+def test_folder_requires_page_bytes_and_exact_revision(tmp_path):
+    from types import SimpleNamespace
+
+    from kb.design_directory import reference
+    from kb.originals import blob_path
+
+    store = SimpleNamespace(root=tmp_path)
+    sha = stl.sha(RAW)
+    page = blob_path(store, sha)
+    page.parent.mkdir(parents=True)
+    ref = {"size_bytes": len(RAW), "sha256": sha, "sku": SKU}
+    cite = {"source_rev": stl.DOCS, "line_start": 13, "line_end": 13}
+    data = dict(
+        PRODUCT,
+        collection="design-sources",
+        role="mechanical",
+        kind="design_source",
+        path=PATH,
+        ext="stl",
+        evidence_line=13,
+        evidence_collection="products-docs",
+        evidence_source_rev=stl.DOCS,
+        evidence_sha256=sha,
+    )
+    assert reference(store, data, ref, cite) is None
+    page.write_bytes(RAW)
+    assert reference(store, data, ref, cite)["citation"]["line_start"] == 10
+    assert reference(store, data, ref, dict(cite, source_rev="6" * 40)) is None
+    assert reference(store, data, dict(ref, size_bytes=20000000), cite) is None
+    assert reference(store, dict(data, evidence_sha256="0" * 64), ref, cite) is None
+    page.write_bytes(RAW[:-1] + b"X")
+    assert reference(store, data, ref, cite) is None
+    real = tmp_path / "other"
+    real.write_bytes(RAW)
+    page.unlink()
+    page.symlink_to(real)
+    assert reference(store, data, ref, cite) is None
