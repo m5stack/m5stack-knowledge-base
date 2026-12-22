@@ -20,6 +20,7 @@ from . import (
     media,
     pdf_previews,
     protocol_files,
+    read_schedule,
     uiflow_examples,
     uiflow_review,
 )
@@ -972,13 +973,12 @@ def register_files(app, store):
     router = APIRouter(prefix="/api/v1")
 
     @router.post("/files/search")
-    def search(req: Request, query: FileQuery):
+    async def search(req: Request, query: FileQuery):
         req.state.audit["query_hash"] = digest(canonical(query.model_dump()))
-        with store.connect() as db:
-            return find_files(store, db, req.state.identity, query)
+        return await read_schedule.dispatch(req, store, find_files, query)
 
     @router.get("/files")
-    def browse(
+    async def browse(
         req: Request,
         collection: Collection,
         path: str = "",
@@ -998,8 +998,7 @@ def register_files(app, store):
             cursor=cursor,
         )
         req.state.audit.update(collection=collection, query_hash=digest(canonical(query.model_dump())))
-        with store.connect() as db:
-            return directory(store, db, req.state.identity, query)
+        return await read_schedule.dispatch(req, store, directory, query)
 
     @router.get("/files/{asset_id}")
     def detail(req: Request, asset_id: str):

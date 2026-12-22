@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request, Response
 from pydantic import Field
+from starlette.concurrency import run_in_threadpool
 
-from . import __version__, media
+from . import __version__, media, read_schedule
 from .access import Collection, Model, Short
 from .center import CENTER, INTERNAL, LANGUAGES, overview
 from .db import canonical, digest
@@ -286,7 +287,7 @@ def invoke(store, db, user, name, arguments, req):
 
 def register_mcp(app, store):
     @app.post("/mcp")
-    def rpc(req: Request, body: dict):
+    async def rpc(req: Request, body: dict):
         versions = req.headers.getlist("mcp-protocol-version")
         if versions and (len(versions) != 1 or versions[0] not in VERSIONS):
             raise HTTPException(400, "Unsupported MCP protocol version")
@@ -318,7 +319,7 @@ def register_mcp(app, store):
         elif method == "ping":
             result = {}
         elif method == "tools/list":
-            result = {"tools": list_tools(store, user)}
+            result = {"tools": await run_in_threadpool(list_tools, store, user)}
             # The v2.0 stdio guest bridge omits both params and User-Agent,
             # and rejects any extension to its fixed six-tool allowlist.
             # Keep discovery working until the caller upgrades. This only
@@ -339,8 +340,15 @@ def register_mcp(app, store):
             req.state.audit["query_hash"] = digest(canonical(args))
             error = False
             try:
-                with store.connect() as db:
-                    data = invoke(store, db, user, name, args, req)
+                data = await read_schedule.dispatch(
+                    req,
+                    store,
+                    invoke,
+                    name,
+                    args,
+                    req,
+                    scheduled=name in {"search", "facts", "find_files", "list_files"},
+                )
             except (ValueError, HTTPException) as exc:
                 status = exc.status_code if isinstance(exc, HTTPException) else 400
                 data = {

@@ -20,6 +20,7 @@ from pathlib import Path
 import httpx
 
 from .db import canonical
+from .read_schedule import before_model_wait
 from .titles import public_text
 
 PROVIDER = "https://aihubmix.com/v1/"
@@ -386,6 +387,7 @@ class Runtime:
             pending = self.pending.get(cache_key)
             if pending is None:
                 self.pending[cache_key] = threading.Event()
+        before_model_wait()
         if pending is not None:
             pending.wait(max(0, deadline - time.monotonic()))
             with self.lock:

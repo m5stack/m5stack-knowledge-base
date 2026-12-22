@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, lan, models, request_audit, review_policy, vectors
+from . import __version__, lan, models, read_schedule, request_audit, review_policy, vectors
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
 from .db import Store, advance, busy, check, digest, setting, transaction
 
@@ -110,6 +110,7 @@ def create_app(store: Store | None = None):
         lifespan=lifespan,
     )
     app.state.store = store
+    app.state.read_gate = read_schedule.make_gate()
     buckets = {}
     quota = int(os.environ.get("KB_REQUESTS_PER_MINUTE", "6000"))
     timings = os.environ.get("KB_SERVER_TIMING") == "1"

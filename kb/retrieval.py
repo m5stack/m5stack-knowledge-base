@@ -22,6 +22,7 @@ from . import (
     product_languages,
     product_pages,
     protocols,
+    read_schedule,
     semantic,
     titles,
     uiflow,
@@ -654,23 +655,17 @@ def register_retrieval(app, store):
         with store.connect() as db:
             return center.overview(store, db, req.state.identity)
 
-    def ask(req: Request, body: ContentQuery):
-        mode = req.url.path.rsplit("/", 1)[1]
-        req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
-        with store.connect() as db:
-            return search(store, db, req.state.identity, body, mode)
-
     @router.post("/search")
-    def query_search(req: Request, body: UnifiedQuery):
+    async def query_search(req: Request, body: UnifiedQuery):
         from .unified import lookup
 
         req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
-        with store.connect() as db:
-            return lookup(store, db, req.state.identity, body)
+        return await read_schedule.dispatch(req, store, lookup, body)
 
     @router.post("/facts")
-    def query_facts(req: Request, body: ContentQuery):
-        return ask(req, body)
+    async def query_facts(req: Request, body: ContentQuery):
+        req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
+        return await read_schedule.dispatch(req, store, search, body, "facts")
 
     @router.get("/docs/{doc_id}/revisions/{revision}/text")
     def read_text(
