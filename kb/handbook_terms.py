@@ -7,6 +7,7 @@ from decimal import Decimal, localcontext
 from functools import lru_cache
 
 from .center import HANDBOOK
+from .handbook_intent import measurement
 from .parsers_facts import fold
 
 # This high-precision first pass runs before file routing. An individual device
@@ -90,6 +91,10 @@ _OTHER = re.compile(
 
 
 def private(q):
+    return _explicit(q) or measurement(q)
+
+
+def _explicit(q):
     return bool(
         _PRIVATE.search(q)
         or _FLOW.search(q)
@@ -184,7 +189,7 @@ def preferred(store, db, allowed, body):
     if (
         body.collections
         or body.filters
-        or (private(body.q) and not _feature_question(body.q))
+        or (_explicit(body.q) and not _feature_question(body.q))
         or _EXPLICIT.search(body.q)
     ):
         return True
@@ -237,11 +242,14 @@ def requested(body):
     return bool(
         _CHECK.search(q)
         or _HINT.search(q)
+        or measurement(q)
         or re.search(r"规范|约束|哪些标准|的标准|要求(是|有)|重点项|审核状态|产品自测|判据|出货", q)
     )
 
 
 def direction(q):
+    if measurement(q) and not _TOOL.search(q) and not _REPO_FLOW.search(q):
+        return "test"
     if _SOURCE.search(q) or _TOOL.search(q):
         return "reference"
     if _CHIP.search(q) and not re.search(r"产线测|产测|生产测试", q):
@@ -262,8 +270,13 @@ _PHRASES = (
     (r"开箱(?:体验|演示)?", "开箱 出厂"),
     (r"拔掉主电源|主电源拔掉|移除主电源", "掉电"),
     (r"后备电池|备份电池", "备用 电池"),
-    (r"只靠电池|仅靠电池|只用电池|仅用电池|电池单独(?:供电)?", "电池独立供电"),
+    (r"只靠电池|仅靠电池|只用电池|仅用电池|电池单供|电池单独(?:供电)?", "电池独立供电"),
     (r"只靠\s*usb|仅靠\s*usb|只用\s*usb|仅用\s*usb|usb\s*单独供电", "usb 独立供电"),
+    (r"出错率|差错率", "错误率"),
+    (r"整机输出|主机输出", "输出供电"),
+    (r"冷启(?!动)|cold start", "冷启动"),
+    (r"热启(?!动)|hot start", "热启动"),
+    (r"接近传感器|接近探头", "接近检测"),
     (r"误拒率|被拒(?:了)?|false reject(?:ion)? rate", "拒真率"),
     (r"误识率|误通过率|false accept(?:ance)? rate", "认假率"),
     (r"断路|open circuit", "开路"),
@@ -285,7 +298,7 @@ _PHRASES = (
     (r"e[- ]?(?:ink|paper)|电子纸|水墨屏", "墨水屏"),
     (r"esp[- ]?idf", "espidf"),
     (r"蓝牙低功耗|低功耗蓝牙|蓝牙|bluetooth(?: low energy)?", "ble"),
-    (r"网口|有线网络|ethernet", "以太网"),
+    (r"网口|网线|有线网络|ethernet", "以太网"),
     (r"调试串口|串行口|serial port", "串口"),
     (r"蜂窝网络|蜂窝模块|移动通信|cellular", "蜂窝通信"),
     (r"摄像头|相机|camera", "摄像头"),
@@ -299,7 +312,7 @@ _PHRASES = (
     (r"touch controls?|触控", "触摸"),
     (r"指示灯|发光二极管|leds?", "led"),
     (r"蜂鸣器|buzzer", "蜂鸣器"),
-    (r"扩展存储|micro[- ]?sd|tf[- ]?card|tf卡|sd卡", "tfcard"),
+    (r"扩展存储|micro[- ]?sd|tf[- ]?card|tf\s*卡|sd\s*卡", "tfcard"),
     (r"生产测试|量产测试|产线测试|厂测|产测|production test", "生产测试"),
     (r"incoming materials?|materials?", "物料"),
     (r"换料|替换料", "替换料"),
@@ -336,7 +349,7 @@ _PHRASES = (
     (r"耗电|能耗|power consumption", "功耗"),
     (r"断电|power loss|power failure", "掉电"),
     (r"开机上电|power[- ]?on", "开机"),
-    (r"唤起|wake[- ]?up|wake", "唤醒"),
+    (r"唤起|叫醒|wake[- ]?up|wake", "唤醒"),
     (r"电源输入|input supply|input power", "输入供电"),
     (r"电源输出|output supply|output power", "输出供电"),
     (r"接口类型|通[信讯]口|interface|bus type", "接口"),

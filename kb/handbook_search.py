@@ -51,8 +51,8 @@ _QUESTION = re.compile(
     r"还是|哪一个|分不清|没分清|不知道(?:是哪|范围)|不确定.{0,4}(?:范围|型号)|二选一"
 )
 _UNCERTAIN = re.compile(
-    r"(?:还|暂时)?没(?:有)?(?:确定|拿到|看[到清]|对上|写(?:明|是测)|标明|选定)|"
-    r"只知道|不清楚|无法确定|不确定(?:是哪|型号|版本)|不知(?:道)?(?:是哪|型号|版本)"
+    r"(?:还|暂时)?没(?:有)?(?:确定|拿到|看[到清]|对上|写(?:明|是测)?|标明|选定)|"
+    r"(?:没(?:有)?|未)(?:注明|标|说明|说|提到|指定|区分|写明)|只知道|不清楚|无法确定|不确定(?:是哪|型号|版本)|不知(?:道)?(?:是哪|型号|版本)"
 )
 _META = re.compile(
     r"^# |^(栏目|阶段)：|^(下载表格快照|来源 原始资料)$|^资料快照于 |^来源包 SHA-256：|"
@@ -184,6 +184,8 @@ def _score(p, query, words, banned, focused, direction):
     title = tokens(label)
     if not query.strip():
         return 1.0
+    if p.point and contains(query, "iperf") and not contains(combined, "iperf"):
+        return 0.0
     if not handbook_evidence.supported(query, combined):
         return 0.0
     subject = tokens(heading)
@@ -313,6 +315,15 @@ def _ask_scope(raw, rows):
     if "还是" in raw and re.search(r"版本号|版本格式", raw):
         return "请补充交付对象和固件类型，例如内部测试版或正式发布版。"
     distinct = {p.asset["asset_id"] for _, p in rows}
+    if len(distinct) > 1 and uncertain and rows[0][1].point:
+        if re.search("测距|标尺|探头", raw):
+            return "请确认测距方案和测量基准，例如两台设备之间，或传感器与目标之间。"
+        if re.search("输出口|带载|电源路径|供电路径", raw):
+            return "请确认输出口、供电路径和负载端，整机和扩展接口的要求可能不同。"
+        if re.search("吞吐|iperf", raw, re.IGNORECASE):
+            return "请确认要测的接口及传输方向，有线和无线的吞吐验收条件可能不同。"
+        if re.search("接口|总线|通信|通讯|模块", raw):
+            return "请说明接口、通信方式和模块的测试范围，例如单独连接或与主机堆叠。"
     if len(distinct) > 1:
         if uncertain and rows[0][1].asset["role"] == "chip":
             return "请补充芯片完整型号或丝印。接口相同的器件可能使用不同的手册。"
@@ -329,10 +340,58 @@ def _ask_scope(raw, rows):
     return handbook_evidence.variants(norm(raw), [p for _, p in rows[:8]])
 
 
+def _variants(blocks, query):
+    """Keep the requested operation when a general heading is also a literal match."""
+    if re.search(r"错误率|错误比例", query) and "指纹" in query:
+        return [p for p in blocks if re.search("拒真率|认假率", p.heading)]
+    if "唤醒" in query and "闹钟" in query:
+        return [p for p in blocks if "唤醒" in norm(p.text) and "闹钟" in norm(p.text)]
+    routes = ["电池独立供电", "usb 独立供电"]
+    if sum(route in query for route in routes) == 1:
+        other = next(route for route in routes if route not in query)
+        return [p for p in blocks if other not in norm(p.heading)]
+    return blocks
+
+
+_CYCLE = re.compile(r"反复插拔|循环插拔|插拔耐久|插拔循环|多次插拔")
+_DETECTION = re.compile(r"插拔(?:事件|识别|检测)|插入检测|热插拔事件|拔出检测")
+_CYCLE_EVIDENCE = re.compile(
+    r"(?:(?:\d+\s*次|反复|循环|多次).{0,6}插拔|插拔.{0,8}(?:\d+\s*次|循环|耐久))"
+)
+
+
+def _insertion_tasks(query):
+    # A repeated mechanical action and an event delivered to software are
+    # different criteria, even on the same socket. Never infer rated life.
+    if not (_CYCLE.search(query) and _DETECTION.search(query)):
+        return False
+    return bool(_MULTIPLE.search(query) and not re.search(r"寿命|额定|失效|疲劳", query))
+
+
+def _insertion_pairs(ranked):
+    by_asset = defaultdict(dict)
+    for row in ranked:
+        _, point = row
+        if not point.point:
+            continue
+        heading = norm(point.heading)
+        kinds = by_asset[point.asset["asset_id"]]
+        if _DETECTION.search(heading):
+            kinds.setdefault("event", row)
+        elif _CYCLE_EVIDENCE.search(heading):
+            kinds.setdefault("cycle", row)
+    return [(r["event"], r["cycle"]) for r in by_asset.values() if len(r) == 2]
+
+
 def _matches(candidates, body, available):
     """Resolve identities before status filtering, so a filter cannot pick another test."""
     raw, negative = _clauses(body.q)
     query = norm(raw)
+    paired = _insertion_tasks(query)
+    if paired:
+        # Each matching test must still independently support every explicit
+        # number, unit, component and other requested condition.
+        query = re.sub(r"插拔耐久", "反复插拔", query)
     words = tokens(query)
     condition, status, flags = _criteria(body, raw)
     excluded = {s for word, s in _STATUS.items() if any(word in n for n in negative)}
@@ -360,8 +419,11 @@ def _matches(candidates, body, available):
         candidates = [a for a in candidates if a["asset_id"] in exact]
         direction = candidates[0]["role"]
     doc = direction in {"procedure", "reference"} or bool(_DOCUMENT.search(raw))
-    if direction == "test" and "报告" in raw and not _DOCUMENT.search(raw.replace("报告", "")):
-        doc = False
+    if direction == "test":
+        if terms.measurement(raw):
+            condition = True
+        elif "报告" in raw and not _DOCUMENT.search(raw.replace("报告", "")):
+            doc = False
     if condition:
         direction = "test"
         doc = False
@@ -467,10 +529,11 @@ def _matches(candidates, body, available):
         rows = []
         blocks = list(_blocks(a, a["_body"]))
         if role == "test" and query:
+            blocks = _variants(blocks, query)
             explicit = [
                 p for p in blocks if len(norm(p.heading)) >= 3 and contains(query, norm(p.heading))
             ]
-            if explicit:
+            if explicit and not paired:
                 blocks = explicit
         for p in blocks:
             if flags and (not p.point or p.point["important"] not in flags):
@@ -486,6 +549,11 @@ def _matches(candidates, body, available):
     ranked.sort(key=lambda r: (-r[0], r[1].asset["title"], r[1].first, r[1].asset["asset_id"]))
     if not ranked:
         return [], "insufficient_evidence" if raw.strip() else "not_found", None
+    if paired:
+        pairs = _insertion_pairs(ranked)
+        if not pairs:
+            return [], "insufficient_evidence", "需要同一接口的插拔检测和反复插拔两项条款。"
+        ranked = [row for pair in pairs for row in pair]
     if duplicate and len({p.asset["asset_id"] for _, p in ranked}) > 1:
         by_asset = {p.asset["asset_id"]: s for s, p in reversed(ranked)}
         first, second = sorted(by_asset.values(), reverse=True)[:2]
@@ -521,6 +589,13 @@ def _matches(candidates, body, available):
         return ranked, "insufficient_evidence", "未能核对问题中的全部型号、版本或条件。"
     ask = _ask_scope(raw, ranked)
     if ask:
+        # Identical operation names in several visible scopes are alternatives.
+        # Do not offer unrelated tests on the same device as other choices.
+        if ranked[0][1].point and _UNCERTAIN.search(raw):
+            heading = norm(ranked[0][1].heading)
+            peers = [row for row in ranked if row[1].point and norm(row[1].heading) == heading]
+            if len({p.asset["asset_id"] for _, p in peers}) > 1:
+                ranked = peers
         return ranked, "ambiguous", ask
     return ranked, "found", None
 
