@@ -123,6 +123,7 @@ def _feature_question(q):
 
 _WIRE_FIELD = re.compile(
     r"(?:串口|数据|应答|响应|返回|回复|接收|发送|协议|上报|指令)(?:数据)?(?:包|帧)|"
+    r"波特率|(?:切换|切回|切成).{0,16}(?:串口|蓝牙|键盘|模式|\b(?:i2c|uart|spi)\b)|"
     r"指令.{0,10}参数|命令.{0,10}格式|寄存器|字节|回包|帧头|帧尾|返回码|指令码|0x[\da-f]+|at\+|"
     r"\b(?:packet|payload|frame|byte|register|opcode)\b",
     re.IGNORECASE | re.ASCII,
@@ -132,7 +133,7 @@ _WIRE_FIELD = re.compile(
 def _visible_packet(store, db, allowed, body):
     # Phrases like “怎么判断” and “check” can describe decoding a packet.
     # Only a specific visible protocol can take precedence over this weak cue.
-    from . import media, protocol_context
+    from . import media, protocol_context, protocol_identity
     from .files import by_collection
     from .retrieval import ready
 
@@ -147,7 +148,15 @@ def _visible_packet(store, db, allowed, body):
     ):
         return False
     pages = by_collection(store, db, [media.PROTOCOLS], indexed=True)
-    return protocol_context.subject([p for p in pages if ready(p)], body.q) is not None
+    current = [p for p in pages if ready(p)]
+    if protocol_context.subject(current, body.q) is not None:
+        return True
+    # An explicit command format can be handled by a table lookup instead
+    # of a passage. Still require an unambiguous visible device and bus.
+    return bool(
+        re.search(r"(?:指令|命令).{0,8}(?:参数|格式)", body.q)
+        and protocol_identity.resolve(current, body.q) is not None
+    )
 
 
 def preferred(store, db, allowed, body):

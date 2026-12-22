@@ -17,6 +17,20 @@ FRAME = """# Module13.2 PulseMeter UART 控制协议
 ### 读数
 
 串口返回的读数需要结合有效标志判断。
+
+## 首次连接
+
+指纹模块初次连接串口使用波特率 38400。
+
+## 按键模式
+
+切换到按键模式后，重启长按顶部键可切回 UART。
+"""
+KEYPAD = """# Unit KeyGrid I2C 控制协议
+
+## 连接方式
+
+重启后切回 I2C 需要按下确认键。
 """
 
 
@@ -26,7 +40,8 @@ def paired():
         with transaction(db):
             db.execute("INSERT INTO collections VALUES(?,'sync',1)", (PROTOCOLS,))
             put(db, store, "M912", FRAME.splitlines()[0][2:], FRAME)
-        assert worker.run(store, once=True) == {"ready": 1}
+            put(db, store, "M913", KEYPAD.splitlines()[0][2:], KEYPAD)
+        assert worker.run(store, once=True) == {"ready": 2}
 
         def run(q, scopes=(PROTOCOLS, H, P), **kw):
             return ask(store, db, identity(db, list(scopes)), q=q, retrieval="local", **kw)
@@ -79,3 +94,21 @@ def test_an_unauthorized_protocol_cannot_affect_routing(paired):
         result = paired(q, scope)
         assert result["retrieval"]["reason"] == "handbook"
         assert "protocol_review" not in result
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "PulseMeter 指纹模块，串口波特率初次连接要填多少？",
+        "M912 切换到按键模式，重启后要按什么键切回 UART？",
+        "M912 的 UART 指令参数格式有什么约束？",
+        "M913 重启后切回 I2C 要按什么键？",
+    ],
+)
+def test_protocol_configuration_and_modes_are_not_acceptance_requests(paired, question):
+    plain = paired(question, [PROTOCOLS])
+    for scopes in ([PROTOCOLS, H], [PROTOCOLS, H, P]):
+        mixed = paired(question, scopes)
+        assert mixed["retrieval"]["reason"] != "handbook"
+        assert (mixed["outcome"], mixed["results"]) == (plain["outcome"], plain["results"])
+    assert paired(question, criteria={})["retrieval"]["reason"] == "handbook"
