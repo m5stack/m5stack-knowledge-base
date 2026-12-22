@@ -1176,6 +1176,292 @@ def test_a_pin_constraint_on_a_system_api_cannot_force_generic_board_search(libr
             assert not find(q + "（" + pin + "）")["results"]
 
 
+def test_head_action_is_distinct_from_a_setting_or_switch_as_a_noun(library):
+    add, find = library
+    doc = add(
+        "### MetricUnit.get_config()\n\nRead current configuration.\n\n"
+        "### MetricUnit.set_config()\n\nSet configuration.\n\n"
+        "### MetricUnit.get_alarm_enabled()\n\nGet alarm enabled flag.\n\n"
+        "### MetricUnit.set_alarm_enabled()\n\nSet whether the alarm is enabled.\n\n"
+        "### MetricUnit.enable_alarm()\n\nEnable alarm.\n\n"
+        "### MetricUnit.clear_flag()\n\nClear alarm flag.",
+        subject="Metric Unit",
+        family="unit",
+    )
+    for ask, method in (
+        ("我想查一下当前配置，调哪个方法？", "get_config"),
+        ("怎么修改配置？", "set_config"),
+        ("希望检查报警是否开启？", "get_alarm_enabled"),
+        ("想修改是否开启报警，怎么做？", "set_alarm_enabled"),
+        ("怎样启用报警？", "enable_alarm"),
+    ):
+        q = f"UIFlow2 MetricUnit {ask}"
+        assert find(q, [doc])["results"][0]["heading"] == f"MetricUnit.{method}()"
+        for scoped in ("第四代", "旧款", "增强型", "高配版", "在离线的条件下，", "只针对第二排，"):
+            assert not find(f"UIFlow2 MetricUnit {scoped}{ask}")["results"]
+    for ask in (
+        "先停用报警并清除报警标志，怎么做？",
+        "如何在关闭之后再读取配置？",
+        "如何判断报警是否尚未启用？",
+    ):
+        assert not find(f"UIFlow2 MetricUnit {ask}")["results"]
+
+
+def test_scope_of_an_amount_and_count_must_match_the_right_noun(library):
+    add, find = library
+    multi = add(
+        "### TileUnit.set_all()\n\nSet one color for all pixels.",
+        subject="Tile Unit",
+        family="unit",
+    )
+    one = add(
+        "### TileUnit.set_pixel()\n\nSet the color of one pixel.",
+        subject="Tile Unit",
+        family="unit",
+    )
+    for query in ("怎么设置一个像素的颜色？", "Which method changes one pixel's color?"):
+        q = f"UIFlow2 TileUnit {query}"
+        assert find(q)["results"][0]["citation"]["asset_id"] == one["asset_id"]
+        assert not find(q, [multi])["results"]
+    assert (
+        find("UIFlow2 TileUnit How can I set one color for all pixels?")["results"][0]["citation"][
+            "asset_id"
+        ]
+        == multi["asset_id"]
+    )
+    add(
+        "### GridUnit.get_row_count()\n\nGet the number of visible rows.\n\n"
+        "### GridUnit.set_row_count()\n\nSet the number of visible rows.\n\n"
+        "### GridUnit.get_rows()\n\nGet the visible rows.",
+        subject="Grid Unit",
+        family="unit",
+    )
+    for query, expected in (
+        ("怎么查有几行？", "get_row_count"),
+        ("如何设置显示几行？", "set_row_count"),
+        ("How can I change how many rows are visible?", "set_row_count"),
+        ("Which function sets the number of visible rows?", "set_row_count"),
+    ):
+        row = find(f"UIFlow2 GridUnit {query}")["results"][0]
+        assert row["heading"] == f"GridUnit.{expected}()"
+
+
+def test_logic_levels_require_explicit_direction_in_the_same_declaration(library):
+    add, find = library
+    text = (
+        "### SignalUnit.on()\n\nSet the output to a low level.\n\n"
+        "### SignalUnit.off()\n\nSet the output to a high level."
+    )
+    active_low = add(text, subject="Signal Unit", family="unit")
+    unknown = add(
+        text.replace("a low level", "on").replace("a high level", "off"),
+        subject="Signal Unit",
+        family="unit",
+    )
+    for question, expected in (
+        ("如何拉高输出？", "off"),
+        ("怎么拉低输出？", "on"),
+        ("How can I drive the output low?", "on"),
+        ("How do I bring the output high?", "off"),
+    ):
+        q = f"UIFlow2 SignalUnit {question}"
+        assert find(q, [active_low])["results"][0]["heading"] == f"SignalUnit.{expected}()"
+        assert not find(q, [unknown])["results"]
+        assert not find(q, [active_low | {"indexed_revision": 0}])["results"]
+
+
+def test_open_and_close_do_not_define_electrical_polarity(library):
+    add, find = library
+    add(
+        "### RelayUnit.open()\n\nOpen the relay contacts.\n\n"
+        "### RelayUnit.close()\n\nClose the relay contacts.\n\n"
+        "### RelayUnit.on()\n\nSet the output high or low according to the level setting.",
+        subject="Relay Unit",
+        family="unit",
+    )
+    for query in ("想启用继电器，要用什么方法？", "如何拉高输出？", "怎么拉低输出？"):
+        assert not find("UIFlow2 RelayUnit " + query)["results"]
+    assert (
+        find("UIFlow2 How do I open the relay contacts on RelayUnit?")["results"][0]["heading"]
+        == "RelayUnit.open()"
+    )
+
+
+def test_requested_action_also_applies_to_the_builtin_hardware_route(library):
+    add, find = library
+    add(
+        "### M5.Display.getRotation()\n\nGet display rotation.\n\n"
+        "### M5.Display.setRotation()\n\nSet display rotation.",
+        subject="Display",
+    )
+    assert (
+        find("UIFlow2 M5.Display 要查一下显示屏旋转方向，调哪个方法？")["results"][0]["heading"]
+        == "M5.Display.getRotation()"
+    )
+    assert (
+        find("UIFlow2 M5.Display 如何设置旋转方向？")["results"][0]["heading"]
+        == "M5.Display.setRotation()"
+    )
+
+
+def test_a_widget_button_does_not_belong_to_the_host(library):
+    add, find = library
+    button = add("### Button.isPressed()\n\nReturn the button state.", subject="Button")
+    widget = add(
+        "### M5List.get_text()\n\nGet the text of the list's button.\n\n"
+        "### M5List.set_text()\n\nSet the text of the list's button.",
+        subject="M5List",
+        family="m5ui",
+    )
+    for query, method in (
+        ("How can I read the text of the list's button?", "get_text"),
+        ("How do I set the button text?", "set_text"),
+        ("怎么查列表里按钮的文字？", "get_text"),
+    ):
+        q = f"UIFlow2 M5List {query}"
+        row = find(q)["results"][0]
+        assert row["citation"]["asset_id"] == widget["asset_id"]
+        assert row["heading"] == f"M5List.{method}()"
+        assert not find(q, [button])["results"]
+
+
+def test_connection_direction_and_transfer_status_are_not_interchangeable(library):
+    add, find = library
+    add(
+        "### LinkUnit.on_connected()\n\nSet a callback on connection.\n\n"
+        "### LinkUnit.on_disconnected()\n\nSet a callback on disconnection.\n\n"
+        "### LinkUnit.rx_irq_triggered()\n\nCheck whether RX IRQ has triggered.\n\n"
+        "### LinkUnit.set_rx_irq_callback()\n\nSet the receive interrupt callback.\n\n"
+        "### LinkUnit.get_output_status()\n\nReturn true if the output is disabled.",
+        subject="Link Unit",
+        family="unit",
+    )
+    for question, expected in (
+        ("如何设置连接回调？", "on_connected"),
+        ("如何设置断开连接回调？", "on_disconnected"),
+        ("How do I change the receive interrupt callback?", "set_rx_irq_callback"),
+        ("如何查看 RX 中断是否触发？", "rx_irq_triggered"),
+        ("输出是否禁用？", "get_output_status"),
+        ("输出是否开启？", None),
+        ("How can I check whether TX IRQ has triggered?", None),
+    ):
+        rows = find(f"UIFlow2 LinkUnit {question}")["results"]
+        assert [r["heading"] for r in rows] == ([f"LinkUnit.{expected}()"] if expected else [])
+
+
+def test_transfer_object_uses_the_declaration_and_not_a_protocol_or_return_mention(library):
+    add, find = library
+    setup = add("### LinkUnit.set_i2c()\n\nSet I2C mode.", subject="Link Unit", family="unit")
+    add(
+        "### LinkUnit.readfrom()\n\nRead data from an I2C device.\n\n"
+        "### LinkUnit.readfrom_mem()\n\nRead data from an I2C device register.\n\n"
+        "### LinkUnit.writeto()\n\nWrite data to an I2C device.\n\n"
+        "### LinkUnit.get_color_rgb_bytes()\n\nReturn RGB bytes.\n\n"
+        "- Returns: red, green and blue component values.\n\n"
+        "### LinkUnit.get_color_r()\n\nGet the red component of the RGB color.",
+        subject="Link Unit",
+        family="unit",
+    )
+    for query, method in (
+        ("How can I read data from an I2C device?", "readfrom"),
+        ("How can I read data from an I2C device register?", "readfrom_mem"),
+        ("Which method writes data to an I2C device?", "writeto"),
+        ("如何向 I2C 设备写入数据？", "writeto"),
+        ("怎么设置 I2C 模式？", "set_i2c"),
+        ("Which function retrieves the red component of the RGB color?", "get_color_r"),
+    ):
+        q = f"UIFlow2 LinkUnit {query}"
+        assert find(q)["results"][0]["heading"] == f"LinkUnit.{method}()"
+        if method != "set_i2c":
+            assert not find(q, [setup])["results"]
+
+
+def test_english_only_declarations_preserve_units_bounds_and_scope_in_chinese(library):
+    add, find = library
+    add(
+        "### RangeUnit.get_range()\n\nGet distance in millimeters.\n\n"
+        "### RangeUnit.get_distance()\n\nGet distance in centimeters.\n\n"
+        "### RangeUnit.get_safety_current()\n\nGet maximum allowed current.\n\n"
+        "### RangeUnit.set_channel_volume()\n\nSet the volume of the specified channel.\n\n"
+        "### RangeUnit.set_coil()\n\nSet one coil.\n\n"
+        "### RangeUnit.set_multi_coils()\n\nSet multiple coils.\n\n"
+        "### RangeUnit.set_voltage_both()\n\nSet voltage on both channels.",
+        subject="Range Unit",
+        family="unit",
+    )
+    for question, expected in (
+        ("哪个方法拿到以毫米为单位的距离？", "get_range"),
+        ("如何读取厘米单位的距离？", "get_distance"),
+        ("怎么查允许的最大电流？", "get_safety_current"),
+        ("怎么查电流？", None),
+        ("怎么设置指定通道上的特殊效果？", None),
+        ("如何设置一个线圈？", "set_coil"),
+        ("如何修改多线圈值？", "set_multi_coils"),
+        ("如何设置两个通道的电压？", "set_voltage_both"),
+        ("怎么设置单路电压？", None),
+    ):
+        rows = find(f"UIFlow2 RangeUnit {question}")["results"]
+        assert [r["heading"] for r in rows] == ([f"RangeUnit.{expected}()"] if expected else [])
+
+
+def test_conversational_and_grammatical_variants_still_require_local_evidence(library):
+    add, find = library
+    add(
+        "### TraceUnit.set_visible()\n\nSet visible state.\n\n"
+        "### TraceUnit.tare()\n\nTare the sensor.\n\n"
+        "### TraceUnit.get_calibration()\n\nRead calibration value.\n\n"
+        "### TraceUnit.load_page()\n\nLoad an image as the current page.\n\n"
+        "### TraceUnit.toggle_page()\n\nToggle image page.",
+        subject="Trace Unit",
+        family="unit",
+    )
+    for question, expected in (
+        ("Which function controls visibility?", "set_visible"),
+        ("东西放好了，接下来怎么去皮？", "tare"),
+        ("只有离线时才可以，接下来怎么去皮？", None),
+        ("How do I read the calibrated value?", None),
+        ("怎么切换到当前图片页面？", "load_page"),
+        ("如何切换图片页面？", "toggle_page"),
+    ):
+        rows = find(f"UIFlow2 TraceUnit {question}")["results"]
+        assert [r["heading"] for r in rows] == ([f"TraceUnit.{expected}()"] if expected else [])
+
+
+def test_ordinary_words_can_match_new_verbs_only_when_name_and_statement_agree(library):
+    add, find = library
+    host = add("### Button.isPressed()\n\nDetect pressed state.", subject="Button")
+    body = (
+        "### Cursor.remap_button()\n\nRemap the left button.\n\n"
+        "### Cursor.project_signal()\n\nProject a reading from a signal.\n\n"
+        "### Cursor.truncate_frame()\n\nRemove the tail of the frame.\n\n"
+        "### Cursor.framing()\n\nTruncate the frame."
+    )
+    doc = add(body, subject="Cursor", family="advanced")
+    sample = add(body, subject="Cursor", family="advanced", role="example")
+    for question, method in (
+        ("What method remaps the left button on Cursor?", "remap_button"),
+        ("Which function lets me remap the left button on Cursor?", "remap_button"),
+        ("What method projects a reading from a signal on Cursor?", "project_signal"),
+    ):
+        q = "UIFlow2 " + question
+        assert uiflow.explicit(q)
+        row = find(q)["results"][0]
+        assert row["heading"] == f"Cursor.{method}()"
+        assert row["citation"]["asset_id"] == doc["asset_id"]
+        assert not find(q, [host, sample])["results"]
+        assert not find(q, [host, doc | {"indexed_revision": 0}])["results"]
+    for ask in (
+        "remaps the right button on Cursor",
+        "remaps the left button on Cursor Pro",
+        "remaps the left button on CursorV8",
+        "projects a signal from a reading on Cursor",
+        "projects a reading to a signal on Cursor",
+        "projects a reading from a signal on Unknown",
+        "truncates the frame on Cursor",
+    ):
+        assert not find(f"UIFlow2 What method {ask}?")["results"]
+
+
 def test_english_current_switches_and_state_are_not_commands_to_change_them(library):
     add, find = library
     doc = add(

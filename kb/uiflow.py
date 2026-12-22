@@ -6,7 +6,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import uiflow_lookup, uiflow_methods
+from . import uiflow_lookup, uiflow_methods, uiflow_terms
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers import PARSER_VERSION
 from .parsers_facts import fold
@@ -350,9 +350,18 @@ def _action(subject, phrase):
             return "enabled"
         if has(r"型号|类型|\btype\b"):
             return "type"
-    write = has(r"设置|设定|调整|调节|修改|改成|写入|\b(?:set|adjust|change|write)\b")
-    read = not write and has(
-        r"读取|获取|查询|查看|读出|当前|返回|拿到|获得|[么何样想][读查]|\b(?:get|read|returns?|current|check)\b"
+    head = uiflow_terms.requested(phrase)
+    write = (
+        head == "set"
+        or head != "get"
+        and has(r"设置|设定|调整|调节|修改|改成|写入|\b(?:set|adjust|change|write)\b")
+    )
+    read = (
+        head == "get"
+        or not write
+        and has(
+            r"读取|获取|查询|查看|读出|当前|返回|拿到|获得|[么何样想][读查]|\b(?:get|read|returns?|current|check)\b"
+        )
     )
     if subject == "speaker":
         if has(r"通道|声道|频道|\bchannel"):
@@ -738,7 +747,14 @@ def operation_focus(db, assets, q):
     op = _operation(text)
     if named and not _CALL.fullmatch(_wrapper(text.strip().rstrip("?。!"))):
         req = uiflow_methods.request(text)
-        hardware = op and (op.actions or op.literal or op.key) and not (req and req.family == "m5ui")
+        hardware = (
+            op
+            and (op.actions or op.literal or op.key)
+            and not (
+                (req and req.family == "m5ui")
+                or (not op.key and (uiflow_lookup.widget(text) or uiflow_lookup.declared_target(text)))
+            )
+        )
         accessory = uiflow_lookup.component(text) and not (op and op.key)
         if req and (
             req.conditions

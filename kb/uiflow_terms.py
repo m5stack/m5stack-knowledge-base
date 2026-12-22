@@ -25,6 +25,10 @@ _SAME = {
     "character": "char characters",
     "bandwidth": "bw",
     "draw": "drawing",
+    "rect": "rectangle",
+    "round": "rounded",
+    "ellipse": "elliptical",
+    "detection": "detected",
     "number": "num",
     "frequency": "freq",
     "address": "addr",
@@ -56,13 +60,17 @@ _SAME = {
     "version": "ver",
     "pulse": "pulsewidth",
     "clockwise": "cw",
-    "single": "specific individual",
+    "single": "specific individual one",
+    "multiple": "several multi",
+    "two": "both",
+    "all": "entire every",
     "network": "networks",
     "led": "leds lamp lamps",
     "counterclockwise": "ccw",
     "satellite": "satellites",
     "configuration": "config",
-    "connection": "connected connections",
+    "connection": "connect connected connections",
+    "disconnection": "disconnect disconnected disconnections",
     "client": "clients",
     "server": "servers",
     "device": "devices",
@@ -102,6 +110,12 @@ _SAME = {
     "pressed": "pressing",
     "different": "diff",
     "degree": "degrees",
+    "mm": "millimeters millimetres millimeter millimetre",
+    "cm": "centimeters centimetres centimeter centimetre",
+    "ms": "milliseconds millisecond",
+    "ma": "milliamps milliamperes",
+    "mv": "millivolts millivolt",
+    "display": "screen screens",
 }
 _ALIASES = {v: k for k, values in _SAME.items() for v in values.split()}
 
@@ -109,6 +123,26 @@ _ALIASES = {v: k for k, values in _SAME.items() for v in values.split()}
 # and a charge current is not the current state of charge.
 _GLOSS = {
     "状态": "status",
+    "毫米": "mm",
+    "厘米": "cm",
+    "毫秒": "ms",
+    "毫安": "ma",
+    "毫伏": "mv",
+    "断开连接": "disconnection",
+    "断线": "disconnection",
+    "完成": "done",
+    "故障码": "fault code",
+    "终止": "termination",
+    "索引": "index",
+    "十进制": "decimal",
+    "基线": "baseline",
+    "参考": "reference",
+    "快速": "fast",
+    "运动": "motion",
+    "存在状态": "presence status",
+    "刻度线": "line",
+    "列宽": "column width",
+    "行高": "row height",
     "开关状态": "status",
     "固态": "solid",
     "设备信息": "deviceinfo",
@@ -243,6 +277,11 @@ _GLOSS = {
     "同时": "together",
     "每个": "each",
     "数字": "digital",
+    "高电平": "high level",
+    "低电平": "low level",
+    "拉高": "high level",
+    "拉低": "low level",
+    "电平": "level",
     "模拟": "analog",
     "输入": "input",
     "输出": "output",
@@ -351,6 +390,7 @@ _GLOSS = {
     "准备好": "ready",
     "就绪": "ready",
     "音量": "volume",
+    "声音": "sound",
     "音频": "audio",
     "上一首": "previous audio",
     "下一首": "next audio",
@@ -365,6 +405,8 @@ _GLOSS = {
     "下一": "next",
     "音调": "tone",
     "屏幕": "display",
+    "画面": "display",
+    "页面": "page",
     "显示屏": "display",
     "清屏": "display",
     "触点": "touch",
@@ -387,6 +429,9 @@ _GLOSS = {
     "阴影": "shadow",
     "动画": "animation",
     "圆弧": "arc",
+    "椭圆弧": "ellipse arc",
+    "椭圆": "ellipse",
+    "圆角": "round",
     "矩形": "rect",
     "三角形": "triangle",
     "线段": "line",
@@ -445,12 +490,58 @@ _GLOSS = {
     "磁场": "magnetic",
     "温湿度": "temperature humidity",
 }
+# Only de-pluralize ordinary words with a known singular. Do not stem
+# arbitrary class names, pins, codes, or directions from the question.
+for _word in {v for phrase in _GLOSS.values() for v in phrase.split()}:
+    if len(_word) >= 4 and _word.isalpha() and not _word.endswith(("s", "ed", "ing")):
+        _ALIASES.setdefault(_word + "s", _ALIASES.get(_word, _word))
+
 _SEGMENT = re.compile(r"[a-z0-9]+|" + "|".join(sorted(_GLOSS, key=len, reverse=True)))
 _SPLIT = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_")
 _ADDRESS = re.compile(
     r"(?<![a-z0-9])(gpio|pin|channel|port|引脚|通道|端口)\s*[-_#:]?\s*(\d+)\b", re.ASCII
 )
 _COMMON = frozenset(("data", "current_state", "info", "device", "configuration", "each"))
+_NUMBER_OF = re.compile(r"\bnumber of\b(?! (?:a|an|the)\b)", re.ASCII)
+_COUNT_ZH = re.compile(
+    r"(?:多少|(?<![好这那某前后])几)(?P<noun>个|项|条|列|行|帧|路|次|颗|组|字节|选项|通道)"
+)
+_QUANTIFIER = re.compile(
+    r"(?<![每另这那哪同上下])(?:一个|一颗|一条)|单个|单路|多个|多路|所有|全部|"
+    r"(?<![过更许很较])多重?|两个|"
+    r"\b(?:single|one|specific|individual|several|multiple|multi|all|every|entire|two|both)\b",
+    re.ASCII,
+)
+
+
+def _quantities(text, fields):
+    """Pair a quantifier with its own object, not an unrelated value.
+
+    In a request for one LED, 'all LEDs with one color' proves the wrong
+    scope. Preserve the pair even when both words occur in the same sentence.
+    """
+    pairs = set()
+    for marker in _QUANTIFIER.finditer(text):
+        noun = text[marker.end() :].lstrip(" \t")
+        noun = re.sub(r"^\d+[ \t]+", "", noun)
+        for _ in range(2):  # also allow an adjective, e.g. "all RGB LEDs"
+            part = _SEGMENT.match(noun)
+            if not part:
+                break
+            target = _GLOSS.get(part[0], part[0]).rsplit(" ", 1)[-1]
+            target = _ALIASES.get(target, target)
+            if target in fields:
+                token = _GLOSS.get(marker[0], marker[0])
+                if token == "两个":
+                    token = "two"
+                elif token.startswith("多"):
+                    token = "multiple"
+                pairs.add(("single" if token.startswith("一") else _ALIASES.get(token, token), target))
+                break
+            if part[0] in _EN_STOP or not noun[part.end() :].startswith(" "):
+                break
+            noun = noun[part.end() :].lstrip(" \t")
+    return frozenset(pairs)
 
 
 def name_parts(value):
@@ -466,6 +557,7 @@ def words(text):
     text = re.sub(r"\bread\s+back\b", "readback", text, flags=re.ASCII)
     text = re.sub(r"\bdevice\s+info(?:rmation)?\b", "deviceinfo", text, flags=re.ASCII)
     text = re.sub(r"\balarm window\b", "alarm window threshold", text, flags=re.ASCII)
+    text = _NUMBER_OF.sub("count", text)
     return (
         frozenset(
             _ALIASES.get(v, v)
@@ -514,13 +606,18 @@ _VERBS = {
     "restart": r"重启|重新启动",
     "reset": r"重置|复位|归零",
     "remove": r"去掉|移除|删除|取消|去除",
-    "clear": r"清空|清除|清零|清屏",
+    "clear": r"清空|清除|清零|清屏|清掉|擦掉|擦除",
+    "select": r"选择|切换(?:到|成|为|至)|转到",
     "toggle": r"切换|翻转|反转",
-    "add": r"添加|插入|新增",
+    "add": r"添加|插入|新增|加上",
+    "create": r"新建|创建",
+    "align": r"对齐",
     "scan": r"扫描|搜寻",
     "save": r"保存|存入",
     "deinit": r"反初始化|释放资源",
     "init": r"初始化",
+    "disconnect": r"断开连接",
+    "close": r"(?:关闭|关掉)(?=.{0,10}(?:连接|套接字))",
     "disable": r"关掉|关闭|禁用|断电|切断|停用|关停|断开",
     "enable": r"打开|开启|启用|上电|接通|合上",
     "stop": r"停止|结束连续|退出连续|停下|停掉",
@@ -534,7 +631,7 @@ _VERBS = {
     "unsubscribe": r"取消订阅|退订",
     "publish": r"发布",
     "broadcast": r"广播",
-    "set": r"设置|设定|调整|调节|改[成为变]|更改|修改|[么何样想要]改|控制|操作|写|更换|配置|想只调|指定.+控制",
+    "set": r"设置|设定|设成|拉高|拉低|调整|调节|改(?=[\u3400-\u9fff])|更改|修改|更新|[么何样想要]改|控制|操作|写|更换|配置|想只调|指定.+控制",
     "get": r"读|查询|检查|判断|确认|查看|检测|获取|拿到|得到|取得|获得|返回|回读|知道|[么何想能]看|[么何]查|[么何样]取|有没有|是否|是不是|从哪",
     "send": r"发送|发出",
     "receive": r"接收|收取",
@@ -545,16 +642,20 @@ _VERBS = {
 _VERBS = {k: re.compile(v) for k, v in _VERBS.items()}
 _REQUEST = re.compile(r"调用|怎么|怎样|如何|什么|哪个|哪条|哪里|接口|函数|方法|\bapi\b", re.ASCII)
 _COMBINED = re.compile(
-    r"第[一二三四五六七八九十百两]+(?:个|路|号|组)|分别|以及|同时.*(?:和|与)|"
+    r"第[一二三四五六七八九十百两]+(?:个|路|号|组|行|列|排|帧|项)|分别|以及|同时.*(?:和|与)|"
+    r"(?:^|[\s,，])除了|以外|除非|仅当|只有.{0,16}才|条件下|情况下|"
+    r"(?:如果|假如|若)(?!想|要|我|需要|希望|只是|打算)|(?:失败|错误|离线|断开)时|"
+    r"(?<!有)(?:未|没|没有|不)(?:被|再|自动)?(?:开启|打开|启用|关闭|禁用|关掉)|"
     r"(?:读取|获取|读出).{0,16}(?:并|和|同时|再|然后|之后)(?:写|设|改|清)|读写|输入(?:和|与|、)输出|"
-    r"(?:设置|修改|写入).{0,16}(?:再|并|和|然后|之后)(?:查|读|获取)|不支持|无法|不是要|不要|而非|不想|不允许"
+    r"(?:设置|修改|写入).{0,16}(?:再|并|和|然后|之后)(?:查|读|获取)|不支持|无法|不是要|不要|而非|不想|不允许|"
+    r"(?:并且?|随后|然后|之后再)(?:停用|启用|关闭|打开|清除|删除|获取|读取|写入|修改|设置|更改)"
 )
 _NEGATED = re.compile(r"(?:别|不|禁止|无需)(?:能|必|应|该|需要|应该|可以|再|要|会)?$")
 
 
 _DIRECTION = re.compile(
     r"(?P<get>获取|查询|读取|查看|检查|判断|确认|[能以哪么何]查|怎么读|如何读|读出|取出|回读|是否|是不是|有没有|获得|[开关]了没)"
-    r"|(?P<set>设置|修改|调整|写入|更改|[么何里哪](?:改|调|设))"
+    r"|(?P<set>设置|拉高|拉低|修改|调整|写入|更改|[么何里哪](?:改|调|设))"
     r"|(?P<enable>开启|启用|打开)|(?P<disable>关闭|禁用|关掉)"
 )
 _SWITCH_STATE = re.compile(
@@ -562,6 +663,20 @@ _SWITCH_STATE = re.compile(
     r"|(开启|打开|启用|关闭|禁用)(?:状态|了吗|了没|没有)"
     r"|(开|关)(?:着(?:的)?吗|了没|着没|的还是[开关]的)"
 )
+_LEAD = re.compile(r"(?:请|帮我|想|要|希望|需要|打算|怎么|怎样|如何|能否|可以)(?:先|直接|单独|只)?")
+
+
+def requested(text):
+    # Prefer the head of a request to a later noun. For example, in
+    # "想查当前配置" or "怎么保存设置", 配置 and 设置 name the object.
+    for marker in _LEAD.finditer(text):
+        rest = text[marker.end() :]
+        if rest.startswith(("查", "看", "取得")):
+            return "get"
+        for kind, pattern in _VERBS.items():
+            if pattern.match(rest):
+                return kind
+    return ""
 
 
 def action(text):
@@ -569,6 +684,17 @@ def action(text):
     # control and enable describe the object, not a command to change it.
     if "退订" in text or "取消订阅" in text:
         return "unsubscribe"
+    head = requested(text)
+    if head == "draw" and ("填充" in text or "实心" in text):
+        return "fill"
+    if head == "set" and "回调" in text:
+        return "callback"
+    if head == "get":
+        return "get"
+    if "是否" in text and re.search(r"(?:把|将).+(?:改|设成)|(?:哪里|如何|想|要|怎么)(?:改|设)", text):
+        return "set"
+    if head and not (head in {"enable", "disable"} and _SWITCH_STATE.search(text)):
+        return head
     if lead := _DIRECTION.search(text):
         if lead.lastgroup in {"enable", "disable"} and _SWITCH_STATE.search(text):
             return "get"
@@ -593,6 +719,7 @@ _VERB_ALIASES = {
     "tell": "get",
     "know": "get",
     "retrieve": "get",
+    "give": "get",
     "list": "get",
     "write": "set",
     "adjust": "set",
@@ -610,13 +737,15 @@ _VERB_ALIASES = {
     "deactivate": "disable",
     "poll": "detect",
     "swap": "toggle",
+    "initialize": "init",
+    "deinitialize": "deinit",
 }
 _OPERATIONS = set(_VERBS) | {
     "detect",
+    "open",
     "hide",
     "show",
     "feed",
-    "disconnect",
     "reconnect",
     "release",
     "load",
@@ -645,7 +774,7 @@ _EN_STOP = frozenset(
     """a an the this that on off how why when which what where who do does can could would
     should i my you your we me if whether want need please is are was were be been being has have
     any just as and to of into at with in from by for using use without than it its makes
-    method methods function functions call calls command api widget ui m5ui lvgl
+    method methods function functions call calls let lets api widget ui m5ui lvgl
     micropython m5stack currently now still then after before""".split()  # noqa: SIM905
 )
 _EN_ASK = re.compile(
@@ -654,6 +783,14 @@ _EN_ASK = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 _EN_SWITCH = re.compile(r"\b(?:turns?|switch(?:es)?)\b(?:\s+\w+){0,5}?\s+(on|off)\b", re.ASCII)
+_EN_LEVEL = re.compile(r"\b(?:bring|drive)s?\b(?=[^?!.]{0,36}\b(?:high|low)\b)", re.ASCII)
+_EN_CONTROL = re.compile(
+    r"\b(?:what|(?:which|what) (?:method|function|call|api)) controls?\b", re.ASCII
+)
+_VERBATIM = re.compile(
+    r"\b(?:which|what) (?:method|function) (?:lets me ([a-z]{4,30})|([a-z]{4,30}s))\b",
+    re.ASCII,
+)
 _EN_DEVICE = re.compile(
     r"\b(?:reset|restart|reboot|power (?:on|off)|get .+ running|(?:turn|switch) (?:on|off)|"
     r"(?:do|can|to) (?:i )?(?:turn|switch))\b|\bknow (?!if\b|whether\b)",
@@ -675,6 +812,19 @@ _EN_REJECT = re.compile(
 def class_terms(names):
     """Remove query grammar only when the limited declaration search is crowded."""
     return names - _EN_STOP - _EN_ACT.keys()
+
+
+def verbatim_action(text):
+    """An uncommon verb is eligible only in an explicit request for a method."""
+    if m := _VERBATIM.search(text):
+        word = m[1] or m[2]
+        if (
+            word not in _EN_STOP
+            and word not in _EN_ACT
+            and not (_EN_CONTROL.search(text) or _EN_SWITCH.search(text) or _EN_LEVEL.search(text))
+        ):
+            return word
+    return ""
 
 
 def english_request(text, *, component=False):
@@ -700,6 +850,11 @@ def english_request(text, *, component=False):
     return bool(
         status
         or set(_SEGMENT.findall(plain)) & _EN_ACT.keys()
+        or (component or class_terms(names))
+        and verbatim_action(plain)
+        or _EN_LEVEL.search(plain)
+        or _EN_CONTROL.search(plain)
+        and (component or re.search(r"\b(?:method|function|widget|api|call)\b", plain, re.ASCII))
         or re.search(
             r"\b(?:turns?|switch(?:es)?|handler|callback|how many|whether)\b",
             text,
@@ -711,8 +866,14 @@ def english_request(text, *, component=False):
 def _command(leaf, prose):
     split = _SPLIT.sub(" ", leaf).casefold().split()
     first = split[0] if split else ""
-    if first in {"tx", "rx", "receive", "send", "frame"} and split[-1] in {"timestamp", "length"}:
-        return "get"
+    if first in {"tx", "rx", "receive", "send", "frame"}:
+        if split[-1] in {"timestamp", "length"}:
+            return "get"
+        # A direction may qualify a state instead of commanding a transfer.
+        if split[-1] in {"status", "state", "triggered", "ready", "done"} and re.match(
+            r"(?i)^(?:returns?|gets?|checks?|reads?|获取|返回|读取|检测|检查|判断)", prose
+        ):
+            return "get"
     verb = _DECLARATION_VERBS.get(first, first)
     if verb in {"get", "remove"}:
         return verb
@@ -743,6 +904,15 @@ def _command(leaf, prose):
     # Require the actual leading verb; parameter descriptions cannot infer it.
     if re.match(r"(?i)^(?:(?:sets?|configures?|enable or disable)\b|设置|配置|启用或禁用)", prose):
         return "set"
+    # A verb may follow the object in a compound name. Do not reinterpret
+    # the suffix as an action without the same leading verb in this section.
+    if (
+        split
+        and (opening := re.match(r"[a-z]+", prose.casefold()))
+        and (role := _EN_ACT.get(opening[0]))
+        and role == _EN_ACT.get(split[-1])
+    ):
+        return role
     return ""
 
 
@@ -753,9 +923,14 @@ _CONTRASTS = (
     {"width", "height"},
     {"column", "row"},
     {"minimum", "maximum"},
+    {"high", "low"},
+    {"left", "right"},
     {"color", "point"},
     {"red", "green", "blue"},
     {"send", "receive"},
+    {"connection", "disconnection"},
+    {"enabled", "disabled"},
+    {"mm", "cm"},
     {"input", "output"},
     {"previous", "next"},
     {"temperature", "humidity", "pressure"},
@@ -802,6 +977,9 @@ class Need:
     pairs: set[str]
     bare: bool
     phrase: tuple[str, ...] = ()
+    quantities: frozenset[tuple[str, str]] = frozenset()
+    contextual: bool = False
+    verbatim: bool = False
 
 
 _CURRENT_ADJECTIVE = re.compile(
@@ -822,14 +1000,28 @@ _SETTINGS = {
     "limit",
     "maximum",
     "minimum",
+    "termination",
+    "baseline",
 }
+
+
+def _phrase(text, verbatim=False):
+    stop = _EN_STOP - {"from", "into", "to"} if verbatim else _EN_STOP
+    return tuple(w for w in re.findall(r"[a-z0-9]+", text) if w not in stop)
 
 
 def _english_need(text):
     if _EN_REJECT.search(text):
         return None
     text = re.sub(r"\bwhat's\b", "what", text)
-    text = re.sub(r"\bhow many\b", "get count", text)
+    text = re.sub(r"(?<=[a-z])['’]s\b", "", text)
+    text = re.sub(r"\b(?:what|which) command\b", "which method", text)
+    text = _EN_LEVEL.sub("set", text)
+    text = _EN_CONTROL.sub("set", text)
+    text, counts = re.subn(r"\bhow many\b", "count", text)
+    if counts:
+        text = re.sub(r"\b(?:is|are) there\b", "", text)
+    text = _NUMBER_OF.sub("count", text)
     text = re.sub(r"\bstop subscribing\b", "unsubscribe", text)
     # "is the output off" and "check whether the output is off" are
     # state questions. Keep the bit, not the preposition in "read X on Y".
@@ -839,7 +1031,8 @@ def _english_need(text):
         lambda match: "is enabled" if match[1] == "on" else "is disabled",
         text,
     )
-    phrase = tuple(v for v in re.findall(r"[a-z0-9]+", text) if v not in _EN_STOP)
+    literal = verbatim_action(text)
+    phrase = _phrase(text, literal)
     text = _CURRENT_ADJECTIVE.sub("", text)
     text = re.sub(r"\b(?:actual\s+)?(\w+(?:\s+\w+)?)\s+back\b", r"\1 readback", text)
     state = _EN_STATE.search(text.strip())
@@ -855,7 +1048,12 @@ def _english_need(text):
     if state and state[1]:
         tokens = [w for w in tokens if w not in {"turned", "switched"}]
     verbs = [(i, _EN_ACT[w]) for i, w in enumerate(tokens) if w in _EN_ACT]
-    if state:
+    if literal:
+        if literal not in tokens:
+            return None
+        verb = literal
+        tokens.remove(verb)
+    elif state:
         if verbs and verbs[0][1] == "get":
             del tokens[verbs[0][0]]
         verb = "get"
@@ -863,20 +1061,28 @@ def _english_need(text):
         if set(tokens) & {"delete", "remove", "unregister", "detach", "cancel"}:
             return None
         verb = "callback"
-        tokens = [w for w in tokens if w not in {"register", "set", "add"}]
+        tokens = [w for w in tokens if w not in {"register", "add"} and _EN_ACT.get(w) != "set"]
     elif verbs:
         index, verb = verbs[0]
         del tokens[index]
-    elif set(tokens) & {"is", "has", "whether", "are", "does"}:
+        if verb == "draw" and "filled" in tokens:
+            verb = "fill"
+    elif counts or set(tokens) & {"is", "has", "whether", "are", "does"}:
         verb = "get"
     else:
         return None
     fields = words(" ".join(w for w in tokens if w not in _EN_STOP))
+    if "data" in tokens and re.search(r"\bdata (?:to|from|into)\b", text):
+        fields |= {"data"}
+    if set(tokens) & {"config", "configuration"}:
+        fields |= {"configuration"}
     if state and state[1]:
         fields |= {"enabled" if state[1] == "on" else "disabled"}
     if "button" in fields and "currently" in tokens and "down" in fields:
         fields = (fields - {"down"}) | {"status"}
-    return Need(verb, fields, set(), not fields, phrase)
+    return Need(
+        verb, fields, set(), not fields, phrase, _quantities(text, fields), verbatim=bool(literal)
+    )
 
 
 def need(text):
@@ -884,7 +1090,8 @@ def need(text):
     # phrase ("the max speed") it can only match a printed maximum.
     text = re.sub(r"(\bthe(?: \w+){0,2} )max(?= \w)", r"\1maximum", text, flags=re.ASCII)
     if re.search(
-        r"\b(?:pro|lite|plus|max|mini|adv|v\d+(?:\.\d+)*)\b|专业版|改进款|未发布|未知",
+        r"\b(?:pro|lite|plus|max|mini|adv|v\d+(?:\.\d+)*)\b|版(?!本)|"
+        r"(?:新|旧|改进|增强|升级)(?:款|型)|[一二三四五六七八九十0-9]+代(?!码)|未发布|未知",
         text,
         re.ASCII,
     ):
@@ -897,6 +1104,7 @@ def need(text):
         return None
     # "How do I write the code" is a wrapper, not a request to call write().
     text = re.sub(r"(?:代码)?(?:怎么|如何)写(?=[?。!]|$)", "怎么做", text)
+    text = re.sub(r"(哪条|哪个|什么)命令(?!字|码|编号|号|的)", r"\1方法", text)
     verb = action(text)
     if verb and any(_NEGATED.search(text[: m.start()]) for m in _VERBS[verb].finditer(text)):
         return None
@@ -911,6 +1119,26 @@ def need(text):
         "m5ui",
         "lvgl",
     }
+    if amount := _COUNT_ZH.search(text):
+        fields |= {"count"}
+        if amount["noun"] in {"行", "列"}:
+            fields |= {"row" if amount["noun"] == "行" else "column"}
+        verb = verb or "get"
+    if axis := re.search(r"(?<![执运进系序并])(行|列)的?(?:宽度|高度|索引)", text):
+        fields |= {"row" if axis[1] == "行" else "column"}
+    if re.search(r"一个值|一个数值", text):
+        fields |= {"value"}
+    if re.search(r"(?<![归清非])零(?![偏点])", text):
+        fields |= {"zero"}
+    if re.search(r"指示灯\s*led|led\s*指示灯", text):
+        fields |= {"indicator"}
+    quantities = _quantities(text, fields)
+    if "配置" in text and (
+        verb == "get" or re.search(r"(?:修改|更改|调整|保存|写入).{0,12}配置", text)
+    ):
+        fields |= {"configuration"}
+    if re.search(r"(?:写入|读取|读出|写|读)数据", text) and re.search(r"从|向|到|往", text):
+        fields |= {"data"}
     if not fields and re.search("当前值|数值|的值|取值", text):
         fields = frozenset({"value"})
     if not fields and re.search("多少度(?!电)", text):
@@ -934,34 +1162,136 @@ def need(text):
     # A generic read(), enable() etc. alone says nothing about an unknown
     # object in the question. Permit a bare operation only if it was asked.
     bare = False
+    contextual = False
     if not fields and verb:
         rest = _REQUEST.sub("", _VERBS[verb].sub("", text))
         bare = not re.sub(r"请问|数据|设备|一下|这个|它|的|能|要|里|在|了|呢|吗|[\s?。，]", "", rest)
-    return Need(verb, fields, grams(text), bare)
+        contextual = bool(
+            re.search(
+                rf"(?:[,，]\s*(?:接下来|现在|然后)?)(?:怎么|如何|怎样)(?:{_VERBS[verb].pattern})(?:一下)?[?。!]*\s*$",
+                text,
+            )
+            and not re.search(r"如果|必须|没|不能|才|条件|版本|之前|之后|时候|除了|仅|只", text)
+        )
+    return Need(verb, fields, grams(text), bare, quantities=quantities, contextual=contextual)
+
+
+def _forms(wanted, printed, prose=""):
+    """Accept a changed grammatical form only when the matching word is present."""
+    for word in wanted - printed:
+        for end, other in (
+            ("ibility", "ible"),
+            ("ability", "able"),
+            ("ated", "ation"),
+        ):
+            if (
+                word.endswith(end)
+                and len(word) - len(end) >= 3
+                and word[: -len(end)] + other in printed
+                and (end != "ated" or re.search(r"(?i)\bbased on\b|根据|基于|经过", prose))
+            ):
+                printed |= {word}
+    return printed
+
+
+def _same_object(need, prose):
+    # Use an ordered English phrase only to rank otherwise supported
+    # declarations. Naming a register to write is different from naming
+    # a device to write to, even when both mention the same bus.
+    if len(need.phrase) < 3 or _EN_ACT.get(need.phrase[0]) != need.verb:
+        return False
+    first = re.split(r"[.\n]", prose, maxsplit=1)[0].casefold()
+    parts = _phrase(first)
+    return (
+        len(parts) == len(need.phrase)
+        and _EN_ACT.get(parts[0]) == need.verb
+        and parts[1:] == need.phrase[1:]
+    )
+
+
+def _stated_action(need, leaf, prose):
+    # A new, previously unknown verb must appear independently in the
+    # identifier and as the first word in its own authorized explanation.
+    parts = name_parts(leaf)
+    if not parts or not need.fields or not (first := re.match(r"([A-Za-z]+)\b", prose, re.ASCII)):
+        return False
+    root = parts[0]
+    forms = {root, root + ("es" if root.endswith(("s", "sh", "ch", "x", "z")) else "s")}
+    if (
+        need.verb not in forms
+        or first[1].lower() not in forms
+        or not need.phrase
+        or need.phrase[0] != need.verb
+    ):
+        return False
+    # Preserve operand order and transfer direction, even if there is
+    # only one candidate. 'X from Y' must not satisfy 'Y from X'.
+    sentence = re.split(r"[.\n]", prose, maxsplit=1)[0].casefold()
+    evidence = iter(_phrase(_NUMBER_OF.sub("count", sentence), verbatim=True)[1:])
+    return all(word in evidence for word in need.phrase[1:])
 
 
 def score(need, leaf, prose, owner, intro="", annotation=""):
     """A declaration and its own prose must support the whole operation."""
-    command = _command(leaf, prose)
+    if need.verbatim:
+        if not _stated_action(need, leaf, prose):
+            return None
+        command = need.verb
+    else:
+        command = _command(leaf, prose)
     binary_setting = (
         command == "set"
         and need.verb in {"enable", "disable"}
         and re.search(r"(?i)enable or disable|set whether|启用或禁用|设置是否", prose)
     )
-    if need.verb and need.verb != command and not binary_setting:
+    # Do not assume that an on/off action selects a particular logic
+    # level. Only the explicit wording of this declaration can prove it.
+    level = (
+        need.verb == "set"
+        and command in {"enable", "disable"}
+        and len(direction := need.fields & {"high", "low"}) == 1
+        and re.match(r"(?i)^(?:sets?\b|将|设置)", prose)
+        and "level" in (states := words(prose))
+        and states & {"high", "low"} == direction
+    )
+    destination = (
+        need.verb == "select"
+        and command == "load"
+        and len(need.fields) > 1
+        and re.search(r"(?i)\bas (?:the )?(?:active|current)\b|作为(?:活动|当前)", prose)
+    )
+    if need.verb and need.verb != command and not (binary_setting or level or destination):
         return None
-    printed = words_in_name(leaf)
+    printed = _forms(need.fields, words_in_name(leaf))
     # "the current mode" says nothing about electrical current.
     explanation = words(_CURRENT_ADJECTIVE.sub("", prose))
     if annotation:
         explanation |= words(_CURRENT_ADJECTIVE.sub("", annotation))
+    explanation = _forms(need.fields, explanation, prose)
+    # Usually filler, these can be the requested object themselves. Do not
+    # substitute setting up an interface for writing data through it.
+    if need.fields & _COMMON:
+        for field, pattern in (
+            ("data", r"\bdata\b|数据"),
+            ("configuration", r"\bconfig(?:uration)?\b|配置"),
+        ):
+            if field in need.fields:
+                if re.search(pattern, _SPLIT.sub(" ", leaf).casefold(), re.ASCII):
+                    printed |= {field}
+                if re.search(pattern, prose.casefold(), re.ASCII):
+                    explanation |= {field}
     if need.fields & {"enabled", "disabled"}:
+        if re.search(
+            r"(?i)\bnot (?:enabled|disabled)\b|(?<!有)(?:未|没有)(?:启用|开启|禁用|关闭)", prose
+        ):
+            return None
         for state, pattern in (("enabled", "已?启用|开启|打开"), ("disabled", "关闭|禁用")):
             if re.search(pattern, prose):
                 explanation |= {state}
         if (
             command == "get"
             and "status" in printed
+            and not (printed | explanation) & {"enable", "disable", "enabled", "disabled"}
             and re.search(
                 r"\b(?:bool(?:ean)?|true|false)\b|布尔", prose + " " + annotation, re.IGNORECASE
             )
@@ -975,8 +1305,15 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
     qualifiers = printed - {"get", "read", "check", "is", "has", "set", "write", need.verb} - subject
     # A threshold or calibration coefficient is not a reading of the
     # underlying quantity. Require the extra setting to have been requested.
-    if command == "get" and need.fields & _QUANTITIES and (qualifiers & _SETTINGS) - need.fields:
-        return None
+    if command == "get" and need.fields & _QUANTITIES:
+        settings = qualifiers & _SETTINGS
+        if re.match(
+            r"(?i)^(?:(?:get|read|return)s? (?:the )?|获取|读取|返回)(?:max(?:imum)?\b|min(?:imum)?\b|(?:允许的)?最[大小])",
+            prose,
+        ):
+            settings |= explanation & {"maximum", "minimum"}
+        if settings - need.fields:
+            return None
     # A bare request for electric current cannot be answered by the
     # "current <other property>" convention in identifiers either.
     if "current" in need.fields and "current" in printed:
@@ -1008,6 +1345,21 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         return None
     supported = printed | explanation | subject
     missing = need.fields - supported
+    if need.quantities:
+        name = _SPLIT.sub(" ", leaf).casefold()
+        first = re.split(r"[。\n]|\.\s", prose, maxsplit=1)[0]
+        evidence = _quantities(f"{name}\n{first}\n{annotation}".casefold(), need.fields)
+        # An indefinite article can accompany a singular identifier.
+        # Do not infer an explicit "single" or "all" operation this way.
+        for marker, noun in need.quantities - evidence:
+            if (
+                marker != "single"
+                or "single" in need.fields
+                or noun not in name.split()
+                or any(n == noun or m == marker for m, n in evidence)
+            ):
+                return None
+        missing -= {marker for marker, _ in need.quantities}
     if missing == {"count"} and need.fields & {"increment", "rotate"} and "value" in supported:
         missing = frozenset()
     if missing and not (
@@ -1018,7 +1370,30 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         return None
     matches = need.fields & printed
     pairs = need.pairs & grams(prose)
-    if not need.fields and not pairs and not need.bare:
+    # An address alone does not establish what the user intends to
+    # read or write on that channel. Require an explicit property or
+    # a shared description instead of guessing the channel's function.
+    if (
+        command in {"get", "set"}
+        and need.fields
+        and need.fields <= {"channel", "pin", "port"}
+        and qualifiers - need.fields
+        and len(pairs) < 2
+    ):
+        return None
+    # A short action embedded in conversational context must be
+    # corroborated in both the identifier and its own description.
+    if (
+        not need.fields
+        and not pairs
+        and not need.bare
+        and (
+            not need.contextual
+            or need.verb in {"get", "set", "enable", "disable"}
+            or qualifiers
+            or need.verb not in printed & explanation
+        )
+    ):
         return None
     if need.bare and need.verb in {"get", "set"} and leaf not in {"read", "write", "get", "set"}:
         return None
@@ -1045,9 +1420,11 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
     return (
         not binary_setting,
         bool(need.phrase and tuple(name_parts(leaf)) == need.phrase),
+        not annotation,
+        _same_object(need, prose),
         max(0, len(pairs) - 1),
         len(matches),
-        not annotation,
+        bool(need.fields and need.fields <= explanation),
         bool(qualifiers and qualifiers <= need.fields),
         -len(extra_format),
         len(pairs),

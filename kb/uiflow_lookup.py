@@ -50,6 +50,7 @@ _WIDGET_NAMES = (
     ("win", re.compile("窗口")),
 )
 _CONTROLS = {name for name, _ in (*_WIDGETS, *_WIDGET_NAMES)}
+_CONTROL = re.compile(r"\bm5[ _-]?(?:" + "|".join(sorted(_CONTROLS)) + r")\b", re.ASCII)
 
 
 def intent(text):
@@ -74,6 +75,21 @@ def intent(text):
 
 def component(text):
     return bool(_EXTENSION.search(fold(text)))
+
+
+def widget(text):
+    """A named M5UI component may refer to a button or display of its own."""
+    plain = fold(text)
+    return bool(_WIDGET.search(plain) or _CONTROL.search(plain))
+
+
+def declared_target(text):
+    """Keep the named owner in 'which method … on Class?' above a property name."""
+    plain = fold(text)
+    target = re.search(r"\bon (?:class )?([a-z][\w.]{1,62}\w)[?!.]?\s*$", plain, re.ASCII)
+    if target and terms.verbatim_action(plain):
+        return target[1]
+    return ""
 
 
 def _compact(value):
@@ -168,13 +184,14 @@ def _targets(db, assets, text, exact=frozenset()):
     names = defaultdict(list)
     for name, start, end in _spans(text):
         names[name].append((start, end))
-    widget = _WIDGET.search(text)
+    ui = widget(text)
+    target = declared_target(text)
     allowed = {
         sid: a
         for sid, a in assets.items()
         if a.get("collection") == "uiflow2-docs"
         and a.get("role") == "api_reference"
-        and (not widget or a.get("family") == "m5ui")
+        and (not ui or a.get("family") == "m5ui")
     }
     by_title = defaultdict(list)
     for sid, a in allowed.items():
@@ -182,6 +199,8 @@ def _targets(db, assets, text, exact=frozenset()):
         if a.get("family") == "m5ui" and _UI.search(text):
             labels |= {name.removeprefix("m5") for name in labels}
         for name in labels:
+            if target and name != _compact(target):
+                continue
             if name in names and name not in {"m5ui", "lvgl", "widgets"}:
                 by_title[name].append(sid)
 
@@ -196,7 +215,7 @@ def _targets(db, assets, text, exact=frozenset()):
     # page. Give a longer, explicitly declared class the chance to disambiguate.
     best = max(map(len, by_title), default=0)
     result = []
-    for sid, owner in _by_class(db, allowed, text, best, exact):
+    for sid, owner in _by_class(db, allowed, target or text, best, exact):
         result.append((sid, owner, without(_compact(owner))))
     if result:
         return result
