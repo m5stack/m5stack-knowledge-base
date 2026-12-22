@@ -23,7 +23,7 @@ from . import pdf_text
 from .access import Collection, Identity, Model, Short, relative
 from .center import CENTER, DIRECTORIES, HANDBOOK, LANGUAGE_NOTICES, LANGUAGES
 from .db import Store, advance, audit, canonical, check, digest, now, transaction, uid
-from .handbook import Provenance
+from .handbook import Provenance, claimed_manuals
 from .handbook import validate as validate_handbook
 
 Kind = Literal[
@@ -967,6 +967,17 @@ def publish(
         check(policy["channel"] == "sync", 403, "Wrong source channel")
     check_revision(before, expected, create)
     values = metadata(collection, key, values)
+    if (
+        collection != HANDBOOK
+        and policy["channel"] == "sync"
+        and blob
+        and extension(values["path"]) == "pdf"
+    ):
+        check(
+            blob.sha256 not in claimed_manuals(db, blob.sha256),
+            409,
+            "Resolve existing handbook PDF ownership before publication",
+        )
     for name, role, ref, revision in notices(values):
         check(
             source_notice(db, role, ref, revision),

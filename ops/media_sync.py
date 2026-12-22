@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kb import pdf_text
 from kb.db import Store, canonical, check, digest, generation, now, transaction, uid
+from kb.handbook import claimed_manuals
 from kb.originals import ASSET, Blob, blob_path, publish, stage, valid_blob
 from ops.media_bindings import COLLECTIONS, plan
 from ops.media_bundle import PRODUCTS, SOURCE, load
@@ -251,6 +252,12 @@ def refresh(store, folder, *, expected=None, image_workers=1, supplement=None, s
         previous = {key: json.loads(a["metadata"]) for key, a in current.items()}
         records = plan(store, db, folder, target, rows, objects, rejected, previous=previous)
         writes, actions, changes, blocked = _changes(store, current, previous, withdrawn, records)
+        claims = claimed_manuals(db)
+        blocked.extend(
+            {"path": meta["path"], "reason": claims[h]}
+            for meta, h in records.values()
+            if h in claims and meta["path"].lower().endswith(".pdf")
+        )
     coverage = {
         k: digest(
             canonical(

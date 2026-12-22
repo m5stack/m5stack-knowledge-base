@@ -399,6 +399,73 @@ def test_newly_available_product_original_requires_rebuilding_the_pending_import
     assert not any(r["role"] == "manual" for r in current(reviewed, HANDBOOK))
 
 
+def test_later_product_manual_requires_an_explicit_handoff(reviewed, admin, site, candidate):
+    item = candidate()
+    current_edition = item.prepare()
+    item.apply(reviewed)
+    worker.run(reviewed, once=True)
+    raw = site.files[PDF]
+    original = _one(reviewed, "manual")
+    old_blob = blob_path(reviewed, digest(raw)).stat()
+    with pytest.raises(HTTPException, match="handbook PDF ownership"):
+        _external(reviewed, raw)
+    transfer = candidate("transfer")
+    (decision,) = json.loads(transfer.approvals.read_bytes())
+    transfer.approval_sha256 = _put(transfer.approvals, [dict(decision, action="handoff")])
+    staged = transfer.prepare(previous=current_edition["target"])
+    assert staged["manuals"] == {"pending": 2, "mismatch": 1}
+    with pytest.raises(HTTPException, match="withdrawals"):
+        transfer.apply(reviewed)
+    assert _one(reviewed, "manual") == original
+    assert transfer.apply(reviewed, withdraw=True)["withdrawn"] == 1
+    worker.run(reviewed, once=True)
+    replacement = candidate("replacement")
+    replacement.approvals = transfer.approvals
+    replacement.approval_sha256 = transfer.approval_sha256
+    external = _external(reviewed, raw)
+    assert blob_path(reviewed, digest(raw)).stat().st_ino == old_blob.st_ino
+    attached = replacement.prepare(previous=staged["target"], existing=_inventory(reviewed))
+    assert attached["manuals"]["reference"] == 1
+    assert replacement.apply(reviewed)["published"] == 1
+    assert replacement.apply(reviewed)["published"] == 0
+    worker.run(reviewed, once=True)
+    assert not any(r["role"] == "manual" for r in current(reviewed, HANDBOOK))
+    with TestClient(create_app(reviewed)) as api:
+        chip = _one(reviewed, "chip")
+        local = _reader(api, admin)
+        assert "attachments" not in _chip_details(api, local, chip)
+        reader = _reader(api, admin, files=("datasheets", HANDBOOK))
+        (target,) = _chip_details(api, reader, chip)["attachments"]
+        assert _ref(target) == _ref(external) and target["sha256"] == original["sha256"]
+
+
+def test_media_preview_blocks_later_product_reference_to_a_handbook_original(
+    reviewed, site, candidate, tmp_path, monkeypatch
+):
+    from pypdf.constants import UserAccessPermissions
+
+    from tests import test_media_sync as media
+
+    raw = export(media.PAGES, permissions=UserAccessPermissions.PRINT)
+    _set_pdf(site, raw)
+    site.chips[0]["manuals"][0]["pages"] = 2
+    store = replace(reviewed, pdf_review=Review({digest(raw): "approved"}))
+    folder = media.bundle(tmp_path, monkeypatch, media.CHIP)
+    media.sync_products(store, folder)
+    media.pack(folder, {"Chip7.PDF": raw}, locked={"Chip7.PDF"})
+    before = media.media_sync.refresh(store, folder)
+    assert before["preview_sha256"] and not before["blocked"]
+    item = candidate()
+    item.prepare()
+    item.apply(store)
+    after = media.media_sync.refresh(store, folder)
+    assert not after["preview_sha256"]
+    assert [r["reason"] for r in after["blocked"]] == ["handbook_original"]
+    with pytest.raises(HTTPException, match="current media preview"):
+        media.media_sync.refresh(store, folder, expected=before["preview_sha256"])
+    assert _one(store, "manual")["sha256"] == digest(raw)
+
+
 def test_duplicate_file_labels_share_one_original_and_one_download(reviewed, admin, site, candidate):
     chip = site.chips[0]
     duplicate = dict(
@@ -808,6 +875,9 @@ def test_separately_reviewed_reexport_resolves_to_the_authorized_original(
     worker.run(allowed, once=True)
     assert not blob_path(allowed, source_sha).exists()
     assert not current(allowed, pdf_text.COLLECTION)
+    with pytest.raises(HTTPException, match="handbook PDF ownership"):
+        _external(allowed, site.files[PDF], revision=1)
+    external = _external(allowed, old, revision=1)
     chip = _one(allowed, "chip")
     with TestClient(create_app(allowed)) as api:
         reader = _reader(api, admin, files=("datasheets", HANDBOOK))
@@ -817,8 +887,13 @@ def test_separately_reviewed_reexport_resolves_to_the_authorized_original(
         assert target["alias"] and target["sha256"] == target_sha
         assert target["distribution_notice"] == "intranet_only"
         assert source_sha not in canonical(view)
-        api.delete(
+        assert external["revision"] == 2
+        stale = api.delete(
             URL + "/admin/docs/" + external["doc_id"], headers={**admin, "If-Match": '"1"'}
+        )
+        assert stale.status_code == 409
+        api.delete(
+            URL + "/admin/docs/" + external["doc_id"], headers={**admin, "If-Match": '"2"'}
         ).raise_for_status()
         assert "attachments" not in _chip_details(api, reader, chip)
     assert not _inventory(allowed)

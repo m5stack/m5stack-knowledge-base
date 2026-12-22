@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections import Counter
@@ -204,6 +205,37 @@ def _url(info, anchor):
     except ValueError:
         return None
     return origin + info["route"] + ("#" + anchor if anchor else "")
+
+
+def claimed_manuals(db, sha=None):
+    """Protect current originals and recognized re-exports from a later PDF import.
+
+    External targets are deliberately absent. Updating their own metadata
+    must remain possible while handbook pages still link to them.
+    """
+    query = """SELECT a.sha256, a.metadata
+               FROM documents d JOIN assets a
+               ON d.doc_id=a.doc_id AND a.revision=d.current_revision
+               JOIN collections c ON d.collection=c.id
+               WHERE d.collection=? AND c.channel='sync' AND d.deleted_at IS NULL"""
+    params = [HANDBOOK]
+    if sha is not None:
+        # Use the substring only as a prefilter on canonical stored metadata.
+        query += " AND (a.sha256=? OR instr(a.metadata,?)>0)"
+        params.extend([sha, sha])
+    claims = {}
+    for digest, metadata in db.execute(query, params):
+        row = json.loads(metadata)
+        if row.get("role") == "manual" and digest:
+            claims[digest] = "handbook_original"
+        for link in (row.get("handbook") or {}).get("bindings", ()):
+            if (
+                link["key"].startswith("manual-")
+                and link["action"] == "reference"
+                and link["source_sha256"] != link["sha256"]
+            ):
+                claims[link["source_sha256"]] = "handbook_reexport"
+    return claims
 
 
 def target_rows(db, sha):

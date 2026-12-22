@@ -86,7 +86,7 @@ def _decisions(decisions):
     for row in decisions:
         _key(row)
         digest, action = row.get("sha256"), row.get("action")
-        if not _sha(digest) or action not in ("new", "reference", "revoke"):
+        if not _sha(digest) or action not in ("new", "reference", "revoke", "handoff"):
             raise ValueError("Invalid manual decision")
         if digest in by_digest:
             raise ValueError("Multiple decisions for one manual digest")
@@ -116,7 +116,9 @@ def resolve(manuals: list[dict], decisions: list[dict], existing: set[str]) -> d
 
     One independent decision per digest. 'new' binds the approved owner key,
     'reference' binds both originals and their fingerprints, 'revoke' blocks
-    that digest as source and target. Retain earlier decisions when revising.
+    that digest as source and target. A reviewed 'handoff' leaves a pending
+    notice until the same bytes become available from an external owner.
+    Retain earlier decisions when revising.
     A replayed 'new' means upsert the same key, never append another original.
     'review' blocks publication. Pending and mismatched entries are leads only.
     """
@@ -159,6 +161,8 @@ def resolve(manuals: list[dict], decisions: list[dict], existing: set[str]) -> d
             result[key] = _out("review", "revoked", digest)
         elif digest in available:
             result[key] = _out("reference", "existing_digest", digest, digest)
+        elif decision and decision["action"] == "handoff":
+            result[key] = _out("pending", "awaiting_external_owner")
         elif digest in owners:
             owner = owners[digest]
             if owner == key:
