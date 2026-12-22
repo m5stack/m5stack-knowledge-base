@@ -98,6 +98,7 @@ uv run kb worker
 | [中央文件库](docs/FILE-CATALOG.md) | 文件类别、目录浏览、找原理图与源文件、澄清、取件接口和原件状态 |
 | [开发计划](docs/ROADMAP.md) | 前 10 个工作日的交付、六周试点计划与验收条件 |
 | [总架构](docs/ARCHITECTURE.md) | 来源、原件、目录发布、检索与可选模型的边界 |
+| [同步前检查来源](docs/SOURCE-STATUS.md) | 按各自的已发布修订，找出内部文档、产品、附件、译文、教程和 UIFlow2 的待复核变动 |
 | [权限与文件](docs/ACCESS-AND-FILES.md) | 分集合授权、单文档写入、上传、下载、管理与审计 |
 | [元数据、版本与 Rules](docs/METADATA-VERSIONS-RULES.md) | 产品和资料关系、精确过滤、修订、冲突、日报与规则 |
 | [代码仓库](docs/CODE-REPO.md) | 首版按提交取源文件，后续加入符号、引用和历史检索 |

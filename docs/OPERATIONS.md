@@ -85,6 +85,8 @@ KB_LAN_COLLECTIONS=products-docs
 
 ## 受控来源
 
+同步前运行[本地 Git 变化预检](SOURCE-STATUS.md)。指定每个来源各自的已发布提交和目标提交。输出只包含分类计数和待复核项。站点实际内容、同地址换图和授权变化需要独立核验。预检不会修改服务，也不会自动发布。
+
 `POST /api/v1/admin/collections` 创建集合，参数为 `id` 和 `channel`。受控同步使用 `sync`，协作写入使用 `upload`。产品、手册、设计、图纸和固件集合默认只接受同步，`progress`、`daily-reports` 接受授权上传。管理权限本身不授予取件权。
 
 ```json
