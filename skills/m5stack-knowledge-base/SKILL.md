@@ -85,6 +85,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 
 找产品页引用的手册时保留产品和料号，例如 `{"q":"请帮我找 Unit Heart 的 MAX30100 数据手册","limit":5}`。核对 `files.results` 的 `subject` 和 `source_citation`。多个产品指向同一原件时，核对当前产品的引用行。整机用户手册、芯片手册、协议附件分别查找。缺少目标版次时先确认，勿替换为相近型号或把附件视为参数证据。
 
+- 找操作动图时给出型号和具体动作，如“CoreS3-SE 进入下载模式的动图”。`media.reviewed_caption` 可帮助辨认图片，操作步骤需回读原文。相册顺序以产品页为准。
+- 找 STL 时保留具体零件名和左右方向。`source_citation` 指向文件行。可用 `source_references` 中 `purpose="design_directory"` 的 `citation` 回读同版目录行。查封装时区分贴片与直插。
 - 用 `search` 查询文件，必要时加 `mode="files"` 和 `selection="list"`。完整工具集也支持 `find_files` 和 `list_files`。区分主机与底座、整板与扩展模板、结构与代码。同名多版本需要确认。`next_cursor` 表示还有候选。
 - `reference_only` 只给出处，可用 `source_citation` 回读产品页。若有多个 `source_citations`，按具体 SKU 选对应来源。`unavailable` 表示当前不能领取。
 - 检索专用桥接只提供 `search`。领取时在已授权的完整工具集用 `get_original_file` 复核 `available`、`asset_id`、修订、大小与 SHA-256。文件名由用户或当前任务决定。在授权范围内分别保存需要的许可与署名。仅在收到 `verified` 回执后报告下载完成。

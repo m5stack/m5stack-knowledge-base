@@ -132,6 +132,19 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 - 如果写的是 Hat Heart 和 MAX30102，两个条件都要保留。换错了某个条件且没有对应记录时，可以澄清，不能替换为近似产品。想要整机说明时写“用户手册”。查参数时直接问参数，可注明要核对的手册和页码。
 - 遇到 `ambiguous`，先看 `clarification` 并确认板件或版次。即使得到了授权链接，也要保留 `review_required`、`distribution_notice` 和适用范围。[原件领取与校验](FETCH.md)
 
+### 查操作配图、结构件和封装
+
+| 想拿到的文件 | 发送给 `search` 的请求 | 如何核对 |
+| --- | --- | --- |
+| 下载模式动图 | `{"q":"CoreS3-SE 进入下载模式的动图","retrieval":"local"}` | 看 `media.reviewed_caption`，再读原文中的按键、接线顺序和指示灯说明 |
+| DIP 开关图 | `{"q":"找一下 Atomic ToUnit Base 的 DIP 开关引脚图","retrieval":"local"}` | 对照来源行附近的引脚表。接线示意图和操作照片各有用途 |
+| 结构件 | `{"q":"发我 Chain Joystick 的 STL 文件","retrieval":"local"}` | 原件详情里的「定位来源行」指向具体零件。「定位结构目录」可查看同一修订中的父目录 |
+| 贴片封装 | `{"q":"Stamp C6LoRa 贴片 KiCad 封装","retrieval":"local"}` | 核对 `role="footprint"`、封装形式和文件后缀 |
+
+相册序号按产品页的顺序计算。相同图片可以被多个型号复用，不宜据此判断型号差异。动图可能只演示一部分步骤。大幅动图可下载原件查看。未收录的 EXE 请回产品页确认发布链接。
+
+有权回读产品页时，结构文件的 `source_citation` 指向文件行。若返回 `source_references`，可从 `purpose="design_directory"` 的条目取 `citation` 回读同一版本的目录行。两者的 `doc_id`、`asset_id`、版本和摘要应一致。目录只用于核对出处。要领取其他零件，需分别查询和确认。
+
 ### 多款产品共用同一页
 
 输入具体 SKU 时优先查明确标注该型号的文件。目录里没有单款依据、有权读产品页且能核对原文时，检索可能返回同一页上的相册、尺寸图、引脚图或使用手册。首轮 `files.outcome="ambiguous"`，不带原件链接。`files.match_scope="product_page"` 表示只查到了关联页面，`files.requested_sku` 保留所问编码，`files.resolved_filters.sku` 是页面列出的整组编码。

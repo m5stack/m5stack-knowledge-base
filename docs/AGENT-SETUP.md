@@ -40,6 +40,8 @@
 
 例如用 `search` 发送 `{"q":"请帮我找 Unit Heart 的 MAX30100 数据手册","limit":5,"retrieval":"local"}`。在 `files.results` 检查料号，并用 `source_citation` 的修订和行号核对产品页。找整机说明时请写明“用户手册”。遇到多个板件或协议版次，先根据 `files.clarification` 确认目标。仅使用当前账号返回的 `links.original`，领取后核对大小与 SHA-256。文件内容一致也要保留每个来源的适用范围、审核和分发提示。
 
+也可以发送 `{"q":"CoreS3-SE 进入下载模式的动图","retrieval":"local"}` 或 `{"q":"发我 Chain Joystick 的 STL 文件","retrieval":"local"}`。请用 `source_citation` 回读图片旁的操作步骤或具体零件所在行。若 `source_references` 含 `purpose="design_directory"`，可用该条目的 `citation` 回读同版结构目录。多个零件都符合时请用户指定，不自动下载首项。
+
 ### 查开发规范和测试标准
 
 向同一工具 `search` 或 `POST /api/v1/search` 发送一个 JSON 对象。下列例子由有权读取嵌软手册的内网读者使用，检索在知识库本地执行。请使用能处理内部资料的客户端。
