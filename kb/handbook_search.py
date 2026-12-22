@@ -186,7 +186,7 @@ def _score(p, query, words, banned, focused, direction):
         return 1.0
     if p.point and contains(query, "iperf") and not contains(combined, "iperf"):
         return 0.0
-    if not handbook_evidence.supported(query, combined):
+    if not handbook_evidence.supported(query, combined, subject=label if p.point else ""):
         return 0.0
     subject = tokens(heading)
     for denied in banned:
@@ -553,6 +553,8 @@ def _matches(candidates, body, available):
         pairs = _insertion_pairs(ranked)
         if not pairs:
             return [], "insufficient_evidence", "需要同一接口的插拔检测和反复插拔两项条款。"
+        if getattr(body, "limit", 2) < 2:
+            return [], "insufficient_evidence", "两项操作需要分别引用，请将 limit 设为至少 2。"
         ranked = [row for pair in pairs for row in pair]
     if duplicate and len({p.asset["asset_id"] for _, p in ranked}) > 1:
         by_asset = {p.asset["asset_id"]: s for s, p in reversed(ranked)}
@@ -561,7 +563,7 @@ def _matches(candidates, body, available):
             return ranked, "ambiguous", "同一代号或名称对应多个条目。请核对适用范围，选择具体条目。"
         winner = ranked[0][1].asset["asset_id"]
         ranked = [row for row in ranked if row[1].asset["asset_id"] == winner]
-    if len(targets) > 1 and _MULTIPLE.search(query):
+    if not paired and len(targets) > 1 and _MULTIPLE.search(query):
         # Surface the best line of each named topic before additional lines.
         seen = set()
         head = []
@@ -571,7 +573,7 @@ def _matches(candidates, body, available):
             (tail if sid in seen else head).append(pair)
             seen.add(sid)
         ranked = head + tail
-    if query and not targets and len(words) > 1:
+    if not paired and query and not targets and len(words) > 1:
         strongest = ranked[0][0]
         ranked = [row for row in ranked if row[0] >= max(0.4 * strongest, 4)]
         if not ranked:
@@ -587,6 +589,8 @@ def _matches(candidates, body, available):
         if not _MULTIPLE.search(query):
             ranked = []
         return ranked, "insufficient_evidence", "未能核对问题中的全部型号、版本或条件。"
+    if paired and len({p.asset["asset_id"] for _, p in ranked}) > 1:
+        return ranked, "ambiguous", "多个接口都有两项测试，请补充接口或模块名称。"
     ask = _ask_scope(raw, ranked)
     if ask:
         # Identical operation names in several visible scopes are alternatives.

@@ -150,3 +150,58 @@ def test_iperf_needs_an_explicit_reference_and_must_not_pick_a_workflow():
     good = feature("Line", "吞吐量", "使用 iperf 记录网络速率")
     rows, state, _ = find("iperf 吞吐怎么验", [*bad, good])
     assert state == "found" and [p.asset["asset_id"] for _, p in rows] == ["Line"]
+
+
+@pytest.mark.parametrize(
+    "q,passage",
+    [
+        ("同一台机器的频率", "记录工作频率"),
+        ("温度几分钟记录一次", "每 12 分钟记录指定位置温度"),
+        ("多久读取一次", "每 1.3 秒读取信号"),
+        ("控制器扫频", "输入 48 Hz 至 87 kHz，检查响应"),
+        ("吞吐按哪个速率下限", "吞吐要求按规格书中规定的下限"),
+        ("按什么带宽上限", "吞吐按相关合同的上限"),
+    ],
+)
+def test_sampling_and_project_qualifiers_can_be_resolved(q, passage):
+    from kb.handbook_evidence import supported
+
+    assert supported(terms.norm(q), terms.norm(passage))
+
+
+@pytest.mark.parametrize(
+    "q,passage",
+    [
+        ("确认 1 台样机", "记录工作频率"),
+        ("要求一次通过", "需要三次通过"),
+        ("几分钟记录一次", "每隔一段时间记录一次"),
+        ("控制器扫频", "检查 49 Hz 响应"),
+        ("吞吐速率下限多少", "吞吐满足规格书的下限"),
+        ("按什么速率上限", "吞吐满足规格书的下限"),
+        ("按什么带宽上限 22Mbps", "带宽按合同的上限"),
+        ("按什么速率上限", "按确认书的上限"),
+    ],
+)
+def test_reference_is_not_a_number(q, passage):
+    from kb.handbook_evidence import supported
+
+    assert not supported(terms.norm(q), terms.norm(passage))
+
+
+def test_asset_label_can_supply_a_channel_but_not_the_number_or_an_override():
+    from kb.handbook_evidence import supported
+
+    q = terms.norm("输出电流 871mA")
+    assert supported(q, terms.norm("负载 0.871 A"), subject="输出供电")
+    assert not supported(q, terms.norm("输入 0.871 A"), subject="输出供电")
+    assert not supported(q, terms.norm("待定"), subject=q)
+
+
+def test_user_limit_does_not_misrepresent_a_partial_pair():
+    page = multi("Socket", EVENT, CYCLE)
+    query = SimpleNamespace(q=BOTH, filters={}, criteria=None, limit=1)
+    from kb.handbook_search import _matches
+
+    rows, state, note = _matches([page], query, [page])
+    assert state == "insufficient_evidence"
+    assert rows == [] and "limit" in note

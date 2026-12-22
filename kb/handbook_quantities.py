@@ -103,6 +103,14 @@ _SIZE = re.compile(
 
 
 def before_fold(text):
+    # "the same device" isn't a count requirement. A cadence question
+    # asks for an interval, not proof of a one-event sampling plan.
+    text = re.sub(r"同一台", "同台", text)
+    text = re.sub(
+        r"((?:多久|多长时间|几分钟|几秒).{0,5}(?:测量?|读[取数]?|采样?|记录|扫描|检查))一次",
+        r"\1",
+        text,
+    )
     if not text or not re.search(r"\d|百分之", text):
         return text
 
@@ -270,7 +278,8 @@ def _fact(value, unit, left, right, example=False):
     )
 
 
-def _facts(text):
+def _facts(text, subject=""):
+    subject = _fact(None, "", subject, "").fields if subject else ()
     points = list(QUANTITY.finditer(text))
     example = False
     for i, point in enumerate(points):
@@ -289,7 +298,14 @@ def _facts(text):
             continue
         if end == len(text) or right != suffix:
             left += " " + right
-        yield _fact(*measure(point), left, right, example)
+        fact = _fact(*measure(point), left, right, example)
+        if subject:
+            # The named feature can give a channel its context. It never
+            # provides a number and cannot replace an explicit field.
+            claimed = {group for group, _ in fact.fields}
+            inherited = {pair for pair in subject if pair[0] not in claimed}
+            fact = fact._replace(fields=fact.fields | inherited)
+        yield fact
 
 
 @lru_cache(maxsize=256)
@@ -330,7 +346,23 @@ def _matches(need, fact, must):
     )
 
 
-def supports(query, passage):
+def _deferred_limit(need, query, passage):
+    # The source may delegate a bound to a project specification.
+    # It can answer which limit governs, never its numeric value.
+    if need.value is not None or need.fields or need.bound not in ("max", "min"):
+        return False
+    if "bps" not in need.unit or not re.search("按哪|按什么|依哪|以哪|按谁", query):
+        return False
+    word = "下限" if need.bound == "min" else "上限"
+    return bool(
+        re.search(
+            r"(吞吐|速率|带宽)[^。!?]{0,24}(?:确认书|规格书|任务书|合同|协议书)[^。!?]{0,10}" + word,
+            passage,
+        )
+    )
+
+
+def supports(query, passage, *, subject=""):
     needs = _needs(query)
     if needs is None:
         return False
@@ -338,6 +370,9 @@ def supports(query, passage):
         return True
     if _ALL.search(query) and not _ALL.search(passage):
         return False
-    facts = list(_facts(passage))
+    facts = list(_facts(passage, subject))
     must = _MUST.search(query)
-    return all(any(_matches(need, fact, must) for fact in facts) for need in needs)
+    return all(
+        any(_matches(need, fact, must) for fact in facts) or _deferred_limit(need, query, passage)
+        for need in needs
+    )

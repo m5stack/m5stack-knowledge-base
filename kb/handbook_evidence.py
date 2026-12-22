@@ -56,7 +56,7 @@ _FIELDS = tuple(
         (r"眼图|eye diagram", r"眼图|eye diagram"),
         (
             r"频率扫描|扫频|frequency sweep",
-            r"频率扫描|扫频|frequency sweep|\d\s*[kmgt]?hz\s*(?:~|至|到|[-–—])\s*\d+\s*[kmgt]?hz",
+            r"频率扫描|扫频|frequency sweep|\d\s*[kmgt]?hz\s*(?:~|至|到|上限|[-–—])\s*\d+\s*[kmgt]?hz",
         ),
         (r"有效包率|丢包率|收包率", r"(?:有效|丢|收|误|成功|错)包率|丢包|收包比例|packet loss"),
     )
@@ -100,7 +100,7 @@ def _fields(query):
     return tuple(required), frozenset(_RAIL.findall(query))
 
 
-def supported(query, passage):
+def supported(query, passage, *, subject=""):
     values = quantities(query)
     if values and not values <= quantities(passage):
         return False
@@ -108,7 +108,7 @@ def supported(query, passage):
     return (
         all(test.search(passage) for test in fields)
         and all(contains(passage, r) for r in rails)
-        and handbook_quantities.supports(query, passage)
+        and handbook_quantities.supports(query, passage, subject=subject)
     )
 
 
