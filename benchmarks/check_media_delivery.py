@@ -762,67 +762,86 @@ class Reader:
         )
         return data
 
-    def catalog(self):
+    def _directory(self, collection, path):
+        names, cursors = set(), set()
+        cursor = total = None
+        while True:
+            data = self.listing(collection, path, cursor)
+            total = total if total is not None else data["total"]
+            require(type(total) is int and total == data["total"] and total > 0, "directory_total")
+            dirs, files = data["directories"], data["results"]
+            require(0 < len(dirs) + len(files) <= 100, "invalid_listing_size")
+            for row in [*dirs, *files]:
+                name = row.get("name", row.get("filename"))
+                require(
+                    isinstance(name, str)
+                    and name
+                    and "/" not in name
+                    and "\\" not in name
+                    and name not in {".", ".."}
+                    and name not in names,
+                    "invalid_directory_entry",
+                )
+                names.add(name)
+                expected = f"{path}/{name}" if path else name
+                require(row["path"] == expected, "directory_path")
+            for row in files:
+                require(row["collection"] == collection, "unexpected_collection")
+                check_file(row)
+            yield [r["path"] for r in dirs], files
+            cursor = data["next_cursor"]
+            if cursor is None:
+                require(len(names) == total, "truncated_directory")
+                break
+            require(
+                len(names) < total
+                and isinstance(cursor, str)
+                and 0 < len(cursor) <= 256
+                and cursor.isprintable()
+                and cursor not in cursors,
+                "invalid_cursor",
+            )
+            cursors.add(cursor)
+
+    def catalog(self, *, checks=None):
         all_rows = []
         ids, docs = set(), set()
+
+        def layer(collection, paths, todo):
+            # Snapshot the width before appending any children from this level.
+            for _ in range(len(todo)):
+                path = todo.popleft()
+                self.context = {"directory_sha256": digest(canonical([collection, path]))}
+                require(path not in paths and len(paths) < 100_000, "duplicate_directory")
+                paths.add(path)
+                yield collection, path
+
+        def read(local, item):
+            return list(local._directory(*item))
+
+        def accept(pages):
+            for children, files in pages:
+                todo.extend(children)
+                for row in files:
+                    require(row["asset_id"] not in ids and row["doc_id"] not in docs, "duplicate_file")
+                    ids.add(row["asset_id"])
+                    docs.add(row["doc_id"])
+                    all_rows.append(row)
+                    self.counts[collection] += 1
+            self.counts["directories"] += 1
+
         for collection in COLLECTIONS:
             self.pace.phase = "catalog/" + collection
             paths = set()
             todo = deque([""])
             while todo:
-                path = todo.popleft()
-                self.context = {"directory_sha256": digest(canonical([collection, path]))}
-                require(path not in paths and len(paths) < 100_000, "duplicate_directory")
-                paths.add(path)
-                names, cursors = set(), set()
-                cursor = total = None
-                while True:
-                    data = self.listing(collection, path, cursor)
-                    total = total if total is not None else data["total"]
-                    require(
-                        type(total) is int and total == data["total"] and total > 0, "directory_total"
-                    )
-                    dirs, files = data["directories"], data["results"]
-                    require(0 < len(dirs) + len(files) <= 100, "invalid_listing_size")
-                    for row in [*dirs, *files]:
-                        name = row.get("name", row.get("filename"))
-                        require(
-                            isinstance(name, str)
-                            and name
-                            and "/" not in name
-                            and "\\" not in name
-                            and name not in {".", ".."}
-                            and name not in names,
-                            "invalid_directory_entry",
-                        )
-                        names.add(name)
-                        expected = f"{path}/{name}" if path else name
-                        require(row["path"] == expected, "directory_path")
-                    todo.extend(r["path"] for r in dirs)
-                    for row in files:
-                        require(row["collection"] == collection, "unexpected_collection")
-                        check_file(row)
-                        require(
-                            row["asset_id"] not in ids and row["doc_id"] not in docs, "duplicate_file"
-                        )
-                        ids.add(row["asset_id"])
-                        docs.add(row["doc_id"])
-                        all_rows.append(row)
-                        self.counts[collection] += 1
-                    cursor = data["next_cursor"]
-                    if cursor is None:
-                        require(len(names) == total, "truncated_directory")
-                        break
-                    require(
-                        len(names) < total
-                        and isinstance(cursor, str)
-                        and 0 < len(cursor) <= 256
-                        and cursor.isprintable()
-                        and cursor not in cursors,
-                        "invalid_cursor",
-                    )
-                    cursors.add(cursor)
-                self.counts["directories"] += 1
+                items = layer(collection, paths, todo)
+                if len(todo) == 1 or checks is None or checks.workers == 1:
+                    # Keep the root on the owner to pin generation before forking.
+                    for item in items:
+                        accept(self._directory(*item))
+                else:
+                    checks.each(items, read, accept=accept)
         self.context = {}
         return all_rows
 
@@ -1409,16 +1428,21 @@ class Checks:
         if self.pool:
             self.pool.shutdown(wait=True)
 
-    def each(self, items, check):
+    def each(self, items, check, *, accept=None):
         reader = self.reader
         if not self.pool:
             for item in items:
-                check(reader, item)
+                result = check(reader, item)
+                if accept is not None:
+                    accept(result)
             return
         pending = {}
 
         def finish():
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            # Directory results must enter the queue in breadth-first discovery
+            # order. Keep the reorder buffer bounded by the same worker limit.
+            targets = pending if accept is None else (next(iter(pending)),)
+            done, _ = wait(targets, return_when=FIRST_COMPLETED)
             for future in tuple(pending):
                 if future not in done:
                     continue
@@ -1427,6 +1451,9 @@ class Checks:
                 if future.exception() is not None:
                     reader.context = local.context
                     future.result()
+                if accept is not None:
+                    reader.context = local.context
+                    accept(future.result())
 
         try:
             for item in items:
@@ -1486,7 +1513,7 @@ def run(reader, bundle, *, originals="sample", pdf_pages="sample", workers=1):
 
 
 def _run(reader, bundle, originals, pdf_pages, checks):
-    rows = reader.catalog()
+    rows = reader.catalog(checks=checks)
     reconcile(reader, bundle, rows)
     rows = [r for r in rows if r["availability"] == "available"]
     selected = sample(rows) if originals == "sample" else {r["asset_id"] for r in rows}

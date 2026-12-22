@@ -126,7 +126,7 @@ def verify(reader, docs, *, all_bindings=False, sample=False, workers=1):
 
 def _verify(reader, docs, checks, all_bindings, sample):
     seen = set()
-    rows = reader.catalog()
+    rows = reader.catalog(checks=checks)
     reader.pace.phase = "pdf_preview"
     if checks.workers > 1:
         checks.each((r for r in rows if r.get("ext") == "pdf"), detail)
