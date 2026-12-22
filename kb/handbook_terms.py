@@ -431,14 +431,25 @@ def _compile():
     # Separate CJK phrases from Latin terms so a model followed directly by
     # Chinese text is still a whole word.
     patterns = []
+    initials = set()
     for i, (group, _) in enumerate(_PHRASES):
         variants = []
         for pattern in group.split("|"):
+            # A future rule can begin with a class or an optional character.
+            initials.add(pattern[0] if pattern[1:2] not in {"?", "*", "{"} else "")
             if pattern[0].isascii():
                 pattern = "(?<![a-z0-9])" + pattern + "(?![a-z0-9])"
             variants.append(pattern)
         patterns.append(f"(?P<n{i}>" + "|".join(variants) + ")")
-    return re.compile("|".join(patterns))
+    # A vocabulary hit must start with one of these literals and match the
+    # unguarded phrase. Avoid entering every named capture at every character.
+    # Keep the original branch order and identifier boundaries for real hits.
+    rewrite = "|".join(patterns)
+    if not all(c.isalnum() for c in initials):
+        return re.compile(rewrite)
+    first = "".join(sorted(initials))
+    possible = "|".join(group for group, _ in _PHRASES)
+    return re.compile(f"(?=[{first}])(?={possible})(?:{rewrite})")
 
 
 _REWRITE = _compile()
@@ -559,6 +570,8 @@ def tokens(normalized):
 
 
 def contains(text, label):
-    if label.isascii() and label:
+    if not label or label not in text:
+        return False
+    if label.isascii():
         return re.search(r"(?<![a-z0-9])" + re.escape(label) + r"(?![a-z0-9])", text) is not None
-    return bool(label and label in text)
+    return True
