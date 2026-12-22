@@ -780,6 +780,26 @@ def action(text):
     return next((k for k, v in _VERBS.items() if v.search(text)), "")
 
 
+# A request to take a reading can use 取 on its own. Keep the complete
+# object and qualifiers. Arithmetic, cancellation and the compound verbs
+# 获取 or 读取 have distinct meanings and must not be split at their suffix.
+_SHORT_READ = re.compile(
+    r"(?P<lead>(?:想|要|需|得|能|可以|能否|(?:在|从)哪[儿里]?|哪[儿里])(?:直接|单独|只)?)取"
+    r"(?![消得件回代舍值样]|下(?!一个))|"
+    r"(?:(?<![获读选提截存])取|拿出)(?=[上下]一个)"
+)
+_NOT_A_READ = re.compile(
+    r"(?<![获读选提截存])取(?:反|模(?![式拟型块])|整(?![个体]))|"
+    r"(?:不(?:用|要|想|需|需要)|避免|无需|禁止|别)(?:再|直接)?取(?!消)"
+)
+_READ_AS = re.compile(r"([上下]一个[^,?]{0,16})读成(?!功)")
+
+
+def oral(text):
+    """Additional wording for a previously restricted UIFlow lookup only."""
+    return _SHORT_READ.search(text) or _NOT_A_READ.search(text)
+
+
 def asked(text):
     return _REQUEST.search(text) or action(text)
 
@@ -1252,6 +1272,18 @@ def need(text):
         return None
     if not re.search(r"[\u3400-\u9fff]", text):
         return _english_need(text)
+    if _NOT_A_READ.search(text):
+        return None
+    if _SHORT_READ.search(text) or _READ_AS.search(text):
+        # Do not turn saving, cancellation or a sequence into a single read.
+        # Match standalone conjunctions, not a part of a known field name.
+        if re.search(
+            r"取消|保存|存入|然后|之后|随后|再|顺便|顺带|同时|以及|后(?:写|设|改|调|清)", text
+        ) or re.search("[和并与]", _SEGMENT.sub("", text)):
+            return None
+        text = _SHORT_READ.sub(lambda m: (m["lead"] or "") + "获取", text)
+        # Here the ordinal qualifies the item, rather than asking to advance.
+        text = _READ_AS.sub(r"\1读取为", text)
     if _VERBS["remove"].search(text):
         text = re.sub(r"不(?:想)?要了", "", text)
     if (

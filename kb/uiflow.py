@@ -771,7 +771,7 @@ def operation_focus(db, assets, q):
             return uiflow_methods.bind(db, assets, req)
         # A GPIO qualifier on a method must not erase the operation (or
         # the number). Give the board route only actual board-table questions.
-        if (accessory or not hardware) and uiflow_lookup.intent(text):
+        if (accessory or not hardware) and uiflow_lookup.intent(text, scoped=True):
             board = None if accessory or uiflow_terms.numbered_field(text) else _board_reference(text)
             if not (board and _board_focus(assets, text, board)) and (
                 guide := uiflow_lookup.bind(db, assets, text)

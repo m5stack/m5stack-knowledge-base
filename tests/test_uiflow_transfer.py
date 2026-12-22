@@ -299,3 +299,76 @@ def test_a_formal_parameter_and_a_prose_only_signature_are_distinct(index):
     assert uiflow_lookup._bounds("-3 到 4") == uiflow_lookup._bounds("-3~4")
     assert uiflow_lookup._bounds("1 to 2") != uiflow_lookup._bounds("-1 to 2")
     assert uiflow_lookup._bounds("0, 2, 4") != uiflow_lookup._bounds("0-4")
+
+
+@pytest.fixture
+def meter(index):
+    calls = {
+        "get_voltage": "Get the voltage.",
+        "set_voltage": "Set the voltage.",
+        "save_voltage": "Save the voltage.",
+        "get_mode": "Get the mode.",
+        "get_next_character": "Get the next character from the buffer.",
+        "get_previous_character": "Get the previous character.",
+        "get_next_string": "Get the next value as a string.",
+        "next_page": "Go to the next page.",
+        "get_spo2": "Get the SpO2 reading.",
+    }
+    source = "\n\n".join(
+        f"### PulseMeter.{name}()\n\n{description}" for name, description in calls.items()
+    )
+    return add(index, "meter", source)
+
+
+@pytest.mark.parametrize(
+    ("question", "method"),
+    [
+        ("我想取电压", "get_voltage"),
+        ("在哪取电压", "get_voltage"),
+        ("想取模式", "get_mode"),
+        ("我需要取血氧饱和度", "get_spo2"),
+        ("从缓冲区取下一个字符", "get_next_character"),
+        ("拿出上一个字符", "get_previous_character"),
+        ("把下一个值读成字符串", "get_next_string"),
+        ("切换到下一页", "next_page"),
+        ("怎么写入电压", "set_voltage"),
+        ("怎样保存电压", "save_voltage"),
+    ],
+)
+def test_spoken_read_keeps_the_property_and_direction(index, meter, question, method):
+    rows = search(index, [meter], "PulseMeter " + question)
+    assert rows and {r["heading"] for r in rows} == {f"PulseMeter.{method}()"}
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "想取消读取电压",
+        "从缓冲区取上一个字符",
+        "把下一个值读成字符串并保存",
+        "要取电压，不是要设置电压",
+        "想取电压随后取模",
+        "怎么把电压取反",
+        "想取整电压",
+        "不要取电压",
+        "不需要取电压",
+        "读取电压后再设置电压",
+        "需要取电压后调整它",
+        "想取电压并保存",
+        "我想取电压和转速",
+        "只在离线时才想取电压",
+        "V99 想取电压",
+    ],
+)
+def test_an_ordinary_read_does_not_prove_an_extra_operation(index, meter, question):
+    assert not search(index, [meter], "PulseMeter " + question)
+
+
+def test_short_reads_do_not_open_the_mixed_collection_route(index, meter):
+    query = "UIFlow2 PulseMeter 我想取电压"
+    assert not uiflow.explicit(query)
+    foreign = dict(meter, collection="products-docs")
+    assert uiflow.operation_focus(index, {"m": meter, "other": foreign}, query) is None
+    hidden = add(index, "other", "### Gauge.get_voltage()\n\nGet the voltage.")
+    assert not search(index, [hidden], "PulseMeter 我想取电压")
+    assert not search(index, [meter], "PulseMeter 我想取温度")

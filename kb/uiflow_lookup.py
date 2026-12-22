@@ -53,7 +53,7 @@ _CONTROLS = {name for name, _ in (*_WIDGETS, *_WIDGET_NAMES)}
 _CONTROL = re.compile(r"\bm5[ _-]?(?:" + "|".join(sorted(_CONTROLS)) + r")\b", re.ASCII)
 
 
-def intent(text):
+def intent(text, *, scoped=False):
     """Require an operation question. The caller supplies the explicit UIFlow scope."""
     if not 2 <= len(text) <= 180:
         return False
@@ -80,7 +80,10 @@ def intent(text):
         or (re.search("开机|关机", text) and not component(text))
     ):
         return False
-    return bool((english or terms.asked(text)) and re.search(r"[a-z][\w.+-]+", text, re.ASCII))
+    return bool(
+        (english or terms.asked(text) or (scoped and terms.oral(text)))
+        and re.search(r"[a-z][\w.+-]+", text, re.ASCII)
+    )
 
 
 def component(text):
