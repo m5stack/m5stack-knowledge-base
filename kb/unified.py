@@ -13,6 +13,7 @@ from . import (
     handbook_terms,
     knowledge,
     media,
+    page_filename,
     portal,
     semantic,
     technical,
@@ -379,12 +380,13 @@ def _plan(store, db, user, body):
             and not _REFERENCE.match(q)
             and not portal.procedure(q)
             and not media.page_request(q)
-            and not named_file(q)
+            and (target[1] is page_filename or not named_file(q))
         ):
             names, resolver = target
             visible = by_collection(store, db, names, indexed=True)
             specific = bool(
-                names_in_query(visible, q)
+                resolver is page_filename
+                or names_in_query(visible, q)
                 or body.filters.keys() & {"product", "sku"}
                 or (resolver.select(visible, body) or {}).get("results")
             )

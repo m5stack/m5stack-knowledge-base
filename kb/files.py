@@ -23,6 +23,7 @@ from . import (
     handbook_terms,
     linked_attachments,
     media,
+    page_filename,
     pdf_previews,
     picture_requests,
     protocol_files,
@@ -719,6 +720,10 @@ def attachment_target(allowed, query):
     q = query.q
     if not q:
         return None
+    if page_filename.requested(q):
+        collections = (media.PDF_COLLECTIONS | {media.IMAGES}).intersection(allowed)
+        if collections:
+            return sorted(collections), page_filename
     if label := attachment_labels.request(q):
         return ([label.collection] if label.collection in allowed else []), label
     # File-level constraints are applied after establishing page order,
@@ -777,9 +782,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     inventory = inventory_target(store, db, allowed, query)
     specific = None
     handbook = handbook_terms.files_only(allowed, query)
-    if not (literal or inventory or example or handbook) and (
-        target := attachment_target(allowed, query)
-    ):
+    if not (inventory or example or handbook) and (target := attachment_target(allowed, query)):
         names, resolver = target
         if isinstance(resolver, attachment_labels.Label):
             attachment_view = by_collection(store, db, names, indexed=True)
@@ -789,7 +792,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
                 return attachment_labels.bound_label(store, row, item.get("source_citation"))
 
             specific = resolver.select(attachment_view, query, verified=verified)
-        elif not protocol:
+        elif resolver is page_filename or not (literal or protocol):
             attachment_view = by_collection(store, db, names, indexed=True)
             specific = resolver.select(attachment_view, query)
     installer = (
