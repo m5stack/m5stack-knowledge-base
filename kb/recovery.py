@@ -611,7 +611,9 @@ def rebuild(store):
 
 def reconcile(authority, db):
     """Fail closed if a newer release would be rolled back implicitly."""
-    with authority.connect() as live, transaction(live), transaction(db):
+    root = authority.root.resolve()
+    stamp = _live_stamp(root)
+    with authority.connect() as live, transaction(live), ExitStack() as cleanup, transaction(db):
         check(live.execute("PRAGMA user_version").fetchone()[0] == 1, 409, "Invalid authority manifest")
         origin = """SELECT s.v,k.id FROM settings s CROSS JOIN api_keys k
                     WHERE s.k='initialized' ORDER BY k.rowid LIMIT 1"""
@@ -673,9 +675,37 @@ def reconcile(authority, db):
         db.executemany(
             "INSERT INTO api_keys VALUES(?,?,?,?,?,?,?,?)", live.execute("SELECT * FROM api_keys")
         )
-        db.execute("DELETE FROM audit")
-        db.executemany(
-            "INSERT INTO audit VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", live.execute("SELECT * FROM audit")
+        # The authority writer pins the committed WAL view across both handles.
+        # Compare complete rows, including gaps and divergent old IDs. Ordering
+        # the difference by the integer primary key allows a streaming merge.
+        # DETACH must follow the destination commit or rollback.
+        uri = (root / "manifest.sqlite").as_uri() + "?mode=ro"
+        db.execute("ATTACH DATABASE ? AS audit_origin", (uri,))
+        cleanup.callback(db.execute, "DETACH DATABASE audit_origin")
+        check(_live_stamp(authority.root.resolve()) == stamp, 409, "Authority changed during restore")
+        db.execute("CREATE TEMP TABLE stale_audit(id INTEGER PRIMARY KEY)")
+        stale = db.execute("""INSERT INTO temp.stale_audit
+                              SELECT id FROM (
+                                SELECT * FROM main.audit
+                                EXCEPT SELECT * FROM audit_origin.audit ORDER BY id
+                              )""").rowcount
+        # Count the planned deletions and reject any extra trigger writes.
+        # Only then can presence by ID mean the entire row already matched.
+        before = db.total_changes
+        removed = db.execute(
+            "DELETE FROM main.audit WHERE id IN (SELECT id FROM temp.stale_audit)"
+        ).rowcount
+        check(removed == stale == db.total_changes - before, 409, "Audit branch mismatch")
+        db.execute("DROP TABLE temp.stale_audit")
+        before = db.total_changes
+        copied = db.execute("""INSERT INTO main.audit SELECT * FROM audit_origin.audit
+                               WHERE id NOT IN (SELECT id FROM main.audit)""").rowcount
+        check(
+            copied == db.total_changes - before
+            and db.execute("SELECT count(*) FROM main.audit").fetchone()[0]
+            == live.execute("SELECT count(*) FROM audit").fetchone()[0],
+            409,
+            "Audit copy failed",
         )
         db.execute("DELETE FROM settings WHERE k GLOB 'request-audit:*'")
         db.executemany(
@@ -691,6 +721,7 @@ def reconcile(authority, db):
                 (max(int(setting(db, name)), int(setting(live, name))) + 1, name),
             )
         audit(db, "local", "restore", 200)
+        check(_live_stamp(authority.root.resolve()) == stamp, 409, "Authority changed during restore")
 
 
 def restore(authority: Store, source: Path, target: Path, *, expected: str | None = None):
