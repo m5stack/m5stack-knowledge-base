@@ -23,6 +23,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 定位 PDF 物理页 | `{"q":"在 SH1107Datasheet.pdf 中哪页能找到 Ordering Information？"}` |
 | 按文件名找 PDF | `{"q":"下载 SIM7020 Series_AT Command Manual_V1.05.pdf 原件"}` |
 | 查通信协议 | `{"q":"根据 Module 4EncoderMotor 的 I2C 控制协议，从机地址是多少？"}` |
+| [查同名指令](#查指令和寄存器) | `{"q":"K118 Set Print Position","limit":1}` |
+| [查随盒配件](#查随盒配件和板上芯片) | `{"q":"Unit 8Servos 随盒的 Grove 线有多长？"}` |
 | 查芯片寄存器 | `{"q":"FT6336U 普通模式 0x02","collections":["component-notes"]}` |
 | 查 UIFlow2 方法 | `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` |
 | 查参数声明 | `{"q":"UIFlow2 ByteButtonUnit.set_led_brightness 的 brightness 取值范围是多少？","retrieval":"local"}` |
@@ -57,6 +59,28 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 查通信协议时可以直接问 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？"}`。在当前 M025-B 的 I2C 协议中，第 71 行表头与第 77 行数据对应。`table_cell.selector` 的第 3 列是 B2 地址 `0x81`，`table_cell` 的第 6 列才是方向默认值 `0（输出）`。`citation.header_line`、`citation.line_start` 和 `citation.column` 都从 1 开始计数。HTTP、MCP 和 `kb query` 保留表头 `table_header` 与完整行 `snippet`，可按文档、修订和原件 ID 回读。只在同一修订里仅有一个匹配行和列时提供选中值。缺少通道、存在多条定义或值未指定时，请补充引脚、寄存器名或地址，不能把空白作零处理。
 
 若同步时启用了[示例导航](UIFLOW-SYNC.md#可选的同主题示例导航)，HTTP 和 MCP 的 `search` 首条 UIFlow2 API 结果可能带有 `results[0].topic_examples`。`scope=topic_only` 仅表示该主题的原始 RST 引用了这些示例，不能据此推断某个方法的用法。`source.commit`、`source.sha256` 与 `items[].rst_line` 标识 RST 依据，和 API 引用行分开核对。当前读者须有该集合的 `files.read` 权限。隐藏路径时仍提供文件名和版本，单次最多四个文件。按 `items[].asset_id` 回读文件详情，核对修订和 `sha256` 后取件。完整路径仅随允许展示路径的检索结果返回。`kb query` 保留身份、文件名、摘要、引用行和版本，省略下载链接及目录。网页点「同主题示例」里的文件名会重新核对版本。缺少导航时仍可按文件名查询。
+
+### 查指令和寄存器
+
+把型号或 SKU 和原文里的名称放在同一个问题里。查表时可以加上“指令”“寄存器”、总线或小节名，方便区分同名功能。HTTP、MCP 都只需调用一次 `search`。查文件时沿用 `mode="files"` 或 `selection="list"`。
+
+| 问题 | 需要核对的原文 |
+|---|---|
+| `K118 Set Print Position` | 同版 UART 协议的 Setting 和 Print 章节写了不同指令。即使只取一条，也要看 `outcome` 和 `clarification` |
+| `K118 的 Print 组里，Set Print Position X mm 为什么和二维码有关？` | 指定章节只限定出处。若带 `check_printer_commands`，仍须核对参数及厂商说明 |
+| `M144 寄存器 LED2_R` | 表头横排多组地址和字段。核对相邻的一组，保留 `table_cell.selector.column` 和 `citation.column` |
+| `U129 的 AT+MQKEEP 心跳间隔能设多少秒？` | 对照设置行的单位、范围和应答。查询行的含义另行核对 |
+| `A133-B 的图像读请求码和回复码分别是什么？` | 在同一小节核对两个码的方向，保留 SKU 后缀 |
+
+把 `citation` 里的 `doc_id`、`asset_id`、`revision` 和 `line_start` 对应传给 `read` 的同名字段及 `line`。需要比对多处说明时，逐处回读。查到控制码只能证明这版资料如何记载，不能据此断言设备实际行为或直接下发命令。
+
+### 查随盒配件和板上芯片
+
+用完整名称问随盒配件，例如 `BugC2 包装里一共配了几个硅胶脚垫？`。只看同一版清单里明确写出的数量或长度。多个套装混排、同一物品重复列出或只有通用线材描述时，需要先确认版本和附件名。
+
+问板上某颗芯片的地址时，同时给出板名、料号和总线，例如 `Module Audio 上 ES8388 的 I2C 地址是多少？`。请检查所引规格行能否同时证明这三项。芯片手册的可选地址需要结合板卡资料才能确定。
+
+英日文产品页支持用中文提问，例如 `K118 英文产品页里的 Printing speed 是多少？`。字段名与其他产品名重合时，可以用引号标出完整字段，如 `Unit 8Servos 日文产品页的「電流取得 IC」写的是什么？`。引用译文时保留复核提示。
 
 ### UIFlow2 方法和译文
 
