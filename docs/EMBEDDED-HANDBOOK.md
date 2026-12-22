@@ -45,6 +45,29 @@ python -m kb.handbook_source --origin "$KB_HANDBOOK_ORIGIN" --output "$ACQUISITI
 python -m ops.handbook_sync inventory > "$INVENTORY"
 ```
 
+### 检查跨库重名、重复和另存版本
+
+用离线工作站核对本次收到的 PDF 和清单中仍可用的手册。每个 `--objects` 指向受控的产品文件目录，文件按 `摘要前两位/完整摘要` 或 `完整摘要` 存放。缺少清单中的可用原件时，先补齐已获授权的副本。无需将 PDF 交给模型。
+
+```sh
+python -m ops.handbook_compare "$ACQUISITION" "$COMPARISON" \
+  --acquisition "$ACQUISITION_SHA256" --inventory "$INVENTORY" \
+  --objects "$PRODUCT_SNAPSHOT/media/objects" \
+  --objects "$PRODUCT_SNAPSHOT/protocol-media/objects" \
+  --objects "$PRODUCT_SNAPSHOT/exceptions/objects"
+```
+
+核对命令返回的两个摘要。把 `review.json` 和 `receipts.json` 留在私有目录。后续使用新的输出目录，追加 `--receipts "$PREVIOUS_RECEIPTS" --receipts-sha256 "$REVIEWED_SHA256"` 可复用已核对的指纹。仍须重新导出当前清单，校验本次采集的每份原件。渲染工具发生变化时重新计算全部指纹。
+
+| 在 `review.json` 中查看 | 如何处理 |
+| --- | --- |
+| `existing_bytes` 和 `shared_bytes` | 现有手册已经包含相同字节，或多个新条目提供同一文件。优先复用原件，保留所有出处。 |
+| `candidates` | 所有页的文本或打印画面逐页匹配。用两个摘要取出 `receipts.json` 中对应的记录，逐份检查文字、标注、封面版次和分发限制。空白文本层也可能相同。 |
+| `unavailable_signals` | 复制或打印权限等原因使某一项无法比较。缺证据时保留待复核。 |
+| `counts.repeated_xref_tail` | 旧库原件末尾重复了文件内的空闲交叉引用记录。离线检查会比对完整文件和去掉重复尾部的内存副本。原始摘要及警告留在指纹中，该记录不能用于另存版本复用审批。 |
+
+比对工具不生成授权决定，也不上传或改动文件。页面重排、局部改字或重新扫描会使逐页匹配失败。即使没有候选，仍需按型号和版次核实。发布时会再次核对目标原件是否可用。
+
 ### 复核手册、插图和正文
 
 1. 核对型号、修订、原件摘要、分发许可及文件自身限制。相同字节优先复用授权目录中的现行原件。多处引用同一摘要时只选一个所有者。未知摘要、换版或无法证明等效的另存版本先停下复核。标题相同不能证明内容等同。

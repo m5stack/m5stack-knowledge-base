@@ -149,3 +149,54 @@ def test_child_timeout_and_environment_do_not_leak_input(tmp_path, monkeypatch):
     monkeypatch.setattr(identity.subprocess, "run", fail)
     with pytest.raises(ValueError, match="inspection failed"):
         inspect(tmp_path / "manual.pdf", export(), timeout=1)
+
+
+def _legacy():
+    raw = export()
+    header, body = raw.split(b"\nxref\n0 ", 1)
+    count, table = body.split(b"\n", 1)
+    new_count = str(int(count) + 300).encode()
+    extra = b"0000000000 65535 f\r\n" * 300
+    table = table.replace(b"trailer\n", extra + b"trailer\n")
+    table = table.replace(b"/Size " + count + b"\n", b"/Size " + new_count + b"\n")
+    return header + b"\nxref\n0 " + new_count + b"\n" + table, extra[1:-8]
+
+
+def test_xref_duplicate_preserves_original_digest_only_for_existing_catalog(tmp_path):
+    base, repeated = _legacy()
+    original = base + b"\r\n" + repeated
+    with pytest.raises(ValueError, match="format or digest"):
+        inspect(tmp_path / "new.pdf", original)
+    doc = inspect(tmp_path / "legacy.pdf", original, catalog=True)
+    assert doc["sha256"] == hashlib.sha256(original).hexdigest()
+    assert doc["size_bytes"] == len(original) and "repeated_xref_tail" in doc["warnings"]
+    assert (tmp_path / "legacy.pdf").read_bytes() == original
+    regular = inspect(tmp_path / "base.pdf", base)
+    pair = identity.compare(doc, regular)
+    assert pair["same_text"] and pair["same_pixels"] and pair["decision"] == "review"
+    with pytest.raises(ValueError, match="Incomplete"):
+        inspect(tmp_path / "incomplete.pdf", original, catalog=True, render=False)
+
+
+def test_xref_duplicate_must_already_exist_and_reparse_identically(tmp_path, monkeypatch):
+    base, repeated = _legacy()
+    for raw in (
+        export() + repeated,
+        base + repeated + b"trailer",
+        base + repeated.replace(b"65535", b"65534", 1),
+        base + b"0" * 5000,
+        base + repeated * 12,
+    ):
+        with pytest.raises(ValueError, match="format or digest"):
+            inspect(tmp_path / "broken.pdf", raw, catalog=True)
+    isolate = identity._isolated
+
+    def different(raw, render, timeout):
+        item = isolate(raw, render, timeout)
+        if raw.endswith(b"%%EOF"):
+            item["pages"][0]["rotation"] += 90
+        return item
+
+    monkeypatch.setattr(identity, "_isolated", different)
+    with pytest.raises(ValueError, match="changed the document"):
+        inspect(tmp_path / "unequal.pdf", base + repeated, catalog=True)

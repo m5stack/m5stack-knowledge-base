@@ -133,7 +133,32 @@ def _inspect(raw, render):
     }
 
 
-def _read(path, sha256):
+def _repeated_xref(raw):
+    """A legacy catalog export can end in a repeated run of free xref entries."""
+    end = raw.rfind(b"%%EOF", max(0, len(raw) - 65536))
+    if end < 0:
+        return None
+    prefix = raw[: end + 5]
+    tail = raw[end + 5 :].lstrip(b"\r\n")
+    trailer = prefix.rfind(b"trailer")
+    start = prefix.rfind(b"\nxref", 0, trailer)
+    if start < 0 or trailer < 0 or len(tail) < 4096:
+        return None
+    # Match the whole suffix, including partially copied first/last lines.
+    # Whitespace, another PDF, arbitrary objects or a second trailer do not qualify.
+    rows = tail.splitlines()
+    if (
+        len(rows) < 3
+        or not b"0000000000 65535 f".endswith(rows[0])
+        or not b"0000000000 65535 f".startswith(rows[-1])
+        or any(row != b"0000000000 65535 f" for row in rows[1:-1])
+        or tail not in prefix[start:trailer]
+    ):
+        return None
+    return prefix
+
+
+def _read(path, sha256, *, catalog=False):
     if not path.is_absolute() or not _HEX.fullmatch(sha256) or path.is_symlink():
         raise ValueError("Expected an absolute regular file and SHA-256")
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
@@ -146,45 +171,54 @@ def _read(path, sha256):
         len(raw) != info.st_size
         or _sha(raw) != sha256
         or not raw.startswith((b"%PDF-", b"\xef\xbb\xbf%PDF-"))
-        or b"%%EOF" not in raw[-4096:]
+        or (b"%%EOF" not in raw[-4096:] and not (catalog and _repeated_xref(raw)))
     ):
         raise ValueError("PDF format or digest mismatch")
     return raw
 
 
-def fingerprint(path: Path, sha256: str, *, render=True, timeout=180) -> dict:
+def fingerprint(path: Path, sha256: str, *, render=True, timeout=180, catalog=False) -> dict:
     """Inspect exactly the pinned bytes. Requires the offline development environment.
 
     No network, credentials or document paths are passed to the parser.
     Reject failures for review instead of issuing an incomplete receipt.
     """
-    if type(render) is not bool or not 0 < timeout <= 600:
+    if type(render) is not bool or type(catalog) is not bool or not 0 < timeout <= 600:
         raise ValueError("Invalid fingerprint options")
     with _WORKERS:
-        raw = _read(Path(path), sha256)
-        child = [
-            sys.executable,
-            "-I",
-            "-B",
-            str(Path(__file__).resolve()),
-            "print" if render else "text",
-        ]
-        try:
-            result = subprocess.run(
-                child,
-                input=raw,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                env={"PATH": os.defpath},
-                check=True,
-                timeout=timeout,
-            )
-            record = json.loads(result.stdout)
-        except (subprocess.SubprocessError, ValueError) as exc:
-            raise ValueError("PDF inspection failed") from exc
-    if record["sha256"] != sha256 or record["size_bytes"] != len(raw):
-        raise ValueError("PDF changed during inspection")
+        raw = _read(Path(path), sha256, catalog=catalog)
+        record = _isolated(raw, render, timeout)
+        if b"%%EOF" not in raw[-4096:]:
+            # Existing, approved files only. Neither the input nor the receipt
+            # is replaced by the shorter stream. Never allow automatic reuse.
+            prefix = _repeated_xref(raw)
+            if not (prefix and render and record["copyable"] and record["printable"]):
+                raise ValueError("Incomplete repeated xref proof")
+            other = _isolated(prefix, render, timeout)
+            if any(record[k] != other[k] for k in record if k not in {"sha256", "size_bytes"}):
+                raise ValueError("Repeated xref changed the document")
+            record["warnings"] = sorted([*record["warnings"], "repeated_xref_tail"])
     return {**record, "evidence_sha256": _seal(record)}
+
+
+def _isolated(raw, render, timeout):
+    child = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "print" if render else "text"]
+    try:
+        result = subprocess.run(
+            child,
+            input=raw,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={"PATH": os.defpath},
+            check=True,
+            timeout=timeout,
+        )
+        record = json.loads(result.stdout)
+    except (subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError("PDF inspection failed") from exc
+    if record["sha256"] != _sha(raw) or record["size_bytes"] != len(raw):
+        raise ValueError("PDF changed during inspection")
+    return record
 
 
 def _checked(record):
