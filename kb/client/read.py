@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 
+from . import handbook
 from .fetch_original import (
     ID,
     SHA,
@@ -133,6 +134,8 @@ def parse(argv):
             cite, target, selection, primary = from_query(index, file=file_index is not None, sku=sku)
             args.doc_id, args.asset_id = cite["doc_id"], cite["asset_id"]
             args.revision, args.line = cite["revision"], cite["line_start"]
+            if cite.get("collection") == handbook.COLLECTION:
+                args.handbook_pin = handbook.pin(guide_fields(cite))
             if args.page_image is not None:
                 if (
                     file_index is not None
@@ -204,7 +207,8 @@ def request(http, args):
     body = {
         k: v
         for k, v in vars(args).items()
-        if v is not None and k not in ("mcp", "source", "lan_readonly", "page_image", "page_pin")
+        if v is not None
+        and k not in ("mcp", "source", "lan_readonly", "page_image", "page_pin", "handbook_pin")
     }
     source = getattr(args, "source", None)
     if source:
@@ -284,6 +288,8 @@ def request(http, args):
         "next_offset": following,
         "total": total,
     }
+    if hasattr(args, "handbook_pin") and handbook.pin(result["citation"]) != args.handbook_pin:
+        raise Failure("identity_mismatch")
     if source:
         result["source_for"] = target
         if selection:

@@ -340,7 +340,10 @@ def _method_notices(row):
 def guide_fields(row):
     """Validate a manual link as metadata only. Never fetch it or forward credentials."""
     from ..center import GUIDES, INTERNAL, LANGUAGE_NOTICES, LANGUAGES, portal_url, source_url
+    from . import handbook
 
+    if row.get("collection") == handbook.COLLECTION or "handbook" in row:
+        return handbook.fields(row)
     if "method_notices" in row:
         return _method_notices(row)
     if row.get("collection") == "products-docs" and "guide_notice" in row:

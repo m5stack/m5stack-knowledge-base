@@ -15,6 +15,7 @@ import sys
 import httpx
 
 from .. import parsers
+from . import handbook
 from .fetch_original import (
     ID,
     SHA,
@@ -45,7 +46,9 @@ def filters(text):
 def parse(argv):
     parser = Parser(description=__doc__, allow_abbrev=False, prog="kb query")
     lan_option(parser)
-    parser.add_argument("question", help="Question for search or facts")
+    parser.add_argument(
+        "question", nargs="?", default="", help="Question, optional with handbook filters"
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--facts", action="store_true", help="Request structured facts")
     mode.add_argument("--related", action="store_true", help="Review passages from one product page")
@@ -57,18 +60,41 @@ def parse(argv):
     )
     parser.add_argument("--collection", action="append", help="Content collection, repeatable")
     parser.add_argument("--filters", type=filters, default={}, metavar="JSON")
+    parser.add_argument("--criteria", action="store_true", help="Only embedded handbook test criteria")
+    parser.add_argument(
+        "--criteria-status",
+        choices=handbook.STATUSES,
+        help="Filter by category review status. No individual test result is implied.",
+    )
+    priority = parser.add_mutually_exclusive_group()
+    priority.add_argument(
+        "--important", action="store_true", default=None, help="Only high-priority test criteria"
+    )
+    priority.add_argument(
+        "--no-important", action="store_false", dest="important", help="Only other test criteria"
+    )
     parser.add_argument("--files", metavar="QUESTION", help="Separate file question, no download")
     parser.add_argument("--file-collection", action="append", help="File collection, repeatable")
     parser.add_argument("--file-filters", type=filters, metavar="JSON")
     parser.add_argument("--limit", type=int, default=5, help="Results per branch, 1–100 (default 5)")
     args = parser.parse_args(argv)
+    criteria = {"status": args.criteria_status, "important": args.important}
+    criteria = {k: v for k, v in criteria.items() if v is not None}
+    args.criteria = criteria if args.criteria or criteria else None
+    browse = (
+        args.collection == [handbook.COLLECTION] and args.filters and not (args.facts or args.related)
+    )
     if (
-        not args.question.strip()
+        (not args.question.strip() and args.criteria is None and not browse)
         or not 1 <= args.limit <= 100
         or (args.files is not None and not args.files.strip())
         or (args.files is None and (args.file_collection or args.file_filters is not None))
     ):
         parser.error("Invalid question, limit or filters")
+    if args.criteria is not None:
+        if args.facts or args.related or args.collection not in (None, [handbook.COLLECTION]):
+            parser.error("Criteria require the embedded handbook")
+        args.collection = [handbook.COLLECTION]
     return args
 
 
@@ -213,6 +239,18 @@ def evidence(row):
         location[key] = cite[key]
     if location["line_start"] > location["line_end"]:
         raise Failure("invalid_response")
+    if "handbook" in location:
+        details = location["handbook"]
+        if "score" in row:
+            item["score"] = numeric(row["score"], maximum=1e9)
+        if item["type"] != "passage" or (
+            location["role"] == "test"
+            and (
+                "test_id" not in details
+                or location["line_end"] != location["line_start"] + 2 + int(details["important"])
+            )
+        ):
+            raise Failure("invalid_response")
     if "page" in location and "sha256" in cite:
         if not isinstance(cite["sha256"], str) or not SHA.fullmatch(cite["sha256"]):
             raise Failure("invalid_response")
@@ -348,6 +386,8 @@ def content(http, args):
         query["mode"] = "search"
     if args.collection:
         query["collections"] = args.collection
+    if args.criteria is not None:
+        query["criteria"] = args.criteria
     if args.mcp:
         body = metadata(http, True, mode, query)
     else:
@@ -390,6 +430,23 @@ def content(http, args):
         result["retrieval"] = routing(body["retrieval"])
         if args.retrieval and result["retrieval"]["requested"] != args.retrieval:
             raise Failure("invalid_response")
+    route = result.get("retrieval", {})
+    if route.get("reason") == "handbook":
+        if route["route"] != "local" or route["embedding"] or route["judge"] or "files" in body:
+            raise Failure("invalid_response")
+        for row in result["results"]:
+            info = row["citation"].get("handbook")
+            if (body["outcome"] != "found" or row["citation"].get("review_required")) and not row.get(
+                "review_required"
+            ):
+                raise Failure("invalid_response")
+            if not info or (
+                args.criteria is not None
+                and ("test_id" not in info or any(info[k] != v for k, v in args.criteria.items()))
+            ):
+                raise Failure("invalid_response")
+    elif args.criteria is not None or any("handbook" in r["citation"] for r in result["results"]):
+        raise Failure("invalid_response")
     if "identification" in body:
         rows = [evidence(row) for row in body["identification"]]
         if len(rows) != 1 or rows[0].get("review_required") is not True:
@@ -420,10 +477,10 @@ def content(http, args):
         result["related"] = True
     elif body.get("related"):
         raise Failure("invalid_response")
-    if (
-        body["outcome"] == "insufficient_evidence"
-        and result.get("retrieval", {}).get("reason") == "product_page"
-    ):
+    if body["outcome"] == "insufficient_evidence" and route.get("reason") in {
+        "product_page",
+        "handbook",
+    }:
         result.update(strings(body, ("clarification",)))
     if body["outcome"] == "ambiguous" and result.get("retrieval", {}).get("reason") != "files":
         result.update(strings(body, ("clarification",)))

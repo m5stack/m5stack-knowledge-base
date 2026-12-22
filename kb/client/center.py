@@ -8,6 +8,7 @@ from datetime import datetime
 
 import httpx
 
+from . import handbook
 from .fetch_original import (
     Failure,
     Parser,
@@ -76,19 +77,23 @@ def directory(data, collection="docs-center"):
         ):
             raise Failure("invalid_response")
         result["facets"][k] = bucket
+    if collection == handbook.COLLECTION:
+        result["criteria"] = handbook.counts(data.get("criteria"))
     return result
 
 
 def main(argv=None):
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser = Parser(description=__doc__, allow_abbrev=False, prog="kb center")
     parser.add_argument("--mcp", action="store_true", help="Use MCP for the selected directory")
     sources = parser.add_mutually_exclusive_group()
-    sources.add_argument(
-        "--internal", action="store_true", help="Inspect internal services and tutorials"
-    )
-    sources.add_argument(
-        "--languages", action="store_true", help="Inspect English and Japanese product pages"
-    )
+    for option, collection, help_text in (
+        ("--internal", "internal-docs", "Inspect internal services and tutorials"),
+        ("--languages", "product-languages", "Inspect English and Japanese product pages"),
+        ("--handbook", handbook.COLLECTION, "Inspect embedded documentation and test review counts"),
+    ):
+        sources.add_argument(
+            option, action="store_const", dest="collection", const=collection, help=help_text
+        )
     lan_option(parser)
     args = parser.parse_args(argv)
     try:
@@ -99,15 +104,14 @@ def main(argv=None):
         with http as connection:
             if args.lan_readonly:
                 verify_reader(connection)
-            if args.internal or args.languages:
-                selected = "internal-docs" if args.internal else "product-languages"
-                query = {"mode": "catalog", "collections": [selected]}
+            if args.collection:
+                query = {"mode": "catalog", "collections": [args.collection]}
                 raw = (
                     metadata(connection, True, "search", query)
                     if args.mcp
                     else checked(connection.post("/api/v1/search", json=query)).json()
                 )
-                result = directory(raw["catalog"], selected)
+                result = directory(raw["catalog"], args.collection)
             else:
                 raw = (
                     metadata(connection, True, "docs_center", {})
