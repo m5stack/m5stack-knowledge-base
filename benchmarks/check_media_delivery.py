@@ -40,9 +40,13 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import zlib
 from collections import Counter, defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -638,8 +642,14 @@ class Pace:
         self.requests = 0
         self.progress = progress
         self.phase = "authorization"
+        self.lock = threading.Lock()
 
     def __call__(self, request):
+        # All HTTP and MCP starts share one clock. Never accumulate catch-up credit.
+        with self.lock:
+            self._start()
+
+    def _start(self):
         while (delay := self.next - time.monotonic()) > 0:
             time.sleep(delay)
         now = time.monotonic()
@@ -1386,7 +1396,58 @@ def sample(rows):
     return selected
 
 
-def read_pages(reader, bundle, row, all_pages):
+class Checks:
+    """Bound pending tasks and isolate counters and failure context per independent check."""
+
+    def __init__(self, reader, workers):
+        require(type(workers) is int and 1 <= workers <= 6, "invalid_workers")
+        self.reader = reader
+        self.workers = workers
+        self.pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
+
+    def close(self):
+        if self.pool:
+            self.pool.shutdown(wait=True)
+
+    def each(self, items, check):
+        reader = self.reader
+        if not self.pool:
+            for item in items:
+                check(reader, item)
+            return
+        pending = {}
+
+        def finish():
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in tuple(pending):
+                if future not in done:
+                    continue
+                local = pending.pop(future)
+                reader.counts.update(local.counts)
+                if future.exception() is not None:
+                    reader.context = local.context
+                    future.result()
+
+        try:
+            for item in items:
+                local = Reader(reader.http, reader.pace)
+                local.context = reader.context.copy()
+                local.generation = reader.generation
+                pending[self.pool.submit(check, local, item)] = local
+                if len(pending) == self.workers:
+                    finish()
+            while pending:
+                finish()
+        finally:
+            # On the first error stop scheduling, account for already-started
+            # requests and let the original exception reach the report.
+            if pending:
+                wait(pending)
+                for local in pending.values():
+                    reader.counts.update(local.counts)
+
+
+def read_pages(reader, bundle, row, all_pages, *, checks=None):
     media = row["media"]
     if media["method"] in {"restricted", "empty"}:
         reader.counts[media["method"] + "_pdfs_skipped"] += 1
@@ -1402,16 +1463,29 @@ def read_pages(reader, bundle, row, all_pages):
             selected.add(first)
     reader.counts["readable_pdfs"] += 1
     reader.counts["readable_binding_pages"] += len(pages)
-    line, start = 1, 0
-    for n, text in enumerate(pages, 1):
-        if all_pages or n in selected:
-            reader.context["page"] = n
-            reader.read(row, text, page=n, start=start, line=line, total=total)
-        line += text.count("\n") + 1
-        start += len(text) + 1
+
+    def ranges():
+        line, start = 1, 0
+        for n, text in enumerate(pages, 1):
+            if all_pages or n in selected:
+                yield n, text, start, line
+            line += text.count("\n") + 1
+            start += len(text) + 1
+
+    def page(local, item):
+        n, text, start, line = item
+        local.context["page"] = n
+        local.read(row, text, page=n, start=start, line=line, total=total)
+
+    (checks or Checks(reader, 1)).each(ranges(), page)
 
 
-def run(reader, bundle, *, originals="sample", pdf_pages="sample"):
+def run(reader, bundle, *, originals="sample", pdf_pages="sample", workers=1):
+    with closing(Checks(reader, workers)) as checks:
+        _run(reader, bundle, originals, pdf_pages, checks)
+
+
+def _run(reader, bundle, originals, pdf_pages, checks):
     rows = reader.catalog()
     reconcile(reader, bundle, rows)
     rows = [r for r in rows if r["availability"] == "available"]
@@ -1419,23 +1493,37 @@ def run(reader, bundle, *, originals="sample", pdf_pages="sample"):
     reader.counts["current_files"] = len(rows)
     reader.counts["selected_originals"] = len(selected)
     checked_pdfs = set()
-    for row in rows:
-        reader.context = {
-            "binding_sha256": digest(canonical([row["collection"], row["path"], row["sha256"]]))
-        }
-        reader.pace.phase = "originals/" + row["collection"]
+
+    def binding(row):
+        return {"binding_sha256": digest(canonical([row["collection"], row["path"], row["sha256"]]))}
+
+    def original(local, row):
+        local.context = binding(row)
         if row["asset_id"] in selected:
-            reader.original(row)
+            local.original(row)
             if row["sha256"] in bundle.localized:
-                reader.counts["language_originals"] += 1
+                local.counts["language_originals"] += 1
         if row["collection"] in (PRODUCTS, PROTOCOLS):
-            reader.read(row, bundle.texts[row["sha256"]])
-        elif row["collection"] != IMAGES:
-            reader.pace.phase = "pdf_pages/" + row["collection"]
+            local.read(row, bundle.texts[row["sha256"]])
+
+    for collection, group in groupby(rows, key=lambda row: row["collection"]):
+        reader.pace.phase = "originals/" + collection
+        if collection in (PRODUCTS, PROTOCOLS, IMAGES):
+            checks.each(group, original)
+            continue
+        if checks.workers > 1:
+            group = list(group)
+            checks.each((r for r in group if r["asset_id"] in selected), original)
+        for row in group:
+            reader.context = binding(row)
+            if checks.workers == 1:
+                reader.pace.phase = "originals/" + collection
+                original(reader, row)
+            reader.pace.phase = "pdf_pages/" + collection
             full = pdf_pages == "all" or (pdf_pages == "unique" and row["sha256"] not in checked_pdfs)
             localized = row["sha256"] in bundle.localized
             before = reader.counts["pdf_pages"]
-            read_pages(reader, bundle, row, full or localized)
+            read_pages(reader, bundle, row, full or localized, checks=checks)
             if localized:
                 reader.counts["language_pdf_pages"] += reader.counts["pdf_pages"] - before
             checked_pdfs.add(row["sha256"])
@@ -1487,6 +1575,13 @@ def main():
         "--qps", type=int, default=65, help="Maximum aggregate request starts per second, 1 to 74"
     )
     parser.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 7),
+        default=1,
+        help="Concurrent checks sharing the same aggregate --qps limit",
+    )
+    parser.add_argument(
         "--progress",
         action="store_true",
         help="Print phase and request totals to stderr every 30 seconds",
@@ -1526,7 +1621,13 @@ def main():
                 reader = Reader(http, pace)
                 if args.lan_readonly:
                     verify_reader(http)
-                run(reader, bundle, originals=args.originals, pdf_pages=args.pdf_pages)
+                run(
+                    reader,
+                    bundle,
+                    originals=args.originals,
+                    pdf_pages=args.pdf_pages,
+                    workers=args.workers,
+                )
         report["passed"] = True
     except Mismatch as exc:
         report["error"] = str(exc)

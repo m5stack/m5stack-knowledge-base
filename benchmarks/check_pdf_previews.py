@@ -12,6 +12,8 @@ import argparse
 import json
 import os
 import time
+from contextlib import closing
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -19,6 +21,7 @@ import httpx
 from benchmarks.check_media_delivery import (
     FILES,
     PDFS,
+    Checks,
     Failure,
     Mismatch,
     Pace,
@@ -104,16 +107,36 @@ def reject(reader, row, status, **override):
     )
 
 
-def verify(reader, docs, *, all_bindings=False, sample=False):
+def detail(reader, row):
+    reader.context = {"asset_hash": digest(row["asset_id"].encode())}
+    require(canonical(reader.detail(row["asset_id"])) == canonical(row), "detail_mismatch")
+
+
+def verify_frame(reader, number, *, row, pages, unique):
+    frame(reader, row, pages[number - 1], number, len(pages))
+    if unique:
+        reader.counts["unique_physical_pages"] += 1
+        reader.counts["unique_bytes"] += pages[number - 1]["size_bytes"]
+
+
+def verify(reader, docs, *, all_bindings=False, sample=False, workers=1):
+    with closing(Checks(reader, workers)) as checks:
+        _verify(reader, docs, checks, all_bindings, sample)
+
+
+def _verify(reader, docs, checks, all_bindings, sample):
     seen = set()
     rows = reader.catalog()
     reader.pace.phase = "pdf_preview"
+    if checks.workers > 1:
+        checks.each((r for r in rows if r.get("ext") == "pdf"), detail)
     for row in rows:
         if row.get("ext") != "pdf":
             require("pdf_preview" not in row, "non_pdf_preview")
             continue
         reader.context = {"asset_hash": digest(row["asset_id"].encode())}
-        require(canonical(reader.detail(row["asset_id"])) == canonical(row), "detail_mismatch")
+        if checks.workers == 1:
+            detail(reader, row)
         media = row.get("media") or {}
         if (
             row["availability"] != "available"
@@ -147,11 +170,7 @@ def verify(reader, docs, *, all_bindings=False, sample=False):
             selected = sorted({1, (n + 1) // 2, n}) if sample else range(1, n + 1)
         else:
             selected = (1,)
-        for number in selected:
-            frame(reader, row, pages[number - 1], number, n)
-            if key not in seen:
-                reader.counts["unique_physical_pages"] += 1
-                reader.counts["unique_bytes"] += pages[number - 1]["size_bytes"]
+        checks.each(selected, partial(verify_frame, row=row, pages=pages, unique=key not in seen))
         reader.counts["eligible_bindings"] += 1
         seen.add(key)
     require(seen == set(docs), "orphaned_preview")
@@ -171,6 +190,13 @@ def main():
     mode.add_argument("--all-bindings", action="store_true")
     mode.add_argument("--sample", action="store_true", help="First, middle and last page per original")
     parser.add_argument("--qps", type=int, default=45)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 7),
+        default=1,
+        help="Concurrent checks sharing the same aggregate --qps limit",
+    )
     parser.add_argument("--progress", action="store_true")
     args = parser.parse_args()
     started = time.monotonic()
@@ -185,7 +211,9 @@ def main():
             reader = Reader(http, pace)
             if args.lan_readonly:
                 verify_reader(http)
-            verify(reader, docs, all_bindings=args.all_bindings, sample=args.sample)
+            verify(
+                reader, docs, all_bindings=args.all_bindings, sample=args.sample, workers=args.workers
+            )
             report["passed"] = True
     except Mismatch as exc:
         report["error"] = str(exc)
