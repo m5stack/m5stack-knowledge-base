@@ -7,7 +7,7 @@ import re
 import threading
 from dataclasses import dataclass
 
-from . import center_search, knowledge
+from . import center_search, knowledge, pdf_query
 from .parsers_facts import fold
 from .portal_index import Hit, Postings
 
@@ -489,22 +489,79 @@ _SEARCH = re.compile(r"\bsearch\b", re.ASCII)
 _READ = re.compile(r"\bread\b", re.ASCII)
 _READBACK = re.compile(r"回读\s*([\u3400-\u9fff]{0,12}?(?:附件|原文))(?:的?原文)?$")
 _FIELD_HELP = re.compile(
-    r"(?:请问\s*)?(?:(?:返回的?\s*)?(?:字段\s*)?@\s*(?:的\s*)?"
-    r"(?:是什么意思|什么意思|表示什么|含义(?:是什么)?|怎么用|如何用)|什么是\s*@|what does @ mean)[?。]?"
+    r"(?:请问\s*)?(?:(?:mcp|agent|search|知识库)\s*的?\s*)?(?:(?:返回的?\s*)?(?:字段\s*)?@\s*"
+    r"(?:(?:与|和|、|以及|and)\s*@\s*(?:分别)?)?(?:的\s*)?"
+    r"(?:是什么意思|什么意思|是什么|表示什么|含义(?:是什么)?|怎么用|如何用|有什么区别|区别)|"
+    r"什么是\s*@|what does @ mean|what do @ and @ mean)[?。]?"
 )
+_OPTION = re.compile(r"(?<![\w.-])--[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\w.-])", re.ASCII | re.IGNORECASE)
+_CLI = re.compile(r"\bkb\s+([a-z]+)\b", re.ASCII)
+_VIEW = re.compile(r"引用页(?!面)|(?<!还)原页(?!面)|(?<!网)页图(?!片|标)|本页预览")
+_READER_CONTEXT = re.compile(r"\b(?:pdf|ocr|mcp|agents?|search)\b", re.ASCII)
+_VIEW_HELP = re.compile(
+    r"怎样|怎么|如何|为什么|为何|哪里|在哪|用法|帮助|权限|找不到|看不到|没有|无法|"
+    r"\b(?:how|why|permissions?|usage)\b",
+    re.ASCII,
+)
+_DIAGNOSTIC = re.compile(
+    r"[a-z]+(?: [a-z]+){1,6},\s*(?:retry|repeat|refresh|reload|reconnect|try)(?: [a-z]+){0,5}"
+)
+_ABSENT = re.compile(
+    r"(?:没有|找不到|看不到|无法|不显示|未显示)\s*[「“]*([\u3400-\u9fff]{2,10}?)"
+    r"(?:的?(?:按钮|选项|菜单|入口)|[」”]|$)"
+)
+
+
+def _options(text):
+    """Bind a switch to its own command, including a continued line in a pipeline."""
+    if "--" not in text:
+        return frozenset()
+    terms = set()
+    for clause in re.split(r"[|;&\n]", text.replace("\\\n", " ")):
+        flags = _OPTION.findall(clause)
+        terms.update(flags)
+        if flags and (command := _CLI.search(clause)):
+            terms.update(f"{command[1]} {flag}" for flag in flags)
+    return frozenset(terms)
 
 
 def guide_request(q):
     """Return the evidence to require before preferring an authorized guide."""
     # Keep the spelling and case of response fields. Do not promote arbitrary
     # register constants, API calls or a partial identifier to a service name.
-    if field := _FIELD.search(q):
-        prompt = q[: field.start()] + "@" + q[field.end() :]
-        if _FIELD_HELP.fullmatch(fold(prompt).replace("`", "")):
-            return field[0]
+    if "@" not in q and (fields := _FIELD.findall(q)):
+        prompt = " ".join(fold(_FIELD.sub("@", q)).replace("`", "").split())
+        if _FIELD_HELP.fullmatch(prompt):
+            if len(fields) == 1:
+                return fields[0]
+            # Two named tools can be compared in any staff manual.
+            # Preserve the existing paired code-span check for that form.
+            if not _TOOL_PAIR.fullmatch(fold(q)) and (
+                any("_" in name for name in fields) or "字段" in prompt
+            ):
+                return "fields"
     text = fold(q).rstrip(" ?。!呢")
-    method = _METHOD.search(text)
-    if not method or _DELIVERY.search(text):
+    if _DELIVERY.search(text):
+        return None
+    if _DIAGNOSTIC.fullmatch(text.strip("`.")):
+        return "diagnostic"
+    if _VIEW_HELP.search(text) and not (pdf_query.LOCATION.search(text) or pdf_query.PAGE.search(text)):
+        if _OPTION.search(q) and (
+            _CLI.search(text)
+            or _LIBRARY.search(text)
+            or _READER.search(text)
+            or not re.search("[a-z0-9]", _NOISE.sub("", _OPTION.sub("", text)))
+        ):
+            return "option"
+        if (
+            _VIEW.search(text)
+            and not (_HARDWARE.search(text) or _ART.search(text))
+            and not re.search(
+                r"下载|取回|原件|[a-z0-9]", _READER_CONTEXT.sub("", _LIBRARY.sub("", text))
+            )
+        ):
+            return "viewer"
+    if not (method := _METHOD.search(text)):
         return None
     if _SEARCH.search(text) and _READBACK.search(text):
         return "readback"
@@ -532,6 +589,20 @@ def _guide_matches(request, asset, row, text):
     if not row or not any(_LIBRARY.search(fold(asset.get(key))) for key in ("title", "family")):
         return False
     passage = row["heading"] + " " + row["snippet"]
+    if request in {"fields", "option", "diagnostic", "viewer"} and _HEADING.fullmatch(row["snippet"]):
+        return False
+    if request == "fields":
+        return set(_FIELD.findall(text)) <= set(_FIELD.findall(row["snippet"]))
+    if request == "option":
+        # A CLI switch can have the same words as a file or a different
+        # switch. Keep the exact spelling and any explicit subcommand.
+        return _options(text) <= _options(row["snippet"])
+    if request == "diagnostic":
+        # The Markdown parser removes inline code delimiters.
+        message = text.rstrip(" ?。!呢").strip("`.")
+        return bool(re.search(rf"\b{re.escape(message)}\b(?! [a-z])", fold(row["snippet"]), re.ASCII))
+    if request == "viewer":
+        return set(_VIEW.findall(text)) <= set(_VIEW.findall(row["snippet"]))
     if request == "readback":
         # A hit on 'attachment' is not a procedure. Require the requested
         # object and a real read step in the same section of the guide.
@@ -704,6 +775,8 @@ class _Query:
             self.tool, self.compare = pair[2], pair[4]
         self.measurement = _measurement(self.raw)
         self.phrase = _phrase(q)
+        self.absent = m[1] if (m := _ABSENT.search(self.raw.rstrip("?。!"))) else ""
+        self.options = _options(q) if _VIEW_HELP.search(self.raw) else frozenset()
         text = _NOISE.sub(" ", _LOCAL.sub(" ", self.raw))
         self.directory = self.raw == "文档中心" or bool(
             _LOCAL.search(self.raw)
@@ -1049,6 +1122,15 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
         return True
     if query.library and not query.names:
         return True
+    # Unsupported switches in an explicit library command should produce
+    # no guide evidence, not a second lookup of "pdf" across device files.
+    if (
+        passages
+        and query.options
+        and (query.library or _CLI.search(query.raw) and any("知识库" in p.title for p in query.pages))
+        and guide_request(q) == "option"
+    ):
+        return True
     if _SCORING.search(query.raw) and any("知识库" in p.title for p in query.pages):
         return True
     if (
@@ -1346,6 +1428,8 @@ class _Hints:
     links: bool
     section_fields: frozenset[str]
     restrictions: tuple[frozenset[str], ...]
+    absent: tuple[str, ...]
+    options: frozenset[str]
 
 
 def _section_excerpt(db, asset, row, paragraphs):
@@ -1391,7 +1475,7 @@ def _rank(db, query):
     introductions = {}
     sections = {}
     for sid, page in scope.items():
-        if not (query.measurement or query.quantity or query.literal_fields) and (
+        if not (query.measurement or query.quantity or query.literal_fields or query.options) and (
             score := query.score(page, passage=True)
         ):
             best[sid] = score
@@ -1439,6 +1523,8 @@ def _rank(db, query):
                 bool(_LINKS.fullmatch(row["snippet"])),
                 section_fields,
                 restrictions,
+                tuple(_ABSENT.findall(row["snippet"])),
+                _options(row["snippet"]),
             ),
         )
 
@@ -1464,6 +1550,8 @@ def _rank(db, query):
             weight = row["score"]
         page = scope[sid]
         if query.words.isdisjoint(heading) and query.words.isdisjoint(body):
+            continue
+        if not query.options <= hints.options:
             continue
         if query.literal_fields:
             # A section can declare the exact tool for the steps below it.
@@ -1494,6 +1582,10 @@ def _rank(db, query):
             continue
         if query.visitor and hints.guest and "密钥" in body and "密钥" in query.words:
             score = (*score[:1], score[1] + hints.guest, *score[2:])
+        # The normal walkthrough also mentions the button. Prefer the
+        # troubleshooting step that describes that very control as absent.
+        if query.absent in hints.absent:
+            score = (*score[:1], score[1] + 3, *score[2:])
         # Select an excerpt independently from the document score. Prefer
         # the named field, the circumstance under which a fault occurred, or
         # the requested verification step over an introductory overview.
@@ -1572,10 +1664,18 @@ def search(
     """One original, revision-bound excerpt per page, with no path or URL enrichment."""
     if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(q, str) or len(q) > 2048:
         raise ValueError("Invalid question or limit")
-    if instruction and _FIELD.fullmatch(instruction):
+    request = instruction or guide_request(q)
+    if request in {"readback", "diagnostic", "fields"}:
+        instruction = request
+    # Explicit staff scope skips the automatic probe. Keep literal field
+    # matching there, without hiding other services' verified tool names.
+    field = bool(request and _FIELD.fullmatch(request) and (instruction or not tool_name(q)))
+    if field or request == "fields":
         # A literal field can also look like a tool name. It need not be a
         # standalone code span: the guide may show it with an example value.
-        query = _Query(assets, instruction, index)
+        # A named client can document the field separately from the UI.
+        literals = [*_READER.findall(fold(q)), *_FIELD.findall(q)]
+        query = _Query(assets, " ".join(literals), index)
         query.tool = None
     else:
         query = _Query(assets, q, index)
@@ -1589,12 +1689,18 @@ def search(
             ranked = examined.pop((query.raw, tuple(p.asset["asset_id"] for p in query.pages)), None)
         if ranked is None:
             ranked = _rank(db, query) if query.pages and query.words else []
-    # A single authorized collection or an explicit staff lookup can skip
-    # the automatic guide probe. Keep the same evidence requirement there.
-    if not instruction and "回读" in q and guide_request(q) == "readback":
-        instruction = "readback"
     if instruction:
         ranked = [(a, row) for a, row in ranked if _guide_matches(instruction, a, row, query.raw)]
+    if field and not re.search(r"(?:怎么|如何)用", q):
+        # A troubleshooting checklist can mention the field without
+        # defining it. Prefer the passage that explains its value.
+        definition = re.compile(
+            rf"\b{re.escape(request)}\b(?:=[\w.-]+)?\s*(?:表示|说明|代表|意味着|是(?!否)|means\b|is\b)",
+            re.ASCII,
+        )
+        ranked.sort(
+            key=lambda item: bool(item[1] and definition.search(item[1]["snippet"])), reverse=True
+        )
     results = []
     for asset, row in ranked:
         row = row or center_search._introduction(db, asset)

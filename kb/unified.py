@@ -122,7 +122,11 @@ def _implicit_file(store, db, user, scope, body):
     # A download guide describes how to obtain something. Returning its
     # Markdown file as the requested deliverable would be misleading.
     if not scope and center.INTERNAL in user.allowed("search"):
-        if not (body.filters or body.include_history) and portal.guide_request(q) == "selection":
+        if not (body.filters or body.include_history) and portal.guide_request(q) in {
+            "selection",
+            "viewer",
+            "option",
+        }:
             return False
         if portal.tool_name(q):
             # A real tool can have "firmware" or "pdf" in its name. Check
