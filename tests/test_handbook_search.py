@@ -163,11 +163,41 @@ def test_explicit_criterion_heading_cannot_be_replaced_by_a_sibling(corpus, q, c
     assert not result["results"]
 
 
-def test_negative_priority_filters_the_same_point(corpus):
+@pytest.mark.parametrize(
+    "q",
+    ["NimbusA 不要重点项", "去掉重点项，只查 NimbusA", "NimbusA 过滤掉重点测试", "NimbusA 剔除重点项"],
+)
+def test_negative_priority_filters_the_same_point(corpus, q):
     store, db, _ = corpus
-    result = ask(store, db, identity(db, [H]), q="NimbusA 不要重点项", criteria={})
+    result = ask(store, db, identity(db, [H]), q=q, criteria={})
     assert result["outcome"] == "found"
     assert [row["heading"] for row in result["results"]] == ["低亮支路"]
+
+
+def test_priority_exclusion_never_relaxes_an_explicit_priority_request(corpus):
+    store, db, _ = corpus
+    for q in ("去掉重点项，NimbusA", "NimbusA 重点测试但不要重点项"):
+        result = ask(store, db, identity(db, [H]), q=q, criteria={"important": True})
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
+@pytest.mark.parametrize("q", ["Nebula93 控制接口是什么", "Nebula93 属于哪类方案", "Nebula93 bus type"])
+def test_interface_uses_an_exact_visible_handbook_component(corpus, q):
+    store, db, ids = corpus
+    result = ask(store, db, identity(db, [P, H]), q=q, retrieval="local")
+    assert result["outcome"] == "found"
+    assert result["results"][0]["citation"]["asset_id"] == ids["chip"]["asset_id"]
+    for scope, question in (([P], q), ([P, H], q.replace("93", "93Z"))):
+        other = ask(store, db, identity(db, scope), q=question, retrieval="local")
+        assert all(r["citation"]["collection"] != H for r in other["results"])
+
+
+@pytest.mark.parametrize("q", ["有没有 NimbusA 的检测报告", "嵌软手册里办公租赁的公司规定"])
+def test_test_criteria_alone_do_not_prove_actual_results_or_unrelated_company_rules(corpus, q):
+    store, db, _ = corpus
+    result = ask(store, db, identity(db, [H]), collections=[H], q=q)
+    assert result["outcome"] in {"insufficient_evidence", "not_found"}
+    assert not result["results"]
 
 
 @pytest.mark.parametrize("name,q", [("procedure", "NimbusA launch guide"), ("chip", "Nebula93")])

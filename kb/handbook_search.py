@@ -21,10 +21,13 @@ from .handbook_terms import contains, norm, tokens
 from .originals import verify_index_source
 
 _EXCLUDE = re.compile(
-    r"(?:[，,。；;、\s]*)(?:排除|不包括|不包含|不需要|不要|不看|不查|不是|而非|except\b|excluding\b|but not\b)",
+    r"(?:[，,。；;、\s]*)(?:排除|去掉|剔除|过滤掉|不包括|不包含|不需要|不要|不看|不查|不是|而非|except\b|excluding\b|but not\b)",
     re.IGNORECASE | re.ASCII,
 )
 _NOT = re.compile(r"非\s*([A-Za-z][A-Za-z0-9-]*)\s*的")
+_NOT_PRIORITY = re.compile(
+    r"(?:非|不是|排除|去掉|去除|剔除|过滤掉|不要|不看|不含|不包括|不包含|不需要)\s*重点(?:项|测试|标准|用例)?"
+)
 _STATUS = {"已确认": "confirmed", "待确认": "review", "待核对": "unreviewed"}
 _CHIP_QUERY = re.compile(
     r"芯片|器件|型号|手册|规格书|数据表|总线|接口|选型|datasheet|\bchip\b|\binterface\b",
@@ -36,6 +39,7 @@ _DOCUMENT = re.compile(
 )
 _SOURCE = re.compile(r"原始|快照|参考来源|原文|参考资料|待确认项|历史|资料来源")
 _REMOTE = re.compile(
+    r"(?:有无|有没有|有|出示|能否提供|给我|找一下).{0,42}(?:实测|验收|检测|试验)报告|"
     r"本月|这个月|上月|通过率|良率|实测结果|证书编号|已签字的|signed (?:report|production)|本次结果|实际批次|认证编号",
     re.IGNORECASE,
 )
@@ -107,9 +111,9 @@ def _criteria(body, raw):
     flags = set()
     if condition and condition.important is not None:
         flags.add(condition.important)
-    if re.search(r"(?:非|不是|排除|不要|不看|不含|不包括|不包含|不需要)\s*重点", body.q):
+    if _NOT_PRIORITY.search(body.q):
         flags.add(False)
-    elif re.search(r"重点(?:项|测试|标准|用例)|只看重点", raw):
+    if re.search(r"重点(?:项|测试|标准|用例)|只看重点", raw):
         flags.add(True)
     return condition is not None or bool(flags or requested), requested, flags
 
@@ -194,6 +198,8 @@ def _score(p, query, words, banned, focused, direction):
     score += 8.0 * len(extra)
     if role in ("procedure", "reference"):
         score += 4.0 * len(named) + 6.0 * len(subject & extra)
+        # Reward a matching section heading even if part of it repeats the page title.
+        score += 4.0 * len(subject & named)
         if not extra and named:
             score -= min(p.first / 30, 2)
         if words and words <= title:
@@ -220,7 +226,8 @@ def _score(p, query, words, banned, focused, direction):
 
 def _matches(candidates, body, available):
     """Resolve identities before status filtering, so a filter cannot pick another test."""
-    raw, *negative = _EXCLUDE.split(body.q)
+    # Removing a filter must not discard a following positive subject.
+    raw, *negative = _EXCLUDE.split(_NOT_PRIORITY.sub(" ", body.q))
     negative.extend(_NOT.findall(raw))
     raw = _NOT.sub("", raw)
     query = norm(raw)
@@ -254,7 +261,8 @@ def _matches(candidates, body, available):
     if condition:
         direction = "test"
         doc = False
-    if not doc and _CHIP_QUERY.search(raw) and direction != "test":
+    topic = re.sub(r"(?:嵌软|嵌入式(?:软件|开发))手册", " ", raw)
+    if not doc and _CHIP_QUERY.search(topic) and direction != "test":
         direction = "chip"
     matched = {} if exact else _names(available, query, raw)
     targets = set().union(*matched.values())
@@ -263,6 +271,13 @@ def _matches(candidates, body, available):
         targets &= chip_ids
         direction = "chip"
     elif doc and not condition:
+        if _QUESTION.search(raw) and "还是" in raw:
+            # An either/or about two procedures needs a choice, even when a
+            # third overview mentions both procedures in a single paragraph.
+            left, right = (tokens(norm(part)) for part in raw.split("还是", 1))
+            titles = [tokens(norm(a["title"])) for a in candidates if a["role"] == "procedure"]
+            if any(a & (left - right) and b & (right - left) for a in titles for b in titles if a != b):
+                return [], "ambiguous", "问题涉及不同流程。请分别指定要核对的交付物和阶段。"
         targets = set()
     elif targets:
         direction = "test"
@@ -275,6 +290,8 @@ def _matches(candidates, body, available):
             if a["role"] == "test" and contains(remaining, norm(a["family"]))
         }
         if families:
+            if len(families) > 1 and _QUESTION.search(raw):
+                return [], "ambiguous", "存在多个测试分类。请指明要核对的分类和功能。"
             family_ids = {a["asset_id"] for a in available if a["family"] in families}
             # A named family can disambiguate a printed feature from a
             # procedure performed on another feature in that family.

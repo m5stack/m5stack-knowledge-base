@@ -22,6 +22,9 @@ _EXPLICIT = re.compile(
     r"嵌软|嵌入式(?:开发|软件)|\bembedded[-_ ](?:handbook|software|team)\b", re.IGNORECASE | re.ASCII
 )
 _FLOW = re.compile(
+    r"(?:软件|测试|产品).{0,12}(?:配合|协助|支持).{0,8}(?:认证|送检)|"
+    r"(?:认证|送检).{0,10}(?:软件|测试|固件|配合)|"
+    r"\b(?:built[- ]?in firmware|release checklist|firmware release|release procedure)\b|"
     r"内置固件|出厂固件|产线|产测|厂测|量产测试|物料验证|样品验证|测试支持|"
     r"生产测试|测试需求|生产固件|(?:烧录|测试|软件)报告|交接|邮件|日报|周报|"
     r"合并前|(?:库|样例|固件).{0,12}(?:发布|提测|开发|交付|官方索引)|适配.{0,16}(?:文档|示例|流程)|开发规范|"
@@ -31,13 +34,18 @@ _FLOW = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _CHIP = re.compile(
-    r"芯片(?:分类|表|类型|目录|库|手册|清单|接口|选型|与方案)|"
+    r"芯片(?:分类|表|类型|目录|库|手册|清单|接口|选型|与?方案|属于哪类)|"
     r"(?:查|列出).{0,24}芯片.{0,9}(?:接口|手册|类别|总线|型号)|"
     r"\b[a-z]{1,10}\d+[a-z0-9]*\b.{0,6}(?:通信口|通讯口|芯片接口)|"
     r"\bchip (?:catalog|list|table|category|interface)\b",
     re.IGNORECASE | re.ASCII,
 )
+_PORT = re.compile(
+    r"(?:接口|总线|通信方式|通讯方式|通信类型|通讯类型|属于哪类|哪类方案|\b(?:interface|bus type)\b)",
+    re.IGNORECASE | re.ASCII,
+)
 _CHECK = re.compile(
+    r"核查|核验|检验|查验|抽验|检定|检测要求|检测方法|检测标准|"
     r"测试|怎么测|怎么检|怎么验|如何验|验证|验收|判定|合格|测哪些|测什么|检查项|复测|验什么|"
     r"\b(?:test(?:s|ing)?|verify|verification|validate|acceptance|pass criteria)\b",
     re.IGNORECASE | re.ASCII,
@@ -78,6 +86,26 @@ def preferred(store, db, allowed, body):
         from .files import by_collection
 
         return bool(filter_assets(by_collection(store, db, [HANDBOOK]), body.filters))
+    # A bare interface question is meaningful in either catalog. Resolve an
+    # actual authorized component before routing, without guessing from a SKU.
+    if (
+        not body.collections
+        and not body.filters
+        and _PORT.search(body.q)
+        and not (_OTHER.search(body.q) or _CHECK.search(body.q) or _FLOW.search(body.q))
+        and re.search(r"[a-zA-Z][a-zA-Z_-]*\d", body.q)
+    ):
+        from .files import by_collection
+
+        text = norm(body.q)
+        for a in by_collection(store, db, [HANDBOOK], indexed=True):
+            if a.get("role") != "chip" or not a.get("aliases"):
+                continue
+            if any(
+                re.search(r"\d", name) and contains(text, norm(name))
+                for name in re.split(r"[/、]", a["aliases"][0])
+            ):
+                return True
     if not requested(body):
         return False
     if (
@@ -184,6 +212,8 @@ _PHRASES = (
     (r"交接邮件|email|e-mail", "邮件"),
     (r"内建固件|内置程序|built[- ]?in firmware", "内置固件"),
     (r"出厂程序|factory firmware", "出厂固件"),
+    (r"release(?:d|s)?", "发布"),
+    (r"checklists?", "清单"),
     (r"深度休眠|深睡眠?|deep sleep", "深度睡眠"),
     (r"按钮|按键|buttons?|push ?keys?", "按键"),
     (r"舵机|伺服电机|servo(?: motor)?s?", "舵机"),
@@ -264,6 +294,8 @@ def _compile():
 _REWRITE = _compile()
 _WORD = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+")
 _FILL = re.compile(
+    r"(?:本?公司|企业|内部)(?=内部|规定|规范|要求|标准|约束|流程|文档)|"
+    r"嵌软手册|嵌入式开发手册|嵌入式软件手册|"
     r"嵌入式开发|嵌入式软件|嵌软|开发手册|操作规范|规范|验收|标准|约束|测试|判定|判据|合格|"
     r"条件|检查|怎么|如何|什么|有哪些|哪些|需要|要求|通过|查一[下查]|查下|说明|流程|判断|"
     r"只[要看]|只查|已确认|待确认|待核对|重点(?:项)?|确认|重要|验证|检测|"
@@ -273,6 +305,7 @@ _FILL = re.compile(
     r"的|是|吗|呢|请|查|有|了|和|或|及|与|用|在|按(?=照)|对|来|做|要|里|该|需"
 )
 _EN_STOP = {
+    "where",
     "for",
     "to",
     "how",
