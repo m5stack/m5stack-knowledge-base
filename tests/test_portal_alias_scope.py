@@ -94,6 +94,37 @@ def test_short_names_require_the_action_and_subject_together(manuals, name, owne
     assert "登录" in rows[0]["snippet"]
 
 
+@pytest.mark.parametrize("client", ["OrbitCLI", "WorkDeck"])
+def test_cross_service_task_is_only_a_lead_and_never_inherits_account_details(manuals, client):
+    db, docs = manuals
+    guide = add(
+        db,
+        "mail.md",
+        f"在 {client} 中发送项目报告",
+        f"打开 {client}，选择已归档的项目报告，再发送给主管。登录 {client}，选择配置面板。",
+    )
+    docs = [*docs, guide]
+    simple = portal.search(db, docs, f"在 {client} 中如何发送项目报告", 4)["results"]
+    assert simple and not simple[0].get("review_required")
+    q = f"怎么把星协的项目报告发到 {client}？"
+    partial = portal.search(db, docs, q, 4)["results"]
+    assert partial and partial[0]["citation"]["asset_id"] == guide["asset_id"]
+    assert partial[0]["review_required"]
+    for action in ("登录", "配置"):
+        q = f"星协的 {client} 怎么{action}？"
+        assert not portal.search(db, docs, q, 4)["results"]
+        assert not portal.rank_files(docs, q)
+    paired = add(
+        db,
+        "paired.md",
+        f"星辰协作与 {client} 互通步骤",
+        f"使用星协的项目报告时，打开 {client} 并发送项目报告。",
+    )
+    rows = portal.search(db, [*docs, paired], f"星辰协作和 {client} 之间如何发送项目报告？", 4)
+    direct = [r for r in rows["results"] if r["citation"]["asset_id"] == paired["asset_id"]]
+    assert direct and not direct[0].get("review_required")
+
+
 def test_shared_words_and_product_names_do_not_establish_a_service(manuals):
     _, docs = manuals
     docs = [*docs, dict(docs[0], aliases=["Hub Mini", "API Hub", "M5Stack"])]

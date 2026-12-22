@@ -148,6 +148,11 @@ _STATUS_REPORT = re.compile(
 )
 _OWNER = re.compile(r"哪(?:一)?(?:个|家|种)?(?:服务|系统|平台|应用)|属于谁|是谁(?:的|发|颁发|签发)")
 _ACCOUNT = re.compile(r"[账帐][号户]|登录|登陆|注册|认证|鉴权|身份验证")
+_SERVICE_ACCESS = re.compile(
+    r"权限|密码|授权|配置|"
+    r"\b(?:login|log in|sign in|register|permissions?|password|configure|configuration|access)\b",
+    re.ASCII,
+)
 _SUPPORT = re.compile(
     r"开通|申请|激活|审核|审批|管理员|失败|无效|错误|[未不]通过|被拒绝|无法登录|登录不了|过期|到期|有效期|失效|"
     r"重置|续期|轮换|绑定|配额|注册[账帐][号户]|[账帐][号户]注册|[能可]用(?:多久|多长|几|多少)"
@@ -1203,9 +1208,20 @@ class _Query:
             self.names = {w for w in self.names if _UNITS.get(w, w) != unit}
         self.required = self.names | (self.words & _INTERFACES)
         # A shared action alone cannot move a question to a different manual.
-        # Keep the name and action together for non-navigation requests too.
-        if len(self.services) == 1:
-            self.required.update(self.words & _terms(next(iter(self.services.values()))))
+        # A second named tool can have its own steps in another guide. Keep
+        # those as leads, never as access instructions for the first service.
+        self.service_terms = set()
+        for label in self.services.values():
+            self.service_terms.update(self.words & _terms(label))
+        if self.service_terms and (
+            not (self.names - self.service_terms)
+            and len(self.services) == 1
+            or self.credential
+            or self.status
+            or _ACCOUNT.search(self.raw)
+            or _SERVICE_ACCESS.search(self.raw)
+        ):
+            self.required.update(self.service_terms)
         if self.library:
             self.required.add("知识库")
         self.required.update(w for w in self.words if re.fullmatch(r"v[0-9]+", w))
@@ -2205,7 +2221,13 @@ def search(
             supported = (
                 _page(asset, index).labels | index(sid, row["heading"]) | index(sid, row["snippet"])
             )
-            if broad or _HEADING.fullmatch(row["snippet"]) or terms and terms.isdisjoint(supported):
+            if (
+                broad
+                or _HEADING.fullmatch(row["snippet"])
+                or terms
+                and terms.isdisjoint(supported)
+                or not query.service_terms <= supported
+            ):
                 row["review_required"] = True
             results.append(center_search._annotate(row, asset))
         if len(results) >= limit:
