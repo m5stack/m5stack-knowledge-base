@@ -469,7 +469,50 @@ def _key(row):
     return "link-" + digest(canonical([row["path"], row["role"], row["url"]]))
 
 
-def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None):
+def _embedded_key(row, collection, key, meta, records, previous, retired):
+    """Find the old product link even on later runs after a move into MarkdownPreview."""
+    if row["part"] != "protocol-media" or (collection, key) in previous:
+        return key
+    protocol, _ = records[PROTOCOLS, "protocol-" + digest(row["path"])]
+    host = protocol.get("evidence_path")
+    if not host or protocol.get("evidence_collection") != PRODUCTS:
+        return key
+    direct = _key({"path": host, "role": "manual", "url": row["url"]})
+    if (collection, direct) in retired:
+        return direct  # Keep the tombstone visible to the normal withdrawal check.
+    before = previous.get((collection, direct))
+    if not before or before["source"] != SOURCE:
+        return key
+    prior = before.get("media") or {}
+    if (
+        prior.get("link_sha256") != meta["media"]["link_sha256"]
+        or prior.get("legacy")
+        or prior.get("grouped")
+        or before.get("sku") != protocol.get("sku")
+        or before.get("sku") != meta.get("sku")
+        or not meta.get("sku")
+        or before["path"].rsplit("/", 1)[-1] != meta["path"].rsplit("/", 1)[-1]
+    ):
+        return key
+    # Keep the stable download name, never the old role, label, or citation.
+    if before.get("evidence_collection") == PRODUCTS:
+        if (
+            before.get("product") != protocol.get("product")
+            or before.get("evidence_path") != host
+            or prior.get("context") != "protocol_section"
+        ):
+            return key
+    elif (
+        before.get("evidence_collection") != PROTOCOLS
+        or before.get("evidence_path") != row["path"]
+        or prior.get("role") != row["role"]
+    ):
+        return key
+    meta["path"] = before["path"]
+    return direct
+
+
+def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None, retired=()):
     pages = _provenance(store, db, folder, rev)
     result = {}
     paths = set()
@@ -559,6 +602,7 @@ def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None):
                     },
                     h,
                 )
+    direct_links = {_key(r) for r in rows if r["part"] != "protocol-media" and r["role"] == "manual"}
     for key, group, old in _groups(db, rows, rejected, prior):
         row = group[0]
         if row.get("reason"):
@@ -582,5 +626,13 @@ def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None):
             add(old["collection"], key, proof, None)
             continue
         collection, meta = _metadata(row, group, old)
+        bound = _embedded_key(row, collection, key, meta, result, previous or {}, retired)
+        if key != bound:
+            check(
+                bound not in direct_links and (collection, bound) not in result,
+                409,
+                "Review simultaneous protocol and direct links",
+            )
+            key = bound
         add(collection, key, meta, row["sha256"])
     return result

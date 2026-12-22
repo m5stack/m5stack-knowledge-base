@@ -950,7 +950,7 @@ class Reader:
             self.counts["blank_pages"] += int(not text.strip())
 
 
-def attachment(row, ref, bundle):
+def attachment(row, ref, bundle, *, retained=None):
     """Match the exposed file and its extraction class to the reference, not a generated path or ID."""
     media = row["media"]
     image = ref["kind"] == "image"
@@ -1000,13 +1000,33 @@ def attachment(row, ref, bundle):
     status = "ready" if props["method"] in {"ocr", "text", "mixed"} else "skipped"
     if bundle.decisions.get(ref["sha256"]) == "source_only":
         status = "skipped"
+    revision = ref["source_rev"]
+    if retained is not None and revision != row["source_rev"]:
+        require(
+            ref.get("part") != "legacy-media"
+            and revision == bundle.target
+            and row.get("availability") == "available"
+            and row["sha256"] == ref["sha256"],
+            "invalid_retained_revision",
+        )
+        revision = row["source_rev"]
+        retained.add(
+            (
+                row["collection"],
+                row["doc_id"],
+                row["asset_id"],
+                row["revision"],
+                row["sha256"],
+                revision,
+            )
+        )
     match(
         row,
         {
             "collection": location,
             "kind": kind,
             "source": "product-media",
-            "source_rev": ref["source_rev"],
+            "source_rev": revision,
             "mime": ref["mime"],
             "size_bytes": ref["size_bytes"],
             "parse_status": status,
@@ -1239,6 +1259,8 @@ def reconcile(reader, bundle, rows):
     reader.pace.phase = "source_bindings"
     require(all(row.get("sha256") not in bundle.rejected for row in rows), "rejected_original_visible")
     items = {}
+    reuse_pin = getattr(bundle, "reuse_pin", None)
+    reused = set() if reuse_pin is not None else None
     visible_paths = set()
     for row in rows:
         if row.get("sha256") not in bundle.localized:
@@ -1365,7 +1387,7 @@ def reconcile(reader, bundle, rows):
                     and ref["label"] == "ESP32-C5"
                 ):
                     require(False, "mislabeled_model_pdf_visible")
-                attachment(row, ref, bundle)
+                attachment(row, ref, bundle, retained=reused)
                 if "source_role" in media:
                     reader.counts["corrected_roles"] += 1
                 if len(proofs) == 1 or cite == row.get("source_citation"):
@@ -1377,6 +1399,12 @@ def reconcile(reader, bundle, rows):
         if row.get("related_products") and not row.get("source_citations"):
             # Product labels alone are insufficient for a secondary owner.
             reader.counts["related_without_citations"] += len(row["related_products"])
+    if reused is not None:
+        require(
+            digest(canonical([bundle.target, sorted(reused)])) == reuse_pin,
+            "retained_revision_mismatch",
+        )
+        reader.counts["retained_revisions"] = len(reused)
     reader.counts.update(
         direct_bindings=len(direct),
         missing_bindings=len(bundle.bindings.keys() - direct),
@@ -1579,6 +1607,7 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--supplement", type=Path, help="Sealed language supplement directory")
     parser.add_argument("--supplement-sha256", help="Independent review digest for supplement.json")
+    parser.add_argument("--reuse-sha256", help="Retained identity digest from the approved preview")
     parser.add_argument(
         "--rejections", type=Path, help="Reviewed JSON map from SHA-256 to rejection code"
     )
@@ -1631,6 +1660,13 @@ def main():
             supplement_sha256=args.supplement_sha256,
         )
         report["input"] = bundle.stats
+        if args.reuse_sha256 is not None:
+            require(
+                not args.offline and re.fullmatch("[0-9a-f]{64}", args.reuse_sha256),
+                "invalid_reuse_pin",
+            )
+            bundle.reuse_pin = args.reuse_sha256
+            report["reuse_sha256"] = args.reuse_sha256
         require(args.expect is None or args.expect == bundle.seal, "different_bundle")
         pace = Pace(args.qps, args.progress)
         if args.offline:

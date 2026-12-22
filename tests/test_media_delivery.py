@@ -500,6 +500,24 @@ def test_digest_alone_cannot_certify_ownership(sealed, guest, field, value, labe
         check.reconcile(guest, check.Bundle(sealed), rows)
 
 
+def test_retained_revisions_require_independent_matching_pin(sealed, guest):
+    rows = guest.catalog()
+    bundle = check.Bundle(sealed)
+    row = next(x for x in rows if x["collection"] == "datasheets")
+    row["source_rev"] = "e" * 40
+    with pytest.raises(check.Mismatch, match="media_metadata"):
+        check.reconcile(guest, bundle, rows)
+    witness = [row[k] for k in ("collection", "doc_id", "asset_id", "revision", "sha256", "source_rev")]
+    bundle.reuse_pin = hashlib.sha256(
+        json.dumps([bundle.target, [witness]], separators=(",", ":")).encode()
+    ).hexdigest()
+    check.reconcile(guest, bundle, rows)
+    assert guest.counts["retained_revisions"] == 1
+    row["revision"] += 1
+    with pytest.raises(check.Mismatch, match="retained_revision_mismatch"):
+        check.reconcile(guest, bundle, rows)
+
+
 @pytest.mark.parametrize(
     "fault,label",
     [

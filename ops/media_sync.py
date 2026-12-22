@@ -7,12 +7,12 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from kb import pdf_text
+from kb import media_corrections, pdf_text
 from kb.db import Store, canonical, check, digest, generation, now, transaction, uid
 from kb.handbook import claimed_manuals
 from kb.originals import ASSET, Blob, blob_path, publish, stage, valid_blob
-from ops.media_bindings import COLLECTIONS, plan
-from ops.media_bundle import PRODUCTS, SOURCE, load
+from ops.media_bindings import COLLECTIONS, MEDIA, plan
+from ops.media_bundle import IMAGES, PDFS, PRODUCTS, PROTOCOLS, SOURCE, load
 from ops.product_sync import _heads
 
 
@@ -78,6 +78,32 @@ def _manual_traces(meta, sha, *, retired=False):
         if not retired or not link:
             name = media.get("filename") or meta["path"].rsplit("/", 1)[-1]
             yield source, "name", name.casefold()
+
+
+def _protocol_parent(collection, before, values, records):
+    """A direct reference may become a two-hop reference to the very same parent."""
+    if (
+        collection not in (IMAGES, PDFS)
+        or before.get("evidence_collection") != PRODUCTS
+        or values.get("evidence_collection") != PROTOCOLS
+        or before.get("media", {}).get("context") != "protocol_section"
+        or before["path"] != values["path"]
+        or before["media"].get("link_sha256") != values.get("media", {}).get("link_sha256")
+    ):
+        return None
+    link = (PROTOCOLS, "protocol-" + digest(values["evidence_path"]))
+    page, sha = records.get(link, ({}, None))
+    if (
+        sha
+        and sha == values["evidence_sha256"]
+        and page.get("path") == values["evidence_path"]
+        and page.get("evidence_collection") == PRODUCTS
+        and page.get("sku") == values.get("sku") == before.get("sku")
+        and page.get("product") == before.get("product")
+        and page.get("evidence_path") == before.get("evidence_path")
+    ):
+        return page["evidence_path"]
+    return None
 
 
 def _changes(store, current, previous, withdrawn, records):
@@ -152,8 +178,13 @@ def _changes(store, current, previous, withdrawn, records):
                 blocked.append({"path": path, "reason": "review_withdrawal"})
                 continue
             prior_sources = _source_pages(before)
+            parent = None
             if before["source"] == SOURCE:
                 removed = prior_sources - _source_pages(values)
+                if removed and h and h == old["sha256"]:
+                    parent = _protocol_parent(collection, before, values, records)
+                    if parent:
+                        removed.discard((PRODUCTS, parent))
                 if removed:
                     blocked.extend(
                         {
@@ -196,6 +227,7 @@ def _changes(store, current, previous, withdrawn, records):
                         "previous_revision": old["revision"],
                         "previous_sha256": old["sha256"],
                         "sha256": h,
+                        **({"protocol_parent": parent} if parent else {}),
                         "fields": fields,
                         **(
                             {"previous_path": before["path"], "new_product_sources": added_sources}
@@ -235,7 +267,47 @@ def _stage(store, objects, writes):
     return staged
 
 
-def refresh(store, folder, *, expected=None, image_workers=1, supplement=None, supplement_sha256=None):
+def _reuse(store, records, current, previous, target):
+    """Seal identities of byte-identical, already checked links to unchanged pages."""
+    retained = []
+    for key, (meta, sha) in records.items():
+        old = current.get(key)
+        media = meta.get("media") or {}
+        if (
+            key[0] not in MEDIA
+            or not media
+            or media.get("legacy")
+            or media.get("language_proof")
+            or meta.get("source") != SOURCE
+            or meta.get("source_rev") != target
+            or not sha
+            or not old
+            or old["sha256"] != sha
+            or old["availability"] != "available"
+            or old["parse_status"] not in ("ready", "skipped")
+            or (store.pdf_review.decisions or {}).get(sha) == "source_only"
+            or media_corrections.model_conflict(dict(meta, collection=key[0], sha256=sha))
+        ):
+            continue
+        before = previous[key]
+        rev = before.get("source_rev")
+        if not rev or rev == target or canonical({**before, "source_rev": target}) != canonical(meta):
+            continue
+        records[key] = before, sha
+        retained.append([key[0], old["doc_id"], old["asset_id"], old["revision"], sha, rev])
+    return {"count": len(retained), "sha256": digest(canonical([target, sorted(retained)]))}
+
+
+def refresh(
+    store,
+    folder,
+    *,
+    expected=None,
+    image_workers=1,
+    supplement=None,
+    supplement_sha256=None,
+    reuse_unchanged=False,
+):
     """The approval seals current pointers, source proofs and all new bytes."""
     check(
         (supplement is None) == (supplement_sha256 is None),
@@ -250,7 +322,18 @@ def refresh(store, folder, *, expected=None, image_workers=1, supplement=None, s
             store, db, folder, image_workers=image_workers, supplement=extra
         )
         previous = {key: json.loads(a["metadata"]) for key, a in current.items()}
-        records = plan(store, db, folder, target, rows, objects, rejected, previous=previous)
+        records = plan(
+            store,
+            db,
+            folder,
+            target,
+            rows,
+            objects,
+            rejected,
+            previous=previous,
+            retired={(c, key) for c, key, *_ in withdrawn},
+        )
+        retained = _reuse(store, records, current, previous, target) if reuse_unchanged else None
         writes, actions, changes, blocked = _changes(store, current, previous, withdrawn, records)
         claims = claimed_manuals(db)
         blocked.extend(
@@ -271,7 +354,7 @@ def refresh(store, folder, *, expected=None, image_workers=1, supplement=None, s
         for k in COLLECTIONS
     }
     groups = Counter(c for c, _ in records)
-    proof = digest(canonical([stamp, target, stats, coverage, actions, changes]))
+    proof = digest(canonical([stamp, target, stats, coverage, actions, changes, retained]))
     report = {
         "target": target,
         "coverage": coverage,
@@ -281,6 +364,7 @@ def refresh(store, folder, *, expected=None, image_workers=1, supplement=None, s
         "changes": changes,
         "blocked": blocked,
         "preview_sha256": None if blocked else proof,
+        **({"retained": retained} if retained is not None else {}),
     }
     if expected is None:
         return report
@@ -334,6 +418,11 @@ def main():
         command.add_argument("--image-workers", type=int, choices=(1, 2), default=1)
         command.add_argument("--supplement", type=Path)
         command.add_argument("--supplement-sha256")
+        command.add_argument(
+            "--reuse-unchanged",
+            action="store_true",
+            help="Keep a verified attachment revision if only its snapshot commit changed.",
+        )
     apply.add_argument("--expect", required=True)
     args = p.parse_args()
     result = refresh(
@@ -343,6 +432,7 @@ def main():
         image_workers=args.image_workers,
         supplement=args.supplement,
         supplement_sha256=args.supplement_sha256,
+        reuse_unchanged=args.reuse_unchanged,
     )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return int(bool(result["blocked"]))
