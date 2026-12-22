@@ -20,10 +20,12 @@ _SKIP = re.compile(
 _CUE = re.compile(
     r"0x[\da-f]+|at\+|(?:读写|寄存器|时序|低字节|高字节|字节|帧|缓冲区?|应答|回包|串口|通信失败|"
     r"轮询|通讯失败|唤醒|休眠|清零|上报|位宽|中断|波特率|空字符|连续读|连读|按键状态|"
+    r"限速|读到|读回|回读|掉电|断电|重启|占空比|切回|符号键|像素|滚动字幕|灯闪|双击间隔|软启停|"
+    r"(?:写到|写哪|写入|读哪|要读|要写|怎么读|怎么写|写.{0,12}=|参数表|最高位|最低位|长按|短按)|"
     r"校验|定时器|(?:修改|更改|保存|写入|改|配置|设置).{0,12}地址|[78]\s*位.{0,9}地址|"
     r"地址.{0,14}(?:保存|重启|改|配置|设置|写入)|数据格式|触发|返回|清除|触发标志|置\s*[01]|"
     r"偏移|除以|换算|生效|命令码|指令码|模式|灯效|指令|协议|(?:发|设置|查询|完整|输入|指定|配套).{0,12}命令|数据.{0,6}顺序|哪几位)|"
-    r"\b(?:cmd|irq|gpio\d+|rgb\d+|uart\d+|adc|pwm|crc|tx|rx|i2c|baud|interrupt|response|register|"
+    r"\b(?:cmd|irq|gpio\d+|rgb\d+|uart\d+|adc|pwm|crc|tx|rx|i2c|baud|fifo|ready|btn|interrupt|response|register|"
     r"frame|payload|offset|opcode|byte|bytes|command|ack)\b",
     _FLAGS,
 )
@@ -51,6 +53,13 @@ _DISALLOW = re.compile(
     r"(?:^| )(?:(?:set|get|print|write)\s+|[a-z0-9_]+(?:表格?|组|章节?)(?:中|里))", _FLAGS
 )
 _MALFORMED = re.compile(r"(?:0x(?![\da-f]{1,8}(?![\w.+-]))|at\+(?![a-z][\w]*(?![\w.+-])))", _FLAGS)
+_OBSERVED = re.compile(
+    r"(?:读到|读出|读回|收到|[两三四五六七八\d]+个?字节)\s*(?:分别)?\s*(?:为|是|:)?\s*"
+    r"(?P<value>(?:0x[\da-f]{2}(?:\s*[,、 ]\s*0x[\da-f]{2}){0,7}|[\da-f]{2}(?:\s+[\da-f]{2}){1,7}))"
+    r"(?![\w.+-]|\s*(?:寄存器|地址|指令|命令))",
+    _FLAGS,
+)
+_VERSION_REPORT = re.compile(r"(0x[0-9a-f]+)\s*(?:读到|读出|读回)\s*(\d+)(?![\w.]).{1,45}固件", _FLAGS)
 _CONNECTORS = pp.word_set(
     "i am a an the this it is does are to at what which when how can i should will of and or for if my after "
     "before from on in that than be do no yes mode as with use using send read write input output value data returns "
@@ -72,9 +81,14 @@ def _specific(rest):
     text = fold(rest).strip()
     # A table cell query requires its selector and the printed header.
     # Contextual results cannot establish a cell, even on an empty match.
-    if protocols._request(text) and not re.search(
-        r"上电|开机|电压|取值范围|可用范围|多路|实际|重启|保存|偏移|每路|写什么|改.{0,6}地址|改地址",
-        text,
+    if (
+        protocols._request(text)
+        and not re.search(
+            r"上电|开机|电压|取值范围|可用范围|多路|实际|重启|保存|偏移|每路|写什么|改.{0,6}地址|改地址|"
+            r"权限表|读.{0,2}改.{0,2}写|从机地址.{0,10}(?:变|独立|单独)",
+            text,
+        )
+        and not _VERSION_REPORT.search(text)
     ):
         return False
     if _SIMPLE.fullmatch(text) or _DISALLOW.search(text) or _MALFORMED.search(text):
@@ -166,10 +180,31 @@ def _anchors(rows, text):
     if protocols._DEFAULT.search(text) and not re.search(r"取值范围|可用范围", text) and not codes:
         return []
     if codes:
+        reported = _VERSION_REPORT.search(text)
+        if reported and protocols._DEFAULT.search(text):
+            # A firmware note may state the default for a newly exposed
+            # setting in that same note. Never infer one from another row.
+            rows = [
+                p
+                for p in rows
+                if not p.table
+                and codes <= p.literal
+                and "固件" in p.row["snippet"]
+                and "默认" in p.row["snippet"]
+                and re.search(
+                    rf"{reported[1]}\s*(?:返回|读到|读出|读回)\s*{reported[2]}(?![\w.])",
+                    fold(p.row["snippet"]),
+                    re.ASCII,
+                )
+            ]
         reserved = [r for r in rows if protocol_review.reserved(r, codes)]
         if reserved and len(codes) == 1:
             return reserved
-        if protocols._DEFAULT.search(text) and not re.search(r"取值范围|可用范围", text):
+        if (
+            not reported
+            and protocols._DEFAULT.search(text)
+            and not re.search(r"取值范围|可用范围", text)
+        ):
             return []
         # A byte value is not an address interval. Never expand a value range
         # to supply a register that was absent from the text.
@@ -186,15 +221,30 @@ def _anchors(rows, text):
         return []
     words = {w for w in terms if w.isascii() and (w[:1].isalpha() or w.startswith(("0x", "@")))}
     printed = set().union(*(p.literal for p in rows))
+    if "回车" in text and "enter" in printed:
+        words -= {"cr", "lf"}
     if words - printed - _CONNECTORS:
         return []
     shared = terms & printed - pp._COMMON - _WEAK
     if not (
         any(not w.startswith("=") and not w.isdigit() for w in shared)
         or {"=address", "=change"} <= shared
+        or {"=rgb", "=mode"} <= shared
     ):
         return []
     return rows
+
+
+def _observations(rest):
+    """Separate captured payloads from selectors, only following an explicit read verb."""
+    text = fold(rest)
+    if seen := _OBSERVED.search(text):
+        if protocol_review._ADDRESS.search(text[: seen.start()]):
+            # The preceding register, never a byte read from it, is the selector.
+            return rest[: seen.start("value")] + " " + rest[seen.end("value") :], ""
+        if protocol_review._ADDRESS.fullmatch(seen["value"]):
+            return rest, seen["value"]
+    return rest, ""
 
 
 def lookup(store, current, body):
@@ -209,20 +259,25 @@ def lookup(store, current, body):
         return None
     groups = []
     problem = None
+    rest, sample = _observations(target.rest)
+    if re.search(r"切回|切换|切成", rest):
+        # The requested destination is part of a mode-switching question.
+        rest += "".join(" " + m[0] for m, _ in protocol_identity._buses(body.q) if not m["port"])
     with store.connect(index=True) as db:
         for asset in assets:
-            rows = _anchors(pp._parts(db, asset), target.rest)
+            rows = pp._parts(db, asset, sample=sample)
+            if sample and any(r.cells and r.cells[0] == sample and "返回值" in r.context for r in rows):
+                rows = [r for r in rows if not protocol_review.reserved(r, {sample})]
+            rows = _anchors(rows, rest)
             if not rows:
                 continue
-            selected = pp._rank(rows, target.rest)
-            if codes := set(protocol_review._ADDRESS.findall(fold(target.rest))):
+            selected = pp._rank(rows, rest)
+            if codes := set(protocol_review._ADDRESS.findall(fold(rest))):
                 # A label in a glossary or another table is weaker than an
                 # exact register or the declared Cmd in the same ancestor.
                 selected.sort(key=lambda r: not (r.literal & codes or r.command in codes))
             if selected:
-                if not target.clarify and (
-                    problem := protocol_review.review(target.rest, rows, selected)
-                ):
+                if not target.clarify and (problem := protocol_review.review(rest, rows, selected)):
                     must = list(problem.rows)
                     selected = must + [p for p in selected if p not in must]
                 groups.append((asset, selected))
@@ -235,6 +290,9 @@ def lookup(store, current, body):
                     "resolved_filters": filters,
                 }
             return None
+        # Asset ids are local to a particular import. Keep the same protocol
+        # order when replaying an authorized set in another instance.
+        groups.sort(key=lambda g: (g[0].get("path", ""), g[0]["sha256"]))
         matches = [
             (a, p)
             for step in zip_longest(*(g[1] for g in groups))

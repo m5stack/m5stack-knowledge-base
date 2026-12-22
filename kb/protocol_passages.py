@@ -25,6 +25,13 @@ _FORMAT = re.compile(r"应答|请求|响应|回复|返回|\b(?:response|request)
 _EXAMPLE = re.compile(
     r"示例|举例|例子|反例|错误用法|已废止|\b(?:example|sample|demo)s?\b", re.IGNORECASE | re.ASCII
 )
+_VALUE_SAMPLE = re.compile(r"(?:^|›\s*)(?:\d+(?:\.\d+)*[.、]?\s*)?示例$")
+_CHAN_WORDS = re.compile(
+    r"第([一二三四五六七八九十\d])路|(?:通道|马达|电机|motor|servo|out|ch|duty)\s*(\d{1,2})(?!\d)",
+    re.ASCII,
+)
+_PIN_NAME = re.compile(r"\b(?:pin[_ ]?)?([a-z])(?:\b\s*脚|(?<=\w)_?引脚)|\bpin_([a-z])\b", re.ASCII)
+_ORDINAL = "零一二三四五六七八九十"
 
 
 def word_set(text):
@@ -46,7 +53,7 @@ _GROUPS = (
     ("write", "写入", "设置", "写操作", "写"),
     ("response", "应答", "响应", "回复", "回包", "返回", "回一帧", "回应"),
     ("measurement", "测量", "测距"),
-    ("range", "范围", "取值", "区间"),
+    ("range", "范围", "取值", "区间", "上下限", "满量程"),
     ("trigger", "触发", "启动", "开始"),
     ("interrupt", "irq", "中断"),
     ("servo", "舵机"),
@@ -65,6 +72,7 @@ _GROUPS = (
     ("address", "地址"),
     ("default", "默认"),
     ("speed", "速度"),
+    ("current", "电流"),
     ("led", "灯珠"),
     ("scroll", "滚动"),
     ("format", "格式"),
@@ -84,7 +92,30 @@ _GROUPS = (
     ("version", "版本"),
     ("gpio", "引脚"),
     ("poll", "轮询"),
-    ("color", "颜色", "色彩"),
+    ("color", "颜色", "色彩", "灯色"),
+    ("rgb", "灯色", "红色", "蓝色", "绿色"),
+    ("duty", "占空比"),
+    ("enter", "回车"),
+    ("return_value", "返回值"),
+    ("brightness", "亮度"),
+    ("mode", "模式"),
+    ("limit", "限幅", "最大速度", "限速", "上限"),
+    ("lock", "锁定"),
+    ("press", "按下"),
+    ("symbol", "符号"),
+    ("pixel", "像素"),
+    ("interval", "间隔"),
+    ("event", "事件"),
+    ("frequency", "频率"),
+    ("restart", "重启", "上电", "断电"),
+    ("switch", "切换", "切回"),
+    ("convert", "换算"),
+    ("ma", "毫安"),
+    ("us", "微秒"),
+    ("formula", "千分比", "百分比", "计算公式"),
+    ("time", "时间"),
+    ("indicator", "指示灯", "灯闪"),
+    ("flash_led", "闪烁", "怎么闪"),
     ("colororder", "颜色顺序", "顺序存储", "字节顺序"),
     ("error", "错误", "异常"),
     ("refresh", "刷新", "更新"),
@@ -100,6 +131,31 @@ def _terms(text):
     tokens = {_ALIASES[w] for w in _PATTERNS.findall(text)}
     if "帧" in text:
         tokens.add("=frame")
+    if "灯色" in text:
+        tokens.add("=color")
+    if "返回值" in text:
+        tokens.add("返回值")
+    if "等号" in text or re.search(r"[|]\s*\x60?=\x60?\s*[|]", text):
+        tokens.add("=equals")
+    if "p/i/d" in text:
+        tokens.add("pid")
+    for verb, target in re.findall(
+        r"(读|写|设|查|取)(?:入|取|置|询)?\s*(?:\d+\s*[个路]?)?(像素|灯珠|通道|亮度|状态|速度|电流|温度|频率)",
+        text,
+    ):
+        tokens.add("#" + verb + target)
+    if "换算" in text or re.search(r"多少\s*(?:毫安|微秒)", text):
+        tokens.add("=convert")
+    if "%" in text or "‰" in text:
+        tokens.add("=formula")
+    for side in ("左", "右"):
+        if re.search(rf"{side}(?:按?[键钮]|侧|边|还是|[?，,])", text):
+            tokens.add(f"={side}")
+    for ordinal, num in _CHAN_WORDS.findall(text):
+        idx = _ORDINAL.index(ordinal) if ordinal and ordinal in _ORDINAL else int(ordinal or num)
+        tokens.add(f"#channel{idx}")
+    for key in _PIN_NAME.findall(text):
+        tokens.add("#pin" + "".join(key))
     for prefix, lo, hi in _PINS.findall(text):
         if 0 <= int(hi) - int(lo) <= 64:
             tokens.update(prefix + str(n) for n in range(int(lo), int(hi) + 1))
@@ -148,7 +204,7 @@ def _cells(text):
     return tuple(fold(c) for c in parsers._cells(text))
 
 
-def _parts(db, asset):
+def _parts(db, asset, *, sample=""):
     # Only parser-verified headings and table boundaries on the same revision.
     sid = asset["asset_id"]
     summary = db.execute(
@@ -197,7 +253,15 @@ def _parts(db, asset):
             path = {i: p for i, p in path.items() if i < level}
             if level > 1:
                 path[level] = (n, _literal(label), _CMD.findall(fold(label)))
-        if _EXAMPLE.search(crumb):
+        if _EXAMPLE.search(crumb) and not (
+            sample
+            and _VALUE_SAMPLE.search(crumb)
+            and _EXAMPLE.findall(crumb) == ["示例"]
+            and (
+                n in headers
+                or (n in tables and sample in literal and "返回值" in context.get(tables[n], ()))
+            )
+        ):
             continue
         command = next((v for v in reversed(path.values()) if v[2]), None)
         number = command[2][0] if command and len(command[2]) == 1 else ""
@@ -248,6 +312,8 @@ def _strength(term):
         return 2.8
     if term.startswith("@"):
         return 7.0
+    if term in {"=enter", "=formula", "=equals", "=lock", "=flash_led"}:
+        return 2.5
     if term.startswith("="):
         return 0.85
     if term.isdigit():
@@ -260,7 +326,7 @@ def _strength(term):
 _HEX_RANGE = re.compile(r"\b(0x[a-f\d]{1,8})\s*[-‐‑‒–—~至到]\s*(0x[a-f\d]{1,8})\b", re.ASCII)
 _PINS = re.compile(r"\b(gpio|io|ch)(\d{1,3})\s*[-‐‑‒–—~至到]\s*(?:\1)?(\d{1,3})\b", re.ASCII)
 _VALUE = r"(\d{1,9}(?:\.\d{1,6})?)"
-_UNIT = r"(mV|V|mA|A|MHz|kHz|Hz|bps|mm|ms|μs|s|℃|°C)"
+_UNIT = r"(mV|V|mA|A|MHz|kHz|Hz|bps|mm|ms|μs|µs|us|s|℃|°C)"
 _NUMBER = re.compile(r"(?<![\w.+\-])" + _VALUE + r"\s*" + _UNIT + r"\b", re.ASCII)
 _INTERVAL = re.compile(
     r"(?<![\w.+\-])"
@@ -298,7 +364,9 @@ def _rank(items, text):
     hexes = {int(word, 16) for word in question if word.startswith("0x") and len(word) <= 10}
     counts = Counter(term for item in items for term in question & item.literal)
     vocab = {term for item in items for term in (item.literal | item.context) & question}
-    if not vocab:
+    # A reserved slot can be printed only as an interval. Its interior
+    # address has no literal token but still has exact numeric support.
+    if not vocab and not hexes and not values:
         return []
     weight = {
         term: _strength(term) * (1 + math.log((len(items) + 2) / (counts[term] + 2))) for term in vocab
@@ -311,6 +379,9 @@ def _rank(items, text):
         return (item.literal | item.context) & vocab
 
     endings = _LAST.search(text)
+    bits = re.search(r"(?:[高低]?[一二两三四五六七八\d]位|哪[一几]位|(?:bit|位)[0-7])", text)
+    addresses = {w for w in question if w.startswith("0x")}
+    multi = len(addresses) > 1 and addresses <= {i.command for i in items}
     phrases = {
         " ".join(seg.split()) for seg in re.findall(r"[a-z][a-z0-9_]+(?: +[a-z0-9_]+)*", text, re.ASCII)
     }
@@ -329,6 +400,8 @@ def _rank(items, text):
         if _contained(snippet, hexes, values):
             item.score += 22.0
         if item.cells:
+            if bits and re.fullmatch(r"bit\s*[0-7]", item.cells[0]):
+                item.score += 8.0 if primary else 0
             if any(word in phrases and word not in _COMMON for word in item.cells[:2]):
                 item.score += 10.0
             first = item.cells[0]
@@ -345,6 +418,18 @@ def _rank(items, text):
                 item.score *= 0.35
             elif item.section in linked and not at_commands & primary:
                 item.score *= 1.3
+        if (
+            multi
+            and item.command in addresses
+            and any(t.isascii() and t.isalpha() and len(t) > 2 and t not in _COMMON for t in primary)
+        ):
+            item.score *= 1.55
+        if "=range" in primary and primary & {"=duty", "=speed", "=frequency", "=time", "=current"}:
+            item.score *= 1.65
+        if primary and any(w.startswith("#") and not w.isascii() for w in shell):
+            item.score *= 1.65
+        if primary & {"=us", "=ma"} and _INTERVAL.search(snippet):
+            item.score *= 1.6
         if (
             item.section == item.row["line_start"]
             and "cmd" not in item.literal
@@ -364,6 +449,13 @@ def _rank(items, text):
 
     def gain(item):
         delta = total(coverage(item) - seen) * 0.55
+        if (
+            item.cells
+            and bits
+            and re.fullmatch(r"bit\s*[0-7]", item.cells[0])
+            and any(p.table == item.table for p in chosen)
+        ):
+            delta += item.score * 0.5
         # A response code, corresponding parameter and exception often
         # occur under sibling headings in one command description.
         if (

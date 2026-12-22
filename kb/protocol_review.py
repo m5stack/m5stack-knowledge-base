@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from itertools import pairwise
 
 from . import protocol_passages as pp
+from . import protocols
 from .parsers_facts import fold
 
 _FLAGS = re.IGNORECASE | re.ASCII
@@ -24,6 +26,11 @@ _CONDITIONAL = re.compile(
     _FLAGS,
 )
 _RESERVED = re.compile(r"未定义(?:地址|区间)?|保留地址|保留区|\breserved\b", _FLAGS)
+_MODIFY = re.compile(r"(?:建议|推荐|要求|必须|应当|请)\s*(?:按|使用|采用|进行)?\s*读[ -]改[ -]写")
+_NEGATION = re.compile(r"不要|不能|不建议|不应|不可|不必|无需|禁止|错误|反例|不支持")
+_ACTION = re.compile(r"(设置|获取|读取|写入)([\u3400-\u9fff]{2,24})\s*[-–—:]\s*cmd\b", _FLAGS)
+_FIELD_TITLE = re.compile(r"^\d+[.、]\s*([a-z]\w{1,30}):?\s+([\u3400-\u9fff]{2,24})", _FLAGS)
+_TIMING = re.compile(r"(\d+)\s*[-~–—]\s*(\d+)\s*\(\s*(\d+)\s*(ms|s)\s*[-~–—]\s*(\d+)\s*\4\s*\)")
 
 
 @dataclass(frozen=True)
@@ -97,6 +104,84 @@ def _parameter(text, rows):
     return None
 
 
+def _access_sequence(text, rows):
+    """A write-only slot and an instruction to read that slot before writing."""
+    codes = set(_ADDRESS.findall(text))
+    if len(codes) != 1 or not re.search(r"先读|读改写|读.改.写|权限表", text):
+        return None
+    address = next(iter(codes))
+    headers = {p.row["line_start"]: p for p in rows}
+    declared = None
+    advice = None
+    for p in rows:
+        if address not in p.literal or _CONDITIONAL.search(p.row["scope"]):
+            continue
+        if p.cells and p.cells[0] == address and p.table in headers:
+            header = pp._cells(headers[p.table].row["snippet"])
+            if len(header) != len(p.cells) or header[0] not in protocols._FIELDS["address"]:
+                continue
+            access = [
+                c for k, c in zip(header, p.cells, strict=True) if k in protocols._FIELDS["access"]
+            ]
+            if len(access) != 1 or access[0] not in {"w", "只写", "write only", "write-only"}:
+                return None
+            declared = p
+        elif not p.table:
+            for line in p.row["snippet"].splitlines():
+                line = fold(line)
+                if (
+                    not (_NEGATION.search(line) or _CONDITIONAL.search(line) or _EXAMPLE.search(line))
+                    and _MODIFY.search(line)
+                    and re.search(rf"先读(?:取)?\s*{address}\b", line, re.ASCII)
+                ):
+                    advice = p
+    if declared and advice:
+        return Notice(
+            "conflict",
+            "access_sequence",
+            "权限表标为只写，操作说明却要求先读同一地址。请核对适用版本及固件实现。",
+            (declared, advice),
+        )
+    return None
+
+
+def _parameter_interval(text, rows):
+    """Compare one named field in matching set/get sections, with identical units."""
+    if not re.search(r"一致|相同|对得上|矛盾|冲突|前后|读回|取值范围", text):
+        return None
+    terms = pp._terms(text)
+    printed = {}
+    for p in rows:
+        scope = fold(p.row["scope"])
+        action = _ACTION.search(scope)
+        if not p.command or not action or _CONDITIONAL.search(scope):
+            continue
+        direction = "read" if action[1] in {"获取", "读取"} else "write"
+        lines = fold(p.row["snippet"]).splitlines()
+        for label, value in pairwise(lines):
+            title = _FIELD_TITLE.match(label)
+            timing = _TIMING.fullmatch(value.strip())
+            if not title or title[1] not in terms or not timing or _EXAMPLE.search(label):
+                continue
+            key = (action[2], title[1], title[2], timing[1], timing[2], timing[4])
+            pair = printed.setdefault(key, {})
+            if direction in pair:
+                return None
+            pair[direction] = (p, (int(timing[3]), int(timing[5])))
+    for pair in printed.values():
+        if len(pair) != 2:
+            continue
+        (first, a), (second, b) = pair["write"], pair["read"]
+        if a != b and first.command != second.command:
+            return Notice(
+                "conflict",
+                "parameter_interval",
+                "同一参数的设置和读回说明列出了不同的时间范围，请核对两节原文和实际固件。",
+                (first, second),
+            )
+    return None
+
+
 def reserved(row, addresses):
     """Only a register slot can be reserved. A data byte or bit name cannot establish this."""
     for clause in re.split(r"[。；;，,\n]", fold(row.row["snippet"])):
@@ -145,17 +230,92 @@ def _relevant(text, line, codes):
     return not names or bool(names.intersection(re.findall(r"at\+[\w]+", line, re.ASCII)))
 
 
+def _hardware_limit(text, row, addresses):
+    """Readback and capability limits have to be explicit in the matching line."""
+    if (
+        "固件版本" in text
+        and not addresses
+        and len(row.cells) == 2
+        and row.cells[0] == "固件版本"
+        and re.fullmatch(r"[—–-]\s*\(0x[\da-f]{2}\s*可读\)", row.cells[1])
+    ):
+        return Notice(
+            "insufficient_evidence",
+            "readback",
+            "文档没有填写固定的固件版本号，列出的是读回版本的寄存器。",
+            (row,),
+        )
+    for line in fold(row.row["snippet"]).splitlines():
+        if not _relevant(text, line, addresses):
+            continue
+        if (
+            re.search(r"成功|没写|没有写|写进去|写入失败", text)
+            and addresses
+            and re.search(r"读回值不(?:能)?(?:作为|代表)成功", line)
+        ):
+            return Notice(
+                "insufficient_evidence",
+                "readback",
+                "文档明确说明读回值不能证明写入是否成功，请按该操作的验证方式检查。",
+                (row,),
+            )
+        if (
+            re.search(r"按下|松开|按键极性", text)
+            and re.search(r"按键极性.{0,10}(?:读取|实测)确认", line)
+            and (
+                not (buttons := set(re.findall(r"\bbtn-[a-z\d]+\b", text, re.ASCII)))
+                or buttons <= set(re.findall(r"\bbtn-[a-z\d]+\b", line, re.ASCII))
+            )
+        ):
+            return Notice(
+                "insufficient_evidence",
+                "readback",
+                "原文要求上电后确认按键极性，不能直接把读到的数值当作按下或松开。",
+                (row,),
+            )
+        if (
+            re.search(r"当前|此刻|现在|反推", text)
+            and re.search(r"只表示.{0,50}初始化.{0,44}(?:不表示|可修改|不能)", line)
+            and any("_" in t and t in row.literal for t in pp._terms(text))
+        ):
+            return Notice(
+                "insufficient_evidence",
+                "readback",
+                "该标志只记录初始化，不能确定设备当前参数，请另外读回配置。",
+                (row,),
+            )
+        if (
+            ("寄存器" in text or "怎么写" in text)
+            and (missing := re.search(r"寄存器不提供([\u3400-\u9fff]{2,10}?)设置", line))
+            and missing[1] in text
+        ):
+            return Notice(
+                "insufficient_evidence",
+                "device_behavior",
+                "原文明确说明寄存器不提供这项设置，请核对该版本的配置方式。",
+                (row,),
+            )
+    return None
+
+
 def review(text, rows, selected):
     """Resolve support and disagreement before the caller's limit is applied."""
     text = fold(text)
     if _EXAMPLE.search(text):
         return None
     primary = [p for p in selected if not _EXAMPLE.search(p.row["scope"])]
-    if problem := _order(text, primary) or _parameter(text, rows):
+    if problem := (
+        _order(text, primary)
+        or _parameter(text, rows)
+        or _access_sequence(text, rows)
+        or _parameter_interval(text, rows)
+    ):
         return problem
     addresses = set(_ADDRESS.findall(text))
     versions = set(_VERSION.findall(text))
     for row in primary:
+        if problem := _hardware_limit(text, row, addresses):
+            return problem
         if addresses and reserved(row, addresses):
             return Notice(
                 "insufficient_evidence",

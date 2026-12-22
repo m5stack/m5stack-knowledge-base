@@ -380,6 +380,8 @@ def _protocol_review(result, body, mode):
         "context": {"found", "ambiguous"},
         "channel_order": {"conflict"},
         "response_field": {"conflict"},
+        "access_sequence": {"conflict"},
+        "parameter_interval": {"conflict"},
         "firmware_scope": {"insufficient_evidence"},
         "reserved_address": {"insufficient_evidence"},
         "readback": {"insufficient_evidence"},
