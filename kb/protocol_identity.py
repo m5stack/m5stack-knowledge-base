@@ -82,6 +82,11 @@ _BEFORE = re.compile(r"(?<![\w.+/-])(v\d+(?:\.\d+)*)\s*(?:的\s*)?$", _FLAGS)
 _ALTERNATIVE = re.compile(rf"\s*(?:{_CHOICE}|和|与|/|、)\s*({_VERSION})(?![\w+-]|\.\w)", _FLAGS)
 _FIRMWARE = re.compile(r"\s*\)?\s*(?:版(?:本)?的?)?\s*(?:固件|firmware\b|fw\b)", _FLAGS)
 _UNITS = re.compile(r"\s*(?:[μumk]?(?:v|a|hz|s|w)\b|℃|摄氏度|伏|安|毫秒)", _FLAGS)
+_NO_MODEL = re.compile(
+    r"(?:没|未|不)(?:有)?(?:写|标|记|留|确认|知道|确定|清楚|记得)(?:清楚|具体|是|哪|版本|型号)|系列"
+)
+_FORM_CHOICE = re.compile(rf"(?<![\w.+/-])({_SERIES})\s*{_CHOICE}\s*({_SERIES})(?![\w.+/-])", _FLAGS)
+_UNKNOWN_VARIANT = re.compile(r"(?<=是不是)\s*(mini|lite|plus|pro|ultra)\b", _FLAGS)
 
 
 def _text(value):
@@ -108,14 +113,28 @@ def _abbreviations(name):
             continue
         if variant != full and short != variant:
             yield variant
-        if short != full and len(short) >= 4 and re.search(r"\d|[a-z][A-Z]", short):
+        if short != full and len(short) >= 4 and re.search(r"\d|[a-z][A-Z]|[ -][A-Z]", short):
             yield short
+
+
+def _families(name):
+    """Omitted variants can only prompt the reader to choose a model."""
+    model = _PREFIX.sub("", _text(name))
+    for piece in re.split(r"\s+|[-/]", model):
+        if len(piece) >= 4 and piece.casefold() not in {"unit", "module", "plus", "lite", "mini"}:
+            yield piece
+            if stem := re.match(r"[A-Z][a-z]{3,}(?=[A-Z0-9])", piece):
+                yield stem[0]
+            if base := re.fullmatch(r"([a-zA-Z]{4,})\d+", piece):
+                yield base[1]
 
 
 def _mentions(rows, text):
     phrases = identity._phrases(text)
     names, aliases, codes, brief = (defaultdict(set) for _ in range(4))
+    family = _NO_MODEL.search(text)
     for row in rows:
+        title = _subject(row)
         for source in row.get("protocol_sources") or (row,):
             if not (name := source.get("product")):
                 continue
@@ -124,11 +143,22 @@ def _mentions(rows, text):
                 names[spelling].add(owner)
             for code in owner.skus:
                 codes[_text(code).casefold()].add(owner)
+            # Allow a complete model with the series at the end in a
+            # standalone title, never a chip name or a bare series word.
+            if (
+                not row.get("protocol_sources")
+                and re.search(rf" {_SERIES}(?: v\d+(?:\.\d+)*)?$", title, _FLAGS)
+                and title[0].isascii()
+            ):
+                names[title.casefold()].add(owner)
             for alias in source.get("aliases") or ():
                 aliases[_text(alias).casefold()].add(owner)
             for short in _abbreviations(name):
                 for spelling in _forms(short, phrases):
                     brief[spelling].add(owner)
+            if family:
+                for short in _families(name):
+                    brief[short.casefold()].add(owner)
     # Canonical names take precedence over conflicting aliases. The same SKU
     # may still be bound to more than one document or more than one owner.
     for label in aliases.keys() & brief.keys():
@@ -378,6 +408,17 @@ def resolve(assets, q: str) -> Target | None:
     clarify |= versions
     rest = catalog._without(text, [(h.start, h.end, h.label) for h in hits if h.kind != "chip"])
     rest = catalog._BRAND.sub(" ", rest)
+    if choice := _FORM_CHOICE.search(rest):
+        series = {choice[1].casefold(), choice[2].casefold()}
+        owners = {o for o in owners if o.product.split(" ")[0].casefold() in series}
+        clarify = True
+        rest = rest[: choice.start()] + " " + rest[choice.end() :]
+    if (
+        clarify
+        and (variant := _UNKNOWN_VARIANT.search(rest))
+        and any(variant[1].casefold() in _text(o.product).casefold().split() for o in owners)
+    ):
+        rest = rest[: variant.start()] + " " + rest[variant.end() :]
     buses = list(_buses(rest))
     requested = {bus for _, bus in buses}
     if requested:

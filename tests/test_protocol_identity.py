@@ -144,6 +144,34 @@ def test_scanner_category_is_a_prompt_only_with_visible_title_evidence():
     assert resolve([reader], "模块能改串口波特率吗？") is None
 
 
+def test_series_prompt_is_scoped_by_visible_identity_and_revision():
+    a = doc("a", "Unit MeterLAN", "Q771")
+    b = doc("b", "Unit Meter485", "Q772")
+    other = doc("other", "Unit Thermometer", "Q773")
+    q = "只知道 Meter 系列，怎么配置地址？"
+    expect([a, b, other], q, "a", "b", clarify=True)
+    expect([a], q, "a", clarify=True)
+    assert resolve([a, b], "Meter 地址是多少？") is None
+    assert resolve([other], q) is None
+    assert resolve([a, b], "Meter789 系列，怎么配置地址？") is None
+    assert resolve([a, b], "Meter 系列，SPI 地址是多少？") is None
+    assert resolve([a, b], "Meter 系列，硬件 V9 地址是多少？") is None
+
+
+def test_form_factor_comparison_and_printed_reordered_name():
+    a = doc("a", "Module13.2 BeamDeck", "Q711")
+    b = doc("b", "Hat BeamDeck", "Q712")
+    c = doc("c", "Unit BeamDeck", "Q713")
+    q = "没确认是 Unit 还是 Module13.2，BeamDeck 怎么回读？"
+    t = expect([a, b, c], q, "a", "c", clarify=True)
+    assert "Module" not in t.rest and "Unit" not in t.rest
+    assert resolve([b], q) is None
+    v = doc("v", "Module13.2 Rotor Driver v1.3", "Q714", title="Rotor Module v1.3 I2C 协议")
+    expect([v], "Rotor Module v1.3 的使能寄存器", "v")
+    assert resolve([v], "Rotor Module v1.2 的使能寄存器") is None
+    assert resolve([v], "Rotor Module v1.3 UART 的使能寄存器") is None
+
+
 def test_alias_collisions_and_explicit_pairs():
     alias = doc("second", "SignalCube", "Q558", aliases=["GlowRig"])
     real = doc("real", "GlowRig", "Q559")
