@@ -476,3 +476,40 @@ def test_short_reads_do_not_open_the_mixed_collection_route(index, meter):
     hidden = add(index, "other", "### Gauge.get_voltage()\n\nGet the voltage.")
     assert not search(index, [hidden], "PulseMeter 我想取电压")
     assert not search(index, [meter], "PulseMeter 我想取温度")
+
+
+@pytest.mark.parametrize(
+    "question,description,unrelated",
+    [
+        ("罗盘朝向的读数用哪个方法取？", "Read the compass heading.", "Read the compass status."),
+        ("电压的读数用什么函数取？", "Read the voltage.", "Read the current."),
+        ("如何查看累计用了多少度电？", "Read accumulated energy in kWh.", "Read power in kW."),
+        ("怎么读取累计千瓦时？", "读取累计电量，单位为 kWh。", "读取瞬时功率。"),
+        (
+            "怎么读到换行符就返回一行？",
+            "Read a line ending in a newline.",
+            "Read a byte after the newline.",
+        ),
+        ("一直读到换行符就返回这一行？", "读取一行，以换行符结尾。", "读取换行符。"),
+    ],
+)
+def test_reading_phrases_require_evidence(index, question, description, unrelated):
+    page = add(index, "supported", "### TestReader.get_sample()\n\n" + description)
+    other = add(index, "unrelated", "### TestReader.get_sample()\n\n" + unrelated)
+    rows = search(index, [page], "TestReader " + question)
+    assert rows and {row["heading"] for row in rows} == {"TestReader.get_sample()"}
+    assert not search(index, [other], "TestReader " + question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "传感器的磨损等级用哪个方法读取？",
+        "传感器的标定次数用哪个方法取？",
+        "传感器的磨损等级的读数用哪个方法取？",
+        "如何读取传感器的磨损等级？",
+    ],
+)
+def test_reading_phrase_does_not_mask_an_unknown_property(index, question):
+    page = add(index, "meter", "### TestReader.get_sample()\n\n读取传感器的电压。")
+    assert not search(index, [page], "TestReader " + question)

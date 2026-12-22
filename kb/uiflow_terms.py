@@ -135,6 +135,9 @@ _GLOSS = {
     "毫秒": "ms",
     "毫安": "ma",
     "毫伏": "mv",
+    "千瓦时": "kwh",
+    "度电": "kwh",
+    "累计": "accumulated",
     "断开连接": "disconnection",
     "断线": "disconnection",
     "完成": "done",
@@ -179,6 +182,8 @@ _GLOSS = {
     "中央": "midpoint",
     "指南针": "compass",
     "罗盘": "compass",
+    "朝向": "heading",
+    "航向角": "heading",
     "转动": "rotate",
     "旋钮": "rotate",
     "个数": "count",
@@ -316,6 +321,9 @@ _GLOSS = {
     "地址": "address",
     "设备": "device",
     "序列号": "serial",
+    "固件哈希": "firmware hash",
+    "固件校验和": "firmware checksum",
+    "固件编号": "firmware id",
     "固件版本": "firmware version",
     "硬件版本": "hardware version",
     "固件": "firmware",
@@ -328,6 +336,7 @@ _GLOSS = {
     "缓冲区": "buffer",
     "缓存区": "buffer",
     "字节": "byte",
+    "换行符": "newline",
     "数据": "data",
     "配置": "configuration",
     "温度": "temperature",
@@ -610,6 +619,10 @@ def words(text):
     )
     text = re.sub(r"\bdevice\s+info(?:rmation)?\b", "deviceinfo", text, flags=re.ASCII)
     text = re.sub(r"\balarm window\b", "alarm window threshold", text, flags=re.ASCII)
+    # A line terminated by a newline is distinct from the delimiter itself.
+    # Outside that context 一行 may refer to a table row.
+    if "换行符" in text and "一行" in text:
+        text += " line"
     text = _BATCH.sub(r"\1multiple ", text)
     text = _NUMBER_OF.sub("count", text)
     return (
@@ -792,7 +805,8 @@ def action(text):
 _SHORT_READ = re.compile(
     r"(?P<lead>(?:想|要|需|得|能|可以|能否|(?:在|从)哪[儿里]?|哪[儿里])(?:直接|单独|只)?)取"
     r"(?![消得件回代舍值样]|下(?!一个))|"
-    r"(?:(?<![获读选提截存])取|拿出)(?=[上下]一个)"
+    r"(?:(?<![获读选提截存])取|拿出)(?=[上下]一个)|"
+    r"(?:的读数)?用(?:哪[个条]|什么)(?:方法|函数|接口)取(?=\s*(?:[?？。!]|$))"
 )
 _NOT_A_READ = re.compile(
     r"(?<![获读选提截存])取(?:反|模(?![式拟型块])|整(?![个体]))|"

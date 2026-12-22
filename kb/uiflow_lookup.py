@@ -61,14 +61,20 @@ def intent(text, *, scoped=False):
     if english and not terms.english_request(text, component=component(text), scoped=scoped):
         return False
     text = fold(text)
-    safe = text.replace("服务器", "").replace("服务端", "").replace("固件版本", "")
+    # A firmware property can be a register exposed by a device API.
+    # Keep the property in the actual query and continue excluding files,
+    # flashing guides and download requests from operation lookup.
+    safe = text.replace("服务器", "").replace("服务端", "")
     if english:
-        safe = re.sub(r"\b(?:firmware version|sample rate)\b", "", safe, flags=re.ASCII)
+        safe = re.sub(
+            r"\b(?:firmware (?:version|checksum|hash|id)|sample rate)\b", "", safe, flags=re.ASCII
+        )
         # Raw sensor samples can be the object of a read. Example programs
         # still belong to ordinary source search, including "sample code".
         if terms.raw_samples(text):
             safe = re.sub(r"\bsamples\b", "", safe, flags=re.ASCII)
     else:
+        safe = re.sub("固件(?:版本|编号|哈希|校验和)", "", safe)
         safe = re.sub(r"(?:哪个|什么|哪条)(?:函数|方法|接口|api)支持", "哪个方法", safe)
         if re.search(r"版(?!本)", text) and not (
             component(text) or widget(text) or re.search("接口|函数|方法", text)

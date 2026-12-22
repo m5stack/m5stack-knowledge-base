@@ -73,6 +73,44 @@ def test_unknown_property_cannot_match_the_device_alone(manual, question, expect
 
 
 @pytest.mark.parametrize(
+    "field,suffix",
+    [
+        ("固件哈希", "hash"),
+        ("固件校验和", "checksum"),
+        ("固件编号", "id"),
+        ("firmware hash", "hash"),
+        ("firmware checksum", "checksum"),
+        ("firmware ID", "id"),
+    ],
+)
+def test_firmware_identifier_is_a_property_not_a_flashing_guide(manual, field, suffix):
+    from kb import uiflow
+
+    question = f"如何读取{field}" if "固件" in field else f"How do I read the {field}?"
+    assert uiflow.explicit(f"UIFlow2 BenchProbe {question}")
+    calls = {"get_fw_version": "Get the firmware version."}
+    assert not manual(calls, question)
+    calls[f"get_firmware_{suffix}"] = f"Get the firmware {suffix}."
+    assert manual(calls, question) == {f"BenchProbe.get_firmware_{suffix}()"}
+
+
+@pytest.mark.parametrize(
+    "topic",
+    [
+        "获取固件哈希的教程",
+        "如何读取固件文件的校验和",
+        "获取固件编号后如何烧录",
+        "how do I read the firmware checksum from the file",
+        "read the firmware hash before installation",
+    ],
+)
+def test_firmware_installation_and_file_topics_remain_searchable(topic):
+    from kb import uiflow
+
+    assert not uiflow.explicit(f"UIFlow2 BenchProbe {topic}")
+
+
+@pytest.mark.parametrize(
     "question,expected",
     [
         ("我要设置输入框宽度", "set_width"),
