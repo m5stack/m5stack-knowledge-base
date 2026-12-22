@@ -59,6 +59,14 @@ UNITS = {
         ("dbm", 1, "dbm"),
         ("ppm", 1, "ppm"),
         ("db", 1, "db"),
+        ("lx", 1, "lx lux 勒克斯"),
+        ("ω", 1, "ω ohm ohms 欧 欧姆"),
+        ("ω", "1e-3", "mω mohm 毫欧 毫欧姆"),
+        ("ω", "1e3", "kω kohm 千欧 千欧姆"),
+        ("ω", "1e6", "megaohm 兆欧 兆欧姆"),
+        ("n", 1, "n 牛顿"),
+        ("n", "1e-3", "mn 毫牛顿"),
+        ("n", 1000, "kn 千牛顿"),
     )
     for name in names.split()
 }
@@ -106,6 +114,8 @@ def before_fold(text):
     # "the same device" isn't a count requirement. A cadence question
     # asks for an interval, not proof of a one-event sampling plan.
     text = re.sub(r"同一台", "同台", text)
+    text = re.sub(r"(上|下|前)一次(?=[的结测显记读采])", r"\1次", text)
+    text = re.sub(r"正负(?=\s*\d)", "±", text)
     text = re.sub(
         r"((?:多久|多长时间|几分钟|几秒).{0,5}(?:测量?|读[取数]?|采样?|记录|扫描|检查))一次",
         r"\1",
@@ -122,6 +132,7 @@ def before_fold(text):
 
     value = " ".join(unicodedata.normalize("NFKC", text).split()).replace("−", "-")
     value = _SIZE.sub(size, value)
+    value = re.sub(r"(?<=\d)\s*M(?:Ω|ohms?)(?![a-zA-Z])", " megaohm", value)
     value = re.sub(r"(?<![a-zA-Z0-9_.])(\d+(?:\.\d+)?)\s*MW(?![a-zA-Z])", r"\1 megawatt", value)
     value = re.sub(r"(?<![a-z0-9.,])(\d+),(\d{1,2})(?![\d,])", r"\1.\2", value, flags=re.IGNORECASE)
     if re.search(r"温度|温升|气温|temperature", value, re.IGNORECASE):
@@ -241,6 +252,9 @@ _KINDS = tuple(
         ("分辨率|像素|pixel", "px"),
         ("帧率|fps", "fps"),
         ("波特率|baud", "baud"),
+        ("照度|光照|lux", "lx"),
+        ("阻值|电阻|阻抗", "ω"),
+        ("拔脱力|插拔力|拉力|推力|多少力|多大力", "n"),
         ("吞吐|读速|写速|读写速度|带宽|throughput", "bps"),
         ("速度|速率|how fast", "bps m/h"),
     )
@@ -320,6 +334,11 @@ def _needs(query):
         return required
     for part in _BREAK.split(query):
         if not _ASK.search(part) or QUANTITY.search(part):
+            continue
+        # An explicitly unspecified limit is not a request for a number.
+        if re.search(r"(?:未|没(?:有)?)(?:设|规|确)?定(?:上限|下限|阈值)", part) and not re.search(
+            r"多少|多大|几|多久", part
+        ):
             continue
         if re.search(r"多久|多长时间|(?:几|多少)\s*(?:秒|毫秒|分钟|小时|天|周)|how long", part):
             required.append(_fact(None, "s", part, ""))

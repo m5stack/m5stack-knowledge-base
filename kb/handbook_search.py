@@ -11,7 +11,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from . import handbook_evidence, knowledge, media, pdf_query, semantic, titles
+from . import handbook_evidence, handbook_scopes, knowledge, media, pdf_query, semantic, titles
 from . import handbook_terms as terms
 from .catalog import filter_assets, select_files
 from .center import HANDBOOK
@@ -21,7 +21,7 @@ from .handbook_terms import contains, norm, tokens
 from .originals import verify_index_source
 
 _EXCLUDE = re.compile(
-    r"(?:[，,。；;、\s]*)(?:排除|去掉|剔除|过滤掉|不包括|不包含|不需要|不要|不看|不查|不是|而非|except\b|excluding\b|but not\b)",
+    r"(?:[，,。；;、\s]*)(?:排除|去掉|剔除|过滤掉|不包括|不包含|(?<!需)不需要|(?<!要)不要|不看|不查|(?<!是)不是|而非|except\b|excluding\b|but not\b)",
     re.IGNORECASE | re.ASCII,
 )
 _NOT = re.compile(r"非\s*([A-Za-z][A-Za-z0-9-]*)\s*的")
@@ -52,7 +52,7 @@ _QUESTION = re.compile(
 )
 _UNCERTAIN = re.compile(
     r"(?:还|暂时)?没(?:有)?(?:确定|拿到|看[到清]|对上|写(?:明|是测)?|标明|选定)|"
-    r"(?:没(?:有)?|未)(?:注明|标|说明|说|提到|指定|区分|写明)|只知道|不清楚|无法确定|不确定(?:是哪|型号|版本)|不知(?:道)?(?:是哪|型号|版本)"
+    r"(?:没(?:有)?|未)(?:注明|标|说明|说|提到|指定|区分|写明|分到|把握)|看不清|谁给谁|只知道|不清楚|无法确定|不确定(?:是哪|型号|版本)|不知(?:道)?(?:是哪|型号|版本)"
 )
 _META = re.compile(
     r"^# |^(栏目|阶段)：|^(下载表格快照|来源 原始资料)$|^资料快照于 |^来源包 SHA-256：|"
@@ -316,6 +316,8 @@ def _ask_scope(raw, rows):
         return "请补充交付对象和固件类型，例如内部测试版或正式发布版。"
     distinct = {p.asset["asset_id"] for _, p in rows}
     if len(distinct) > 1 and uncertain and rows[0][1].point:
+        if re.search("加工方式|金属件|工艺", raw):
+            return "请确认加工方式，例如机加工或钣金成形，分别核对装配要求。"
         if re.search("测距|标尺|探头", raw):
             return "请确认测距方案和测量基准，例如两台设备之间，或传感器与目标之间。"
         if re.search("输出口|带载|电源路径|供电路径", raw):
@@ -353,45 +355,17 @@ def _variants(blocks, query):
     return blocks
 
 
-_CYCLE = re.compile(r"反复插拔|循环插拔|插拔耐久|插拔循环|多次插拔")
-_DETECTION = re.compile(r"插拔(?:事件|识别|检测)|插入检测|热插拔事件|拔出检测")
-_CYCLE_EVIDENCE = re.compile(
-    r"(?:(?:\d+\s*次|反复|循环|多次).{0,6}插拔|插拔.{0,8}(?:\d+\s*次|循环|耐久))"
-)
-
-
-def _insertion_tasks(query):
-    # A repeated mechanical action and an event delivered to software are
-    # different criteria, even on the same socket. Never infer rated life.
-    if not (_CYCLE.search(query) and _DETECTION.search(query)):
-        return False
-    return bool(_MULTIPLE.search(query) and not re.search(r"寿命|额定|失效|疲劳", query))
-
-
-def _insertion_pairs(ranked):
-    by_asset = defaultdict(dict)
-    for row in ranked:
-        _, point = row
-        if not point.point:
-            continue
-        heading = norm(point.heading)
-        kinds = by_asset[point.asset["asset_id"]]
-        if _DETECTION.search(heading):
-            kinds.setdefault("event", row)
-        elif _CYCLE_EVIDENCE.search(heading):
-            kinds.setdefault("cycle", row)
-    return [(r["event"], r["cycle"]) for r in by_asset.values() if len(r) == 2]
-
-
 def _matches(candidates, body, available):
     """Resolve identities before status filtering, so a filter cannot pick another test."""
     raw, negative = _clauses(body.q)
     query = norm(raw)
-    paired = _insertion_tasks(query)
-    if paired:
-        # Each matching test must still independently support every explicit
-        # number, unit, component and other requested condition.
-        query = re.sub(r"插拔耐久", "反复插拔", query)
+    paired = None
+    if _MULTIPLE.search(query):
+        paired, query = handbook_scopes.paired_tasks(query)
+    # A restored register is background for a post-write bus check.
+    # Preserve an explicit register address, requested value or field.
+    if re.search(r"(?:恢复|还原)寄存器(?:之)?后.{0,15}(?:排查|检查).{0,8}(?:异常|错误)", query):
+        query = re.sub(r"(?:恢复|还原)寄存器(?:之)?后", "读写 恢复值 后", query)
     words = tokens(query)
     condition, status, flags = _criteria(body, raw)
     excluded = {s for word, s in _STATUS.items() if any(word in n for n in negative)}
@@ -406,7 +380,12 @@ def _matches(candidates, body, available):
         return [], "insufficient_evidence", "规范和测试方法无法证明特定批次的检测结果。请核对对应报告。"
     if re.search(r"并不存在|虚构的|杜撰的", raw):
         return [], "insufficient_evidence", "请提供实际的条目、型号或测试范围。"
-    direction = body.filters.get("role") or terms.direction(raw)
+    only_role = body.filters.get("role")
+    if only_role:
+        # Keep the caller's role hard even when a later match infers a
+        # different role from an alias shared by a chip and a test feature.
+        candidates = [a for a in candidates if a["role"] == only_role]
+    direction = only_role or terms.direction(raw)
     exact = {
         a["asset_id"]
         for a in candidates
@@ -433,6 +412,14 @@ def _matches(candidates, body, available):
     matched = {} if exact else _names(available, query, raw)
     targets = set().union(*matched.values())
     chip_ids = {a["asset_id"] for a in available if a["role"] == "chip"}
+    scope = None
+    if not exact and not doc and direction == "test" and not (targets & chip_ids):
+        scope = handbook_scopes.identify(query, matched, bool(_UNCERTAIN.search(raw)))
+        if scope:
+            # Only the named subject plus the operation in the individual
+            # passage can qualify. Do not limit the search to its own category.
+            condition = True
+            targets = set()
     if not condition and direction == "chip" and terms.direction(raw) == "chip":
         # Component catalogues and test families can share a display or
         # interface name. A technology is not itself a chip identifier.
@@ -533,9 +520,11 @@ def _matches(candidates, body, available):
             explicit = [
                 p for p in blocks if len(norm(p.heading)) >= 3 and contains(query, norm(p.heading))
             ]
-            if explicit and not paired:
+            if explicit and not paired and not scope:
                 blocks = explicit
         for p in blocks:
+            if scope and not scope.eligible(p):
+                continue
             if flags and (not p.point or p.point["important"] not in flags):
                 continue
             score = _score(p, query, words, banned, targets and a["asset_id"] in targets, direction)
@@ -550,9 +539,9 @@ def _matches(candidates, body, available):
     if not ranked:
         return [], "insufficient_evidence" if raw.strip() else "not_found", None
     if paired:
-        pairs = _insertion_pairs(ranked)
+        pairs = paired.group(ranked)
         if not pairs:
-            return [], "insufficient_evidence", "需要同一接口的插拔检测和反复插拔两项条款。"
+            return [], "insufficient_evidence", paired.missing
         if getattr(body, "limit", 2) < 2:
             return [], "insufficient_evidence", "两项操作需要分别引用，请将 limit 设为至少 2。"
         ranked = [row for pair in pairs for row in pair]
@@ -573,7 +562,7 @@ def _matches(candidates, body, available):
             (tail if sid in seen else head).append(pair)
             seen.add(sid)
         ranked = head + tail
-    if not paired and query and not targets and len(words) > 1:
+    if not scope and not paired and query and not targets and len(words) > 1:
         strongest = ranked[0][0]
         ranked = [row for row in ranked if row[0] >= max(0.4 * strongest, 4)]
         if not ranked:
@@ -591,6 +580,8 @@ def _matches(candidates, body, available):
         return ranked, "insufficient_evidence", "未能核对问题中的全部型号、版本或条件。"
     if paired and len({p.asset["asset_id"] for _, p in ranked}) > 1:
         return ranked, "ambiguous", "多个接口都有两项测试，请补充接口或模块名称。"
+    if scope and (choices := scope.variants(ranked, getattr(body, "limit", 5))):
+        return choices
     ask = _ask_scope(raw, ranked)
     if ask:
         # Identical operation names in several visible scopes are alternatives.

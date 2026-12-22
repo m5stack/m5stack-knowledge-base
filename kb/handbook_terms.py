@@ -248,6 +248,8 @@ def requested(body):
 
 
 def direction(q):
+    if re.search(r"物料验证|样品验证|料件验证", q):
+        return "procedure"
     if measurement(q) and not _TOOL.search(q) and not _REPO_FLOW.search(q):
         return "test"
     if _SOURCE.search(q) or _TOOL.search(q):
@@ -330,6 +332,21 @@ _PHRASES = (
     (r"release(?:d|s)?", "发布"),
     (r"checklists?", "清单"),
     (r"深度休眠|深睡眠?|deep sleep", "深度睡眠"),
+    (r"电源按键|电源键|电源按钮", "按键 电源开关"),
+    (r"功能键|实体键|物理键", "按键"),
+    (r"拨动式|拨码式", "拨动"),
+    (r"关断档|断电档", "关断档"),
+    (r"一键单击|点一下|短按一下", "单击"),
+    (r"连点两下|双击两下|连按两次", "双击"),
+    (r"按住不放", "长按"),
+    (r"段码屏|段式屏|段式液晶屏", "段式液晶"),
+    (r"接触阻值", "接触电阻"),
+    (r"端口电源", "端口供电"),
+    (r"辅助\s*mcu", "辅助控制器"),
+    (r"过压保护|过电压", "过压"),
+    (r"反复拆装|重复拆装", "拆装"),
+    (r"滑动", "滑移"),
+    (r"通用扩展口|通用扩展接口", "通用扩展连接"),
     (r"按钮|按键|buttons?|push ?keys?", "按键"),
     (r"舵机|伺服电机|servo(?: motor)?s?", "舵机"),
     (r"马达|motors?", "电机"),
