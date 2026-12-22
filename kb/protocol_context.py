@@ -54,12 +54,16 @@ _DISALLOW = re.compile(
 )
 _MALFORMED = re.compile(r"(?:0x(?![\da-f]{1,8}(?![\w.+-]))|at\+(?![a-z][\w]*(?![\w.+-])))", _FLAGS)
 _OBSERVED = re.compile(
-    r"(?:读到|读出|读回|收到|[两三四五六七八\d]+个?字节)\s*(?:分别)?\s*(?:为|是|:)?\s*"
+    r"(?:读到|读出|读回|收到|返回|[两三四五六七八\d]+个?字节)\s*(?:的?值)?\s*(?:分别)?\s*(?:为|是|:)?\s*"
     r"(?P<value>(?:0x[\da-f]{2}(?:\s*[,、 ]\s*0x[\da-f]{2}){0,7}|[\da-f]{2}(?:\s+[\da-f]{2}){1,7}))"
     r"(?![\w.+-]|\s*(?:寄存器|地址|指令|命令))",
     _FLAGS,
 )
 _VERSION_REPORT = re.compile(r"(0x[0-9a-f]+)\s*(?:读到|读出|读回)\s*(\d+)(?![\w.]).{1,45}固件", _FLAGS)
+_WRITE_DATA = re.compile(
+    r"写入?\s*(?:数值|数据|值)?\s*(0x[\da-f]{1,2})\s*(?:到|至|给)\s*(?:寄存器|地址)?\s*0x[\da-f]+\b",
+    _FLAGS,
+)
 _CONNECTORS = pp.word_set(
     "i am a an the this it is does are to at what which when how can i should will of and or for if my after "
     "before from on in that than be do no yes mode as with use using send read write input output value data returns "
@@ -171,10 +175,23 @@ def _anchors(rows, text):
     ports = {s for s in terms if _PORT.fullmatch(s)}
     if firmware and not firmware <= {a or b for p in rows for a, b in _REV.findall(p.row["snippet"])}:
         return []
+    if firmware:
+
+        def applicable(p):
+            for field in ("scope", "snippet"):
+                mentioned = {a or b for a, b in _VERSION.findall(p.row[field])}
+                if mentioned and mentioned.isdisjoint(firmware):
+                    return False
+            return True
+
+        rows = [p for p in rows if applicable(p)]
     if "已废止" not in text:
         rows = [p for p in rows if "已废止" not in p.row["snippet"]]
     if ports:
         rows = [r for r in rows if ports & (r.literal | r.context)]
+    if wanted := pp.buttons(text):
+        keys = {"#btn" + name for name in wanted}
+        rows = [r for r in rows if keys & (r.literal | r.context)]
     if commands := {w for w in terms if w.startswith("at+")}:
         rows = _command_scope(rows, commands, text)
     if protocols._DEFAULT.search(text) and not re.search(r"取值范围|可用范围", text) and not codes:
@@ -197,7 +214,7 @@ def _anchors(rows, text):
                     re.ASCII,
                 )
             ]
-        reserved = [r for r in rows if protocol_review.reserved(r, codes)]
+        reserved = [r for r in rows if protocol_review.reserved(r, codes, text)]
         if reserved and len(codes) == 1:
             return reserved
         if (
@@ -238,6 +255,8 @@ def _anchors(rows, text):
 def _observations(rest):
     """Separate captured payloads from selectors, only following an explicit read verb."""
     text = fold(rest)
+    if written := _WRITE_DATA.search(text):
+        return rest[: written.start(1)] + " " + rest[written.end(1) :], ""
     if seen := _OBSERVED.search(text):
         if protocol_review._ADDRESS.search(text[: seen.start()]):
             # The preceding register, never a byte read from it, is the selector.

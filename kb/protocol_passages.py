@@ -32,6 +32,11 @@ _CHAN_WORDS = re.compile(
 )
 _PIN_NAME = re.compile(r"\b(?:pin[_ ]?)?([a-z])(?:\b\s*脚|(?<=\w)_?引脚)|\bpin_([a-z])\b", re.ASCII)
 _ORDINAL = "零一二三四五六七八九十"
+_BUTTON = re.compile(r"\b(?:btn|button)\s*[-_ ]?\s*([a-z]|\d{1,2})\b|\b([a-z]|\d{1,2})\s*键", re.ASCII)
+
+
+def buttons(text):
+    return {x or y for x, y in _BUTTON.findall(text)}
 
 
 def word_set(text):
@@ -129,6 +134,7 @@ _PATTERNS = re.compile(
 def _terms(text):
     text = fold(text).replace("‑", "-")
     tokens = {_ALIASES[w] for w in _PATTERNS.findall(text)}
+    tokens.update("#btn" + b for b in buttons(text))
     if "帧" in text:
         tokens.add("=frame")
     if "灯色" in text:

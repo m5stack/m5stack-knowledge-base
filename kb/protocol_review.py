@@ -26,6 +26,14 @@ _CONDITIONAL = re.compile(
     _FLAGS,
 )
 _RESERVED = re.compile(r"未定义(?:地址|区间)?|保留地址|保留区|\breserved\b", _FLAGS)
+_NOT_RESERVED = re.compile(
+    r"(?:非|不是|不为|不再|不属于|并不|解除|取消|不可视为|不能当作|并未|不作|不视为|不应视为)"
+    r".{0,8}(?:未定义|保留)|\b(?:not|no longer)\s+(?:a\s+)?reserved\b",
+    _FLAGS,
+)
+_REGISTER_OVERVIEW = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s*)?(?:寄存器(?:总览|映射|表|说明|列表|定义)?|registers?(?: map)?)$", _FLAGS
+)
 _MODIFY = re.compile(r"(?:建议|推荐|要求|必须|应当|请)\s*(?:按|使用|采用|进行)?\s*读[ -]改[ -]写")
 _NEGATION = re.compile(r"不要|不能|不建议|不应|不可|不必|无需|禁止|错误|反例|不支持")
 _ACTION = re.compile(r"(设置|获取|读取|写入)([\u3400-\u9fff]{2,24})\s*[-–—:]\s*cmd\b", _FLAGS)
@@ -104,6 +112,11 @@ def _parameter(text, rows):
     return None
 
 
+def _parents(scope):
+    """Compare a table with an operation only within the same enclosing subject."""
+    return tuple(name for name in scope.split(" › ")[:-1] if not _REGISTER_OVERVIEW.fullmatch(name))
+
+
 def _access_sequence(text, rows):
     """A write-only slot and an instruction to read that slot before writing."""
     codes = set(_ADDRESS.findall(text))
@@ -135,7 +148,7 @@ def _access_sequence(text, rows):
                     and re.search(rf"先读(?:取)?\s*{address}\b", line, re.ASCII)
                 ):
                     advice = p
-    if declared and advice:
+    if declared and advice and _parents(declared.row["scope"]) == _parents(advice.row["scope"]):
         return Notice(
             "conflict",
             "access_sequence",
@@ -163,7 +176,8 @@ def _parameter_interval(text, rows):
             timing = _TIMING.fullmatch(value.strip())
             if not title or title[1] not in terms or not timing or _EXAMPLE.search(label):
                 continue
-            key = (action[2], title[1], title[2], timing[1], timing[2], timing[4])
+            ancestor = scope[: action.start()].rpartition("›")[0].strip()
+            key = (ancestor, action[2], title[1], title[2], timing[1], timing[2], timing[4])
             pair = printed.setdefault(key, {})
             if direction in pair:
                 return None
@@ -182,10 +196,16 @@ def _parameter_interval(text, rows):
     return None
 
 
-def reserved(row, addresses):
+def reserved(row, addresses, question=""):
     """Only a register slot can be reserved. A data byte or bit name cannot establish this."""
     for clause in re.split(r"[。；;，,\n]", fold(row.row["snippet"])):
-        if not _RESERVED.search(clause) or _EXAMPLE.search(clause):
+        if not _RESERVED.search(clause) or _EXAMPLE.search(clause) or _NOT_RESERVED.search(clause):
+            continue
+        if (
+            question
+            and (edition := set(_VERSION.findall(clause)))
+            and edition != set(_VERSION.findall(question))
+        ):
             continue
         if re.search(r"位|字节|bit|byte|掩码|数据值|取值|[a-z]flag", clause):
             continue
@@ -245,7 +265,7 @@ def _hardware_limit(text, row, addresses):
             "文档没有填写固定的固件版本号，列出的是读回版本的寄存器。",
             (row,),
         )
-    for line in fold(row.row["snippet"]).splitlines():
+    for line in re.split(r"[。；;\n]", fold(row.row["snippet"])):
         if not _relevant(text, line, addresses):
             continue
         if (
@@ -262,10 +282,7 @@ def _hardware_limit(text, row, addresses):
         if (
             re.search(r"按下|松开|按键极性", text)
             and re.search(r"按键极性.{0,10}(?:读取|实测)确认", line)
-            and (
-                not (buttons := set(re.findall(r"\bbtn-[a-z\d]+\b", text, re.ASCII)))
-                or buttons <= set(re.findall(r"\bbtn-[a-z\d]+\b", line, re.ASCII))
-            )
+            and (not (buttons := pp.buttons(text)) or buttons <= pp.buttons(line))
         ):
             return Notice(
                 "insufficient_evidence",
@@ -316,7 +333,7 @@ def review(text, rows, selected):
     for row in primary:
         if problem := _hardware_limit(text, row, addresses):
             return problem
-        if addresses and reserved(row, addresses):
+        if addresses and reserved(row, addresses, text):
             return Notice(
                 "insufficient_evidence",
                 "reserved_address",

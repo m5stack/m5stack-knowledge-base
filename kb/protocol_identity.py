@@ -367,6 +367,32 @@ def _versions(rows, owners, text, hits):
     return owners, filters, bool(choices)
 
 
+def _without_metadata(text):
+    # _versions has already checked these selectors against the visible
+    # metadata. Firmware versions and numerical body conditions stay intact.
+    spans = []
+    for item in _QUALIFIED.finditer(text):
+        end = item.end()
+        if other := _ALTERNATIVE.match(text[end:]):
+            end += other.end()
+        spans.append((item.start(), end, item["num"]))
+    return catalog._without(text, spans)
+
+
+def _variants(rows, name):
+    """A complete base name with an explicit uncertainty marker can span variants."""
+    for key, row in rows.items():
+        for source in row.get("protocol_sources") or (row,):
+            product = source.get("product")
+            model = _text(product).casefold()
+            if model.startswith(name) and re.fullmatch(
+                r"[ -](?:v\d+(?:\.\d+)*|pro|lite|plus|mini|max|ultra|adv|se)",
+                model[len(name) :],
+                _FLAGS,
+            ):
+                yield _Owner(key, product, tuple(catalog._skus(source)))
+
+
 def resolve(assets, q: str) -> Target | None:
     """Resolve only the authorized, filtered, current protocol documents supplied."""
     if not isinstance(q, str) or not 1 <= len(q) <= 2048:
@@ -385,6 +411,9 @@ def resolve(assets, q: str) -> Target | None:
     clarify = False
     if hits:
         owners, hits, clarify = _hosts(rows, hits, text)
+        if len(hits) == 1 and hits[0].kind == "name" and _NO_MODEL.search(text):
+            owners |= set(_variants(rows, hits[0].label))
+            clarify = True
         if not clarify and any(h.kind == "brief" and h.owners.isdisjoint(owners) for h in mentions):
             return None
     elif mentions:
@@ -407,7 +436,7 @@ def resolve(assets, q: str) -> Target | None:
     owners, filters, versions = _versions(rows, owners, text, hits)
     clarify |= versions
     rest = catalog._without(text, [(h.start, h.end, h.label) for h in hits if h.kind != "chip"])
-    rest = catalog._BRAND.sub(" ", rest)
+    rest = catalog._BRAND.sub(" ", _without_metadata(rest))
     if choice := _FORM_CHOICE.search(rest):
         series = {choice[1].casefold(), choice[2].casefold()}
         owners = {o for o in owners if o.product.split(" ")[0].casefold() in series}
