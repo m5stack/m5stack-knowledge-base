@@ -19,7 +19,8 @@ from .db import canonical, check, digest
 _PRIVATE = tuple(ip_network(s) for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 _FORWARDED = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip")
 _READ = re.compile(
-    r"/api/v1/(?:me|center|integrations/skill\.zip|files(?:/[a-zA-Z0-9_-]+(?:/original)?)?"
+    r"/api/v1/(?:me|center|integrations/skill\.zip"
+    r"|files(?:/[a-zA-Z0-9_-]+(?:/original|/pdf-pages/[1-9][0-9]{0,3})?)?"
     r"|docs/[a-zA-Z0-9_-]+/revisions/[1-9][0-9]*/text)/?"
 )
 _POST = {"/api/v1/files/search", "/api/v1/search", "/api/v1/facts", "/mcp"}

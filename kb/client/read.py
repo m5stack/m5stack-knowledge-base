@@ -1,7 +1,9 @@
 """Read cited lines from 'kb query' or a file's source from 'kb find'."""
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import httpx
 
@@ -109,6 +111,9 @@ def parse(argv):
     parser.add_argument("--before", type=int, default=0, help="Preceding context lines, 0 to 20")
     parser.add_argument("--limit", type=int, default=4000, help="Return at most 16000 characters")
     parser.add_argument("--mcp", action="store_true", help="Use the read tool")
+    parser.add_argument(
+        "--page-image", type=Path, help="Also verify and save the cited PDF page as a new .webp file"
+    )
     args = parser.parse_args(argv)
     index = vars(args).pop("from_query")
     file_index = vars(args).pop("from_file")
@@ -127,12 +132,20 @@ def parse(argv):
             cite, target, selection, primary = from_query(index, file=file_index is not None, sku=sku)
             args.doc_id, args.asset_id = cite["doc_id"], cite["asset_id"]
             args.revision, args.line = cite["revision"], cite["line_start"]
+            if args.page_image is not None:
+                if file_index is not None or type(cite.get("page")) is not int:
+                    raise ValueError
+                args.page, args.line = cite["page"], None
             if target:
                 args.source = (target, cite, selection, primary)
         except (TypeError, ValueError, LookupError, OSError, AttributeError, RecursionError, Failure):
             parser.error("Expected an unambiguous query result")
     if args.offset is None:
         args.offset = 0
+    if args.page_image is not None and (
+        not args.asset_id or args.page is None or args.page_image.suffix.lower() != ".webp"
+    ):
+        parser.error("Use --from-query with a cited PDF page or pin the asset and --page")
     if (
         not args.doc_id
         or not ID.fullmatch(args.doc_id)
@@ -177,10 +190,13 @@ def _via_protocol(http, mcp, record, selection):
 
 
 def request(http, args):
+    image = getattr(args, "page_image", None)
+    if image is not None and os.path.lexists(image):
+        raise Failure("output_exists")
     body = {
         k: v
         for k, v in vars(args).items()
-        if v is not None and k not in ("mcp", "source", "lan_readonly")
+        if v is not None and k not in ("mcp", "source", "lan_readonly", "page_image")
     }
     source = getattr(args, "source", None)
     if source:
@@ -263,6 +279,10 @@ def request(http, args):
             result["source_sku"] = selection["sku"]
             result["source_product"] = selection["product"]
     guard_output(http, result)
+    if image is not None:
+        from .preview import read_image
+
+        result["page_image"] = read_image(http, args.mcp, cite, image)
     return result
 
 

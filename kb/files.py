@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
 from pydantic import Field
 
-from . import center, dimensions, guide_review, media, protocol_files, uiflow_examples
+from . import center, dimensions, guide_review, media, pdf_previews, protocol_files, uiflow_examples
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import (
     CatalogView,
@@ -43,6 +43,7 @@ from .originals import (
     stage,
     unavailable,
     verified_bytes,
+    verify_index_source,
 )
 
 
@@ -446,6 +447,10 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None):
             item["availability"] = "unavailable"
         elif links:
             item["links"] = link(item["asset_id"])
+            if item["collection"] in user.allowed("files.read") and (
+                preview := pdf_previews.metadata(store, asset)
+            ):
+                item["pdf_preview"] = preview
     if item.get("role") == "dimension":
         dimensions.file_notice(store, db, user, asset, item)
     return item
@@ -894,6 +899,59 @@ def register_files(app, store):
             asset = authorize_asset(store, db, req.state.identity, asset_id)
             req.state.audit.update(asset)
             return project(store, db, req.state.identity, asset)
+
+    @router.get("/files/{asset_id}/pdf-pages/{page}")
+    def preview(req: Request, asset_id: str, page: str, revision: str, sha256: str):
+        with store.connect() as db:
+            user = req.state.identity
+            asset = authorize_asset(store, db, user, asset_id)
+            req.state.audit.update(asset)
+            check(
+                re.fullmatch("[1-9][0-9]{0,3}", page)
+                and re.fullmatch("[1-9][0-9]{0,15}", revision)
+                and re.fullmatch("[0-9a-f]{64}", sha256)
+                and sorted(req.query_params.multi_items())
+                == [("revision", revision), ("sha256", sha256)],
+                400,
+                "Expected a single revision, original digest and physical page",
+            )
+            pin = pdf_previews.metadata(store, asset)
+            number = int(page)
+            check(pin and number <= pin["pages"], 404, "PDF page image not available")
+            check(
+                asset["revision"] == int(revision) and sha256 == asset["sha256"],
+                409,
+                "PDF preview reference has changed",
+            )
+            verify_index_source(store, db, asset)
+            try:
+                frame, data = store.pdf_previews.frame(sha256, number)
+            except (OSError, ValueError):
+                # A damaged derivative must not change the original's availability.
+                check(False, 503, "PDF page image could not be verified")
+            user.recheck(db)
+            current = authorize_asset(store, db, user, asset_id)
+            check(
+                current.get("sha256") == sha256
+                and current["revision"] == int(revision)
+                and pdf_previews.metadata(store, current) == pin,
+                409,
+                "PDF preview reference has changed",
+            )
+            return Response(
+                data,
+                media_type="image/webp",
+                headers={
+                    "Cross-Origin-Resource-Policy": "same-origin",
+                    "X-Page-SHA256": frame.sha256,
+                    "X-Original-SHA256": sha256,
+                    "X-Revision": revision,
+                    "X-PDF-Page": page,
+                    "X-PDF-Pages": str(pin["pages"]),
+                    "X-Page-Width": str(frame.width),
+                    "X-Page-Height": str(frame.height),
+                },
+            )
 
     @router.get("/files/{asset_id}/original")
     def original(req: Request, asset_id: str):

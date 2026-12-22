@@ -33,7 +33,10 @@ class Review:
         if configured is None:
             # Standalone installations without a product bundle retain their original behavior.
             return cls()
-        path = Path(configured)
+        return cls.load(Path(configured))
+
+    @classmethod
+    def load(cls, path: Path):
         if not path.is_absolute() or not path.is_file():
             raise ValueError("Expected an absolute PDF review file")
         data = json.loads(path.read_bytes(), object_pairs_hook=_unique)

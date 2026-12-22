@@ -541,6 +541,10 @@ def file_results(body):
         ):
             raise Failure("invalid_response")
         item.update(guide_fields(row), **distribution(row), **design_fields(row))
+        if "pdf_preview" in row:
+            from .preview import available
+
+            item.update(available(row))
         if isinstance(row.get("media"), dict) and "context" in row["media"]:
             context = row["media"]["context"]
             if context not in ("comparison", "protocol_section", "illustrated_manual"):
@@ -574,7 +578,7 @@ def file_results(body):
     return result
 
 
-def save(response, output, expected, size):
+def save(response, output, expected, size, *, check_bytes=None):
     """Verify the staged bytes, then create the destination without replacement."""
     checked(response)
     if response.headers.get("X-Content-SHA256", expected) != expected:
@@ -593,6 +597,10 @@ def save(response, output, expected, size):
         tmp.seek(0)
         if hashlib.file_digest(tmp, "sha256").hexdigest() != expected:
             raise Failure("digest_mismatch")
+        if check_bytes:
+            tmp.seek(0)
+            if not check_bytes(tmp.read(size + 1)):
+                raise Failure("invalid_page_image")
         # A competing file, directory or dangling symlink wins the race.
         os.link(tmp.name, output, follow_symlinks=False)
 
@@ -631,6 +639,10 @@ def get(http, args):
     if any(path and os.path.lexists(path) for path in [args.output, *outputs.values()]):
         raise Failure("output_exists")
     asset = original(http, args.mcp, args.asset_id, args.sha256)
+    if getattr(args, "pdf_page", None) is not None:
+        from .preview import image
+
+        return image(http, asset, args.pdf_page, args.output)
     notices = {}
     for name, output in outputs.items():
         if not output:
@@ -686,6 +698,7 @@ def parse(argv):
     fetch.add_argument("--asset-id", required=True)
     fetch.add_argument("--sha256", "--expected-sha256", required=True, type=str.lower)
     fetch.add_argument("--output", required=True)
+    fetch.add_argument("--pdf-page", type=int, help="Save one physical page as a verified WebP preview")
     fetch.add_argument("--license-output", help="First save the linked license at a separate new path")
     fetch.add_argument("--attribution-output", help="Save the linked credits at a separate new path")
     args = parser.parse_args(argv)
@@ -697,6 +710,13 @@ def parse(argv):
     else:
         if not ID.fullmatch(args.asset_id) or not SHA.fullmatch(args.sha256):
             parser.error("Provide the asset ID and full SHA-256")
+        if args.pdf_page is not None and (
+            not 1 <= args.pdf_page <= 8192
+            or not args.output.lower().endswith(".webp")
+            or args.license_output
+            or args.attribution_output
+        ):
+            parser.error("Choose one physical PDF page and a new .webp output path")
         paths = set()
         for key in ("output", "license_output", "attribution_output"):
             raw = getattr(args, key)

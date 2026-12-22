@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from . import media_corrections
 from .guide_review import GuideReview
+from .pdf_previews import Library
 from .pdf_review import Review
 
 if TYPE_CHECKING:
@@ -130,6 +131,7 @@ class Store:
     models: Runtime | None = field(default=None, repr=False, compare=False)
     pdf_review: Review = field(default_factory=Review.from_env, repr=False, compare=False)
     guide_review: GuideReview = field(default_factory=GuideReview.from_env, repr=False, compare=False)
+    pdf_previews: Library | None = field(default_factory=Library.from_env, repr=False, compare=False)
 
     def serving_asset(self, asset):
         """Use one policy view for discovery, indexing eligibility and direct access."""
