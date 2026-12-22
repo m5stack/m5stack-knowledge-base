@@ -6,7 +6,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import uiflow_methods
+from . import uiflow_lookup, uiflow_methods
 from .originals import BINARY_TYPES, TEXT_TYPES
 from .parsers import PARSER_VERSION
 from .parsers_facts import fold
@@ -168,6 +168,7 @@ def _api_intent(query):
         _operation(query) is not None
         or _board_reference(query) is not None
         or uiflow_methods.request(query) is not None
+        or uiflow_lookup.intent(query)
     )
 
 
@@ -341,10 +342,10 @@ def _action(subject, phrase):
             return "type"
     write = has(r"设置|设定|调整|调节|修改|改成|写入|\b(?:set|adjust|change|write)\b")
     read = not write and has(
-        r"读取|获取|查询|查看|读出|当前|返回|拿到|获得|[么何样想]读|\b(?:get|read|returns?|current|check)\b"
+        r"读取|获取|查询|查看|读出|当前|返回|拿到|获得|[么何样想][读查]|\b(?:get|read|returns?|current|check)\b"
     )
     if subject == "speaker":
-        if has(r"通道|\bchannel"):
+        if has(r"通道|声道|频道|\bchannel"):
             return None
         if has(r"音量|\bvolume\b"):
             scale = " percentage" if has(r"百分比|百分之|比例|percentage") else ""
@@ -719,13 +720,30 @@ def operation_focus(db, assets, q):
         return None
     text = _VERSION.sub(" ", q)
     op = _operation(text)
-    if (
-        _VERSION.search(q)
-        and not _CALL.fullmatch(_wrapper(text.strip().rstrip("?。!")))
-        and (req := uiflow_methods.request(text))
-        and not (op and op.subject == "button" and (op.key or op.board) and req.family != "m5ui")
-    ):
-        return uiflow_methods.bind(db, assets, req)
+    # An explicitly restricted API collection is already unambiguous. The
+    # cross-collection router still requires the UIFlow2 marker in explicit().
+    named = _VERSION.search(q) or (
+        not _RELEASE.search(q) and all(a["collection"] == "uiflow2-docs" for a in assets.values())
+    )
+    if named and not _CALL.fullmatch(_wrapper(text.strip().rstrip("?。!"))):
+        req = uiflow_methods.request(text)
+        hardware = op and (op.actions or op.literal or op.key) and not (req and req.family == "m5ui")
+        accessory = uiflow_lookup.component(text) and not (op and op.key)
+        if req and (
+            req.conditions
+            or req.family == "advanced"
+            or "after" in req.terms
+            or req.family == "system"
+            and req.board
+            and not accessory
+        ):
+            return uiflow_methods.bind(db, assets, req)
+        if (accessory or not (hardware or _board_reference(text))) and uiflow_lookup.intent(text):
+            guide = uiflow_lookup.bind(db, assets, text)
+            if guide:
+                return guide
+        if req and not (hardware and op.subject == "button" and (op.key or op.board)):
+            return uiflow_methods.bind(db, assets, req)
     if (_KEY.search(q) or re.search(_TOPICS["button"], fold(q), re.ASCII)) and _RATING.search(fold(q)):
         return OperationFocus({}, Operation("button"), None)
     if not op:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import uiflow_terms
 from .parsers import PARSER_VERSION
 from .parsers_facts import fold
 
@@ -85,7 +86,7 @@ _PROPERTIES = _patterns(
 )
 _VERBS = _patterns(
     {
-        "get": "读取|读出|获取|获得|拿到|取出|查询|查看|判断|检查|[么何样想]读|[么何样]取|返回|还剩|百分之几",
+        "get": "读取|读出|获取|获得|拿到|取出|查询|查看|判断|检查|[么何样想][读查]|[么何样]取|返回|还剩|百分之几",
         "set": "设置|设定|修改|改变|调整|调节|[么何样要想]改|改成|注册|写入",
         "start": "开始|启动|连续收|一直收|持续收",
         "stop": "(?:停止|结束)(?!之?后)",
@@ -435,6 +436,12 @@ def bind(db, assets, req):
                      AND line_start<? AND heading=? ORDER BY line_start LIMIT 32""",
                 (sid, start, end, heading),
             ).fetchall()
+            if evidence:
+                opening = evidence[0]["snippet"].partition("\n")[2]
+                if not opening and len(evidence) > 1:
+                    opening = evidence[1]["snippet"]
+                if uiflow_terms.conflict(leaf, opening):
+                    continue
             if req.board and req.family == "system":
                 evidence = [e for e in evidence if _platform(req, leaf, e["snippet"])]
             if req.conditions:

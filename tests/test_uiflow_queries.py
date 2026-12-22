@@ -840,3 +840,199 @@ def test_another_api_release_cannot_fall_back_to_an_unrelated_product_page(libra
         assert uiflow.unsupported_api(q) and not uiflow.explicit(q)
         assert find(q)["outcome"] == "insufficient_evidence"
     assert not uiflow.unsupported_api("UIFlow 1.0 固件烧录教程")
+
+
+def test_directed_class_lookup_keeps_accessory_family_variant_and_visibility(library):
+    add, find = library
+    pulse = add(
+        "### `PulseUnit.readCurrent()`\n\nRead the current in A.\n\n"
+        "### `PulseUnit.set_current(ma)`\n\nSet the current limit.\n\n"
+        "### `PulseUnit.get_voltage()`\n\nRead the voltage.",
+        subject="Pulse Unit",
+        family="unit",
+    )
+    add(
+        "### PulseProUnit.get_current()\n\nRead the current.",
+        subject="Pulse Pro Unit",
+        family="unit",
+    )
+    add("### PulseModule.getCurrent()", subject="Pulse Module", family="module")
+    add("### PulseHat.getCurrent()", subject="Pulse Hat", family="hat")
+    add("### PulseUnit.readCurrent()", subject="Pulse Unit", family="unit", role="example")
+    for query, expected in (
+        ("PulseUnit 如何读取电流", "PulseUnit.readCurrent"),
+        ("Unit Pulse 怎么设置电流", "PulseUnit.set_current"),
+        ("Pulse Unit 怎么查看电压", "PulseUnit.get_voltage"),
+        ("Pulse Pro Unit 怎么查电流", "PulseProUnit.get_current"),
+        ("Module Pulse 怎么读取电流", "PulseModule.getCurrent"),
+        ("Pulse Hat 如何获得电流", "PulseHat.getCurrent"),
+    ):
+        row = find("UIFlow2 " + query)["results"][0]
+        assert row["heading"].startswith(expected)
+    ask = "Pulse Unit 怎么读电流"
+    assert not uiflow.explicit(ask)
+    assert find(ask, allowed=[pulse])["results"][0]["citation"]["line_start"] == 3
+    for query in (
+        "Pulse Mini Unit 怎么读取电流",
+        "Pulse Unit Lite 如何查电压",
+        "Pulse V9 Unit 如何读取电流",
+        "PulseUnit 如何获取并写入电流",
+        "PulseUnit 怎么设置电压",
+        "PulseUnit 怎样读温度",
+        "PulseUnit 如何查电压和电流",
+        "PulseUnit 怎么读取另外一个型号的电流",
+    ):
+        assert not find("UIFlow2 " + query)["results"], query
+    for allowed in ([], [pulse | {"indexed_revision": 0}], [pulse | {"availability": "restricted"}]):
+        assert not find("UIFlow2 " + ask, allowed=allowed)["results"]
+
+
+def test_class_in_declaration_not_in_title_or_an_unrelated_code_block(library):
+    add, find = library
+    match = add(
+        "### `RelayBus_V2.get_output()`\n\nRead output status.\n\n"
+        "### `RelayBus_V2.set_output()`\n\nChange the output.",
+        family="software",
+        subject="Bus controller",
+    )
+    add(
+        "### Other.get_output()\n\nRelayBus_V2.get_output() uses this interface.",
+        family="software",
+        subject="Other",
+    )
+    add("### RelayBus_V2.get_output()", subject="Walkthrough", role="tutorial")
+    query = "UIFlow2 RelayBus_V2 如何读取输出状态"
+    assert find(query)["results"][0]["citation"]["asset_id"] == match["asset_id"]
+    assert not find("UIFlow2 RelayBus_V3 如何读取输出状态")["results"]
+    assert not find(query, allowed=[match | {"indexed_revision": 3}])["results"]
+    add(
+        "### RelayBus_V2.get_output()\n\nRead output status.",
+        family="software",
+        subject="Secondary driver",
+    )
+    assert not find(query)["results"]
+    assert find(query, allowed=[match])["outcome"] == "found"
+
+
+def test_property_conflicts_do_not_force_a_locale_or_change_direct_lookup(library):
+    add, find = library
+    refs = {"subject": "Gauge", "family": "software"}
+    en = add(
+        "### Gauge.get_latitude()\n\nGet the latitude.\n\n"
+        "### Gauge.set_pressure()\n\nSet the pressure.",
+        **refs,
+    )
+    zh = add(
+        "### Gauge.get_latitude()\n\n获取经度。\n\n### Gauge.set_pressure()\n\n读取压力。",
+        **refs,
+        locale="zh_CN",
+    )
+    for query in ("如何获取纬度", "如何设置压力"):
+        ask = "UIFlow2 Gauge " + query
+        assert find(ask)["results"][0]["citation"]["asset_id"] == en["asset_id"]
+        assert not find(ask, allowed=[zh])["results"]
+    assert not find("UIFlow2 Gauge 如何获取经度")["results"]
+    assert not find("UIFlow2 Gauge 如何读取压力")["results"]
+    original = find("UIFlow2 Gauge.get_latitude", allowed=[zh])["results"][0]
+    assert original["citation"]["asset_id"] == zh["asset_id"]
+    assert original["citation"]["line_start"] == 1
+
+
+def test_specific_description_must_match_the_widget_and_the_same_revision(library):
+    add, find = library
+    refs = {"subject": "M5Chart", "family": "m5ui"}
+    en = add("### M5Chart.set_border_width()\n\nSet the border width.", **refs)
+    zh = add("### M5Chart.set_border_width()\n\n设置宽度。", **refs, locale="zh_CN")
+    for page in (en, zh):
+        page.update(source_rev="r1", path_in_repo="docs/chart.rst")
+    ask = "UIFlow2 M5UI 如何设置图表边框宽度"
+    row = find(ask)["results"][0]
+    assert row["snippet"] == "Set the border width."
+    assert not find(ask, allowed=[en, zh | {"source_rev": "r2"}])["results"]
+    assert not find(ask, allowed=[en, zh | {"path_in_repo": "docs/other.rst"}])["results"]
+    assert find(ask, allowed=[zh])["results"][0]["citation"]["asset_id"] == zh["asset_id"]
+    assert not find("UIFlow2 M5UI 如何调整表格边框宽度")["results"]
+    assert not find("UIFlow2 M5UI 怎样设置图表的边框高度")["results"]
+
+
+def test_pin_numbers_modes_and_independent_fields_are_not_interchangeable(library):
+    add, find = library
+    add(
+        "### LinkHat.read_digital_input()\n\nRead digital input at GPIO 3 every 9 ms.\n\n"
+        "### LinkHat.read_analog_input()\n\nRead analog input at GPIO 9.\n\n"
+        "### LinkHat.write_digital_output()\n\nSet digital output at GPIO 8.",
+        family="hat",
+        subject="Link Hat",
+    )
+    for query, method in (
+        ("怎么获取 GPIO 3 数字输入", "read_digital_input"),
+        ("怎么读取模拟输入", "read_analog_input"),
+        ("怎样设置 GPIO 8 数字输出", "write_digital_output"),
+    ):
+        assert find("UIFlow2 Link Hat " + query)["results"][0]["heading"] == f"LinkHat.{method}()"
+    for ask in (
+        "怎么读取 GPIO 9 数字输入",
+        "怎么读取 GPIO 8 数字输出",
+        "怎么设置 GPIO 3 数字输出",
+        "怎样读取 GPIO 30 数字输入",
+        "怎么读取输入",
+        "如何设置模拟输出",
+    ):
+        assert not find("UIFlow2 Link Hat " + ask)["results"], ask
+
+
+def test_non_api_instructions_are_not_class_operations():
+    for ask in (
+        "UIFlow2 Delta 什么时候开机",
+        "UIFlow2 Delta 如何关机",
+        "UIFlow2 Delta 如何下载示例文件",
+        "UIFlow2 Delta 安装教程是什么",
+        "UIFlow2 Delta 的规格如何",
+        "UIFlow2 里 Delta 的服务器地址是什么",
+    ):
+        assert not uiflow.explicit(ask), ask
+
+
+def test_status_is_distinct_from_the_command_and_requires_its_own_evidence(library):
+    add, find = library
+    controls = add(
+        "### SenseHat.enable()\n\nEnable.\n\n### SenseHat.disable()\n\nDisable.\n\n"
+        "### SenseHat.read()\n\nRead the current temperature.",
+        family="hat",
+        subject="Sense Hat",
+    )
+    for text in ("现在是不是已经开启", "怎么确认是否启用", "打开了吗"):
+        assert not find("UIFlow2 SenseHat " + text)["results"]
+    for text in ("如何读取盐度", "怎样开启液压泵", "怎么查电流"):
+        assert not find("UIFlow2 SenseHat " + text)["results"]
+    clearer = add(
+        "### SenseHat.enable()\n\nEnable.\n\n### SenseHat.disable()\n\nDisable.\n\n"
+        "### SenseHat.is_enabled()\n\nReturns whether it is enabled.",
+        family="hat",
+        subject="Sense Hat",
+    )
+    for text, leaf in (
+        ("怎么开启", "enable"),
+        ("如何关掉", "disable"),
+        ("怎么判断是否开启", "is_enabled"),
+        ("打开了吗", "is_enabled"),
+    ):
+        row = find("UIFlow2 SenseHat " + text, allowed=[clearer])["results"][0]
+        assert row["heading"] == "SenseHat." + leaf + "()"
+    assert not find("UIFlow2 SenseHat 关闭了吗", allowed=[clearer])["results"]
+    assert not find("UIFlow2 SenseHat 如何修改是否启用", allowed=[clearer])["results"]
+    assert not find("UIFlow2 SenseHat 怎么设置启用状态", allowed=[clearer])["results"]
+    assert not find("UIFlow2 SenseHat 如何查电流", allowed=[controls])["results"]
+
+
+def test_accessory_power_operations_do_not_become_host_controls(library):
+    add, find = library
+    panel = add(
+        "### PanelPWMUnit.is_charging()\n\nCheck whether the battery is charging.",
+        family="unit",
+        subject="Panel PWM Unit",
+    )
+    add("### Power.is_charging()\n\nThe battery charging status.", family="system", subject="Power")
+    row = find("UIFlow2 PanelPWMUnit 如何判断电池是否正在充电")["results"][0]
+    assert row["citation"]["asset_id"] == panel["asset_id"]
+    assert not find("UIFlow2 PanelPWMUnit 如何关闭充电")["results"]
