@@ -163,7 +163,7 @@ def list_tools(store, user):
             text = user.allowed("text.read")
             if media.UIFLOW in primary:
                 desc += (
-                    ' For UIFlow2 APIs use a qualified method or name the class and operation'
+                    " For UIFlow2 APIs use a qualified method or name the class and operation"
                     ' in "uiflow2-docs". Check citation.method_notices for translation warnings.'
                     " Where provided, verify the English declaration via the notice's english reference."
                 )
