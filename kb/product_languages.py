@@ -1,0 +1,158 @@
+"""Literal lookup in authorized product references in their source language."""
+
+from __future__ import annotations
+
+import re
+
+from . import catalog, knowledge
+from .center import LANGUAGES
+from .parsers_facts import fold
+
+_FLAGS = re.IGNORECASE | re.ASCII
+_DOC = r"产品(?:页面?|文档|说明(?:页|书)?)|製品(?:ページ|マニュアル)|\bproduct (?:pages?|documents?|documentation)\b"
+_EN = r"英(?:文|语|語)(?:版)?|\benglish\b"
+_JA = r"日(?:文|语|本語)(?:版)?|\bjapanese\b"
+_LANG = rf"(?:{_EN}|{_JA})"
+_LOCALES = rf"{_LANG}(?:\s*(?:和|与|及|と|、|/|and)\s*{_LANG})?"
+_PAGE = re.compile(
+    rf"(?:{_LOCALES}\s*(?:的|の)?\s*(?:{_DOC})|(?:{_DOC})\s*(?:的|の|in\s+)?{_LOCALES})",
+    _FLAGS,
+)
+_LANGUAGE = re.compile(rf"(?P<en>{_EN})|{_JA}", _FLAGS)
+_ACTION = re.compile(
+    r"请给我|帮我查|请问|查看|查询|查找|找一下|打开|请|给我|下载|原件|原文|正文|列出|"
+    r"\b(?:find|show|get|open|download|please|the|for|me|of)\b",
+    _FLAGS,
+)
+_DOCUMENT = re.compile(_DOC, _FLAGS)
+_EDITION = re.compile(
+    r"(?<![\w.+-])(?:v\d+(?:\.\d+)*[a-z]?|rev(?:ision)?[ _-]*\d+|pro|plus|max|mini|lite|se|ultra)(?![\w.+-])"
+    r"|增强版|普通版|标准版|原版|加强版|最新版|旧版|第[一二三四五六七八九十\d]+代|\d+(?:\.\d+)*\s*版",
+    _FLAGS,
+)
+_QUOTED = re.compile(r'"[^"]+"|“[^”]+”|「[^」]+」')
+_QUOTE_CHARS = '"“”「」'
+_PAIR = re.compile(r"和|与|及|と|、|/|and", _FLAGS)
+
+
+def requested(allowed, body):
+    """A locale alone also selects tutorials and API manuals."""
+    if LANGUAGES not in allowed:
+        return False
+    f = body.filters
+    if len(allowed) == 1 or f.get("source") == LANGUAGES or f.get("role") == "product_reference":
+        return True
+    if f.get("family") not in (None, "product") or f.get("source") not in (None, LANGUAGES):
+        return False
+    if f.get("locale") in {"en", "ja"} and (
+        f.get("sku") or f.get("product") or f.get("family") == "product"
+    ):
+        return True
+    return bool(_PAGE.search(body.q))
+
+
+def _target(assets, q):
+    """Resolve visible names as a conjunction. Never drop an unknown revision or qualifier."""
+    if not q:
+        return assets, ""
+    if q.casefold().endswith(".md"):
+        return [r for r in assets if q in (r["path"], r["path_in_repo"], r.get("filename"))], ""
+    # Quoted text is evidence to locate, even when it spells a different product.
+    phrases = _QUOTED.findall(q)
+    question = _QUOTED.sub(" ", q)
+    if any(char in question for char in _QUOTE_CHARS):
+        return [], ""
+    languages = {"en" if match["en"] else "ja" for match in _LANGUAGE.finditer(question)}
+    if languages:
+        assets = [a for a in assets if a["locale"] in languages]
+    text = _LANGUAGE.sub(" ", _PAGE.sub(" ", question))
+    text = catalog._query_text(_DOCUMENT.sub(" ", text))
+    # Include the localized heading, which can differ from both the catalog
+    # label and the Chinese product name. No alias can widen the visible scope.
+    local = [
+        {**a, "aliases": [*a.get("aliases", []), a["title"]]} if a["title"] != a["product"] else a
+        for a in assets
+    ]
+    labels = catalog._labels(local, text, mentions_only=True)
+    spans = catalog._model_spans(text, labels)
+    if spans:
+        owners = set.intersection(*(set(labels[hit]) for _, _, hit in spans))
+        assets = [a for a in assets if a["product"] in owners]
+    rest = catalog._without(text, spans)
+    if len(languages) > 1 and _PAIR.fullmatch(rest.strip()):
+        rest = ""
+    if spans:
+        rest = catalog._BRAND.sub(" ", rest)
+        rest = re.sub(r"\bsku\s*[:：]?", " ", rest, flags=_FLAGS)
+    rest = _ACTION.sub(" ", rest).strip(" \t\r\n，。！？:：、?.!")
+    rest = re.sub(r"^(?:里|中)?的|^(?:里|中|の)(?=\s|$)", "", rest).strip()
+    if _EDITION.search(rest):
+        return [], ""
+    return assets, " ".join([rest, *phrases]).strip()
+
+
+def rank_files(assets, q):
+    scope, rest = _target(assets, q)
+    if rest:
+        return []
+    return sorted(scope, key=lambda a: (a["path"], -a["revision"]))
+
+
+def _support(text):
+    phrases = [fold(match[1:-1]) for match in _QUOTED.findall(text)]
+    terms = knowledge._WORD.findall(fold(text))
+    if not terms or len(terms) > 48:
+        return None
+    patterns = []
+    for term in terms:
+        if term.isascii():
+            patterns.append(
+                re.compile(r"(?<![a-z0-9_.+-])" + re.escape(term) + r"(?![a-z0-9_+-]|\.[a-z0-9])")
+            )
+        else:
+            patterns.append(re.compile(re.escape(term)))
+
+    def accepts(row, owner):
+        material = fold(row["heading"] + " " + row["snippet"])
+        return all(p.search(material) for p in patterns) and all(t in material for t in phrases)
+
+    return accepts
+
+
+def search(db, assets, q, limit):
+    """Search only the authorized posting list. Do not promote translations to facts."""
+    scope, rest = _target(assets, q)
+    missing = {"results": [], "total": 0, "outcome": "insufficient_evidence"}
+    if not scope:
+        return missing
+    if rest:
+        supports = _support(rest)
+        if not supports:
+            return missing
+    else:
+        supports = None
+    owners = sorted({a["product"] for a in scope})
+    # An exact shared code can originate in the query or in filters.sku.
+    # Resolve it before checking which of the two pages mentions a feature.
+    if len(owners) > 1 and any(
+        all(code in catalog._skus(a) for a in scope) for code in catalog._skus(scope[0])
+    ):
+        return dict(
+            missing,
+            outcome="ambiguous",
+            candidate_products=owners,
+            clarification="多个产品共用此 SKU，请指定产品全名或文档路径。",
+        )
+    items, count = knowledge._passages(
+        db,
+        {a["asset_id"]: a for a in scope},
+        rest,
+        limit,
+        only_first=not rest,
+        support=supports,
+    )
+    if not items:
+        return missing
+    for row in items:
+        row["review_required"] = True
+    return {"results": items, "total": count, "outcome": "found"}

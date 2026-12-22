@@ -19,6 +19,7 @@ from . import (
     literal,
     media,
     portal,
+    product_languages,
     product_pages,
     protocols,
     semantic,
@@ -118,6 +119,8 @@ def _guides(store, db, user, body, snapshot, collection, examined, *, instructio
     filters = body.filters
     if collection == center.INTERNAL:
         from . import portal as engine
+    elif collection == center.LANGUAGES:
+        engine = product_languages
     else:
         from . import center_search as engine
 
@@ -159,9 +162,7 @@ def _guides(store, db, user, body, snapshot, collection, examined, *, instructio
             row["review_required"] = True
     result.update(
         resolved_filters=filters,
-        retrieval=semantic.local(
-            body.retrieval, "internal_docs" if collection == center.INTERNAL else "docs_center"
-        ),
+        retrieval=semantic.local(body.retrieval, collection.replace("-", "_")),
         index_status=Counter(
             r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
         ),
@@ -239,6 +240,14 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     check(
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
+    if (
+        mode == "search"
+        and not related
+        and not body.attribute.strip()
+        and product_languages.requested(allowed, body)
+        and not media.page_request(body.q)
+    ):
+        return _guides(store, db, user, body, snapshot, center.LANGUAGES, None)
     index_generation = snapshot.index
     physical = (
         mode == "search"

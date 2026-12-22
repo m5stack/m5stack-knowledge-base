@@ -472,4 +472,7 @@ def parse(asset: dict, data: bytes) -> Parsed:
         _directory_entries(parsed)
         return parsed
     _segments(parsed, text.split("\n"), asset, markdown=ext in {"md", "mdx", "markdown"})
+    if asset.get("collection") == "product-languages":
+        # Keep translated passages independent from canonical hardware facts.
+        parsed.facts.clear()
     return parsed

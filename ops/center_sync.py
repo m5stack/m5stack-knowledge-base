@@ -42,6 +42,7 @@ class Publication:
     name: str
     load: Callable
     read: Callable
+    dependency: Callable | None = None
 
 
 CENTER = Publication(COLLECTION, SOURCE, "nuxt-m5-docs", "static/", "center", load_bundle, read_page)
@@ -88,6 +89,10 @@ def _metadata(page, target, channel):
     }
     if page.original_sha256 is not None:
         values["original_sha256"] = page.original_sha256
+    if channel.collection == "product-languages":
+        values.update(product=page.product, sku=page.sku, series=page.series)
+        if page.notices:
+            values["language_notices"] = sorted(page.notices)
     return metadata(channel.collection, "check", values)
 
 
@@ -263,6 +268,11 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CE
         db.execute("BEGIN")
         state = _state(db, channel)
         report, writes, missing = _plan(store, bundle, state, channel)
+        if channel.dependency:
+            upstream = channel.dependency(store, db, bundle)
+            report["dependency_sha256"] = upstream
+            if report["preview_sha256"]:
+                report["preview_sha256"] = digest(canonical([report["preview_sha256"], upstream]))
     if expected is None:
         return report
     check(expected == report["preview_sha256"], 409, "Preview blocked, changed, or stale")
@@ -274,6 +284,12 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CE
             check(blob.sha256 == page.sha256, 409, "Staged content changed")
             blobs[page.path] = blob
     with store.connect() as db, transaction(db):
+        if channel.dependency:
+            check(
+                channel.dependency(store, db, bundle) == upstream,
+                409,
+                "Product snapshot changed during staging",
+            )
         check(_state(db, channel) == state, 409, "Documentation changed during staging")
         check(
             all(_valid(store, r) for r in state[2].values() if not r["deleted_at"])
@@ -316,30 +332,34 @@ def refresh(store, folder, *, expected=None, allow_withdrawals=False, channel=CE
     }
 
 
-def main():
+def command(description, builder, publisher, *, pinned=False):
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=description)
     actions = parser.add_subparsers(dest="command", required=True)
     build = actions.add_parser("prepare")
     build.add_argument("output", type=Path)
     build.add_argument("docs", type=Path)
     build.add_argument("target")
     build.add_argument("--from-commit", action="append", dest="parents", default=[])
-    actions.add_parser("preview").add_argument("bundle", type=Path)
+    preview = actions.add_parser("preview")
     apply = actions.add_parser("apply")
-    apply.add_argument("bundle", type=Path)
+    for action in (preview, apply):
+        action.add_argument("bundle", type=Path)
+        if pinned:
+            action.add_argument("--bundle-sha256", required=True)
     apply.add_argument("--expect", required=True)
     apply.add_argument("--allow-withdrawals", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "prepare":
-            result = prepare(args.output, args.docs, args.target, args.parents)
+            result = builder(args.output, args.docs, args.target, args.parents)
         else:
-            result = refresh(
+            result = publisher(
                 Store.from_env(),
                 args.bundle,
                 expected=getattr(args, "expect", None),
                 allow_withdrawals=getattr(args, "allow_withdrawals", False),
+                **({"bundle_sha256": args.bundle_sha256} if pinned else {}),
             )
         print(canonical(result))
         if result.get("blocked"):
@@ -348,6 +368,10 @@ def main():
         parser.error(exc.detail)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, sqlite3.DatabaseError) as exc:
         parser.error(f"Cannot refresh documentation ({type(exc).__name__})")
+
+
+def main():
+    command(__doc__, prepare, refresh)
 
 
 if __name__ == "__main__":

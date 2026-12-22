@@ -21,7 +21,7 @@ from pydantic import Field, TypeAdapter
 
 from . import pdf_text
 from .access import Collection, Identity, Model, Short, relative
-from .center import CENTER, DIRECTORIES
+from .center import CENTER, DIRECTORIES, LANGUAGE_NOTICES, LANGUAGES
 from .db import Store, advance, audit, canonical, check, digest, now, transaction, uid
 
 Kind = Literal[
@@ -221,6 +221,7 @@ class Metadata(Model):
     source: Short = "upload"
     source_rev: Short | None = None
     original_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    language_notices: list[Short] | None = Field(default=None, min_length=1, max_length=16)
     evidence_collection: Collection | None = None
     evidence_line: int | None = Field(default=None, ge=1)
     evidence_path: str | None = None
@@ -279,9 +280,38 @@ def metadata(collection, key, values):
     m.path = relative(m.path)
     if m.original_sha256:
         check(
-            collection in {CENTER, "internal-docs"} and m.source == collection,
+            collection in {CENTER, "internal-docs", LANGUAGES} and m.source == collection,
             400,
             "Only documentation copies can be redacted",
+        )
+    if (
+        collection == LANGUAGES
+        or m.source == LANGUAGES
+        or m.language_notices
+        or m.role == "product_reference"
+    ):
+        notices = m.language_notices or []
+        check(
+            collection == m.source == LANGUAGES
+            and m.repo == "nuxt-m5-docs"
+            and m.kind == "document"
+            and m.role == "product_reference"
+            and m.family == "product"
+            and m.locale in {"en", "ja"}
+            and m.path.startswith(m.locale + "/")
+            and m.path.endswith(".md")
+            and m.path_in_repo == "static/" + m.path
+            and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", m.source_rev or "")
+            and m.product
+            and m.series
+            and m.sku
+            and m.title
+            and not (m.subject or m.media or m.evidence_path or m.author_id)
+            and len(set(notices)) == len(notices)
+            and set(notices) <= LANGUAGE_NOTICES
+            and ("redacted" in notices) == bool(m.original_sha256),
+            400,
+            "Expected a localized product reference",
         )
     if collection == "internal-docs" or m.source == "internal-docs":
         check(

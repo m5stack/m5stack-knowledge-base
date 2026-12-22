@@ -12,7 +12,21 @@ from .db import consistent_read
 
 CENTER = "docs-center"
 INTERNAL = "internal-docs"
-GUIDES = frozenset({CENTER, INTERNAL})
+LANGUAGES = "product-languages"
+GUIDES = frozenset({CENTER, INTERNAL, LANGUAGES})
+LANGUAGE_NOTICES = frozenset(
+    {
+        "mixed_language",
+        "catalog_sku_only",
+        "sku_shorthand",
+        "grouped_sku",
+        "shared_sku",
+        "localized_name",
+        "nonstandard_sku_tag",
+        "partial_placeholder",
+        "redacted",
+    }
+)
 DIRECTORIES = {
     "json/start_page_cn.json": ("zh_CN", "start", "zh_CN/start"),
     "json/start_page_en.json": ("en", "start", "en/start"),
@@ -59,6 +73,12 @@ def public_details(asset, *, show_path):
     """Never follow a document-supplied URL. A scrubbed record is a copy."""
     details = {k: asset[k] for k in ("role", "family", "title", "locale") if asset.get(k)}
     path = asset["path"]
+    if asset.get("collection") == LANGUAGES:
+        details.update(
+            product=asset["product"], sku=asset["sku"], series=asset["series"], review_required=True
+        )
+        if asset.get("language_notices"):
+            details["language_notices"] = asset["language_notices"]
     if asset.get("guide_notice"):
         details.update(guide_notice=asset["guide_notice"], review_required=True)
     if asset.get("original_sha256"):
@@ -78,6 +98,12 @@ def manual(store, db, allowed, body, *, search_text=False, examined=None):
     """Return a single authorized manual source, respecting explicit locators first."""
     from . import operating
     from .files import by_collection
+
+    if LANGUAGES in allowed and body.filters.keys() & {"path", "path_in_repo", "asset_id", "filename"}:
+        from .catalog import filter_assets
+
+        if filter_assets(by_collection(store, db, [LANGUAGES]), body.filters, body.include_history):
+            return LANGUAGES
 
     # A product name can also appear in employee guides. An unqualified
     # device action belongs to the product page even if the guides match.
@@ -198,7 +224,10 @@ def overview(store, db, user, collection=CENTER, *, snapshot):
     ).fetchone()
     rows = by_collection(store, db, [collection])
     counts = {}
-    for key in ("locale", "role", "family"):
+    keys = ["locale", "role", "family"]
+    if collection == LANGUAGES:
+        keys.append("series")
+    for key in keys:
         counts[key] = dict(sorted(Counter(r[key] for r in rows if r.get(key)).items()))
     return {
         "collection": collection,
@@ -208,7 +237,7 @@ def overview(store, db, user, collection=CENTER, *, snapshot):
         "total": len(rows),
         "indexed": sum(1 for r in rows if ready(r)),
         "held_for_review": sum(1 for r in rows if r.get("guide_review")),
-        "with_notices": sum(1 for r in rows if r.get("guide_notice")),
+        "with_notices": sum(1 for r in rows if r.get("guide_notice") or r.get("language_notices")),
         "redacted": sum(1 for r in rows if r.get("original_sha256")),
         "facets": counts,
         "catalog_generation": snapshot.catalog,

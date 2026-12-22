@@ -670,6 +670,8 @@ def _page_choices(db, user, assets, query, raw, result):
 
 @consistent_read
 def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
+    from . import product_languages
+
     allowed = user.restrict("files.read", query.collections, query.filters)
     check(query.q.strip() or query.filters, 400, "Provide q or filters")
     generation = snapshot.catalog
@@ -683,11 +685,12 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     protocol = attachment and protocol_files.request(query.q)
     example = uiflow_examples.request(query.q)
     inventory = inventory_target(store, db, allowed, query)
-    guide = (
-        None
-        if literal or attachment or example or inventory
-        else center.manual(store, db, allowed, query)
-    )
+    guide = None
+    if not (attachment or example):
+        if product_languages.requested(allowed, query):
+            guide = center.LANGUAGES
+        elif not (literal or inventory):
+            guide = center.manual(store, db, allowed, query)
     if example:
         allowed = [name for name in allowed if name == media.UIFLOW]
         assets = by_collection(store, db, allowed, indexed=True)
@@ -704,6 +707,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         filters = query.filters
         if guide == center.INTERNAL:
             from .portal import rank_files
+        elif guide == center.LANGUAGES:
+            from .product_languages import rank_files
         else:
             from .center_search import document_filters, rank_files
 

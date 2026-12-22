@@ -1,0 +1,299 @@
+"""Publish an actual fixed three-locale Git tree and exercise reader and sync boundaries."""
+
+import hashlib
+import json
+
+import pytest
+from fastapi import HTTPException
+
+from kb import vectors, worker
+from kb.app import create_app
+from kb.center import LANGUAGES
+from kb.client import fetch_original, query
+from kb.db import transaction
+from kb.originals import metadata
+from kb.product_languages import rank_files, search
+from ops import product_language_source as source
+from ops import product_language_sync as sync
+from ops import product_sync
+from tests.test_center_api import tool
+from tests.test_lan import HOST, session
+from tests.test_product_language_source import BODY, JA, SUFFIX, _put, _snapshot
+from tests.test_product_language_source import docs as docs  # noqa: PLC0414 - re-export the shared pytest fixture
+
+PRODUCTS = "products-docs"
+EN = "en/" + SUFFIX
+JP = "ja/" + SUFFIX
+
+
+def revision(docs, tmp_path, parents=()):
+    commit = _snapshot(docs)
+    folder = tmp_path / commit
+    result = source.prepare(folder, docs, commit, parents)
+    return folder, result["bundle_sha256"]
+
+
+def publish_chinese(store, docs, folder, parents=()):
+    out = folder.parent / ("zh-" + folder.name)
+    product_sync.prepare(out, docs, folder.name, parents)
+    report = product_sync.refresh(store, out)
+    assert not report["blocked"]
+    return product_sync.refresh(store, out, expected=report["preview_sha256"])
+
+
+def apply(store, folder, pin):
+    report = sync.refresh(store, folder, bundle_sha256=pin)
+    assert not report["blocked"]
+    return sync.refresh(store, folder, bundle_sha256=pin, expected=report["preview_sha256"])
+
+
+def current(store):
+    with store.connect() as db:
+        return {
+            r["path"]: dict(r)
+            for r in db.execute(
+                """
+          SELECT d.path,d.doc_id,a.asset_id,a.revision,a.metadata FROM assets a JOIN documents d USING(doc_id)
+          WHERE d.collection=? AND d.current_revision=a.revision AND d.deleted_at IS NULL""",
+                (LANGUAGES,),
+            )
+        }
+
+
+def test_publication_pins_both_catalogs_and_rechecks_revision(store, admin, docs, tmp_path):
+    folder, pin = revision(docs, tmp_path)
+    with pytest.raises(HTTPException) as missing:
+        sync.refresh(store, folder, bundle_sha256=pin)
+    assert missing.value.status_code == 409
+    assert publish_chinese(store, docs, folder)["published"] == 1
+    for invalid in (None, "", "a" * 64):
+        with pytest.raises((HTTPException, ValueError)):
+            sync.refresh(store, folder, bundle_sha256=invalid)
+    plan = sync.refresh(store, folder, bundle_sha256=pin)
+    assert len(plan["dependency_sha256"]) == 64 and plan["counts"] == {"added": 2}
+    assert not current(store)
+    assert apply(store, folder, pin)["published"] == 2
+    assert worker.run(store, once=True) == {"ready": 3}
+    first = current(store)
+    assert set(first) == {EN, JP}
+    stable = apply(store, folder, pin)
+    assert stable["published"] == 0 and stable["unchanged"] == 2 and not stable["snapshot_changed"]
+    with pytest.raises(HTTPException) as stale:
+        sync.refresh(store, folder, bundle_sha256=pin, expected=plan["preview_sha256"])
+    assert stale.value.status_code == 409
+    _put(docs, JP, JA + "\n追加されたデータです。\n")
+    parents = [folder.name]
+    second, newpin = revision(docs, tmp_path, parents)
+    with pytest.raises(HTTPException) as different:
+        sync.refresh(store, second, bundle_sha256=newpin)
+    assert different.value.status_code == 409
+    assert publish_chinese(store, docs, second, parents)["published"] == 0
+    updated = apply(store, second, newpin)
+    assert (updated["published"], updated["unchanged"]) == (1, 1)
+    assert current(store)[EN] == first[EN]
+    assert current(store)[JP]["revision"] == 2
+    assert worker.run(store, once=True) == {"ready": 1}
+    assert apply(store, second, newpin)["unchanged"] == 2
+
+
+def test_product_change_during_staging_rejects_transfer(store, admin, docs, tmp_path, monkeypatch):
+    folder, pin = revision(docs, tmp_path)
+    publish_chinese(store, docs, folder)
+    pre = sync.refresh(store, folder, bundle_sha256=pin)
+    original = sync.center_sync.stage
+
+    def changed(*args, **kwargs):
+        with store.connect() as db, transaction(db):
+            db.execute(
+                "UPDATE snapshots SET coverage=? WHERE source=?", ("c" * 64, product_sync.SOURCES[0])
+            )
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sync.center_sync, "stage", changed)
+    with pytest.raises(HTTPException) as e:
+        sync.refresh(store, folder, bundle_sha256=pin, expected=pre["preview_sha256"])
+    assert e.value.status_code == 409
+    assert current(store) == {}
+
+
+@pytest.mark.parametrize(
+    "field,update",
+    [
+        ("availability", "unavailable"),
+        ("sha256", "d" * 64),
+        ("product", "Another"),
+        ("series", "Private"),
+        ("sku", "Q71"),
+        ("locale", "en"),
+    ],
+)
+def test_unverified_chinese_owner_blocks_publication(store, admin, docs, tmp_path, field, update):
+    folder, pin = revision(docs, tmp_path)
+    publish_chinese(store, docs, folder)
+    with store.connect() as db, transaction(db):
+        if field in ("availability", "sha256"):
+            db.execute("UPDATE assets SET " + field + "=?", (update,))
+        else:
+            db.execute("UPDATE assets SET metadata=json_set(metadata,?,?)", ("$." + field, update))
+    with pytest.raises(HTTPException) as error:
+        sync.refresh(store, folder, bundle_sha256=pin)
+    assert error.value.status_code == 409
+    assert not current(store)
+
+
+@pytest.fixture
+def live(store, docs, tmp_path, admin, monkeypatch):
+    folder, pin = revision(docs, tmp_path)
+    publish_chinese(store, docs, folder)
+    apply(store, folder, pin)
+    assert worker.run(store, once=True) == {"ready": 3}
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{PRODUCTS},{LANGUAGES}")
+    with session(create_app(store)) as h:
+        yield h
+
+
+def ask(h, **params):
+    response = h.post("/api/v1/search", json=params)
+    assert response.status_code == 200, response.text
+    value = response.json()
+    via_mcp = tool(h, "search", **params)
+    assert value["outcome"] == via_mcp["outcome"]
+    assert value.get("results") == via_mcp.get("results")
+    return value
+
+
+def test_localized_passages_with_exact_identity_and_no_facts(live, store):
+    catalog = ask(live, mode="catalog", collections=[LANGUAGES])["catalog"]
+    assert catalog["indexed"] == catalog["total"] == 2
+    assert catalog["facets"]["locale"] == {"en": 1, "ja": 1}
+    for q, expected in (
+        ("Q7 英文产品页", EN),
+        ("Q7 日文产品说明", JP),
+        ("Sample One 的英文产品文档", EN),
+        ("Show the English product page for Q7", EN),
+        ("Q7 の日本語製品ページ", JP),
+        ("Q7 日文产品页 電源", JP),
+        ("Q7 产品页英文版 labelled", EN),
+        ('Q7 英文产品页 "labelled input"', EN),
+    ):
+        result = ask(live, q=q)
+        assert result["retrieval"]["reason"] == "product_languages"
+        entry = result["results"][0]
+        cite = entry["citation"]
+        assert entry["type"] == "passage" and entry["review_required"]
+        assert query.evidence(entry)["review_required"] is True
+        assert cite["path"] == "static/" + expected and cite["collection"] == LANGUAGES
+        assert (cite["product"], cite["sku"]) == ("Sample One", "Q7")
+        assert cite["locale"] == expected.split("/")[0] and cite["review_required"]
+        assert cite["source_url"].endswith(expected[:-3].replace(" ", "%20"))
+    assert {r["citation"]["locale"] for r in ask(live, q="Q7 英文和日文产品页")["results"]} == {
+        "en",
+        "ja",
+    }
+    identity = current(store)[EN]
+    for filters in (
+        {"locale": "en", "sku": "Q7"},
+        {"path": EN},
+        {"path": "static/" + EN},
+        {"path_in_repo": "static/" + EN},
+        {"asset_id": identity["asset_id"]},
+    ):
+        assert ask(live, filters=filters)["results"][0]["citation"]["asset_id"] == identity["asset_id"]
+    for q in ("Q7", "Sample One"):
+        result = ask(live, q=q)
+        assert result["results"] and all(
+            r["citation"]["collection"] == PRODUCTS for r in result["results"]
+        )
+    with store.connect(index=True) as db:
+        for row in current(store).values():
+            aid = row["asset_id"]
+            assert not db.execute("SELECT 1 FROM facts WHERE asset_id=?", (aid,)).fetchone()
+            for table in ("language_fts", "chunks_fts", "center_fts", "portal_fts"):
+                hit = db.execute(
+                    f"SELECT 1 FROM {table} WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)",
+                    (aid,),
+                ).fetchone()
+                assert bool(hit) == (table == "language_fts")
+    with store.connect() as db:
+        from types import SimpleNamespace
+
+        assert vectors.allowed_sources(db, SimpleNamespace(collections=[LANGUAGES, PRODUCTS])) == {
+            PRODUCTS
+        }
+
+
+def test_conflicts_scopes_and_unknown_edition_are_not_ignored(live, key, store):
+    for q in (
+        "Q70 英文产品页",
+        "Q7 英文产品页 Z888",
+        "Q7 V99 日文产品页",
+        "Q7 Pro 英文产品页",
+        "Q7 英文产品页 2.6 版",
+        'Q7 英文产品页 "on the input"',
+        "Q7 日文产品页 labelled",
+        'Q7 英文产品页 "unclosed',
+    ):
+        assert not ask(live, q=q)["results"], q
+    assert not ask(live, q="Q7 英文产品页", filters={"locale": "ja"})["results"]
+    assert not ask(live, q="Q7", collections=[LANGUAGES], filters={"product": "Unknown"})["results"]
+    only = key(scopes=["search"], search_collections=[LANGUAGES])
+    target = live.post("/api/v1/search", json={"q": "Q7 英文产品页"}, headers=only).json()["results"][0]
+    assert "links" not in target["citation"]
+    zh = key(scopes=["search"], search_collections=[PRODUCTS])
+    denied = live.post("/api/v1/search", headers=zh, json={"q": "Q7", "collections": [LANGUAGES]})
+    assert denied.status_code == 403
+    found = live.post("/api/v1/search", headers=zh, json={"q": "Q7 英文产品页"})
+    assert LANGUAGES not in found.text
+
+
+def test_language_files_paths_and_notices(live, store):
+    owner = current(store)[EN]
+    for request in (
+        {"q": "Q7 英文产品页"},
+        {"q": EN},
+        {"q": "static/" + EN},
+        {"filters": {"path": EN}},
+        {"filters": {"locale": "en", "sku": "Q7"}},
+    ):
+        row = tool(live, "find_files", collections=[LANGUAGES], **request)["results"][0]
+        assert row["asset_id"] == owner["asset_id"]
+        assert fetch_original.guide_fields(row)["review_required"]
+        raw = live.get("/api/v1/files/" + row["asset_id"] + "/original")
+        assert raw.content == BODY.encode() and hashlib.sha256(raw.content).hexdigest() == row["sha256"]
+    props = json.loads(owner["metadata"])
+    props["original_sha256"] = "e" * 64
+    with pytest.raises(HTTPException):
+        metadata(LANGUAGES, "check", props)
+    props["language_notices"] = ["redacted"]
+    assert metadata(LANGUAGES, "check", props)
+    for invalid in (["typo"], ["redacted", "redacted"], ["shared_sku"]):
+        with pytest.raises(HTTPException):
+            metadata(LANGUAGES, "check", props | {"language_notices": invalid})
+        with pytest.raises(fetch_original.Failure):
+            fetch_original.guide_fields(row | {"redacted": True, "language_notices": invalid})
+
+
+def test_scoped_title_and_shared_sku_do_not_hide_independent_owners():
+    a = {
+        "sku": "A123",
+        "product": "Adapter",
+        "locale": "ja",
+        "title": "アダプタ",
+        "path": "ja/x",
+        "revision": 1,
+    }
+    b = a | {"product": "Adapter Plus", "title": "新アダプタ", "path": "ja/x2"}
+    c = a | {"sku": "A125/A126", "product": "Cable", "title": "ケーブル", "path": "ja/c"}
+    assert rank_files([a, b, c], "ケーブル 日文产品页") == [c]
+    assert rank_files([a, b, c], "A126 日文产品页") == [c]
+    assert rank_files([a, b, c], "A123 Adapter Plus 日文产品页") == [b]
+    assert rank_files([a, b, c], "A123 Cable 日文产品页") == []
+    assert rank_files([a, b, c], "Adapter V3 日文产品页") == []
+    for scope, q in [([a, b, c], "A123 日文产品页"), ([a, b], ""), ([a, b], "Flash")]:
+        result = search(None, scope, q, 1)
+        assert result["outcome"] == "ambiguous" and result["candidate_products"] == [
+            "Adapter",
+            "Adapter Plus",
+        ]

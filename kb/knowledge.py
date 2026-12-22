@@ -63,6 +63,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS pdf_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS portal_fts USING fts5(title, heading, body);
+CREATE VIRTUAL TABLE IF NOT EXISTS language_fts USING fts5(title, heading, body);
 CREATE VIRTUAL TABLE IF NOT EXISTS center_terms USING fts5(heading,body,detail=column);
 CREATE TABLE IF NOT EXISTS facts(
     asset_id TEXT NOT NULL, product TEXT NOT NULL, key TEXT NOT NULL,
@@ -115,9 +116,11 @@ def _table(asset):
     if asset.get("media"):
         return "pdf_fts"
     # Private manuals must not affect public document scores or model inputs.
-    return {"docs-center": "center_fts", "internal-docs": "portal_fts"}.get(
-        asset.get("collection"), "chunks_fts"
-    )
+    return {
+        "docs-center": "center_fts",
+        "internal-docs": "portal_fts",
+        "product-languages": "language_fts",
+    }.get(asset.get("collection"), "chunks_fts")
 
 
 def discard(db: sqlite3.Connection, sid: str) -> None:
@@ -129,6 +132,9 @@ def discard(db: sqlite3.Connection, sid: str) -> None:
     db.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM center_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
     db.execute("DELETE FROM portal_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,))
+    db.execute(
+        "DELETE FROM language_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)", (sid,)
+    )
     db.execute(
         "DELETE FROM center_terms WHERE rowid=(SELECT min(id) FROM chunks WHERE asset_id=?)", (sid,)
     )

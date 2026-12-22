@@ -137,9 +137,9 @@ def put(root, pairs):
 
 
 def allowed_sources(db, settings):
-    return set(settings.collections).difference({"internal-docs", "docs-center", "pdf-extractions"}) & {
-        r[0] for r in db.execute("SELECT id FROM collections WHERE channel='sync'")
-    }
+    return set(settings.collections).difference(
+        {"internal-docs", "docs-center", "product-languages", "pdf-extractions"}
+    ) & {r[0] for r in db.execute("SELECT id FROM collections WHERE channel='sync'")}
 
 
 def eligible(a, allowed):

@@ -334,7 +334,7 @@ def _method_notices(row):
 
 def guide_fields(row):
     """Validate a manual link as metadata only. Never fetch it or forward credentials."""
-    from ..center import GUIDES, INTERNAL, portal_url, source_url
+    from ..center import GUIDES, INTERNAL, LANGUAGE_NOTICES, LANGUAGES, portal_url, source_url
 
     if "method_notices" in row:
         return _method_notices(row)
@@ -345,6 +345,32 @@ def guide_fields(row):
     if row.get("collection") not in GUIDES:
         return {}
     result = {}
+    if row.get("collection") == LANGUAGES:
+        tags = row.get("language_notices", [])
+        if (
+            row.get("review_required") is not True
+            or row.get("locale") not in ("en", "ja")
+            or row.get("role") != "product_reference"
+            or row.get("family") != "product"
+            or not isinstance(tags, list)
+            or not all(isinstance(tag, str) and tag in LANGUAGE_NOTICES for tag in tags)
+            or len(set(tags)) != len(tags)
+            or ("redacted" in tags) != bool(row.get("redacted"))
+        ):
+            raise Failure("invalid_response")
+        for field in ("product", "sku", "series"):
+            value = row.get(field)
+            # Preserve the narrow non-breaking space in a printed model name.
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or not value.replace("\u202f", " ").isprintable()
+            ):
+                raise Failure("invalid_response")
+            result[field] = value
+        result["review_required"] = True
+        if tags:
+            result["language_notices"] = tags
     if "guide_notice" in row:
         from ..guide_review import NOTICES
 

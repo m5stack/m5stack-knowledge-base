@@ -64,7 +64,10 @@ def directory(data, collection="docs-center"):
             raise Failure("invalid_response")
     result["published_at"] = published
     result["facets"] = {}
-    for k in ("locale", "role", "family"):
+    categories = ["locale", "role", "family"]
+    if collection == "product-languages":
+        categories.append("series")
+    for k in categories:
         bucket = data["facets"][k]
         if (
             not isinstance(bucket, dict)
@@ -79,8 +82,12 @@ def directory(data, collection="docs-center"):
 def main(argv=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--mcp", action="store_true", help="Use MCP for the selected directory")
-    parser.add_argument(
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument(
         "--internal", action="store_true", help="Inspect internal services and tutorials"
+    )
+    sources.add_argument(
+        "--languages", action="store_true", help="Inspect English and Japanese product pages"
     )
     lan_option(parser)
     args = parser.parse_args(argv)
@@ -92,14 +99,15 @@ def main(argv=None):
         with http as connection:
             if args.lan_readonly:
                 verify_reader(connection)
-            if args.internal:
-                query = {"mode": "catalog", "collections": ["internal-docs"]}
+            if args.internal or args.languages:
+                selected = "internal-docs" if args.internal else "product-languages"
+                query = {"mode": "catalog", "collections": [selected]}
                 raw = (
                     metadata(connection, True, "search", query)
                     if args.mcp
                     else checked(connection.post("/api/v1/search", json=query)).json()
                 )
-                result = directory(raw["catalog"], "internal-docs")
+                result = directory(raw["catalog"], selected)
             else:
                 raw = (
                     metadata(connection, True, "docs_center", {})

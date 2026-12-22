@@ -90,6 +90,9 @@ def validate(idx, rows, parser, *, complete_pages=False):
     portal = [key for key, row in rows.items() if row.get("collection") == "internal-docs"]
     check_portal = idx.execute("SELECT 1 FROM sqlite_master WHERE name='portal_fts'").fetchone()
     check(check_portal or not portal, 409, "Missing internal document index")
+    languages = [key for key, row in rows.items() if row.get("collection") == "product-languages"]
+    language_table = idx.execute("SELECT 1 FROM sqlite_master WHERE name='language_fts'").fetchone()
+    check(language_table or not languages, 409, "Missing product language index")
     has_terms = idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_terms'").fetchone()
     check(has_terms or not centers, 409, "Missing documentation page index")
     if has_terms:
@@ -107,10 +110,11 @@ def validate(idx, rows, parser, *, complete_pages=False):
             "Incomplete documentation page index",
         )
     for name, op, scope, present in (
-        ("chunks_fts", "NOT IN", centers + portal + pdfs, True),
+        ("chunks_fts", "NOT IN", centers + portal + pdfs + languages, True),
         ("pdf_fts", "IN", pdfs, check_pdfs),
         ("center_fts", "IN", centers, check_center),
         ("portal_fts", "IN", portal, check_portal),
+        ("language_fts", "IN", languages, language_table),
     ):
         if not present:
             continue  # Pre-upgrade backups without this collection.
@@ -139,6 +143,8 @@ def seal(target, rows, parser, *, complete_pages=False):
             idx.execute("INSERT INTO center_terms(center_terms) VALUES('integrity-check')")
         if idx.execute("SELECT 1 FROM sqlite_master WHERE name='portal_fts'").fetchone():
             idx.execute("INSERT INTO portal_fts(portal_fts) VALUES('integrity-check')")
+        if idx.execute("SELECT 1 FROM sqlite_master WHERE name='language_fts'").fetchone():
+            idx.execute("INSERT INTO language_fts(language_fts) VALUES('integrity-check')")
         check(idx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0, 409, "Index is busy")
     report = {
         "schema": 1,
