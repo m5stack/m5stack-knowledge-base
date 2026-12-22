@@ -19,7 +19,7 @@ from kb.importer import read_local
 from kb.originals import validate_file
 from kb.parsers import MAX_TEXT, parse
 from kb.titles import document
-from ops import portal_catalog
+from ops import portal_catalog, portal_notes
 from ops.center_safety import MARKER, screen_internal
 from ops.prepare_pilot import LIMIT
 from ops.product_sync import Checksum, Revision
@@ -282,8 +282,17 @@ def _write(dest, data):
         f.write(data)
 
 
-def prepare(output: Path, docs: Path, target: str, previous: str | None = None):
+def prepare(
+    output: Path,
+    docs: Path,
+    target: str,
+    previous: str | None = None,
+    *,
+    reading_notes: Path | None = None,
+):
     parents = [] if previous is None else [previous]
+    pending = portal_notes.load(reading_notes) if reading_notes is not None else {}
+    total = len(pending)
     pages, skipped = [], Counter()
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     for path, raw in _tree(docs, target, parents):
@@ -292,11 +301,17 @@ def prepare(output: Path, docs: Path, target: str, previous: str | None = None):
             continue
         text = screen_internal(raw.decode("utf-8"))
         check(screen_internal(text) == text, 400, "Review screening")
+        if instructions := pending.pop(path, None):
+            text = instructions.apply(text)
         data = text.encode("utf-8")
         original = hashlib.sha256(raw).hexdigest() if raw != data else None
         page = _page(path, data, original)
+        if instructions:
+            check(original and MARKER in text, 400, "Expected a screened copy")
+            validate_file(path, data, MAX_TEXT)
         _write(output / "pages" / path, data)
         pages.append(page)
+    check(not pending, 409, "Reading instructions refer to absent documents")
     catalog = _navigation(docs, target, pages, skipped)
     _disambiguate(pages)
     bundle = Bundle(
@@ -313,6 +328,7 @@ def prepare(output: Path, docs: Path, target: str, previous: str | None = None):
         "target": target,
         "selected": len(pages),
         "screened": sum(bool(p.original_sha256) for p in pages),
+        **({"annotated": total} if total else {}),
         "roles": dict(Counter(p.role for p in pages)),
         "skipped": bundle.skipped,
         "catalog": catalog,

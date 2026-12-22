@@ -36,6 +36,9 @@ def main(argv=None):
     build.add_argument("docs", type=Path)
     build.add_argument("target")
     build.add_argument("--previous")
+    build.add_argument(
+        "--reading-notes", type=Path, help="Private, reviewed instructions for screened copies"
+    )
     actions.add_parser("preview", allow_abbrev=False).add_argument("bundle", type=Path)
     apply = actions.add_parser("apply", allow_abbrev=False)
     apply.add_argument("bundle", type=Path)
@@ -44,7 +47,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "prepare":
-            result = prepare(args.output, args.docs, args.target, args.previous)
+            result = prepare(
+                args.output, args.docs, args.target, args.previous, reading_notes=args.reading_notes
+            )
         else:
             result = refresh(
                 Store.from_env(),
