@@ -5,11 +5,15 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from . import handbook_quantities
 from .handbook_terms import contains, norm, quantities, tokens
 
 _COUNT = r"(?:\d+|[零一二两三四五六七八九十百千万半]+)"
-_VALUE = r"(?<![a-z0-9.])\d|[一二两三四五六七八九十百千万半]+(?:时|秒|次|个|天|月|周|年|组|份|轮|台)"
-_DURATION = _COUNT + r"\s*(?:毫秒|秒|分(?:钟)?|小时|天|日|周|月|年|ms|s|min|h)(?![a-z])"
+_VALUE = r"(?<![a-z0-9.])\d|[一二两三四五六七八九十百千万半]+\s*(?:时|秒|次|个|天|月|周|年|组|份|轮|台)"
+_DURATION = (
+    _COUNT
+    + r"\s*(?:毫秒|秒|分(?:钟)?|小时|天|日|周|月|年|ms|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|weeks?)(?![a-z])"
+)
 _VOLTAGE = _COUNT + r"\s*(?:千伏|毫伏|伏|kv|mv|v)(?![a-z])"
 
 # A drawing name, general catalogue entry or test objective does not establish
@@ -31,7 +35,7 @@ _FIELDS = tuple(
         (r"电压.{0,9}(?:多少|多大)|多少.{0,7}(?:电压|伏)|电压等级", _VOLTAGE),
         (
             r"电流.{0,9}(?:多少|多大)|多少.{0,7}(?:电流|安培)",
-            _COUNT + r"\s*(?:微安|毫安|安培|安|μa|ua|ma|a)(?![a-z])",
+            _COUNT + r"\s*(?:微安|毫安|安培|安|μa|ua|ma|a|amps?)(?![a-z])",
         ),
         (
             r"(?:合格|允许|默认|最大|最小|限制|多少|多大).{0,9}(?:文件大小|附件大小)|最大.{0,6}(?:容量|字节)|(?:maximum|limit).{0,24}(?:size|attachment)",
@@ -97,10 +101,15 @@ def _fields(query):
 
 
 def supported(query, passage):
-    if not quantities(query) <= quantities(passage):
+    values = quantities(query)
+    if values and not values <= quantities(passage):
         return False
     fields, rails = _fields(query)
-    return all(test.search(passage) for test in fields) and all(contains(passage, r) for r in rails)
+    return (
+        all(test.search(passage) for test in fields)
+        and all(contains(passage, r) for r in rails)
+        and handbook_quantities.supports(query, passage)
+    )
 
 
 _IDENTIFIED_ROW = re.compile(
