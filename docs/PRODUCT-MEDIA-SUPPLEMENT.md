@@ -65,3 +65,33 @@ PIN=REPLACE_APPROVED_SUPPLEMENT_SHA256
 复测应只有 `unchanged`，没有阻塞。用统一入口检查“型号 + 时序图”“型号 + 包装图”和产品相册。比对原件摘要、真实格式、物理页与 OCR 标记。保留原首图、旧书签与原件下载权限。只有同时允许读取产品页正文时才投影 `source_reference`，其中有语种、提交、原文摘要、行列和行摘要。路径遵循产品集合的 `show_path`。私有原文不提供可回读的 `source_citation`。复测无权限、仅出处、错误型号、错页与恢复后的同一查询。
 
 每次换版都要重新检查两种语言的原始页面和链接，并对新原件按摘要审核。再次准备增量，同时更新预览和批准参数。同一提交下的 Git 页面内容变化会触发 `review_changed_git_page`。产品归属变化会触发 `review_changed_product`。缺包、移除旧引用或换链接会触发 `review_removed_link`。遇到重复、改链、资料撤下或正文缺失，停止发布，核对既有身份、修订和审批记录，按原下架流程处理。不要改写旧包、重命名旧收据或从中文页面补造引证。
+
+## 读者端验收
+
+沿用[五包验收](PRODUCT-MEDIA.md#6-从读者端独立验收)的输入和读者权限。`PIN` 是独立核准的 `supplement.json` 字节摘要。`REJECTIONS` 和 `PDF_REVIEW` 分别为独立复核的拒收表和完整 PDF 分发决定表。拒收摘要出现在外语候选时停止，验收工具不会打开该原件或对应正文。先检查本地封包。
+
+```sh
+"$PY" -m benchmarks.check_media_delivery "$BUNDLE" --offline \
+    --supplement "$SUPPLEMENT" --supplement-sha256 "$PIN" \
+    --rejections "$REJECTIONS" --pdf-review "$PDF_REVIEW" \
+    > "$RUN/language-offline.json"
+```
+
+核对 `passed`、`input.supplement_sha256`、`input.language_pages`、`input.language_roles` 及 `input.accepted_positions.language-media`。外语页只作出处，不增加公开产品的 `markdown` 数量。验收会核对与主包相同的提交、产品清单、完整 SKU、原文和行摘要、链接位置、对象字节及 PDF 提取收据。Git 目录所属和图片内容仍由前面的封存与人审确认。把经复核的 `input.input_sha256` 独立保留为 `CHECK_SHA`，不要混用同步预览摘要。在线读取时固定同一组输入。
+
+```sh
+"$PY" -m benchmarks.check_media_delivery "$BUNDLE" \
+    --supplement "$SUPPLEMENT" --supplement-sha256 "$PIN" \
+    --rejections "$REJECTIONS" --pdf-review "$PDF_REVIEW" \
+    --expect "$CHECK_SHA" --lan-readonly --qps 20 --progress --full \
+    > "$RUN/language-delivery.json"
+```
+
+确认 HTTP 和 MCP 都返回对应外语原文的 `source_reference`。若路径可见，则逐字核对仓库路径。包装图保留外观参考声明，归档扩展名按实际媒体格式判断，来源文件名仍按原文核对。即使省略 `--full`，验收也会逐件下载可用的外语附件，按物理页和绝对偏移核对全部可读正文。检查 `counts.language_bindings`、`counts.language_originals`、`counts.language_pdf_pages`，零次的计数可能省略。仅出处的 PDF 保留绑定，还要确认下载和正文均被拒绝。
+
+PDF 页图单独核验。新增已核准的可读 PDF 时，应先确认逐页预览清单及对应图片已包含该摘要。缺件时不要把旧预览清单当作完整结果。预览验收直接按读者目录和独立固定的页图清单核对，无需传外语包。正文核验通过不能替代逐页图像核验。
+
+```sh
+"$PY" -m benchmarks.check_pdf_previews "$PREVIEWS" --sha256 "$PREVIEWS_SHA" \
+    --lan-readonly --qps 20 --all-bindings > "$RUN/language-previews.json"
+```

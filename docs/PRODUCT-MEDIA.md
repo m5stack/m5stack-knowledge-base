@@ -259,7 +259,9 @@ NOOP_APPROVAL=REPLACE_APPROVED_NOOP_PREVIEW_SHA256
 
 ## 6. 从读者端独立验收
 
-[check_media_delivery](../benchmarks/check_media_delivery.py) 当前面向存量五包，要求 `products`、`protocols`、`media`、`protocol-media`、`large`、`exceptions`、`legacy-media` 和相应 `text` 都齐备。同步工具可接受部分补充包缺省，验收脚本的输入更严格。缺包时按实际范围逐项回读并记录未覆盖部分，不填造空包，不声称通过五包验收。
+[check_media_delivery](../benchmarks/check_media_delivery.py) 要求存量五包及其来源齐备，包括 `products`、`protocols`、`media`、`protocol-media`、`large`、`exceptions`、`legacy-media` 和相应 `text`。同步工具可接受部分补充包缺省，验收脚本的输入更严格。缺包时按实际范围逐项回读并记录未覆盖部分，不填造空包，不声称通过五包验收。
+
+如果本次发布还包含[外语附件](PRODUCT-MEDIA-SUPPLEMENT.md#读者端验收)，离线和在线命令都要附加 `--supplement "$SUPPLEMENT" --supplement-sha256 "$PIN"`。启用 PDF 分发审核时还要用 `--pdf-review "$PDF_REVIEW"` 提供独立的完整决定表。只验旧包时省略外语参数，沿用原有验收摘要。增量包和审核表的变更都需要重新确认联合摘要。
 
 ```sh
 "$PY" -m benchmarks.check_media_delivery "$BUNDLE" --offline \

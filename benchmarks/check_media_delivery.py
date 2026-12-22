@@ -23,6 +23,10 @@ digest participates in input_sha256. Rejected bytes and derived text are
 never opened. Any rejected digest present in a published directory fails.
 Historical reference-only labels can remain when tied to an explicit review
 decision, without download links, PDF pages, file bytes or a published digest.
+
+An optional --supplement DIRECTORY requires --supplement-sha256 from the
+independent review. Localized product originals and all their readable PDF
+pages are always checked. Their source Markdown remains private.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ import time
 import zlib
 from collections import Counter, defaultdict, deque
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -53,6 +57,15 @@ IMAGES = "product-images"
 PDFS = "product-pdfs"
 COLLECTIONS = (PRODUCTS, PROTOCOLS, "datasheets", "schematics", PDFS, IMAGES)
 PACKS = ("media", "protocol-media", "large", "exceptions", "legacy-media")
+LANGUAGE = "language-media"
+PACKAGING = "包装外观参考，不代表当前标配或随附清单"
+LANGUAGE_MIME = {
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "pdf": "application/pdf",
+}
 REVIEW_CODES = {"marked_nonpublic", "mislabeled_report", "model_conflict"}
 SHA = re.compile("[0-9a-f]{64}")
 REV = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
@@ -141,6 +154,23 @@ def verify_line(text, row):
         target = row["protocol_path"].removeprefix("static").removesuffix(".md")
         require(re.match(re.escape(target) + r"""(?:\.md)?['"]""", source), "protocol_location")
         return
+    if row["url"].startswith("/"):
+        # Git links are stored relative to static/, not relative to the
+        # Markdown file. Require an actual link at the exact character
+        # offset, including Markdown reference uses and escaped file names.
+        from ops.product_media import _links, _masked, address
+
+        offset = sum(len(s) + 1 for s in lines[: line - 1]) + column - 1
+        link = dict(_links(_masked(text))).get(offset) if source else None
+        resolved = address(link[0], row["path"]) if link else None
+        require(
+            resolved
+            and resolved["status"] == "pending"
+            and resolved["url"] == row["url"]
+            and resolved["filename"] == row.get("filename", resolved["filename"]),
+            "unmatched_relative_link",
+        )
+        return
     # For Markdown reference links, the position names the use site.
     if use := re.match(r"!?\[([^\]]*)\]\[([^\]]*)\]", source):
         label = re.escape(use[2] or use[1])
@@ -159,12 +189,138 @@ def verify_line(text, row):
     )
 
 
+def language_spec(folder, pin):
+    def unique(items):
+        fields = dict(items)
+        require(len(fields) == len(items), "duplicate_language_field")
+        return fields
+
+    path = safe_path(folder, "supplement.json")
+    require(path.stat().st_size <= MAX_JSON, "oversized_manifest")
+    raw = path.read_bytes()
+    require(SHA.fullmatch(pin) and digest(raw) == pin, "wrong_supplement_digest")
+    spec = json.loads(raw, object_pairs_hook=unique)
+    require(
+        set(spec)
+        <= {
+            "format",
+            "source_rev",
+            "products_sha256",
+            "manifest_sha256",
+            "text_report_sha256",
+            "entries",
+        }
+        and spec["format"] == "product-media-language-v1"
+        and SHA.fullmatch(spec["manifest_sha256"])
+        and ("text_report_sha256" not in spec or SHA.fullmatch(spec["text_report_sha256"]))
+        and isinstance(spec["entries"], list)
+        and 1 <= len(spec["entries"]) <= 64,
+        "invalid_supplement",
+    )
+    return spec
+
+
+def localized_reference(folder, entry, pages, target):
+    """Check a pinned public Git page. The Chinese sibling proves identity only."""
+    from ops.product_media import HOSTS, _masked, extract
+    from ops.product_sync import Page
+
+    row = entry["row"]
+    path = row["path"]
+    require(
+        set(entry) <= {"purpose", "catalog_sha256", "line_sha256", "row", "receipt"}
+        and SHA.fullmatch(entry["catalog_sha256"])
+        and re.fullmatch(r"static/(?:en|ja)/[^%?#]+\.md", path)
+        and all(not part.startswith((".", "_")) for part in path.split("/")),
+        "invalid_language_source",
+    )
+    _, locale, tail = path.split("/", 2)
+    owner = pages.get((PRODUCTS, "static/zh_CN/" + tail))
+    require(
+        owner
+        and "/" not in owner["sku"]
+        and owner["sku"] == row["sku"]
+        and owner["product"] == row["product"]
+        and target == row["source_rev"],
+        "language_owner",
+    )
+    file = safe_path(folder, "pages/" + path)
+    require(file.stat().st_size <= 1024**2, "oversized_language_source")
+    raw = file.read_bytes()
+    require(digest(raw) == row["page_sha256"], "language_page_digest")
+    text = raw.decode("utf-8-sig")
+    verify_line(text, row)
+    line = text.split("\n")[row["line"] - 1].removesuffix("\r")
+    require(digest(line.encode()) == entry["line_sha256"], "language_line_digest")
+    codes = re.findall(
+        r"""(?i)<span\s+class=["']product-sku["']>\s*SKU\s*[:：]\s*([^<\r\n]+)</span>""", _masked(text)
+    )
+    require([c.strip() for c in codes] == [owner["sku"]], "language_page_sku")
+    page = Page(
+        path=path, product=owner["product"], sku=owner["sku"], series=row["series"], sha256=digest(raw)
+    )
+    # Re-read the public link syntax independently of the sync plan,
+    # database and operator decisions. No target URL is opened.
+    refs = [
+        r
+        for r in extract(page, target, text)
+        if (r["line"], r["column"]) == (row["line"], row["column"])
+    ]
+    require(
+        len(refs) == 1
+        and refs[0]["status"] == "pending"
+        and urlsplit(refs[0]["url"]).hostname in HOSTS,
+        "language_link",
+    )
+    pdf = row["kind"] == "pdf"
+    fields = {"sha256", "size_bytes", "mime"} | (
+        {"pages", "encrypted", "copyable"} if pdf else {"width", "height"}
+    )
+    expected = refs[0] | {"status": "ok"} | {k: row[k] for k in fields}
+    require(canonical(row) == canonical(expected), "language_link_metadata")
+    require(
+        SHA.fullmatch(row["sha256"])
+        and type(row["size_bytes"]) is int
+        and 0 < row["size_bytes"] <= MAX_JSON,
+        "language_object",
+    )
+    if pdf:
+        require(
+            entry["purpose"] == "timing_diagram"
+            and locale == "ja"
+            and row["role"] == "other"
+            and "タイミング図" in row["label"]
+            and row["mime"] == "application/pdf"
+            and row["copyable"] is True
+            and row["encrypted"] is False,
+            "language_pdf",
+        )
+    else:
+        require(
+            entry["purpose"] == "packaging_reference"
+            and locale == "en"
+            and row["kind"] == "image"
+            and row["role"] == "gallery"
+            and row["mime"] in {"image/jpeg", "image/png", "image/webp"}
+            and all(type(row[k]) is int and row[k] > 0 for k in ("width", "height"))
+            and "receipt" not in entry,
+            "language_photo",
+        )
+    return row | {"part": LANGUAGE, "purpose": entry["purpose"], "line_sha256": entry["line_sha256"]}
+
+
 class Bundle:
     """Use source Markdown, attachment manifests and extraction receipts as the oracle."""
 
-    def __init__(self, root, rejected=None, review=None):
+    def __init__(self, root, rejected=None, review=None, *, supplement=None, supplement_sha256=None):
         self.root = root
         self.seals = {}
+        self.localized = {}
+        self.text_dirs = {}
+        require((supplement is None) == (supplement_sha256 is None), "supplement_pin_pair")
+        if supplement is not None:
+            spec = language_spec(supplement, supplement_sha256)
+            self.seals["language-media/supplement.json"] = supplement_sha256
         self.decisions = {}
         if review is not None:
             self.decisions, self.seals["pdf-review.json"] = rejections(
@@ -175,6 +331,10 @@ class Bundle:
             self.rejected, self.seals["rejections.json"] = rejections(rejected)
         matched_rejections = set()
         products, parent = self.read("products/products.json")
+        if supplement is not None:
+            match(
+                spec, {"source_rev": products["target"], "products_sha256": parent}, "language_snapshot"
+            )
         protocols, secondary = self.read("protocols/products.json")
         self.target = products["target"]
         require(REV.fullmatch(self.target) and products["format"] == "products-v1", "product_source")
@@ -211,7 +371,7 @@ class Bundle:
         self.receipts = {}
         self.included, self.excluded = Counter(), Counter()
         self.objects = {}
-        positions, extra, files = {}, set(), set()
+        positions, extra, files, urls = {}, set(), set(), set()
         for part in PACKS:
             manifest, seal = self.read(f"{part}/manifest.json")
             require(manifest["format"] == "product-media-v1", "media_format")
@@ -228,6 +388,8 @@ class Bundle:
             has_pdf = False
             for row in manifest["entries"]:
                 key = row["path"], row["line"], row["column"]
+                if supplement is not None and row.get("url"):
+                    urls.add(row["url"])
                 require(row["source_rev"] == manifest["source_rev"], "link_revision")
                 if part in ("large", "exceptions"):
                     prior = positions[key]
@@ -292,6 +454,8 @@ class Bundle:
                 self.bindings[row["page_sha256"], row["role"], sha].append({**row, "part": part})
             if has_pdf:
                 self.check_receipts(seal, documents)
+        if supplement is not None:
+            self.check_language(supplement, spec, urls)
         for key, row in positions.items():
             if key not in extra and row["status"] != "ok":
                 require(row["status"] in {"blocked", "invalid", "unavailable"}, "unreviewed_link")
@@ -317,6 +481,12 @@ class Bundle:
                 r["pages"] for r in self.receipts.values() if r["method"] in {"text", "ocr", "mixed"}
             ),
         }
+        if supplement is not None:
+            self.stats.update(
+                supplement_sha256=supplement_sha256,
+                language_pages=len({r["page_sha256"] for r in self.localized.values()}),
+                language_roles=Counter(r["purpose"] for r in self.localized.values()),
+            )
 
     def read(self, name):
         path = safe_path(self.root, name)
@@ -335,10 +505,62 @@ class Bundle:
         )
         verify_line(self.texts[page["sha256"]], row)
 
+    def check_language(self, folder, spec, urls):
+        catalogs, origins, positions = {}, {}, set()
+        for entry in spec["entries"]:
+            row = localized_reference(folder, entry, self.pages, self.target)
+            h = row["sha256"]
+            key = row["path"], row["line"], row["column"]
+            page = row["page_sha256"]
+            locale = row["path"].split("/")[1]
+            source = (row["path"], row["series"])
+            require(
+                key not in positions
+                and row["url"] not in urls
+                and h not in self.objects
+                and origins.setdefault(page, source) == source
+                and catalogs.setdefault(locale, entry["catalog_sha256"]) == entry["catalog_sha256"],
+                "duplicate_language_binding",
+            )
+            # A language extension must be wholly deliverable. Never read a
+            # rejected original or its text, even when a supplement claims it.
+            require(h not in self.rejected, "rejected_language_object")
+            positions.add(key)
+            urls.add(row["url"])
+            pin_blob(folder, f"objects/{h[:2]}/{h}", row["size_bytes"], h)
+            if row["kind"] == "pdf":
+                receipt = entry["receipt"]
+                require(
+                    spec.get("text_report_sha256")
+                    and set(receipt)
+                    == {
+                        "sha256",
+                        "pages",
+                        "copyable",
+                        "encrypted",
+                        "method",
+                        "ocr_pages",
+                        "size_bytes",
+                        "text_sha256",
+                    }
+                    and receipt["sha256"] == h
+                    and receipt["method"] in {"ocr", "text", "mixed"},
+                    "language_receipt",
+                )
+                expected = {k: row[k] for k in ("pages", "copyable", "encrypted")}
+                self.record_receipts(folder, [receipt], {h: expected})
+            self.objects[h] = row["size_bytes"]
+            self.included[LANGUAGE] += 1
+            self.localized[h] = row
+            self.bindings[page, row["role"], h].append(row)
+
     def check_receipts(self, seal, documents):
         report, _ = self.read(f"text/{seal}.json")
         require(report["manifest_sha256"] == seal, "extraction_manifest")
-        for result in report["results"]:
+        self.record_receipts(self.root, report["results"], documents)
+
+    def record_receipts(self, folder, results, documents):
+        for result in results:
             sha = result["sha256"]
             if sha in self.rejected:
                 continue
@@ -360,11 +582,12 @@ class Bundle:
             else:
                 require(result["copyable"] is True, "pdf_copy_restricted")
                 pin_blob(
-                    self.root / "text",
+                    folder / "text",
                     f"objects/{sha[:2]}/{sha}.json.gz",
                     result["size_bytes"],
                     result["text_sha256"],
                 )
+                self.text_dirs[sha] = folder / "text"
             info = {k: result.get(k) for k in ("method", "pages", "text_sha256", "ocr_pages")}
             require(self.receipts.setdefault(sha, info) == info, "conflicting_receipt")
         require(not documents, "missing_receipt")
@@ -372,7 +595,7 @@ class Bundle:
     def pdf(self, sha):
         info = self.receipts[sha]
         require(info["method"] in {"text", "ocr", "mixed"}, "unreadable_pdf")
-        path = safe_path(self.root / "text", f"objects/{sha[:2]}/{sha}.json.gz")
+        path = safe_path(self.text_dirs[sha], f"objects/{sha[:2]}/{sha}.json.gz")
         require(path.stat().st_size <= MAX_JSON, "oversized_pdf_text")
         compressed = path.read_bytes()
         require(digest(compressed) == info["text_sha256"], "changed_extraction")
@@ -774,12 +997,64 @@ def attachment(row, ref, bundle):
     )
     require(
         media.get("validation") == ref.get("validation")
-        and not {"link_sha256", "text_sha256"} & media.keys(),
+        and not {"link_sha256", "text_sha256", "language_proof"} & media.keys(),
         "media_disclosure",
     )
     if location in {PDFS, IMAGES}:
         role = "protocol" if location == PDFS and ref["part"] == "protocol-media" else expected_role
         require(row["role"] == role, "wrong_attachment_role")
+
+
+def localized_attachment(row, ref, bundle):
+    """Check the private source projection, never a synthetic citation to a sibling page."""
+    require(
+        ref
+        and row.get("related_products", []) == []
+        and not {
+            "source_citation",
+            "source_citations",
+            "source_unavailable",
+            "source_review",
+            "evidence_path",
+            "evidence_line",
+            "evidence_collection",
+            "evidence_sha256",
+            "evidence_source_rev",
+            "language_proof",
+        }.intersection(row),
+        "unexpected_language_binding",
+    )
+    proof = row.get("source_reference")
+    require(isinstance(proof, dict), "missing_language_reference")
+    expected = {
+        "repo": "nuxt-m5-docs",
+        "source_rev": ref["source_rev"],
+        "locale": ref["path"].split("/")[1],
+        "sha256": ref["page_sha256"],
+        "line": ref["line"],
+        "column": ref["column"],
+        "line_sha256": ref["line_sha256"],
+    }
+    if "path_in_repo" in proof:
+        expected["path_in_repo"] = ref["path"]
+    require(canonical(proof) == canonical(expected), "wrong_language_reference")
+    label = PACKAGING if ref["purpose"] == "packaging_reference" else ref["label"]
+    title = label if ref["kind"] == "image" else "时序图 · " + label
+    match(
+        row,
+        {k: ref[k] for k in ("sku", "product", "series", "sha256")}
+        | {"match_scope": ref["purpose"], "title": f"{ref['product']} · {title}"[:256]},
+        "language_attachment_identity",
+    )
+    ext = row["ext"]
+    require(
+        row["media"]["label"] == label
+        and row["filename"].lower().endswith("." + ext)
+        and LANGUAGE_MIME.get(ext) == ref["mime"],
+        "language_attachment_metadata",
+    )
+    attachment(row, ref, bundle)
+    return ref["page_sha256"], ref["role"], ref["sha256"]
 
 
 def sources(row):
@@ -935,7 +1210,22 @@ def reconcile(reader, bundle, rows):
     reader.pace.phase = "source_bindings"
     require(all(row.get("sha256") not in bundle.rejected for row in rows), "rejected_original_visible")
     items = {}
+    visible_paths = set()
     for row in rows:
+        if row.get("sha256") not in bundle.localized:
+            require(
+                "source_reference" not in row
+                and row.get("match_scope") not in {"timing_diagram", "packaging_reference"},
+                "unexpected_language_binding",
+            )
+            if (
+                bundle.localized
+                and row.get("evidence_collection") == PRODUCTS
+                and row.get("source_citation")
+            ):
+                # Paths for private language proof and public product citations
+                # use the same collection's show_path flag.
+                visible_paths.add("evidence_path" in row)
         decision = bundle.decisions.get(row.get("sha256"), "approved")
         require(
             row.get("distribution_notice") == (None if decision == "approved" else decision),
@@ -976,6 +1266,14 @@ def reconcile(reader, bundle, rows):
         reader.context = {
             "binding_sha256": digest(canonical([row["collection"], row["path"], row.get("sha256")]))
         }
+        if ref := bundle.localized.get(row.get("sha256")):
+            key = localized_attachment(row, ref, bundle)
+            require(key not in direct, "duplicate_language_binding")
+            visible_paths.add("path_in_repo" in row["source_reference"])
+            require(len(visible_paths) == 1, "language_path_visibility")
+            direct.add(key)
+            reader.counts["language_bindings"] += 1
+            continue
         if row["availability"] == "reference_only" and row.get("distribution_notice") != "source_only":
             if row.get("source_review") == "model_conflict":
                 key = reviewed_model_link(reader, bundle, row, items)
@@ -1068,7 +1366,7 @@ def sample(rows):
     selected, strata = set(), set()
     for row in sorted(rows, key=lambda r: (r["sha256"], r["path"])):
         media = row.get("media")
-        if not media:
+        if not media or row.get("source_reference"):
             selected.add(row["asset_id"])
             continue
         group = (
@@ -1128,12 +1426,18 @@ def run(reader, bundle, *, originals="sample", pdf_pages="sample"):
         reader.pace.phase = "originals/" + row["collection"]
         if row["asset_id"] in selected:
             reader.original(row)
+            if row["sha256"] in bundle.localized:
+                reader.counts["language_originals"] += 1
         if row["collection"] in (PRODUCTS, PROTOCOLS):
             reader.read(row, bundle.texts[row["sha256"]])
         elif row["collection"] != IMAGES:
             reader.pace.phase = "pdf_pages/" + row["collection"]
             full = pdf_pages == "all" or (pdf_pages == "unique" and row["sha256"] not in checked_pdfs)
-            read_pages(reader, bundle, row, full)
+            localized = row["sha256"] in bundle.localized
+            before = reader.counts["pdf_pages"]
+            read_pages(reader, bundle, row, full or localized)
+            if localized:
+                reader.counts["language_pdf_pages"] += reader.counts["pdf_pages"] - before
             checked_pdfs.add(row["sha256"])
     reader.context = {}
     reader.pace.phase = "generation_fence"
@@ -1158,6 +1462,8 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("bundle", type=Path)
+    parser.add_argument("--supplement", type=Path, help="Sealed language supplement directory")
+    parser.add_argument("--supplement-sha256", help="Independent review digest for supplement.json")
     parser.add_argument(
         "--rejections", type=Path, help="Reviewed JSON map from SHA-256 to rejection code"
     )
@@ -1195,7 +1501,13 @@ def main():
     start = time.monotonic()
     reader = None
     try:
-        bundle = Bundle(args.bundle, args.rejections, args.pdf_review)
+        bundle = Bundle(
+            args.bundle,
+            args.rejections,
+            args.pdf_review,
+            supplement=args.supplement,
+            supplement_sha256=args.supplement_sha256,
+        )
         report["input"] = bundle.stats
         require(args.expect is None or args.expect == bundle.seal, "different_bundle")
         pace = Pace(args.qps, args.progress)
