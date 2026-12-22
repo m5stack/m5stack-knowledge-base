@@ -112,10 +112,74 @@ def test_uncertain_question_keeps_filtered_candidates_flagged_for_review():
 
 
 @pytest.mark.parametrize(
-    "q", ["上周工作汇总怎么提交", "MIS 交接条件", "样板改版测试准备", "功耗采样报告用哪个工具"]
+    "q",
+    [
+        "上周工作汇总怎么提交",
+        "MIS 交接条件",
+        "样板改版测试准备",
+        "功耗采样报告用哪个工具",
+        "UIFlow2 适配提交到哪个分支",
+        "VA Meter 空载校准",
+        "功耗台架测量边界",
+        "关机后如何检查倒灌",
+    ],
 )
 def test_natural_workflow_stays_local_and_uses_authorised_pages(q):
     assert terms.private(q)
     with dataset() as (store, db, _):
         result = ask(store, db, identity(db, [P, H]), q=q)
         assert result["retrieval"]["reason"] == "handbook" and not store.models.called
+
+
+@pytest.mark.parametrize(
+    "q", ["Orbit93 功耗是多少", "VA Meter 产品规格", "UIFlow2 的 API 用法", "芯片 PDF 第 3 页"]
+)
+def test_ordinary_product_queries_do_not_request_the_handbook(q):
+    assert not terms.requested(SimpleNamespace(q=q, collections=[], filters={}, criteria=None))
+
+
+def test_tool_notes_are_sections_not_test_verdicts_or_archive_metadata():
+    page = case(
+        "reference",
+        "功耗工具使用说明",
+        "# 功耗工具使用说明\n\n仅限内网查阅。工具包整理稿，待复核。\n\n"
+        "## 读数范围\n|稳定段|休眠|\n|完整工作窗口|周期|\n\n"
+        "## 稳定段\n统计功耗，忽略全窗口内的瞬态。\n\n来源包 SHA-256：" + "3" * 64,
+    )
+    pages = [feature("功耗"), page]
+    rows, state, _ = find("功耗工具如何选择稳定段还是全窗口", pages)
+    assert state == "found" and rows[0][1].heading == "读数范围"
+    assert [(p.first, p.last) for p in search._blocks(page, page["_body"])] == [(5, 7), (9, 10)]
+    assert not find("功耗工具需要多少秒", pages)[0]
+    only = SimpleNamespace(status=None, important=True)
+    rows, _, _ = find("功耗工具", pages, criteria=only)
+    assert all(p.point and p.point["important"] for _, p in rows)
+
+
+def test_a_file_review_notice_is_not_a_criterion_status_filter():
+    pages = [case("chip", "E82", "器件资料待核对"), feature("对照")]
+    rows, state, _ = find("E82 芯片手册仍为待核对", pages)
+    assert state == "found" and rows[0][1].asset["title"] == "E82"
+    assert not find("E82 已确认的测试", pages)[0]
+
+
+def test_equipment_variants_in_one_table_require_a_discriminator():
+    page = case(
+        "procedure",
+        "交接材料",
+        "## 交接\n| AX92 (主机模块) | 左侧 |\n| AX92（治具模块） | 右侧 |",
+    )
+    assert find("AX92 交接", [page])[1] == "ambiguous"
+    assert find("AX92 治具模块交接", [page])[1] == "found"
+    assert find("AX92 主机模块和治具模块交接", [page])[1] == "ambiguous"
+    page["_body"] = page["_body"].replace("治具模块", "主机模块")
+    assert find("AX92 交接", [page])[1] == "found"
+
+
+def test_repeated_test_steps_with_distinct_counts_need_an_operation():
+    page = feature("E82", "供电插入", "插入 7 次")
+    page["_body"] += "\n## 供电拔出\n拔出 10 次"
+    page["handbook"]["tests"].append({"line_start": 3, "line_end": 4, "important": False})
+    rows, state, _ = find("E82 供电测试重复几次", [page])
+    assert state == "ambiguous" and len(rows) == 2
+    assert find("E82 供电拔出几次", [page])[1] == "found"

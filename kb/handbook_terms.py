@@ -22,6 +22,10 @@ _PRIVATE = re.compile(
 _EXPLICIT = re.compile(
     r"嵌软|嵌入式(?:开发|软件)|\bembedded[-_ ](?:handbook|software|team)\b", re.IGNORECASE | re.ASCII
 )
+_REPO_FLOW = re.compile(
+    r"\buiflow(?:2)?\b.{0,24}(?:适配|主仓库|合并请求|拉取请求|分支|\b(?:pr|mr|ci)\b)",
+    re.IGNORECASE | re.ASCII,
+)
 _FLOW = re.compile(
     r"(?:软件|测试|产品).{0,12}(?:配合|协助|支持).{0,8}(?:认证|送检)|"
     r"(?:认证|送检).{0,10}(?:软件|测试|固件|配合)|"
@@ -71,7 +75,11 @@ _SOURCE = re.compile(
     re.IGNORECASE,
 )
 _TOOL = re.compile(
-    r"(?:功耗|va[ _-]?meter).{0,36}(?:工具|skill|采样报告)|(?:工具|skill).{0,24}(?:功耗|va[ _-]?meter)",
+    r"(?:功耗|va[ _-]?meter).{0,36}(?:工具|skill|采样报告)|(?:工具|skill).{0,24}(?:功耗|va[ _-]?meter)|"
+    r"功耗.{0,20}(?:台架|测试计划|测量|证据|汇总|采样|采集|偏差|参照|曲线|稳定段|批量|多轮|报告|优化前后|异常)|"
+    r"(?:台架|单项|复算|汇总|测量边界).{0,12}功耗|"
+    r"va[ _-]?meter.{0,20}(?:空载|校准|量程|分辨率|采样|负载电压)|"
+    r"关机.{0,18}倒灌|(?:微安|小电流).{0,16}(?:usb|控制台)|(?:唤醒|纯睡眠).{0,14}(?:窗口|睡眠段)",
     re.IGNORECASE,
 )
 _OTHER = re.compile(
@@ -82,7 +90,13 @@ _OTHER = re.compile(
 
 
 def private(q):
-    return bool(_PRIVATE.search(q) or _FLOW.search(q) or _CHIP.search(q) or _TOOL.search(q))
+    return bool(
+        _PRIVATE.search(q)
+        or _FLOW.search(q)
+        or _REPO_FLOW.search(q)
+        or _CHIP.search(q)
+        or _TOOL.search(q)
+    )
 
 
 def preferred(store, db, allowed, body):
@@ -161,6 +175,8 @@ def requested(body):
     q = body.q
     if _EXPLICIT.search(q):
         return True
+    if _REPO_FLOW.search(q):
+        return True
     if _OTHER.search(q) and not ("规范" in q or "适配" in q):
         return False
     if _FLOW.search(q) or _CHIP.search(q) or _TOOL.search(q):
@@ -179,9 +195,9 @@ def requested(body):
 def direction(q):
     if _SOURCE.search(q) or _TOOL.search(q):
         return "reference"
-    if _CHIP.search(q):
+    if _CHIP.search(q) and not re.search(r"产线测|产测|生产测试", q):
         return "chip"
-    if _FLOW.search(q):
+    if _FLOW.search(q) or _REPO_FLOW.search(q):
         return "procedure"
     if _CHECK.search(q):
         return "test"
@@ -244,7 +260,11 @@ _PHRASES = (
     (r"归档|存档", "归档"),
     (r"交接邮件|email|e-mail", "邮件"),
     (r"内建固件|内置程序|built[- ]?in firmware", "内置固件"),
-    (r"出厂程序|factory firmware", "出厂固件"),
+    (r"出厂程序|factory firmware|out[- ]of[- ]box firmware", "出厂固件"),
+    (r"startup|power[- ]up", "开机"),
+    (r"power[- ]off", "关机"),
+    (r"motion[- ]triggered", "移动唤醒"),
+    (r"interrupts?", "中断"),
     (r"release(?:d|s)?", "发布"),
     (r"checklists?", "清单"),
     (r"深度休眠|深睡眠?|deep sleep", "深度睡眠"),
@@ -302,7 +322,10 @@ _PHRASES = (
     (r"drop(?:ping)?", "跌落"),
     (r"touch", "触摸"),
     (r"跌落高度", "跌落 高度"),
-    (r"功率消耗", "功耗"),
+    (r"功率消耗|功耗", "功耗"),
+    (r"全窗口|整窗(?:口)?|完整(?:工作)?窗口", "整窗"),
+    (r"台架", "台架"),
+    (r"验证原因|核实原因|验证假设", "核实原因"),
     (r"可靠度|稳定程度", "稳定性"),
     (r"屏幕显示|display", "显示"),
     (r"images?|附图|插图|示意图", "配图"),
@@ -335,7 +358,7 @@ _FILL = re.compile(
     r"相关|分类|方法|是否|原站|具体|支持|常用|一下|帮我|麻烦|关于|可以|功能|"
     r"那[个条项]|这[个条项]|这一条|那一条|只接受|不要|排除|有没|哪[个里]|什么样|"
     r"应[该当]|能否|多少|注意|给我|提到|请问|原文|分别|以及|怎么做|如何做|"
-    r"的|是|吗|呢|请|查|有|了|和|或|及|与|用|在|按(?=照)|对|来|做|要|里|该|需"
+    r"的|是|吗|呢|请|查|有|了|和|或|及|与|用|在|按(?=照)|(?<!配)对|来|做|要|里|该|需"
 )
 _EN_STOP = {
     "where",
@@ -412,7 +435,10 @@ def _sub(match):
 
 @lru_cache(maxsize=4096)
 def norm(text):
-    value = _REWRITE.sub(_sub, fold(text))
+    value = fold(text)
+    if re.search(r"platformio|packages|dependencies|versions", value):
+        value = re.sub(r"\bpin(?:s|ned|ning)?\b", "固定", value, flags=re.ASCII)
+    value = _REWRITE.sub(_sub, value)
     return " ".join(_QUANTITY.sub(r" \1 \2 ", value).split())
 
 

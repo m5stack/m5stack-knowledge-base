@@ -54,7 +54,10 @@ _UNCERTAIN = re.compile(
     r"(?:还|暂时)?没(?:有)?(?:确定|拿到|看[到清]|对上|写(?:明|是测)|标明|选定)|"
     r"只知道|不清楚|无法确定|不确定(?:是哪|型号|版本)|不知(?:道)?(?:是哪|型号|版本)"
 )
-_META = re.compile(r"^# |^(栏目|阶段)：|^(下载表格快照|来源 原始资料)$|^资料快照于 ")
+_META = re.compile(
+    r"^# |^(栏目|阶段)：|^(下载表格快照|来源 原始资料)$|^资料快照于 |^来源包 SHA-256：|"
+    r"^仅限内网查阅。工具包整理稿，待复核。$"
+)
 
 
 @dataclass
@@ -97,7 +100,7 @@ def _blocks(a, text):
             size = len(line)
             while end < len(lines) and end - start < 22:
                 size += len(lines[end]) + 1
-                if size > 1200 or lines[end].startswith("##"):
+                if size > 1200 or lines[end].startswith("##") or _META.match(lines[end]):
                     break
                 end += 1
             last = end
@@ -110,7 +113,14 @@ def _blocks(a, text):
 
 def _criteria(body, raw):
     condition = body.criteria
-    requested = {s for word, s in _STATUS.items() if word in raw}
+    # A review notice on a drawing or file isn't a filter on a test case.
+    scope = re.sub(
+        r"(?:附件|手册|原件|文件|料号|资料|图纸)\s*(?:仍然|仍)?(?:标记为|显示为|状态为|为|是)?"
+        r"\s*(?:待核对|待确认|已确认)",
+        "",
+        raw,
+    )
+    requested = {s for word, s in _STATUS.items() if word in scope}
     if condition and condition.status:
         requested.add(condition.status)
     flags = set()
@@ -214,7 +224,19 @@ def _score(p, query, words, banned, focused, direction):
             if heading != label:
                 score += 1.0
         # Reward a matching section heading even if part of it repeats the page title.
-        score += 4.0 * len(subject & named)
+        if role == direction == "reference":
+            # Prefer a named subject in the reference title to a passing
+            # mention in a table of contents or reporting checklist.
+            score += 4.0 * sum(len(term) >= 3 for term in named)
+            # Compare alternatives within one passage, not just a title
+            # shared by every section of the page.
+            score += 18.0 * len(subject & named)
+            if "还是" in query and "|" in text:
+                left, right = (tokens(part) for part in query.split("还是", 1))
+                if (left - right) & body and (right - left) & body:
+                    score += 40.0
+        else:
+            score += 4.0 * len(subject & named)
         if not extra and named:
             score -= min(p.first / 30, 2)
         if words and words <= title:
@@ -233,8 +255,12 @@ def _score(p, query, words, banned, focused, direction):
             score += 16.0
         if re.search(r"命名|文件名|前缀|后缀|开头", query) and "命名" in heading:
             score += 16.0
-        if re.search(r"同步|交付|交接|上传", query) and re.search(r"交付|交接", heading):
+        if re.search(r"同步|交付|交接|上传|备份|destinations?|upload|deliver", query) and re.search(
+            r"交付|交接", heading
+        ):
             score += 8.0
+            if re.search(r"备份|仓库|repo|backup", query) and re.search(r"备份|仓库", text):
+                score += 14.0
         if re.search(r"屏幕|界面|颜色", query) and re.search(r"界面|显示", heading):
             score += 8.0
     if contains(query, label):
@@ -300,7 +326,7 @@ def _ask_scope(raw, rows):
             return "请指定唤醒来源，例如按键、触摸、定时器或传感器。"
     if uncertain and len(rows) > 1 and re.search("产品类型|产品分类|产品类别", raw):
         return "请指定产品类别，核对该类别对应的流程和判定要求。"
-    return None
+    return handbook_evidence.variants(norm(raw), [p for _, p in rows[:8]])
 
 
 def _matches(candidates, body, available):
@@ -334,6 +360,8 @@ def _matches(candidates, body, available):
         candidates = [a for a in candidates if a["asset_id"] in exact]
         direction = candidates[0]["role"]
     doc = direction in {"procedure", "reference"} or bool(_DOCUMENT.search(raw))
+    if direction == "test" and "报告" in raw and not _DOCUMENT.search(raw.replace("报告", "")):
+        doc = False
     if condition:
         direction = "test"
         doc = False
