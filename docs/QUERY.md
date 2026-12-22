@@ -18,6 +18,7 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 | 查公开产品教程 | `{"q":"CoreS3 Arduino 快速上手","collections":["docs-center"],"filters":{"locale":"zh_CN"}}` |
 | 核对[英日产品页](PRODUCT-LANGUAGES.md) | `{"q":"U153 英文和日文产品页"}` |
 | 查英文产品页印出的 Flash 字段 | `{"q":"K128 Flash","collections":["product-languages"],"filters":{"locale":"en"}}` |
+| 找产品页引用的芯片手册 | `{"q":"请帮我找 Unit Heart 的 MAX30100 数据手册","limit":5}` |
 | 找图纸 | `{"q":"K128 原理图"}` |
 | 列相册 | `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}` |
 | 定位 PDF 物理页 | `{"q":"在 SH1107Datasheet.pdf 中哪页能找到 Ordering Information？"}` |
@@ -118,6 +119,18 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 ```
 
 把标识和修订换成返回值，`line` 使用 `english.line_start`。确认摘要、声明、参数和返回值后再引用。缺少英文定位时不要臆测译文。[复核范围与原因](UIFLOW-SYNC.md#复核译文与方法声明)
+
+### 取产品页上的手册
+
+只要原件，写出产品全称、芯片完整料号和文件用途。知道型号但不知道文件名时，也可以这样问。
+
+```json
+{"q":"麻烦给我一份 Unit Heart 产品页列的 MAX30100 数据手册。","retrieval":"local","limit":5}
+```
+
+- 查看 `files.outcome`，在 `files.results` 核对 `subject`、产品和版本。用 `source_citation` 回读该产品的链接行。共享原件还可能列出 `source_citations`。同一文件出现在两个页面上，各自保留来源。
+- 如果写的是 Hat Heart 和 MAX30102，两个条件都要保留。换错了某个条件且没有对应记录时，可以澄清，不能替换为近似产品。想要整机说明时写“用户手册”。查参数时直接问参数，可注明要核对的手册和页码。
+- 遇到 `ambiguous`，先看 `clarification` 并确认板件或版次。即使得到了授权链接，也要保留 `review_required`、`distribution_notice` 和适用范围。[原件领取与校验](FETCH.md)
 
 ### 多款产品共用同一页
 

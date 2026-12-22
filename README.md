@@ -2,7 +2,7 @@
 
 M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命令行或 MCP 找到正确版本的文件，核对规格并回读对应修订的原文。
 
-> **v3.8.0 · 内部试点**　[嵌软手册与规范](docs/EMBEDDED-HANDBOOK.md) · [英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
+> **v3.9.0 · 内部试点**　[嵌软手册与规范](docs/EMBEDDED-HANDBOOK.md) · [英日产品页](docs/PRODUCT-LANGUAGES.md) · [PDF 原页核对](docs/PDF-PREVIEWS.md) · [产品附图与 PDF](docs/PRODUCT-MEDIA.md) · [UIFlow2](docs/UIFLOW-SYNC.md) · [内网文档同步](docs/PORTAL-SYNC.md) · [产品教程同步](docs/CENTER-SYNC.md) · [试用指南](docs/PILOT.md) · [内网访问与密钥管理](docs/ACCESS-AND-FILES.md) · [检索依据](docs/RETRIEVAL-V2.md) · [接入 MCP 和 Skill](docs/AGENT-SETUP.md) · [多模态实测](docs/MULTIMODAL.md)
 >
 > 这个公开仓库用于协作开发。企业原件由单独授权的文件库管理。请勿在这里提交内部图纸、项目源码包、客户资料或访问凭据。
 
@@ -17,6 +17,7 @@ M5Stack 自建的中央文件库与知识检索服务。用网页、HTTP、命�
 | 同一接口的常用问题 | 可以继续核对的依据 |
 |---|---|
 | 接口输入和输出供电分别怎么验？ | 在[测试条款](docs/EMBEDDED-HANDBOOK.md#核对两个操作和数值条件)中指定接口。分别检查方向、适用条件、审核状态和原文。 |
+| 请帮我找 Unit Heart 的 MAX30100 数据手册 | 核对产品页上的料号与 `source_citation`，从 `files.results` 领取已开放的 PDF。遇到多版先选版本 |
 | 列出 CoreS3 的所有资料 | `files.results` 的文件修订与来源。多页时沿用 `files.next_cursor` 续查 |
 | UIFlow2 IMU.getAccel | API 声明原文。启用[同主题示例](docs/UIFLOW-SYNC.md#可选的同主题示例导航)后，还能核对源文档所列的 Python 和积木工程 |
 | UIFlow2 ATOMGPSBase.get_latitude | 按[译文提示](docs/QUERY.md#uiflow2-方法和译文)回读同版英文声明 |
