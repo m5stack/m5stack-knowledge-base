@@ -187,6 +187,26 @@ def test_narrow_alias_budget_prioritizes_tasks_and_bounds_duplicates(tmp_path):
     assert "TAG" not in pages[A].aliases
 
 
+@pytest.mark.parametrize(
+    ("tags", "visible"),
+    [
+        ("记录 " * 170 + "摘录", True),
+        ("记录 " * 170 + "摘录文", False),
+        ("记录 " * 90 + "摘录 密码=SampleValue77", False),
+        ("记录 " * 90 + "摘录 https://example.invalid", False),
+    ],
+)
+def test_long_navigation_tags_are_screened_before_splitting(tmp_path, tags, visible):
+    module = MODULE.replace("批注 记录 OtherKit LeafKit", tags)
+    folder, report, pages = prepare(tmp_path, repository(tmp_path), module)
+    assert ("记录" in pages[A].aliases) is visible
+    assert ("摘录" in pages[A].aliases) is visible
+    assert pages[A].catalog_count <= portal_catalog.MAX_ADDED
+    if not visible:
+        assert report["skipped"]["catalog_filtered"] >= 1
+    assert "SampleValue77" not in (folder / "portal.json").read_text()
+
+
 def test_symlink_catalog_is_not_followed(tmp_path):
     repo = repository(tmp_path)
     file = repo / "public/catalog.js"

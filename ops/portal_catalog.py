@@ -11,6 +11,7 @@ from ops.center_safety import screen_internal
 
 _FILE = "public/catalog.js"
 _MAX_BYTES = 256 * 1024
+_MAX_TAG_CHARS = 512
 _SECTIONS = ("topics", "tools", "tasks")
 _TOKEN = re.compile(
     r"""(?P<skip>\s+|//[^\r\n]*|/\*.*?\*/)"""
@@ -177,7 +178,7 @@ def _match(sections, paths, counts, issues):
             if kind == "tools" and "text" in row:
                 labels[path].append(row["text"])
     for path, text in tags.items():
-        if len(text) > 256 or screen_internal(text) != text or re.search(r"[:=@/#%]", text):
+        if len(text) > _MAX_TAG_CHARS or screen_internal(text) != text or re.search(r"[:=@/#%]", text):
             issues["catalog_filtered"] += 1
         else:
             labels[path].extend(text.split())
