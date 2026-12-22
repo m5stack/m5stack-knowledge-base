@@ -20,7 +20,7 @@ from kb import handbook_safety as safety
 from kb import handbook_source as acquire
 from kb.access import Model, Short
 from kb.db import canonical, digest
-from kb.handbook import Binding, Hash, Positive, Provenance
+from kb.handbook import Binding, Hash, Positive, Provenance, Token
 from kb.handbook_render import key, require
 from kb.manual_identity import fingerprint
 from kb.manual_review import load_decisions, resolve
@@ -44,6 +44,23 @@ class Page(Model):
     @property
     def kind(self):
         return {"manual": "datasheet", "illustration": "image"}.get(self.role, "document")
+
+
+class ArchiveNote(Model):
+    """Operator-written plain text, never an archive member or download instruction."""
+
+    slug: Token
+    revision: Positive
+    markdown: str = Field(min_length=10, max_length=16_384)
+
+
+class ArchiveReview(Model):
+    format: Literal["handbook-notes-v1"]
+    decision: Literal["lan_only"]
+    source_key: str = Field(pattern=r"^page-[a-f0-9]{24}$")
+    source_sha256: Hash
+    archive_sha256: Hash
+    notes: list[ArchiveNote] = Field(min_length=1, max_length=64)
 
 
 class Manual(Model):
@@ -278,7 +295,7 @@ def _binary(folder, source, ref, sha, title, role, token, **media):
 def _pdf(source, folder, row, raw):
     # Only an offline, explicitly approved owner can introduce a new binary.
     sha = row["sha256"]
-    receipt = fingerprint(source / "blobs" / sha, sha, render=False)
+    receipt = fingerprint(source.absolute() / "blobs" / sha, sha, render=False)
     require(
         receipt["page_count"] == row["pages"]
         and not {"script", "non_page_content"}.intersection(receipt["warnings"]),
@@ -302,7 +319,64 @@ def _source_blob(folder, row):
     return raw
 
 
-def _build(source, folder, snap, images, plans):
+def _notes(folder, snap, evidence, originals, labels, review):
+    # A different edition or attachment always requires a new review. The
+    # publisher gets only the approved text. It never opens or executes a ZIP.
+    parent = evidence.get(review.source_key)
+    require(
+        parent and parent["kind"] == "page" and parent["sha256"] == review.source_sha256,
+        "changed_note_source",
+    )
+    archives = {
+        row["path"]
+        for row in snap["assets"]
+        if row["page_key"] == review.source_key
+        and row["kind"] == "archive"
+        and row["status"] == "reference"
+    }
+    require(len(archives) == 1, "ambiguous_archive")
+    text = originals[review.source_key].decode()
+    require(
+        re.search(r"(?<![a-fA-F0-9])" + re.escape(review.archive_sha256) + r"(?![a-fA-F0-9])", text),
+        "archive_digest_not_listed",
+    )
+    notes = [item.markdown.encode() for item in review.notes]
+    labels = labels | safety.collect_mentions(notes)
+    seen = {raw.partition(b"\n")[2].strip() for raw in originals.values()}
+    for item, raw in zip(review.notes, notes, strict=True):
+        title, _, body = item.markdown.partition("\n")
+        require(
+            title.startswith("# ")
+            and title[2:].strip()
+            and body.strip()
+            and not re.search(
+                r"(?im)\r|^# |<[/a-z!]|!\[|\]\(|^\s*(?:\x60{3}|~{3})|(?:https?|file|data):", body
+            )
+            and not re.search(r"<|>|\[|\]|\r|(?:https?|file|data):", title, re.IGNORECASE),
+            "invalid_note",
+        )
+        require(safety.sanitize({}, raw, mentions=labels)[0] == raw, "note_needs_redaction")
+        require(body.strip().encode() not in seen, "duplicate_note")
+        seen.add(body.strip().encode())
+        token = key("page", f"note:{review.source_key}:{item.slug}")
+        data = (
+            f"{title}\n\n仅限内网查阅。工具包整理稿，待复核。\n\n{body.strip()}\n\n"
+            f"来源包 SHA-256：{review.archive_sha256}\n"
+        ).encode()
+        yield Page(
+            path=f"reference/{token}.md",
+            title=title[2:],
+            role="reference",
+            family="工具包说明",
+            handbook=Provenance(
+                key=token, route=parent["path"], status="review", revision=item.revision
+            ),
+            sha256=_store(folder, data),
+            size=len(data),
+        )
+
+
+def _build(source, folder, snap, images, plans, notes=None):
     pages = []
     evidence = {r["key"]: r for r in snap["pages"]}
     require(len(evidence) == len(snap["pages"]), "duplicate_source")
@@ -381,6 +455,8 @@ def _build(source, folder, snap, images, plans):
         page, raw = _page(row, originals[token], labels, refs[token])
         _store(folder, raw)
         pages.append(page)
+    if notes is not None:
+        pages.extend(_notes(folder, snap, evidence, originals, labels, notes))
     ignored["source_only_tests"] = snap["counts"]["skipped_tests"]
     return sorted(pages, key=lambda p: p.path), dict(ignored)
 
@@ -396,12 +472,19 @@ def prepare(
     image_sha256: str,
     existing: set[str],
     previous=None,
+    notes: Path | None = None,
+    notes_sha256: str | None = None,
 ):
     """The review hashes come from the operator, independently of the candidate input."""
     raw = _read(source, "handbook.json", acquisition)
     snapshot = acquire._json(raw)
     require(snapshot["format"] == acquire.FORMAT, "unknown_format")
     image_data = _read(images.parent, images.name, image_sha256)
+    require((notes is None) == (notes_sha256 is None), "unpaired_notes")
+    review = None
+    if notes is not None:
+        data = _read(notes.parent, notes.name, notes_sha256, maximum=2 * 1024**2)
+        review = ArchiveReview.model_validate(acquire._json(data))
     decisions = load_decisions(
         _read(approvals.parent, approvals.name, approval_sha256), approval_sha256
     )
@@ -410,7 +493,7 @@ def prepare(
     staging = Path(tempfile.mkdtemp(dir=output.parent, prefix=".handbook-ready-"))
     try:
         (staging / "objects").mkdir(mode=0o700)
-        pages, skipped = _build(source, staging, snapshot, image_rules(image_data), plans)
+        pages, skipped = _build(source, staging, snapshot, image_rules(image_data), plans, review)
         manuals = [
             Manual.model_validate({k: r[k] for k in Manual.model_fields}) for r in snapshot["manuals"]
         ]

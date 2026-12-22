@@ -219,6 +219,10 @@ def main(argv=None):
             p.add_argument("--acquisition", required=True)
             p.add_argument("--images", type=Path, required=True)
             p.add_argument("--image-sha256", required=True)
+            p.add_argument(
+                "--notes", type=Path, help="Reviewed summaries of a signed-off source package"
+            )
+            p.add_argument("--notes-sha256")
             p.add_argument("--inventory", type=Path, required=True)
             p.add_argument("--previous")
         else:

@@ -87,7 +87,7 @@ class Candidate:
     approval_sha256: str
     image_sha256: str
 
-    def prepare(self, *, previous=None, existing=frozenset()):
+    def prepare(self, *, previous=None, existing=frozenset(), **options):
         return handbook_bundle.prepare(
             self.source,
             self.folder,
@@ -98,6 +98,7 @@ class Candidate:
             image_sha256=self.image_sha256,
             existing=set(existing),
             previous=previous,
+            **options,
         )
 
     def refresh(self, store, *, expect=None, withdraw=False):
@@ -174,6 +175,119 @@ def candidate(tmp_path, site):
 @pytest.fixture
 def reviewed(store, admin, site):
     return replace(store, pdf_review=Review({digest(site.files[PDF]): "intranet_only"}))
+
+
+@pytest.fixture
+def notes(site, candidate):
+    sha = digest(b"Only the parent advertises this package")
+    site.files["/skills/"] = site.files["/skills/"].replace(
+        "<article>", f"<article><p>SHA-256 {sha}</p>"
+    )
+    item = candidate()
+    snapshot = json.loads((item.source / "handbook.json").read_bytes())
+    parent = next(p for p in snapshot["pages"] if p["path"] == "/skills/")
+    review = {
+        "format": "handbook-notes-v1",
+        "decision": "lan_only",
+        "source_key": parent["key"],
+        "source_sha256": parent["sha256"],
+        "archive_sha256": sha,
+        "notes": [
+            {
+                "slug": "measurement",
+                "revision": 1,
+                "markdown": "# 专用工具信号校验\n\n## 稳态\n核对静止窗口和参考线。\n",
+            }
+        ],
+    }
+    return item, review, item.images.parent / "notes.json"
+
+
+def test_reviewed_notes_bind_text_and_parent_without_archiving_members(notes, reviewed, admin):
+    item, review, path = notes
+    pin = _put(path, review)
+    made = item.prepare(notes=path, notes_sha256=pin)
+    assert made["pages"] == 9 and made["skipped"]["archive"] == 1
+    assert not any(p.suffix == ".zip" for p in item.folder.rglob("*"))
+    assert item.apply(reviewed)["published"] == 9
+    assert worker.run(reviewed, once=True) == {"ready": 8}
+    with TestClient(create_app(reviewed)) as api:
+        reader = _reader(api, admin)
+        data = _serve(
+            api, reader, collections=[HANDBOOK], q="专用工具信号校验", filters={"role": "reference"}
+        )
+        hit = data["results"][0]
+        c = hit["citation"]
+        assert c["handbook"]["status"] == "review" and hit["review_required"]
+        page = _serve(api, reader, read=_ref(c))["read"]
+        assert "参考线" in page["text"] and review["archive_sha256"] in page["text"]
+        assert "仅限内网" in page["text"]
+    assert item.apply(reviewed)["published"] == 0
+
+
+def test_relative_handbook_input_checks_pdf_and_notes_the_same_way(notes, monkeypatch):
+    item, review, path = notes
+    pin = _put(path, review)
+    absolute = item.prepare(notes=path, notes_sha256=pin)
+    monkeypatch.chdir(item.source.parent)
+    relative = replace(item, source=Path(item.source.name), folder=Path("relative"))
+    assert relative.prepare(notes=Path(path.name), notes_sha256=pin) == absolute
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "missing_pin",
+        "missing_file",
+        "wrong_pin",
+        "wrong_source",
+        "wrong_archive",
+        "wrong_page",
+        "duplicate_slug",
+        "duplicate_text",
+        "unexpected_field",
+        "unreviewed",
+        "url",
+        "mask",
+        "header",
+        "code",
+        "image",
+    ],
+)
+def test_notes_refuse_unbound_private_or_active_material(notes, reason):
+    item, review, path = notes
+    only = review["notes"][0]
+    if reason == "wrong_source":
+        review["source_sha256"] = "a" * 64
+    elif reason == "wrong_archive":
+        review["archive_sha256"] = "a" * 64
+    elif reason == "wrong_page":
+        review["source_key"] = "page-" + "0" * 24
+    elif reason == "duplicate_slug":
+        review["notes"].append({**only, "markdown": "# 新的说明\n\n另一种测试工具的复核情况。"})
+    elif reason == "duplicate_text":
+        review["notes"].append({**only, "slug": "copy"})
+    elif reason == "unexpected_field":
+        only["href"] = "demo.zip"
+    elif reason == "unreviewed":
+        review["decision"] = "draft"
+    elif extra := {
+        "url": "https://example.invalid/dl",
+        "mask": "owner@example.invalid",
+        "header": "# Other",
+        "code": "~~~sh",
+        "image": "![media](file)",
+    }.get(reason):
+        only["markdown"] += "\n" + extra
+    pin = _put(path, review)
+    if reason == "wrong_pin":
+        pin = "a" * 64
+    with pytest.raises(ValueError):
+        item.prepare(
+            notes=None if reason == "missing_file" else path,
+            notes_sha256=None if reason == "missing_pin" else pin,
+        )
+    assert not item.folder.exists()
 
 
 def test_handbook_preview_apply_read_and_repeat(reviewed, admin, site, candidate):
