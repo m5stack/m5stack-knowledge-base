@@ -64,9 +64,14 @@ _BOUNDS = re.compile(
 )
 _BETWEEN = re.compile(rf"\bbetween ({_NUMBER}) and ({_NUMBER})(?!\w|\.\d)", re.ASCII)
 _DOUBLE = re.compile(r"\b(?:exactly )?(?:two|2) clicks?\b", re.ASCII)
+_NO_ARGUMENT = re.compile(
+    r"\b(?:with no|without(?: passing)?(?: any)?) (?:arguments?|parameters?|args?)\b|不(?:传入?|带)(?:任何)?参数(?:时)?",
+    re.ASCII,
+)
 _QUALIFIERS = tuple(
     re.compile(pattern, re.ASCII)
     for pattern in (
+        _NO_ARGUMENT.pattern,
         r"摄氏|°\s*c\b|\bcelsius\b",
         r"华氏|°\s*f\b|\bfahrenheit\b",
         r"开[尔氏](?:文|度)?|\bkelvin\b",
@@ -97,7 +102,9 @@ _QUALIFIERS = tuple(
         r"历史|以前|之前的|曾经|过去|\b(?:history|historical|past)\b",
         r"上(?:一)?次|\b(?:previous|last)\b",
         r"持续时间|时长|\bduration\b",
-        r"定时|每隔|\b(?:timed|every|periodic(?:ally)?)\b",
+        r"定时|每隔|\b(?:timed|every)\b",
+        r"周期性|\bperiodic(?:ally)?\b",
+        r"等一会儿?|\bafter a (?:short delay|certain amount of time)\b",
         r"城市|城镇|\b(?:city|cities|town)\b",
         r"地理位置|所在地|所在位置|\b(?:location|geolocation)\b",
         r"经度|经纬度|\blongitude\b",
@@ -111,6 +118,7 @@ _EXACT = re.compile(
     r"(?:上|前|下)(?:一|个|一个)?(?:周|月|年|天|星期|小时|分钟)|昨天|昨日|明年|去年|"
     r"(?:上午|下午|凌晨|中午|晚上)|(?:每|按)(?:秒|分钟|小时|天|周|月)|"
     r"(?:左|右)(?:上|下)角|指定(?:地址|区域|高度|房间)|街道|"
+    r"(?:失败|故障|失效|出错|断电|断网|离线|未连接|没连上)(?:[之以]?[前后]|时)|"
     rf"第\s*{_COUNT}\s*(?:个|路|号|组|行|列|排|帧|项|条|台)|"
     rf"{_COUNT}\s*(?:毫秒|秒钟?|分钟|小时|天|周|个月|位(?:数据|采样)?|点钟)|"
     r"[二两三四五六七八九十百千\d]+(?:次|下)(?!一)|"
@@ -137,7 +145,7 @@ def without_operands(text):
 
 
 def qualifiers(text):
-    text = fold(text)
+    text = terms.DOUBLE_CLICK.sub(" two clicks ", fold(text))
     return (
         {p for p in _QUALIFIERS if p.search(text)}
         | set(_BOUNDS.findall(text))
@@ -153,6 +161,18 @@ def qualifiers_supported(question, evidence_text):
     if not required:
         return True
     prose = _EXAMPLE.split(fold(evidence_text), 1)[0]
+    # Check the method, never the owner's name or a parameter, for
+    # modifiers printed as separate words in snake_case or camelCase.
+    declaration = evidence_text.removeprefix("### ")
+    title = _HEADING.match(declaration)
+    if _NO_ARGUMENT in required and (
+        not title or not re.match(r"\(\s*(?:\[\w+\])?\s*\)", declaration[title.end() :], re.ASCII)
+    ):
+        return False
+    if title:
+        prose += " " + " ".join(terms.name_parts(title[2]))
+    if re.search(r"双击|\bdouble[ -]click(?:ed)?\b", prose, re.ASCII):
+        prose += " two clicks"
     return not _NEGATIVE.search(prose) and required <= qualifiers(prose)
 
 
@@ -167,6 +187,10 @@ def intent(text, *, scoped=False):
     # A firmware property can be a register exposed by a device API.
     # Keep the property in the actual query and continue excluding files,
     # flashing guides and download requests from operation lookup.
+    # A predicate about whether data is ready for a download is an
+    # operation query. Leave ordinary requests for downloads untouched.
+    if not english and re.search("判断|确认|检查", text):
+        text = re.sub(r"(数据(?:是否)?(?:已|已经)?准备好了?)下载", r"\1", text)
     safe = text.replace("服务器", "").replace("服务端", "")
     if english:
         safe = re.sub(
@@ -177,6 +201,10 @@ def intent(text, *, scoped=False):
         safe = re.sub(
             r"\b\d+[ -]*bit samples?\b(?! (?:code|program|project)\b)", "", safe, flags=re.ASCII
         )
+        if re.search(r"\b(?:ready|readiness)\b", text, re.ASCII) and not re.search(
+            r"\b(?:code|script|program|project)s?\b", text, re.ASCII
+        ):
+            safe = re.sub(r"\bsample\b", "", safe, flags=re.ASCII)
         if terms.raw_samples(text):
             safe = re.sub(r"\bsamples\b", "", safe, flags=re.ASCII)
     else:
@@ -210,8 +238,20 @@ def widget(text):
 
 def declared_target(text):
     """Keep the named owner in 'which method … on Class?' above a property name."""
-    plain = fold(text)
-    target = re.search(r"\bon (?:class )?([a-z][\w.]{1,62}\w)[?!.]?\s*$", plain, re.ASCII)
+    plain, omitted = _NO_ARGUMENT.subn(" ", fold(text))
+    target = re.search(r"\bon (?:class )?([a-z][\w.]{1,62}\w)\s*[?!.]?\s*$", plain, re.ASCII)
+    if omitted:
+        # "With no arguments" describes the call, not a board suffix.
+        subject = re.search(
+            r"\b(?:which|what)\s+([a-z]\w{2,})\s+(?:method|function|call)\b|"
+            r"^([a-z]\w{2,})\s*(?=[\u3400-\u9fff])",
+            plain,
+            re.ASCII,
+        )
+        if subject:
+            return subject[1] or subject[2]
+        if target:
+            return target[1]
     if target and terms.verbatim_action(plain):
         return target[1]
     return ""
@@ -588,6 +628,10 @@ def _targets(db, assets, text, exact=frozenset(), *, spelling=""):
             rest = prefix + " " + rest[end:]
         return rest
 
+    if target and _NO_ARGUMENT.search(text):
+        declared = _by_class(db, allowed, target, 0, exact)
+        return [(sid, owner, without(_compact(owner))) for sid, owner in declared]
+
     # A bus in the question can also be the title of an unrelated hardware
     # page. Give a longer, explicitly declared class the chance to disambiguate.
     best = max(map(len, by_title), default=0)
@@ -777,6 +821,17 @@ def _scope(owner, asset, named, rest, classes, intro):
     return None
 
 
+def _empty_read(prose):
+    """Use only the getter clause. qualifiers_supported verifies the signature."""
+    first = re.split(r"[。;；]|\.\s", fold(prose), maxsplit=1)[0]
+    if not (prefix := _NO_ARGUMENT.match(first)):
+        return ""
+    result = first[prefix.end() :].lstrip(" ,")
+    if re.match(r"(?:returns?|reads?|gets?)\b|返回|读取|获取", result, re.ASCII):
+        return result
+    return ""
+
+
 def _declarations(db, sid, asset, named, rest):
     rows = db.execute(
         """SELECT c.heading, c.line_start, substr(c.snippet,1,384) AS snippet
@@ -817,6 +872,7 @@ def _declarations(db, sid, asset, named, rest):
             inherited.add(parent)
             overridden = {m[2] for r in rows if (m := _HEADING.match(r["heading"])) and m[1] == child}
     needs = {}
+    rest, omitted = _NO_ARGUMENT.subn(" ", rest)
     for heading, section in groupby(rows, key=lambda r: r["heading"]):
         title, *body = section
         if not title["snippet"].startswith("### ") or not (decl := _HEADING.match(heading)):
@@ -849,8 +905,23 @@ def _declarations(db, sid, asset, named, rest):
             prose = explanation["snippet"] if explanation else ""
         strength = None
         if not re.search(r"placeholder|not implemented|not supported|不支持|未实现", fold(prose)):
-            strength = terms.score(need, leaf, prose, owner, intro)
-            if strength is None and need.verb == "get" and not terms.conflict(leaf, prose):
+            if omitted:
+                result = _empty_read(prose)
+                if (
+                    omitted == 1
+                    and need.verb == "get"
+                    and need.fields
+                    and need.fields <= terms.words(result)
+                ):
+                    strength = terms.score(need, leaf, result, owner, intro)
+            else:
+                strength = terms.score(need, leaf, prose, owner, intro)
+            if (
+                not omitted
+                and strength is None
+                and need.verb == "get"
+                and not terms.conflict(leaf, prose)
+            ):
                 # A declared return can specify the representation omitted
                 # from the opening prose. Cite that very line, never a sample.
                 for detail in body:

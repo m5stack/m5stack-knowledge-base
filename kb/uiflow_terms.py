@@ -79,7 +79,9 @@ _SAME = {
     "register": "reg registers",
     "coil": "coils",
     "volume": "vol",
-    "record": "recording",
+    "record": "recording recordings",
+    "click": "clicks clicked",
+    "int": "integer",
     "play": "playing playback",
     "charge": "charging",
     "enabled": "active",
@@ -292,7 +294,12 @@ _GLOSS = {
     "中断": "interrupt",
     "检测": "detection",
     "回调": "callback",
-    "单击": "click",
+    "单击": "single click",
+    "单次": "single",
+    "转换": "conversion",
+    "上报": "report",
+    "上传": "upload",
+    "松开": "released",
     "事件": "event",
     "按键": "button",
     "按钮": "button",
@@ -346,6 +353,8 @@ _GLOSS = {
     "数据": "data",
     "配置": "configuration",
     "温度": "temperature",
+    "色温": "color temperature",
+    "开尔文": "kelvin",
     "气压": "pressure",
     "压力": "pressure",
     "压强": "pressure",
@@ -423,6 +432,7 @@ _GLOSS = {
     "上次": "previous",
     "超时": "timeout",
     "连续": "continuous",
+    "周期性": "periodic",
     "测量": "measurement",
     "准备好": "ready",
     "就绪": "ready",
@@ -558,6 +568,11 @@ _QUANTIFIER = re.compile(
 )
 
 
+DOUBLE_CLICK = re.compile(
+    r"(?:点击?|连按)了?(?:两|二|2)(?:次|下)|\b(?:click(?:ed)? twice|2 clicks)\b", re.ASCII
+)
+
+
 def numbered_field(text):
     """Keep the pin number as a required part of a method request."""
     return bool(_ADDRESS.search(fold(text)))
@@ -620,6 +635,15 @@ def words(text):
     text = re.sub(
         r"\b(?:invoke|run|trigger|fire)s? (?=(?:(?:the|a) )?(?:callback|handler)s?\b)",
         "trigger ",
+        text,
+        flags=re.ASCII,
+    )
+    text = DOUBLE_CLICK.sub(" double click ", text)
+    # Preserve component order. A layout written with separators is not
+    # interchangeable with the same three widths in a different order.
+    text = re.sub(
+        r"\b(rgb|bgr) (?:colou?r )?(?:in )?(\d)-(\d)-(\d) (?=format\b)",
+        r"\g<0>\1\2\3\4 ",
         text,
         flags=re.ASCII,
     )
@@ -729,6 +753,9 @@ _COMBINED = re.compile(
     r"(?:设置|设定|调整|改|写入).{0,16}(?:再|并|和|然后|之后)(?:查|看|读|获取|判断|验证|检查)|"
     r"(?:设置|设定|调整|改|写入).{0,16}后.{0,6}(?:怎么办|是否|会怎样|会发生)|"
     r"(?:保存|存入).{0,24}(?:之前|之后|随后|再|[前后时](?:如何|怎么|怎样|能否|是否))|"
+    r"(?:未|没(?:有)?)(?:就绪|准备好)|"
+    r"(?:就绪|准备好)了?(?:写入|保存|下载)|"
+    r"(?:开始|停止|就绪|准备好).{0,16}(?:后|并|再)(?:再|继续)?(?:写入|保存|发送|上传|重启)|"
     r"不支持|无法|不是要|不要|而非|不想|不允许|"
     r"(?:并且?|随后|然后|之后再|顺便|顺带|(?:做完|完成|执行|成功|结束)再)"
     r"(?:停用|启用|关闭|打开|清除|取消|删除|获取|读取|写入|修改|设置|更改|恢复|重启)"
@@ -787,6 +814,11 @@ def action(text):
     if re.match(r"^\s*(?:请问[,，]?\s*)?(?:目前|现在|当前)[^,，。?]{1,48}是(?:什么|多少|啥)", text):
         return "get"
     head = requested(text)
+    if not head and re.search(
+        r"(?:按键|按钮)(?:现在|目前|当前|正在|刚刚|刚才)?(?:被|已)?(?:按下|松开|释放|单击|双击)(?:了|着)?吗[?。!]*$",
+        text,
+    ):
+        return "get"
     if head == "draw" and ("填充" in text or "实心" in text):
         return "fill"
     if head == "set" and "回调" in text:
@@ -829,8 +861,15 @@ def oral(text):
     return _SHORT_READ.search(text) or _NOT_A_READ.search(text) or "反相" in text
 
 
+_LATENCY = re.compile(r"(?:几|多少)毫?秒|多久")
+
+
 def asked(text):
-    return _REQUEST.search(text) or action(text)
+    return (
+        _REQUEST.search(text)
+        or action(text)
+        or (_LATENCY.search(text) and re.search("长按|单击|双击|按下|松开|触发", text))
+    )
 
 
 # Keep the same command vocabulary for declaration and request. A word such
@@ -903,7 +942,16 @@ _EN_ACT.update(
     {k + ("es" if k.endswith(("sh", "ch", "x", "ss")) else "s"): v for k, v in _EN_ACT.items()}
 )
 _EN_ACT.update({"getter": "get", "setter": "set", "queries": "get", "reports": "get"})
-_EN_ACT.update({"pick": "select", "picks": "select", "inspect": "get", "inspects": "get"})
+_EN_ACT.update(
+    {
+        "pick": "select",
+        "picks": "select",
+        "choose": "select",
+        "chooses": "select",
+        "inspect": "get",
+        "inspects": "get",
+    }
+)
 _EN_STOP = frozenset(
     """a an the this that on off how why when which what where who do does can could would
     should i my you your we me if whether want need please is are was were be been being has have
@@ -931,6 +979,7 @@ _EN_DEVICE = re.compile(
     re.ASCII,
 )
 _EN_STATE = re.compile(
+    r"^(?:is|are|was|were)\b[^?!]*?\b(?:key|button)\b[^?!]*?\b(?:pressed|released|clicked|held|holding)\b|"
     r"^(?:is|are|has|does)\b.*?\b(?:enabled|disabled|ready|charging|connected|playing|pressed|available|"
     r"(on|off)(?=\s*(?:[?!.]|$|(?:on|for|with)\b)))\b",
     re.ASCII | re.IGNORECASE,
@@ -1106,15 +1155,25 @@ _CONTRASTS = (
     {"before", "after"},
     {"same", "different"},
     {"float", "int", "text"},
+    {"pressed", "released", "holding", "click"},
+    {"single", "double"},
 )
 _FIRST_VERB = re.compile(
     r"^(?:(?P<get>读取|获取|查询|返回|检查|(?:get|read|check|return)s?\b)"
     r"|(?P<set>设置|写入|(?:set|write)s?\b)"
     r"|(?P<enable>开启|启用|(?:enable|turn on)s?\b)"
-    r"|(?P<disable>关闭|禁用|(?:disable|turn off)s?\b))",
+    r"|(?P<disable>关闭|禁用|(?:disable|turn off)s?\b)"
+    r"|(?P<start>开始|启动|starts?\b)|(?P<stop>停止|stops?\b))",
     re.ASCII,
 )
-_OPPOSITE = {"get": "set", "set": "get", "enable": "disable", "disable": "enable"}
+_OPPOSITE = {
+    "get": "set",
+    "set": "get",
+    "enable": "disable",
+    "disable": "enable",
+    "start": "stop",
+    "stop": "start",
+}
 
 
 def conflict(leaf, prose, printed=None, explanation=None):
@@ -1124,7 +1183,10 @@ def conflict(leaf, prose, printed=None, explanation=None):
     if (
         (verb := _FIRST_VERB.match(line))
         and _command(leaf, "") == _OPPOSITE[verb.lastgroup]
-        and not re.search(r"或|并|\b(?:or|and)\b", line, re.ASCII)
+        and (
+            verb.lastgroup in {"start", "stop"}
+            or not re.search(r"或|并|\b(?:or|and)\b", line, re.ASCII)
+        )
     ):
         return True
     name = words_in_name(leaf) if printed is None else printed
@@ -1147,6 +1209,7 @@ class Need:
     verbatim: bool = False
     untranslated: tuple[str, ...] = ()
     simple_save: bool = True
+    phase: str = ""
 
 
 _CURRENT_ADJECTIVE = re.compile(
@@ -1185,11 +1248,46 @@ def _phrase(text, verbatim=False):
     return tuple(w for w in re.findall(r"[a-z0-9]+", text) if w not in stop)
 
 
+_PRESS_EVENT = re.compile(r"刚刚|刚才|刚被|事件|瞬间|\b(?:was|were|just|transition|event)\b", re.ASCII)
+_PRESS_STATE = re.compile(r"现在|当前|目前|正在|还在|状态|\b(?:currently|still|now|state)\b", re.ASCII)
+
+
+def _button_phase(text, fields):
+    """Do not drop the state/event distinction with the question grammar."""
+    if not fields & {"pressed", "released", "holding", "click", "press"}:
+        return ""
+    if not fields & {"button", "key", "pressed", "released"} and not re.search(
+        r"长按|按住|单击|双击", text
+    ):
+        return ""
+    if _PRESS_EVENT.search(text):
+        return "event"
+    if _PRESS_STATE.search(text) or re.search(r"(?:按下|松开|释放)了吗|\b(?:is|are)\b", text, re.ASCII):
+        return "state"
+    return ""
+
+
 def _english_operation(text):
     """Separate a question about *how* to act from a read of the named property."""
     text = re.sub(r"^\s*please[, ]+", "", text)
     text = re.sub(r"\bwhat's\b", "what", text)
     text = re.sub(r"\bwhat (?:the )?(?:routine|method|function|call|api) that\b", "what method", text)
+    text = re.sub(
+        r"\b(?:sample|reading|data)\s+(?:(?:on|from)\s+)?(?:is\s+)?(?:currently\s+)?ready to (?:read|collect)\b",
+        "data ready",
+        text,
+        flags=re.ASCII,
+    )
+    if re.search(r"\b(?:button|key)\b", text):
+        text = re.sub(r"\bheld down\b", "held", text)
+        text = re.sub(r"\bam holding the (button|key) down\b", r"holding the \1", text)
+    text = re.sub(r"\b(?:sample|reading|data) readiness\b", "data ready", text)
+    text = re.sub(r"\b(plays? (?:a )?)plain (?=(?:tone|note|beep|sound|tune)\b)", r"\1simple ", text)
+    # Only a pair of explicit modes licenses treating a choice as a
+    # configuration. Keep ordinary alternatives out of the action parser.
+    if re.search(r"\bcontinuous\b", text) and re.search(r"\bsingle\b", text):
+        text = re.sub(r"\b(?:choose|select)(?: between)?\b", "select", text)
+        text = re.sub(r"\bor (?=(?:single|continuous)\b)", "", text)
     if raw_samples(text):
         text = re.sub(r"\bsamples\b", "data", text)
     text = re.sub(r"\b(?:i['’]d like|i want|i need) to\b", "", text)
@@ -1299,7 +1397,9 @@ def _english_need(text):
     else:
         return None
     fields = words(" ".join(w for w in tokens if w not in _EN_STOP))
-    if "data" in tokens and ("raw" in tokens or re.search(r"\bdata (?:to|from|into)\b", text)):
+    if "data" in tokens and (
+        set(tokens) & {"raw", "ready"} or re.search(r"\bdata (?:to|from|into)\b", text)
+    ):
         fields |= {"data"}
     if set(tokens) & {"config", "configuration"}:
         fields |= {"configuration"}
@@ -1315,6 +1415,7 @@ def _english_need(text):
         phrase,
         _quantities(text, fields),
         verbatim=bool(literal),
+        phase=_button_phase(text, fields) if verb == "get" else "",
         simple_save=verb != "save" or not re.search(r"\b(?:just|if|then|only|before|after)\b", text),
     )
 
@@ -1432,7 +1533,7 @@ def need(text):
     text = re.sub(r"(哪条|哪个|什么)命令(?!字|码|编号|号|的)", r"\1方法", text)
     # A yes/no question is not a negated operation. Leave any separate
     # negation and the full property phrase for the usual evidence checks.
-    text = re.sub(r"(?:能不能|可不可以)(?=读取|获取|设置|写入)", "可以", text)
+    text = re.sub(r"(?:能不能|可不可以)(?=读取|获取|设置|写入|检查|判断|确认|开始|停止)", "可以", text)
     verb = action(text)
     if verb and any(_NEGATED.search(text[: m.start()]) for m in _VERBS[verb].finditer(text)):
         return None
@@ -1486,10 +1587,20 @@ def need(text):
         fields = frozenset({"value"})
     if not fields and re.search("多少度(?!电)", text):
         fields = frozenset({"degree"})
+    if _LATENCY.search(text):
+        fields |= {"duration"}
+    if "button" in fields and "释放" in text:
+        fields |= {"released"}
+    if "ready" in fields and "数据" in text:
+        fields |= {"data"}
     if "按钮" not in text and re.search("指定键|某个键", text):
         fields |= {"key"}
     if re.search(r"按着.{0,2}(?:没(?:有)?松开|不放)", text):
-        fields = (fields - {"pressed", "status"}) | {"holding"}
+        fields = (fields - {"pressed", "released", "status"}) | {"holding"}
+    elif "button" in fields and re.search(
+        r"(?<!有)(?:没(?:有)?|未|不是)(?:被)?(?:按下|松开|释放|单击|双击)", text
+    ):
+        return None
     if re.search(r"显示的字(?!体)|字的内容", text):
         fields |= {"text"}
     if verb == "callback" and "函数" in text:
@@ -1525,6 +1636,7 @@ def need(text):
         quantities=quantities,
         contextual=contextual,
         untranslated=untranslated,
+        phase=_button_phase(text, fields) if verb == "get" else "",
         simple_save=verb != "save" or _plain_save(text),
     )
 
@@ -1587,6 +1699,13 @@ def _stated_action(need, leaf, prose):
     return all(word in evidence for word in need.phrase[1:])
 
 
+_MODE_OPTIONS = re.compile(
+    r"\b(?:single|continuous) ([a-z]+)\s*(?:/| or (?:\d+ for )?)(?:single|continuous) \1\b|"
+    r"(?:单次|连续)([\u3400-\u9fff]{1,8})(?:/|或)(?:单次|连续)\2",
+    re.ASCII,
+)
+
+
 def _described_action(need, command, prose):
     """A noun-like name may state its operation only in its own opening sentence."""
     if not need.verb or not need.fields or not prose:
@@ -1602,12 +1721,24 @@ def _described_action(need, command, prose):
             return True
         if need.verb == "stop" and command == "deinit":
             return "release" in need.fields and "release" in words(sentence)
+    if need.verb == "select" and command == "set" and {"single", "continuous"} <= need.fields:
+        pair = _MODE_OPTIONS.search(sentence)
+        return bool(
+            pair
+            and (role == "set" or sentence.startswith(("配置", "设置")))
+            and "mode" in words(sentence)
+            and need.fields - {"mode"} <= words(pair[0])
+            and not re.search(r"\b(?:not|cannot|without|never|except|disable)\b|不|除外|禁用", sentence)
+        )
     if command == role == "set":
         if need.verb == "hide":
             return bool(re.search(r"\b(?:visibility|visible)\b", sentence))
         if need.verb == "select" and need.phrase and need.phrase[0] in {"pick", "picks"}:
             return need.fields <= words(sentence)
     return False
+
+
+_PIXEL_FORMAT = re.compile(r"(?:rgb|bgr)[0-9]{3}")
 
 
 def score(need, leaf, prose, owner, intro="", annotation=""):
@@ -1663,6 +1794,23 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
     printed = _forms(need.fields, words_in_name(leaf))
     # "the current mode" says nothing about electrical current.
     explanation = words(_CURRENT_ADJECTIVE.sub(_current_adjective, prose))
+    if need.phase:
+        # A click may mention both pressing and releasing. The same
+        # description must not turn it into either individual transition.
+        prefix = name_parts(leaf)[0]
+        if need.phase == "event":
+            if (
+                prefix == "is"
+                or _PRESS_STATE.search(fold(prose))
+                or not (prefix == "was" or "event" in printed | explanation)
+            ):
+                return None
+        elif (
+            prefix == "was"
+            or _PRESS_EVENT.search(fold(prose))
+            or not (prefix == "is" or "status" in printed | explanation)
+        ):
+            return None
     nested_save = command == "save" and _SPLIT.split(leaf, maxsplit=1)[0].casefold() == "set"
     if (command == "invert" or nested_save) and re.search(
         r"\b(?:no|not|never|without|except|instead|unless|cannot)\b|不|无法|除外|例外",
@@ -1723,6 +1871,28 @@ def score(need, leaf, prose, owner, intro="", annotation=""):
         explanation |= {"degree"}
     subject = words_in_name(owner)
     qualifiers = printed - {"get", "read", "check", "is", "has", "set", "write", need.verb} - subject
+    # The pin carrying a ready signal and the number of ready events do
+    # not establish whether there is currently data available to read.
+    if {"data", "ready"} <= need.fields and (
+        qualifiers - need.fields - {"flag", "status", "value", "sensor"}
+        or re.search(r"\bnot (?:yet )?ready\b|(?:未|没(?:有)?)(?:准备好|就绪)", fold(prose), re.ASCII)
+    ):
+        return None
+    # A color sensor's package temperature is not its color temperature.
+    if "temperature" in need.fields:
+        if "color" in printed and "color" not in need.fields:
+            return None
+        if "color" in need.fields and not (
+            {"color", "temperature"} <= printed
+            or re.search(r"色温|颜色温度|\bcolou?r temperature\b", fold(prose), re.ASCII)
+        ):
+            return None
+    layouts = {s for s in need.fields if _PIXEL_FORMAT.fullmatch(s)}
+    if layouts and (
+        {s for s in printed | explanation if _PIXEL_FORMAT.fullmatch(s)} != layouts
+        or re.search(r"\b(?:not|without|except|instead of)\b|并非|不是", fold(prose), re.ASCII)
+    ):
+        return None
     # A dimension of a subpart (e.g. a border) cannot prove a request
     # about the entire object, even if both descriptions use the same words.
     if (
