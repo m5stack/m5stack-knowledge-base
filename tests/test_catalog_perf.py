@@ -19,6 +19,60 @@ def asset(product, sku, **kwargs):
     }
 
 
+def test_label_reuse_keeps_each_eligible_api_revision(monkeypatch):
+    from kb import knowledge
+
+    pages = [
+        asset(
+            "UIFlow2",
+            "K099",
+            asset_id=str(i),
+            collection="uiflow2-docs",
+            aliases=["UIFlow 2"],
+            indexed_revision=1 if i % 3 else 0,
+        )
+        for i in range(256)
+    ]
+    question = "UIFlow2 K099 ADC.read_u16()"
+    expected = knowledge._scope(pages, question, {}, pages)
+    assert set(expected[0]) == {str(i) for i in range(len(pages)) if i % 3}
+    view = catalog.CatalogView(pages)
+    visited = []
+    original = knowledge._labels
+
+    def record(row):
+        visited.append(row["asset_id"])
+        return original(row)
+
+    monkeypatch.setattr(knowledge, "_labels", record)
+    assert knowledge._scope(pages, question, {}, view) == expected
+    assert len(visited) == 1
+    assert len(view) == len(pages)
+    assert catalog.names_in_query(view, "UIFlow 2") == ["UIFlow2"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"product": "Hub X Pro"},
+        {"product": "HUB X"},
+        {"sku": "K1/K2"},
+        {"aliases": ["Alternate"]},
+        {"collection": "datasheets", "subject": "ZX-77"},
+        {"product_sources": [{"product": "Hub X", "sku": "K2"}]},
+    ],
+)
+def test_common_label_requires_exact_text_owner_and_labels(change):
+    pages = [asset("Hub X", "K1"), {**asset("Hub X", "K1"), "asset_id": "extra", **change}]
+    assert catalog.CatalogView(pages).common_label_row is None
+    assert (
+        catalog.CatalogView.combine([catalog.CatalogView([p]) for p in pages]).common_label_row is None
+    )
+    visible = catalog.CatalogView([pages[0], {**pages[1], "deleted": True}])
+    assert visible.common_label_row is pages[0]
+    assert catalog.CatalogView([]).common_label_row is None
+
+
 def test_ordinary_name_scans_only_relevant_labels(monkeypatch):
     # Count the labels examined by the expensive position/boundary matcher,
     # independently of CPU load, for a catalog the size of the public pilot.

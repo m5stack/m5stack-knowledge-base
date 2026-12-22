@@ -32,6 +32,7 @@ from . import (
 )
 from .catalog import (
     _BRAND,
+    CatalogView,
     _skus,
     _visible,
     filter_assets,
@@ -944,8 +945,15 @@ def _scope(assets, q, resolved, members, *, field_db=None):
     # A request about a near model must not become an all-product fact query.
     # Only an entire label can establish a product. A bare part number
     # occurring inside an unrelated board's name cannot erase the constraint.
-    rest = _without_models(q, (a for a in catalog if _owner(a) in names)) if names else q
+    rest = q
     if names:
+        common = catalog.common_label_row if isinstance(catalog, CatalogView) else None
+        bound = (
+            (common,)
+            if common and common["product"] in names
+            else (a for a in catalog if _owner(a) in names)
+        )
+        rest = _without_models(q, bound)
         rest = _BRAND.sub(" ", rest)
     # A qualified method already requires an exact, whole-token match. Asking
     # for the CamelCase class separately would forbid its following dot and

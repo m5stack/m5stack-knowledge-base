@@ -261,6 +261,24 @@ class CatalogView(tuple):
         return {**names, **canonical}
 
     @cached_property
+    def common_label_row(self):
+        """One representative for label removal only, never for evidence or eligibility."""
+        if not self or not (name := self[0].get("product")):
+            return None
+        first = self[0]
+        labels = first.get("aliases") or ()
+        codes = _skus(first)
+        for row in self:
+            if (
+                row.get("product") != name
+                or text_owner(row) != name
+                or (row.get("aliases") or ()) != labels
+                or _skus(row) != codes
+            ):
+                return None
+        return first
+
+    @cached_property
     def _families(self):
         return {bool(_value(row, "family")) for row in self}
 

@@ -407,7 +407,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             named = names_in_query(visible, body.q)
             if named and set(named).isdisjoint(names):
                 rows = []
-        if names:
+        # A whole API manual can have one owner and one set of labels.
+        # Keep its authorized postings when every row already matches.
+        if names and not (
+            isinstance(rows, CatalogView)
+            and (common := rows.common_label_row)
+            and common["product"] in names
+        ):
             if isinstance(rows, CatalogView):
                 rows = rows.named(names)
             rows = [
