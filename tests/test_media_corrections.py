@@ -253,3 +253,44 @@ def test_shared_dimension_requires_a_distinct_product_in_the_visible_collection(
                 with pytest.raises(Failure, match="invalid_response"):
                     file_results(results | {"results": [item | change]})
     assert not any("shared_dimension_bytes" in x for x in sync.current(store, "product-images"))
+
+
+def test_activity_annotation_requires_exact_page_image_position_and_role():
+    assert len(fixes._CAPTIONS) >= 40
+    for (sha, page, line, role), caption in fixes._CAPTIONS.items():
+        asset = {
+            "source": "product-media",
+            "collection": "product-images",
+            "product": "Scout7",
+            "role": role,
+            "sha256": sha,
+            "media": {"role": role, "label": "anonymous.png"},
+            "availability": "available",
+            "evidence_collection": "products-docs",
+            "evidence_source_rev": "2" * 40,
+            "evidence_sha256": page,
+            "evidence_line": line,
+        }
+        before = deepcopy(asset)
+        reviewed = fixes.project(asset)
+        assert asset == before and reviewed["title"] == "Scout7 · " + caption
+        assert reviewed["media"] == dict(asset["media"], reviewed_caption=caption)
+        assert reviewed["role"] == asset["role"]
+        assert fixes.project(reviewed) == reviewed
+        for edit in [
+            {"collection": "product-pdfs"},
+            {"source": "incoming"},
+            {"availability": "reference_only"},
+            {"sha256": "e" * 64},
+            {"evidence_collection": "other"},
+            {"evidence_line": line + 1},
+            {"evidence_sha256": "f" * 64},
+            {"evidence_source_rev": None},
+            {"role": "gallery", "media": {"role": "gallery"}},
+            {"media": dict(asset["media"], legacy=True)},
+            {"media": dict(asset["media"], grouped=True)},
+            {"media": dict(asset["media"], context="comparison")},
+            {"media": dict(asset["media"], reviewed_caption="prior")},
+        ]:
+            changed = {**asset, **edit}
+            assert fixes.project(changed) == changed

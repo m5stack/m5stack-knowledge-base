@@ -40,6 +40,53 @@ def _images():
 _IMAGES = _images()
 
 
+def _captions():
+    """A page can use a shared illustration for a different purpose."""
+    table = Path(__file__).with_name("media_captions.tsv")
+    header, *records = table.read_text(encoding="utf-8").splitlines()
+    if header.split("\t") != ["sha256", "page_sha256", "line", "role", "caption"]:
+        raise ValueError("Unknown caption review schema")
+    result = {}
+    for entry in records:
+        sha, page, line, role, caption = entry.split("\t")
+        if (
+            not all(re.fullmatch("[a-f0-9]{64}", value) for value in (sha, page))
+            or not re.fullmatch("[1-9][0-9]{0,6}", line)
+            or role not in {"illustration", "pinout", "diagram"}
+            or not caption.strip()
+            or len(caption) > 64
+        ):
+            raise ValueError("Invalid caption review")
+        key = sha, page, int(line), role
+        if key in result:
+            raise ValueError("Duplicate caption review")
+        result[key] = caption
+    return result
+
+
+_CAPTIONS = _captions()
+
+
+def _reviewed_title(row, media):
+    if (
+        row.get("collection") != "product-images"
+        or row.get("evidence_collection") != "products-docs"
+        or not row.get("product")
+        or row.get("availability") != "available"
+        or not row.get("evidence_source_rev")
+        or any(
+            media.get(k) for k in ("legacy", "grouped", "context", "language_proof", "reviewed_caption")
+        )
+    ):
+        return None
+    key = row.get("sha256"), row.get("evidence_sha256"), row.get("evidence_line"), row.get("role")
+    if caption := _CAPTIONS.get(key):
+        return dict(
+            row, title=f"{row['product']} · {caption}", media=dict(media, reviewed_caption=caption)
+        )
+    return None
+
+
 def correction(collection, role, sha):
     """Return (role, caption, context) for a confirmed misclassification."""
     if collection == "product-pdfs" and role == "pinout" and sha in _DOCUMENTS:
@@ -93,6 +140,8 @@ def project(row):
     if not (media := row.get("media")) or media.get("role") != role:
         return row
     if not fix:
+        if reviewed := _reviewed_title(row, media):
+            return reviewed
         # The original publisher used “接线图” for any diagram, including
         # orientation and assembly figures. Keep unreviewed captions neutral.
         if role == "diagram" and " · 接线图 · " in (row.get("title") or ""):
