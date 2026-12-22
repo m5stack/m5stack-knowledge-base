@@ -188,6 +188,7 @@ def ask(h, **params):
     value = response.json()
     via_mcp = tool(h, "search", **params)
     assert value["outcome"] == via_mcp["outcome"]
+    assert value.get("clarification") == via_mcp.get("clarification")
     assert value.get("results") == via_mcp.get("results")
     return value
 
@@ -253,6 +254,59 @@ def test_localized_passages_with_exact_identity_and_no_facts(live, store):
         assert vectors.allowed_sources(db, SimpleNamespace(collections=[LANGUAGES, PRODUCTS])) == {
             PRODUCTS
         }
+
+
+def test_distinct_commands_for_the_same_function_require_context_even_at_limit_one(
+    store, docs, tmp_path, admin, monkeypatch
+):
+    extra = (
+        "\n## Prepare\n\n"
+        "| No | Function | command |\n"
+        "| -- | -- | -- |\n"
+        "| 1 | Set Offset | 0x10 |\n"
+        "| 2 | Read Offset | 0x21 |\n"
+        "| 3 | Query Depth | 0x30 |\n"
+        "| 4 | Begin Line | 0x20 |\n"
+        "\n## Execute\n\n"
+        "| Command | FUNCTION |\n"
+        "| -- | -- |\n"
+        "| 0x11 | Set Offset |\n"
+        "| 0x21 | Read Offset |\n"
+        "| 0x31 | Query Depth | extra |\n"
+        "| 0x22 | Begin Linear |\n"
+        "\n## Appendix\n\n"
+        "| Function | Result |\n"
+        "| -- | -- |\n"
+        "| Query Depth | 0x31 |\n"
+    )
+    _put(docs, EN, BODY + extra)
+    folder, pin = revision(docs, tmp_path)
+    publish_chinese(store, docs, folder)
+    apply(store, folder, pin)
+    assert worker.run(store, once=True) == {"ready": 3}
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", LANGUAGES)
+    lines = [i for i, line in enumerate((BODY + extra).splitlines(), 1) if "Set Offset" in line]
+    with session(create_app(store)) as client:
+        for limit in (1, 5):
+            result = ask(client, q='Q7 英文产品页 "Set Offset"', limit=limit)
+            assert result["total"] == 2 and len(result["results"]) == min(limit, 2)
+            assert result["outcome"] == "ambiguous"
+            assert all(str(n) in result["clarification"] for n in lines)
+            assert "candidate_products" not in result
+            for row in result["results"]:
+                assert row["citation"]["line_start"] in lines and row.get("table_header")
+                assert row["review_required"] and row["reference_match"] == "passage"
+                assert "value" not in row
+        for i, heading in enumerate(("Prepare", "Execute")):
+            exact = ask(client, q=f'Q7 英文产品页 "{heading}" "Set Offset"')
+            assert exact["outcome"] == "found" and exact["total"] == 1
+            assert exact["results"][0]["citation"]["line_start"] == lines[i]
+        for name in ("Read Offset", "Query Depth", "Begin"):
+            distinct = ask(client, q=f"Q7 英文产品页 {name}")
+            assert distinct["total"] >= 2 and distinct["outcome"] == "found"
+            assert "clarification" not in distinct
 
 
 def test_localized_columns_pin_the_printed_sku_row_and_reject_ambiguous_shapes(

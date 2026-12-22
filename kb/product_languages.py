@@ -240,6 +240,47 @@ def _table_context(db, row):
     cite["header_line"] = header
 
 
+def _command(row):
+    """Read a labelled function and its printed command, never infer protocol bytes."""
+    labels = [fold(s) for s in parsers.reference_cells(row.get("table_header", ""))]
+    values = parsers.reference_cells(row.get("snippet", ""))
+    if len(labels) != len(values) or row.get("table_skus"):
+        return None
+    for function, command in (("function", "command"), ("機能", "コマンド")):
+        if labels.count(function) == labels.count(command) == 1:
+            name, value = values[labels.index(function)], values[labels.index(command)]
+            if name and value:
+                return fold(name), value
+    return None
+
+
+def _other_command(db, first, supports):
+    """Check the same revision even when the reader asked for only one passage."""
+    if not (printed := _command(first)):
+        return None
+    cite = first["citation"]
+    sid, line = cite["asset_id"], cite["line_start"]
+    candidates = db.execute(
+        """SELECT c.line_start,c.heading,c.snippet FROM table_headers t
+           JOIN chunks c ON c.asset_id=t.asset_id AND c.line_start=t.line
+           WHERE t.asset_id=? AND t.line<>? AND c.line_start=c.line_end
+           ORDER BY t.line""",
+        (sid, line),
+    )
+    for row in candidates:
+        if printed[0] not in fold(row["snippet"]) or not supports(row, None):
+            continue
+        number = row["line_start"]
+        other = {
+            "snippet": row["snippet"],
+            "citation": {"asset_id": sid, "line_start": number, "line_end": number},
+        }
+        _table_context(db, other)
+        if (pair := _command(other)) and pair[0] == printed[0] and pair[1] != printed[1]:
+            return sorted((number, line))
+    return None
+
+
 def search(db, assets, q, limit):
     """Search only the authorized posting list. Do not promote translations to facts."""
     scope, rest = _target(assets, q)
@@ -283,5 +324,13 @@ def search(db, assets, q, limit):
             outcome="ambiguous",
             candidate_products=owners,
             clarification="多个产品共用此 SKU，请指定产品全名或文档路径。",
+        )
+    elif supports and count > 1 and (lines := _other_command(db, items[0], supports)):
+        result.update(
+            outcome="ambiguous",
+            clarification=(
+                f"首条引用所在页的第 {lines[0]} 行和第 {lines[1]} 行列出了同名功能，"
+                "指令内容不同。请补充章节名并核对原表。"
+            ),
         )
     return result
