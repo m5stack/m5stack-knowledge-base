@@ -122,7 +122,7 @@ _CONFIG_LOCATION = re.compile(
 # Access questions often quote an image endpoint, file name or masked
 # value. These cues alone cannot establish which visible manual answers it.
 _MASK = re.compile(r"\[redacted\]|\bredacted\s*=\s*true\b", re.ASCII)
-_CREDENTIAL = re.compile(r"密钥|凭据|订阅|令牌|鉴权|\btoken\b|api[_ -]?key", re.ASCII)
+_CREDENTIAL = re.compile(r"密钥|凭据|凭证|订阅|令牌|鉴权|\btoken\b|api[_ -]?key", re.ASCII)
 _GENERATION = re.compile(
     r"生图|(?:图片|图像)生成|生成(?:图片|图像)|/images?/generations\b|"
     r"(?:^|[^a-z])(?:generate[_-]images?|image[_-]gen)(?![a-z])",
@@ -141,6 +141,24 @@ _STATUS = re.compile(
     r"(?<![a-z0-9_.-])[45][0-9]{2}(?![a-z0-9_-]|\.\d|\s*(?:条|行|个|次|秒|毫秒|ms|s\b|端口))",
     re.ASCII,
 )
+_STATUS_REPORT = re.compile(
+    r"报错|报\s*[45]\d\d|遇到|碰到|收到|出现|返回|显示|提示|状态码|错误|管理员|怎么办|怎么处理|找谁|联系谁|"
+    r"\b(?:http|error|status)\b",
+    re.ASCII,
+)
+_OWNER = re.compile(r"哪(?:一)?(?:个|家|种)?(?:服务|系统|平台|应用)|属于谁|是谁(?:的|发|颁发|签发)")
+_ACCOUNT = re.compile(r"[账帐][号户]|登录|登陆|注册|认证|鉴权|身份验证")
+_SUPPORT = re.compile(
+    r"开通|申请|激活|审核|审批|管理员|失败|无效|错误|[未不]通过|被拒绝|无法登录|登录不了|过期|到期|有效期|失效|"
+    r"重置|续期|轮换|绑定|配额|注册[账帐][号户]|[账帐][号户]注册|[能可]用(?:多久|多长|几|多少)"
+)
+_TECHNICAL = re.compile(
+    r"设备(?:[账帐][号户]|注册)|云平台|调试|解析|编译|返回值|(?<!错误)(?<!状态)代码|电流|毫安|模块|屏幕|"
+    r"\b(?:mqtt|rfid|nfc|ota|sdk)\b",
+    re.ASCII,
+)
+_VALIDITY = re.compile(r"有效期|过期|到期|失效|有效时长|[能可]用(?:多久|多长|几|多少)")
+_DURATION = {"秒", "分钟", "小时", "天", "周", "个月", "年"}
 _NEGATED = re.compile(r"(?:别|不要|不得|禁止|切勿|不)([\u3400-\u9fff]{2})")
 _INTEGRATION = re.compile(r"插件|智能体|中转|\bagents?\b", re.ASCII)
 _ENDPOINT = re.compile(r"\b(?:GET|HEAD|POST|PATCH|DELETE|PUT) +/[a-z0-9]", re.ASCII | re.IGNORECASE)
@@ -360,6 +378,7 @@ class _Measure:
     field: str = ""
     bound: re.Pattern | None = None
     period: str = ""
+    validity: bool = False
 
 
 def _period(text):
@@ -369,8 +388,10 @@ def _period(text):
 
 def _measurement(text):
     question = _ASK_VALUE.search(text)
+    credential = _CREDENTIAL.search(text)
+    validity = bool(credential and _VALIDITY.search(text))
     if not question:
-        return None
+        return _Measure("", validity=True) if validity and re.search("多久|多长", text) else None
     # “找到几个候选” merely refers to several items, not a request to count them.
     if (
         question[0].startswith("几")
@@ -388,20 +409,28 @@ def _measurement(text):
             return None
         unit = ""
     before = text[: question.start()].rstrip()
-    if unit == "次" or not unit and _COUNT_LABEL.search(before):
+    classifier = bool(unit and unit in _CLASSIFIERS)
+    item = re.match(r"\s*([a-z][a-z0-9_-]+|[\u3400-\u9fff]{2})", text[question.end() :])
+    noun = item[1] if classifier and item else ""
+    bound = next((p for p in (_UPPER, _LOWER) if p.search(text)), None)
+    quota = credential and classifier and bound
+    if quota or unit == "次" or not unit and _COUNT_LABEL.search(before):
         action = re.search(r"[\u3400-\u9fff]{2}$", _COUNT_MODIFIERS.sub("", before))
-        if re.search(r"(?:最[多少]|至[多少])$", before):
+        if not classifier and re.search(r"(?:最[多少]|至[多少])$", before):
             action = re.match(r"[\u3400-\u9fff]{2}", text[question.end() :].lstrip()) or action
         field = action[0] if action and action[0] not in _QUANTIFIERS else ""
-        bound = next((p for p in (_UPPER, _LOWER) if p.search(text)), None)
-        return _Measure("次", field=field, bound=bound, period=_period(text))
-    noun = re.match(r"\s*([a-z][a-z0-9_-]+|[\u3400-\u9fff]{2})", text[question.end() :])
+        if classifier and _CREDENTIAL.fullmatch(field):
+            field = ""
+        return _Measure(unit or "次", noun, field, bound, _period(text))
     # Without a unit, an explicitly requested field is the only way to
     # distinguish an adjacent number (e.g. build time vs. build quota).
     field = None if unit else re.search(r"([\u3400-\u9fff]{2})[是为]$", before)
     required = field[1] if field and field[1] not in _QUANTIFIERS else ""
     return _Measure(
-        _UNITS.get(unit, unit), noun[1] if unit and unit in _CLASSIFIERS and noun else "", required
+        _UNITS.get(unit, unit),
+        noun,
+        required,
+        validity=validity and (not unit or unit in _DURATION),
     )
 
 
@@ -423,9 +452,22 @@ def _value_supported(question, snippet, heading):
             for sentence in re.split(r"[。;!?\n]", text)
             for m in _VALUE.finditer(sentence)
         )
-    if unit == "次":
-        # “预览一次” is not a retry limit. Bind the number to its operation
-        # in one clause, retaining the direction of an explicit bound.
+    if question.validity:
+        # A retention period elsewhere in the paragraph is not a key's lifetime.
+        for clause in re.split(r"[,。;!?\n]", text):
+            if not (_CREDENTIAL.search(clause) or _CREDENTIAL.search(heading)):
+                continue
+            for m in _VALUE.finditer(clause):
+                if m[1] not in _DURATION or (unit and m[1] != unit):
+                    continue
+                if re.search(
+                    r"(?:有效期(?:限)?|有效时长|有效|可用|能用)(?:是|为|:)?\s*$", clause[: m.start()]
+                ) or re.match(r"\s*(?:后|内)?(?:过期|到期|失效|有效)", clause[m.end() :]):
+                    return True
+        return False
+    if unit == "次" or question.bound:
+        # Usage isn't a quota. Require its direction, operation and object
+        # to agree with the number in the same clause.
         for clause in re.split(r"[,。;!?\n]", text):
             if question.bound and not question.bound.search(clause):
                 continue
@@ -433,10 +475,13 @@ def _value_supported(question, snippet, heading):
                 continue
             for m in _VALUE.finditer(clause):
                 prefix = clause[: m.start()].rstrip()
-                if m[1] != unit and (m[1] or not _COUNT_LABEL.search(prefix)):
+                if m[1] != unit and (unit != "次" or m[1] or not _COUNT_LABEL.search(prefix)):
+                    continue
+                after = clause[m.end() :].lstrip()
+                if noun and not after.startswith(noun):
                     continue
                 before = _COUNT_MODIFIERS.sub("", prefix)
-                if before.endswith(field) or clause[m.end() :].lstrip().startswith(field):
+                if before.endswith(field) or after.startswith(field):
                     return True
         return False
     if field and field not in text and field not in heading:
@@ -691,6 +736,36 @@ def _access(text):
     )
 
 
+def _access_issue(text):
+    access = _CREDENTIAL.search(text) or _ACCOUNT.search(text)
+    return bool(
+        (access or _MASK.search(text)) and _OWNER.search(text) or access and _SUPPORT.search(text)
+    )
+
+
+def _status_codes(text):
+    # A current or clock reading in a diagnostic is not an HTTP status.
+    if not _STATUS.search(text):
+        return frozenset()
+    return frozenset(_STATUS.findall(knowledge._QUANTITY.sub(" ", text)))
+
+
+def _technical_request(text):
+    return bool(
+        _DELIVERY.search(text)
+        or _ORIGINAL.search(text)
+        or _HARDWARE.search(text)
+        or _TECHNICAL.search(text)
+        or knowledge._BRAND.search(text)
+        or knowledge._QUANTITY.search(text)
+        or center_search._INTERFACE.search(text)
+        or center_search._PERIPHERAL.search(text)
+        or center_search._PROTOCOL.search(text)
+        or center_search._PLATFORM.search(text)
+        or center_search._PYTHON.search(text)
+    )
+
+
 def local_request(q: str, *, include_lookup=True) -> bool:
     text = fold(q)
     return bool(
@@ -701,6 +776,8 @@ def local_request(q: str, *, include_lookup=True) -> bool:
         or _INTEGRATION.search(text)
         and _FIELD.search(text)
         or _access(text)
+        or (_access_issue(text) or _STATUS.search(text) and _STATUS_REPORT.search(text))
+        and not _technical_request(text)
         or _workspace_privacy(text)
         or _TOOL_PAIR.fullmatch(text)
         or library_help(text)
@@ -858,15 +935,17 @@ class _Query:
         # its individual words in an unrelated paragraph isn't a declaration.
         self.literal_fields = {f for f in self.fields if _names(_terms(f)) - self.labels}
         self.anchor = set()
+        self.status_report = bool(_STATUS_REPORT.search(self.raw))
+        self.access_issue = _access_issue(self.raw)
         self.status = (
-            set(_STATUS.findall(self.raw))
-            if re.search(
-                r"^[45]\d\d|[45]\d\d\s*(?:怎么办)?[?.。!]*$|报|遇到|收到|出现|接口|返回|显示|"
-                r"得到|状态码|权限|错误|服务|\b(?:http|error|status|api)\b",
+            _status_codes(self.raw)
+            if self.status_report
+            or re.search(
+                r"^[45]\d\d|[45]\d\d\s*[?.。!]*$|报|接口|得到|权限|服务|\bapi\b",
                 self.raw,
                 re.ASCII,
             )
-            else set()
+            else frozenset()
         )
         self.credential = bool(_CREDENTIAL.search(self.raw))
         # A Latin label on a setting can also be an ordinary word in a
@@ -987,17 +1066,22 @@ class _Query:
             (variants & group, group - variants) for group in (_CLIENTS, _SYSTEMS) if variants & group
         ]
         self.local = bool(_LOCAL.search(self.raw))
-        # A bare error code or masked credential does not identify a service.
-        # Do not select the first vendor that happens to use the same field.
-        self.unspecified = (
-            (
-                bool(self.status)
-                or (self.credential or self.masked)
-                and re.search(r"哪(?:一)?(?:个|家|种)(?:服务|系统|平台)", self.raw)
+        # A login procedure or error can appear verbatim in several titles.
+        # Require a separate subject there, except for a recognized provider
+        # or a general application for an API key.
+        self.authority = None
+        generic = self.names <= {"redacted", "apikey", "true"} and not self.library
+        if generic and (self.status or self.access_issue):
+            access = (
+                _CONNECTION.search(self.raw)
+                or _PROVIDER.search(self.raw)
+                or {"api", "密钥", "注册"} <= self.words
             )
-            and not self.library
-            and self.names <= {"redacted", "apikey", "true"}
-            and not _topic_match(self)
+            if self.status or _OWNER.search(self.raw) or not access:
+                self.authority = _authority_terms(text)
+        self.unspecified = self.authority is not None and (
+            self.authority.isdisjoint(self.labels)
+            or not _topic_match(self)
             and not any(
                 (self.words & p.title) - _COMMON - _INTERFACES
                 and len((self.words & p.labels) - _COMMON - _INTERFACES) >= 2
@@ -1039,7 +1123,7 @@ class _Query:
         evidence = page.labels | heading | body | introduced
         if self.library and "知识库" not in page.labels:
             return None
-        if self.status and not self.names and not (self.words & page.labels) - _COMMON - _INTERFACES:
+        if self.authority is not None and self.authority.isdisjoint(page.labels):
             return None
         if self.provider and not _PROVIDER.search(fold(page.asset.get("title"))):
             return None
@@ -1186,6 +1270,12 @@ def mentions_service(assets, q):
     return any(not knowledge._BRAND.fullmatch(w) for w in names)
 
 
+def _authority_terms(text):
+    for pattern in (_MASK, _OWNER, _CREDENTIAL, _ACCOUNT, _SUPPORT, _STATUS_REPORT, _STATUS):
+        text = pattern.sub(" ", text)
+    return _terms(text) - _COMMON - _INTERFACES - {"用户", "个人", "临时", "默认", "我的"}
+
+
 def _topic_match(query):
     """An authorized multi-word label can identify a service even in a hardware question."""
     topics = set()
@@ -1272,6 +1362,16 @@ def preferred(assets: list[dict], q: str, *, passages=None, index=_uncached) -> 
     ):
         # A visible title is not enough if its body is absent or disabled.
         return passages(query)
+    # A support request can be unanswerable in the visible guides. Keep it
+    # there so an unrelated product cannot supply a missing identity or limit.
+    # Never claim technical reports or override an explicit file search.
+    if (
+        passages
+        and (query.access_issue or query.status and query.status_report and query.unspecified)
+        and not (public or boards or query.names & center_search._DEPENDENCIES)
+        and not _technical_request(query.raw)
+    ):
+        return True
     named_limit = query.measurement and any(
         query.names & page.names and len(query.words & page.labels) >= 3 for page in query.pages
     )
@@ -1690,7 +1790,7 @@ def _rank(db, query):
                 bool(re.search("负责人|联系管理员|联系维护者", row["snippet"])),
                 bool(_COMMAND.search(row["snippet"])),
                 bool(_LINKS.fullmatch(row["snippet"])),
-                frozenset(_STATUS.findall(folded)),
+                _status_codes(folded),
                 frozenset(_NEGATED.findall(folded)),
                 frozenset(_ASCII.findall(folded)),
                 "[redacted]" in folded,
