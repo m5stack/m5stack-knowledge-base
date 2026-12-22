@@ -50,6 +50,8 @@ uv run --frozen python -m ops.pdf_previews verify "$new_dir/previews.json" \
   --sha256 "$pin"
 ```
 
+若同步了[外语产品页增量](PRODUCT-MEDIA-SUPPLEMENT.md)，生成时再传入 `--supplement "$SUPPLEMENT" --supplement-sha256 "$PIN"`，和媒体同步使用同一个独立审批摘要。工具重新核对产品版本、外语引用、原件、文字收据和 PDF 实际打印权限。复用旧图库也会执行这些检查。未获批准的文件继续排除。漏传增量会使该批文件没有页图，发布前请核对完整目录。
+
 ## 部署与验证
 
 把目录作为完整的只读版本放在 Web 根目录和源码树之外。不要公开静态文件目录。使用最新版 [API 单元](../ops/m5kb.service)，将下列两个值写入单独的 `config/pdf-previews.env`。只允许服务用户读取。使用实际绝对路径和独立保存的清单摘要，环境文件不会展开 shell 变量。

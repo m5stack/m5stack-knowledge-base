@@ -27,8 +27,8 @@ def image(raw, row, large):
     return {"method": "image", "width": actual["width"], "height": actual["height"]}
 
 
-def pdf(raw, row):
-    """Recheck printed page count and permission flags without reading protected text."""
+def pdf(raw, row) -> bool:
+    """Recheck the PDF inspection and report print permission without reading text."""
     import pypdfium2 as pdfium
 
     check(str(pdfium.PYPDFIUM_INFO) == "5.15.2", 409, "Use the pinned PDFium build")
@@ -40,7 +40,8 @@ def pdf(raw, row):
         with pdfium.PdfDocument(raw) as doc:
             pages = len(doc)
             encrypted = pdfium.raw.FPDF_GetSecurityHandlerRevision(doc) >= 0
-            copyable = bool(pdfium.raw.FPDF_GetDocUserPermissions(doc) & 16)
+            permissions = pdfium.raw.FPDF_GetDocUserPermissions(doc)
+            copyable = bool(permissions & 16)
     except (ValueError, OSError, pdfium.PdfiumError) as exc:
         raise ValueError("PDF could not be inspected") from exc
     check(
@@ -51,3 +52,4 @@ def pdf(raw, row):
         409,
         "PDF does not match its inspection",
     )
+    return bool(permissions & 4)

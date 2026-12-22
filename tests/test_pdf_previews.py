@@ -6,6 +6,7 @@ import sys
 from dataclasses import replace
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 from pypdf import PdfWriter
@@ -20,6 +21,7 @@ from kb.client import fetch_original as files
 from kb.client import query, read
 from kb.pdf_review import Review
 from ops import pdf_previews as offline
+from tests import test_media_supplement as localized
 from tests import test_media_sync as sync
 from tests.test_lan import HOST, session
 from tests.test_mcp_write import rpc
@@ -102,6 +104,52 @@ def test_pack_verify_and_reuse(tmp_path, bundle):
         offline.build(source, second, review, 1)
     with pytest.raises(ValueError):
         offline.verify(second / "previews.json", "0" * 64)
+
+
+@pytest.fixture
+def localized_pdf(tmp_path, monkeypatch):
+    package = localized.make(tmp_path, monkeypatch)
+    pins = package.prepare()
+    supplement = package.location, pins["supplement_sha256"]
+    digest = lib.sha(package.originals[localized.JA])
+    return package.basis, supplement, digest
+
+
+def test_pinned_language_preview_rechecks_permission_before_reuse(localized_pdf, tmp_path, monkeypatch):
+    source, supplement, digest = localized_pdf
+    review = Review({digest: "approved"})
+    first = (tmp_path / "first").resolve()
+    result = offline.build(source, first, review, 1, supplement=supplement)
+    assert result["pages"] == 2 and result["documents"] == 1
+    old = lib.Library.load(first / "previews.json", result["manifest_sha256"])
+    assert list(old.index.documents) == [digest]
+    second = (tmp_path / "second").resolve()
+    for verdict in ("intranet_only", "source_only"):
+        with pytest.raises(ValueError, match="No eligible"):
+            offline.build(
+                source, second, Review({digest: verdict}), 1, reuse=old, supplement=supplement
+            )
+    monkeypatch.setattr(offline.media_verify, "pdf", lambda raw, row: False)
+    with pytest.raises(ValueError, match="No eligible"):
+        offline.build(source, second, review, 1, reuse=old, supplement=supplement)
+    assert not second.exists()
+
+
+@pytest.mark.parametrize("damage", ["pin", "file", "receipt", "source"])
+def test_language_preview_requires_reviewed_snapshot_and_text(localized_pdf, damage):
+    source, (root, pin), digest = localized_pdf
+    if damage == "pin":
+        pin = "b" * 64
+    elif damage == "source":
+        (root / "pages" / localized.JA).write_bytes(b"other")
+    else:
+        path = root / "objects" / digest[:2] / digest
+        if damage == "receipt":
+            path = (root / "text" / path.relative_to(root)).with_suffix(".json.gz")
+        assert path.is_file()
+        path.write_bytes(b"x" * path.stat().st_size)
+    with pytest.raises(HTTPException):
+        offline.sources(source, Review({digest: "approved"}), supplement=(root, pin))
 
 
 def test_page_bytes_and_metadata(prepared, key, monkeypatch):

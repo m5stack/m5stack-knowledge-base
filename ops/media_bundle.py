@@ -131,7 +131,7 @@ def historical(db, store, row):
     match(row, refs[0])
 
 
-def _text(folder, receipts, row, objects):
+def verify_text(folder, receipts, row, objects):
     h = row["sha256"]
     receipt = receipts.get(h)
     check(receipt, 409, "Missing PDF extraction receipt")
@@ -373,7 +373,7 @@ def _verify_rows(folder, target, rows, reports, receipts, inspect, location, pag
             objects[h] = obj
         check(row["size_bytes"] == objects[h].size, 409, "Inconsistent object size")
         if pdf:
-            info = _text(location if part == LANGUAGE else folder, receipts[part], row, objects)
+            info = verify_text(location if part == LANGUAGE else folder, receipts[part], row, objects)
             check(checks.setdefault(h, info) == info, 409, "Different extractions of the same PDF")
         selected.append({**row, "part": part})
     for row in selected:

@@ -33,7 +33,7 @@ from ops.media_extract import VERSION
 from ops.media_policy import REJECTED
 
 
-def sources(bundle: Path, review: Review):
+def sources(bundle: Path, review: Review, *, supplement=None):
     """Join inspected originals, extraction receipts and affirmative review decisions."""
     require(bool(review.decisions), "A PDF review file is required")
     selected, omitted, seen = {}, {}, {}
@@ -81,6 +81,32 @@ def sources(bundle: Path, review: Review):
                 omitted[digest] = "no_text_receipt"
                 continue
             selected.setdefault(digest, (root, row))
+    if supplement:
+        from ops.media_supplement import load_references
+
+        root, pin = supplement
+        primary, _ = media_bundle.manifest(bundle / "media")
+        additions, reports, _ = load_references(
+            bundle / "products", root, pin, primary["products_sha256"]
+        )
+        for row in additions:
+            if row["kind"] != "pdf":
+                continue
+            digest = row["sha256"]
+            require(digest not in seen and digest not in omitted, "Duplicate localized PDF")
+            if digest in REJECTED or review.decisions.get(digest) != "approved":
+                omitted[digest] = "not_approved"
+                continue
+            # A language supplement does not attest print permission. Inspect
+            # the pinned original again even if a previous frame pack exists.
+            raw = media_bundle.Object(
+                root, f"objects/{digest[:2]}/{digest}", digest, row["size_bytes"]
+            ).read()
+            if not media_verify.pdf(raw, row):
+                omitted[digest] = "restricted"
+                continue
+            media_bundle.verify_text(root, reports, row, {})
+            selected[digest] = (root, row)
     require(bool(selected), "No eligible PDF originals")
     return selected, Counter(omitted.values())
 
@@ -165,12 +191,12 @@ def verify(path, expected):
     return {"manifest_sha256": expected, "documents": files, "pages": pages, "frame_bytes": total}
 
 
-def build(bundle: Path, dest: Path, review: Review, workers=2, *, reuse=None):
+def build(bundle: Path, dest: Path, review: Review, workers=2, *, reuse=None, supplement=None):
     require(
         not dest.exists() and not dest.is_symlink() and dest.parent.is_dir(), "Use a fresh output path"
     )
     require(1 <= workers <= 6, "Choose 1 to 6 workers")
-    selected, omitted = sources(bundle, review)
+    selected, omitted = sources(bundle, review, supplement=supplement)
     documents = {}
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".preview-") as folder:
         root = Path(folder)
@@ -229,6 +255,8 @@ def main():
     create.add_argument("--workers", type=int, default=2)
     create.add_argument("--reuse", type=Path)
     create.add_argument("--reuse-sha256")
+    create.add_argument("--supplement", type=Path)
+    create.add_argument("--supplement-sha256")
     validate = sub.add_parser("verify", allow_abbrev=False)
     validate.add_argument("manifest", type=Path)
     validate.add_argument("--sha256", required=True)
@@ -240,12 +268,22 @@ def main():
             bool(args.reuse) == bool(args.reuse_sha256), "Reuse requires both a manifest and its digest"
         )
         prior = Library.load(local_path(args.reuse), args.reuse_sha256) if args.reuse else None
+        require(
+            bool(args.supplement) == bool(args.supplement_sha256),
+            "Use both the localized supplement and its digest",
+        )
+        supplement = None
+        if args.supplement:
+            source = local_path(args.supplement)
+            require(source.is_dir() and not source.is_symlink(), "Expected a supplement directory")
+            supplement = source, args.supplement_sha256
         summary = build(
             args.bundle.resolve(),
             local_path(args.output),
             Review.load(args.review_file.resolve()),
             args.workers,
             reuse=prior,
+            supplement=supplement,
         )
     print(json.dumps(summary, sort_keys=True))
 
