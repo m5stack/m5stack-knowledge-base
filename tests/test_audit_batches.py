@@ -5,7 +5,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -14,7 +14,7 @@ import pytest
 from kb import recovery
 from kb import request_audit as journal
 from kb.app import create_app
-from kb.db import transaction
+from kb.db import Store, transaction
 from tests.test_lan import ME, session
 from tests.test_request_audit import events, held, queued
 
@@ -293,3 +293,80 @@ def test_disconnect_and_shutdown_keep_admitted_rows(store, admin, monkeypatch):
         writer.submit("test", "read", 200, {})
     with store.connect() as db:
         assert db.execute("SELECT count(*) FROM audit WHERE actor='test'").fetchone()[0] == 4
+
+
+@pytest.mark.parametrize("phase", ["busy", "acquired", "committed"])
+def test_manifest_swap_during_queue_fallback_is_never_acknowledged(tmp_path, monkeypatch, phase):
+    store, spare, old = (Store(tmp_path / name) for name in ("active", "spare", "old"))
+    store.migrate()
+    spare.migrate()
+    manifest, pending = journal._manifest, journal._pending
+
+    def swap():
+        store.root.rename(old.root)
+        spare.root.rename(store.root)
+
+    @contextmanager
+    def enter_manifest(*args, **kwargs):
+        try:
+            with manifest(*args, **kwargs) as db:
+                yield db
+        except sqlite3.OperationalError as exc:
+            if phase == "busy" and journal.busy(exc):
+                swap()
+            raise
+
+    @contextmanager
+    def enter_queue(*args, **kwargs):
+        with pending(*args, **kwargs) as result:
+            if phase == "acquired":
+                swap()
+            yield result
+        if phase == "committed":
+            swap()
+
+    with store.connect() as lock, journal.group(store, 4) as writer:
+        assert writer.submit("test", "first", 200, {}).result(5)
+        with transaction(lock), monkeypatch.context() as patch:
+            patch.setattr(journal, "WAIT_MS", 1)
+            patch.setattr(journal, "_manifest", enter_manifest)
+            patch.setattr(journal, "_pending", enter_queue)
+            assert not writer.submit("test", "second", 200, {}).result(5)
+        assert old.root.exists()
+        assert not writer.submit("test", "third", 200, {}).result(5)
+    assert not queued(store)
+    assert len(queued(old)) == (phase == "committed")
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm"])
+def test_pin_rejects_changed_existing_file_during_first_read(tmp_path, monkeypatch, suffix):
+    store = Store(tmp_path / "active")
+    store.migrate()
+    path = store.root / ("manifest.sqlite" + suffix)
+    saved = store.root / "held"
+    connect = sqlite3.connect
+
+    class Swap(sqlite3.Connection):
+        def execute(self, sql, *args):
+            result = super().execute(sql, *args)
+            if sql == "PRAGMA user_version" and not saved.exists():
+                path.rename(saved)
+                path.touch(mode=0o600)
+            return result
+
+    def observe(*args, **kwargs):
+        if threading.current_thread().name == "request-audit-writer":
+            return connect(*args, **kwargs, factory=Swap)
+        return connect(*args, **kwargs)
+
+    with store.connect() as idle, journal.group(store, 4) as writer:
+        idle.execute("PRAGMA user_version").fetchall()
+        assert tuple(idle.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()) == (0, 0, 0)
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", observe)
+            try:
+                assert not writer.submit("test", "first", 200, {}).result(5)
+            finally:
+                saved.replace(path)
+        assert writer.submit("test", "second", 200, {}).result(5)
+        assert [r[0] for r in idle.execute("SELECT action FROM audit")] == ["second"]

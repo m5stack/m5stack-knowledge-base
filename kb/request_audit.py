@@ -285,14 +285,22 @@ class _Session:
     def _pin(self):
         # SQLite creates the sidecars on its first read. A checkpoint may
         # legitimately truncate a WAL, never replace an open descriptor.
+        paths = [self.path.with_name(self.path.name + suffix) for suffix in ("-wal", "-shm")]
+        before = {}
+        for path in paths:
+            try:
+                before[path] = path.lstat()
+            except FileNotFoundError:
+                pass
         self.db.execute(f"PRAGMA busy_timeout={WAIT_MS}")
         self.db.execute("PRAGMA user_version").fetchall()
         if self.db.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
-            for suffix in ("-wal", "-shm"):
-                path = self.path.with_name(self.path.name + suffix)
+            for path in paths:
                 st = path.lstat()
                 if not stat.S_ISREG(st.st_mode):
                     raise OSError("Invalid audit WAL")
+                if path in before and not os.path.samestat(before[path], st):
+                    raise OSError("Audit WAL changed during first read")
                 self.sidecars[path] = st
 
     @contextmanager
