@@ -157,6 +157,8 @@ def unsupported_api(q):
 
 
 def _api_intent(query):
+    if bounds := uiflow_lookup.parameter_request(query):
+        query = bounds["method"]
     if call := _CALL.fullmatch(_wrapper(query)):
         name = call[1].casefold()
         suffix = name.rsplit(".", 1)[-1]

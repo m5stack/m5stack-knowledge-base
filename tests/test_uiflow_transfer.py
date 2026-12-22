@@ -130,6 +130,95 @@ def test_explicit_parameter_range_uses_the_field_not_an_example(index, question,
 
 
 @pytest.mark.parametrize(
+    "question,index_in_group",
+    [
+        ("PanelUnit.set_lamp 的 level 取值范围是多少？", 1),
+        ("PanelUnit.set_lamp 的 num 取值范围是多少？", 0),
+        ("PanelUnit.set_lamp 里 level 参数可以填哪些值？", 1),
+        ("What is the valid range for level in PanelUnit.set_lamp?", 1),
+    ],
+)
+def test_grouped_parameters_preserve_only_the_requested_declaration(index, question, index_in_group):
+    params = ["- param int num: Lamp index (0-7).", "- param int level: Intensity (0-255)."]
+    page = add(index, "panel", "### PanelUnit.set_lamp(num, level)\n\n" + "\n".join(params))
+    assert uiflow.explicit("UIFlow2 " + question)
+    assert uiflow.unsupported_api("UIFlow3 " + question)
+    hit = search(index, [page], question)[0]
+    assert hit["snippet"] == params[index_in_group]
+    assert hit["citation"]["line_start"] == hit["citation"]["line_end"] == 5 + index_in_group
+    assert {"bm25_title", "bm25_content"} <= hit["scores"].keys()
+
+
+def test_range_question_keeps_file_suffix_and_line_boundaries(index):
+    assert not uiflow.explicit("UIFlow2 Other.pdf 的 level 取值范围是多少？")
+    assert not uiflow.explicit("UIFlow2 SignalProbe.route 第一个参数范围是多少？")
+    page = add(
+        index,
+        "args",
+        CONFIG.replace("\n\n- param int delay", "\n![diagram](plot.png)\n- param int delay"),
+    )
+    assert not search(index, [page], "SignalProbe.route 的 delay 取值范围是多少？")
+
+
+def test_parameter_lookup_across_tutorials_and_api_via_http_and_mcp(store, admin, monkeypatch):
+    from kb.app import create_app
+    from kb.center import CENTER
+    from kb.db import transaction
+    from kb.worker import run
+    from tests.test_center_api import item, tool
+    from tests.test_lan import HOST, session
+    from tests.test_models import seed
+
+    api = "uiflow2-docs"
+    first = "- param int num: Lamp index (0-7)."
+    second = "- param int brightness: Intensity (0-255)."
+    seed(
+        store,
+        f"# Panel\n\n### PanelUnit.set_led_brightness(num, brightness)\n\n{first}\n{second}",
+        collection=api,
+        product="UIFlow2",
+        family="unit",
+        role="api_reference",
+        locale="en",
+        subject="Panel Unit",
+    )
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (CENTER,))
+    item(store, "zh_CN/uiflow2/overview.md", "# UIFlow2 教程\n\nPanelUnit.set_led_brightness 示例。")
+    assert run(store, once=True) == {"ready": 1}
+    monkeypatch.setenv("KB_LAN_NETWORKS", "127.0.0.1/32")
+    monkeypatch.setenv("KB_LAN_HOSTS", HOST)
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", f"{CENTER},{api}")
+    q = "UIFlow2 PanelUnit.set_led_brightness 的 brightness 取值范围是多少？"
+    with session(create_app(store)) as h:
+        for question, expected, number in [
+            (q, second, 6),
+            (q.replace("的 brightness", "的 num"), first, 5),
+        ]:
+            for opts in ({}, {"collections": [api]}):
+                args = dict(q=question, limit=1, context_chars=800, **opts)
+                answer = h.post("/api/v1/search", json=args).raise_for_status().json()
+                assert answer == tool(h, "search", **args)
+                row = answer["results"][0]
+                cite = row["citation"]
+                assert {"title", "content", "bm25_title", "bm25_content"} <= row["scores"].keys()
+                assert cite["collection"] == api and row["snippet"] == expected
+                assert cite["line_start"] == cite["line_end"] == number
+                pin = {k: cite[k] for k in ("doc_id", "asset_id", "revision")}
+                read = tool(h, "search", read=dict(pin, line=number, limit=len(expected)))["read"]
+                assert read["text"] == expected
+        for bad in (q.replace("的 brightness", "的 distance"), q.replace("PanelUnit", "OtherUnit")):
+            assert not tool(h, "search", q=bad)["results"]
+        assert not tool(h, "search", q=q, filters={"locale": "zh_CN"})["results"]
+        for row in tool(h, "search", q=q, collections=[CENTER])["results"]:
+            assert row["citation"]["collection"] == CENTER
+    monkeypatch.setenv("KB_LAN_COLLECTIONS", CENTER)
+    with session(create_app(store)) as h:
+        assert h.post("/api/v1/search", json={"q": q, "collections": [api]}).status_code == 403
+        assert all(r["citation"]["collection"] == CENTER for r in tool(h, "search", q=q)["results"])
+
+
+@pytest.mark.parametrize(
     "text",
     [
         CONFIG.replace("(1 to 4)", ""),

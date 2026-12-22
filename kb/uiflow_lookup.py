@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 from itertools import groupby
 
@@ -253,12 +254,31 @@ def _bounds(text):
     )
 
 
-def parameter_bounds(db, assets, text):
-    """Prefer a declared argument's own printed range over examples or adjacent arguments."""
+def parameter_request(text):
+    """Use the same complete question to choose the manual and to locate its evidence."""
     if "." not in text or len(text) > 180:
         return None
     text = " ".join(text.split()).rstrip("?。!").strip()
-    request = _ASK_RANGE.fullmatch(text) or _EN_RANGE.fullmatch(text)
+    return _ASK_RANGE.fullmatch(text) or _EN_RANGE.fullmatch(text)
+
+
+@dataclass(frozen=True)
+class ParameterFocus:
+    pages: dict
+    method: str
+    headers: set
+    parameters: dict
+
+    def matches(self, row, _owner=None):
+        return row["id"] in self.parameters or row["id"] in self.headers
+
+    def priority(self, row):
+        return row["id"] in self.headers, self.pages[row["asset_id"]].get("locale") == "zh_CN"
+
+
+def parameter_bounds(db, assets, text):
+    """Prefer a declared argument's own printed range over examples or adjacent arguments."""
+    request = parameter_request(text)
     if not request:
         return None
     method, field = request["method"], request["field"]
@@ -270,7 +290,7 @@ def parameter_bounds(db, assets, text):
     missing = MethodFocus({}, "", {})
     tokens = re.sub(r"[._]+", " ", method)
     rows = db.execute(
-        """SELECT c.asset_id, c.heading, c.snippet, c.line_start FROM chunks_fts
+        """SELECT c.id, c.asset_id, c.heading, c.snippet, c.line_start, c.line_end FROM chunks_fts
            JOIN chunks c ON c.id=chunks_fts.rowid JOIN extracted e ON c.asset_id=e.asset_id
            WHERE chunks_fts MATCH ? AND c.asset_id IN (SELECT value FROM json_each(?))
              AND e.parser=? AND (c.snippet GLOB '### *' OR c.snippet GLOB '- *') LIMIT 129""",
@@ -291,10 +311,11 @@ def parameter_bounds(db, assets, text):
             asset = allowed[sid]
             if sid in headings:
                 return missing
-            headings[sid] = row["line_start"]
+            headings[sid] = row["id"]
             sources.add((_source(asset), row["line_start"]))
             declared |= bool(signature.search(heading))
-        for line in row["snippet"].splitlines():
+        lines = row["snippet"].split("\n")
+        for offset, line in enumerate(lines):
             if not (param := _PARAMETER.match(line)):
                 continue
             structured = True
@@ -304,8 +325,12 @@ def parameter_bounds(db, assets, text):
                 return missing
             marked.add(sid)
             if bounds := _bounds(param[2]):
+                # The Markdown parser groups adjacent bullets. A line removed
+                # by normalization would make its relative position ambiguous.
+                if len(lines) != row["line_end"] - row["line_start"] + 1:
+                    return missing
                 ranges.add(bounds)
-                hits[sid] = row["line_start"]
+                hits[sid] = row["id"], row["line_start"] + offset, line
     if (
         len(sources) != 1
         or len(ranges) > 1
@@ -318,15 +343,13 @@ def parameter_bounds(db, assets, text):
         if marked and re.search("哪些值|什么值", text):
             return None
         return None if declared and not structured else missing
-    pages, ranked = {}, {}
-    for sid, line in hits.items():
+    pages, lines = {}, {}
+    for sid, (row_id, number, line) in hits.items():
         if sid not in headings:
             return missing
         pages[sid] = allowed[sid]
-        translated = allowed[sid].get("locale") == "zh_CN"
-        ranked[sid, headings[sid]] = (True, translated)
-        ranked[sid, line] = (False, translated)
-    return MethodFocus(pages, method, ranked)
+        lines[row_id] = number, line
+    return ParameterFocus(pages, method, {headings[sid] for sid in pages}, lines)
 
 
 def _targets(db, assets, text, exact=frozenset(), *, spelling=""):

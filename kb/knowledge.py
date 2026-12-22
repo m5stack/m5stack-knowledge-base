@@ -27,6 +27,7 @@ from . import (
     technical,
     titles,
     uiflow,
+    uiflow_lookup,
     variants,
 )
 from .catalog import (
@@ -665,6 +666,13 @@ def _passages(
         for row in rows:
             if support and not support(row, _owner(assets[row["asset_id"]])):
                 continue
+            if isinstance(guide, uiflow_lookup.ParameterFocus) and row["id"] in guide.parameters:
+                # Keep the declaration heading. Score and cite just the requested
+                # parameter even when the index groups multiple argument lines.
+                number, line = guide.parameters[row["id"]]
+                row = dict(
+                    row, line_start=number, line_end=number, snippet=line, body=" ".join(_tokens(line))
+                )
             if identifiers:
                 # Decomposed compound tokens improve recall, but an explicit
                 # part number still needs a literal, whole identifier in evidence.
