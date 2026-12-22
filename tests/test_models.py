@@ -181,6 +181,44 @@ def test_bad_inputs_never_reach_transport(adapter, bad):
 
 
 @pytest.mark.parametrize(
+    "value",
+    [
+        "SET Authorization Basic ZmFrZQ==",
+        'export ACCESS_KEY_ID="local-example"',
+        '{"client_secret": "an example"}',
+        '"apiKey": "local sample"',
+        "--api-key my-example",
+        "密码　＝　示例值",
+        "口令是本地示例",
+        "请设置凭据为测试",
+        "代理订阅地址 https%3A%2F%2Fexample.invalid",
+        "https%253A%252F%252Fexample.invalid",
+        r"https:\/\/example.invalid",
+        "接口地址工具.local:3210",
+        "连接 [fd11:ab::1]",
+        "ssh operator@build-box",
+        "请输入 [REDACTED]",
+        "请用" + "ghp_" + "A" * 28,
+        "模型令牌 " + "glpat-" + "B" * 21,
+        "sk%2D" + "Z" * 20,
+        "token%3Dex",
+    ],
+)
+def test_do_not_send_configuration_or_encoded_secrets(adapter, value):
+    rt, calls = adapter
+    for attempt in [
+        lambda: rt.encode(["Good title", value]),
+        lambda: rt.encode([value], deadline=deadline()),
+        lambda: rt.choose(value, ["Public"], deadline()),
+        lambda: rt.choose("Public", ["Topic", value], deadline()),
+        lambda: rt.choose("Public", ["Topic"], deadline(), prior=value),
+    ]:
+        with pytest.raises(Unavailable, match="input_policy"):
+            attempt()
+    assert not calls
+
+
+@pytest.mark.parametrize(
     "bad", [[0] * 768, [1] * 12, [True] * 768, [float("nan")] * 768, [float("inf")] * 768]
 )
 def test_invalid_vectors(bad):

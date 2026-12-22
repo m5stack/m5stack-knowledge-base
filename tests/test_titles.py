@@ -255,6 +255,30 @@ def test_sensitive_text_adjacent_to_cjk_is_kept_local(text):
     assert not titles.public_text(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "M5.begin() and time.localtime()",
+        "K128 SHT40 accuracy ±1.8% RH at 25 °C",
+        "100% duty cycle at 2 kHz",
+        "ESP32 GPIO output 0/1",
+        "U153 的 I2C 时序图",
+        "UIFlow2 M5Label 怎么改文字？",
+        "Unit %E6%B8%A9%E5%BA%A6",
+    ],
+)
+def test_technical_titles_remain_available(text):
+    assert titles.public_text(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["token%25253Ddemo", "ABC%00DEF", "invalid%80", "测试%EF%BD%93%EF%BD%8B-" + "Z" * 20],
+)
+def test_malformed_or_repeatedly_escaped_input_stays_local(text):
+    assert not titles.public_text(text)
+
+
 def test_heading_and_paragraph_share_one_citation_but_no_heading_body_terms():
     with closing(sqlite3.connect(":memory:")) as db:
         db.row_factory = sqlite3.Row

@@ -9,6 +9,7 @@ import sqlite3
 import unicodedata
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from urllib.parse import unquote
 
 from .parsers import Parsed, _plain
 
@@ -258,20 +259,39 @@ def score(db, query, results, tokenize):
 # remains the explicit collection allowlist and source/ACL checks at each request.
 _EMAIL = re.compile(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.IGNORECASE)
 _PRIVATE = re.compile(
-    r"(?i)(?:https?://|www\.|sk-[a-z0-9_-]{12}|kb_[a-z0-9_-]{20}|bearer\s+\S+"
-    r"|-----BEGIN|(?:passw(?:or)?d|api[_ -]?key|token|secret|authorization|cookie)\s*[:=]"
-    r"|(?:密码|密钥|令牌)\s*(?:[:=]|是|为)"
+    r"(?i)(?:https?://|www\.|sk-[a-z0-9_-]{12}|kb_[a-z0-9_-]{20}|(?:bearer|authorization)\s+\S+"
+    r"|(?:gh[pousr]_|glpat-|github_pat_|hf_|xox[baprs]-)[a-z0-9._-]{10,}"
+    r"|-----BEGIN|\[REDACTED\]"
+    r"|(?:passw(?:or)?d|passphrase|(?:api|private)[_ -]?key|access[_ -]?key(?:[_ -]?id)?"
+    r"|token|secret|authorization|cookie|credential|session[_ -]?id|pwd|psk)['\"]?\s*[:=]"
+    r"|--(?:password|token|api-key|secret|user)\s+\S+"
+    r"|(?:密码|密钥|秘钥|口令|凭据|凭证|令牌|订阅码)\s*(?:[:=]|是|为)"
     r"|(?<!\d)(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01])|127\.\d+|169\.254)\.\d+\.\d+(?!\d)"
-    r"|(?:/Users/|/home/|[a-z]:\\Users\\|(?:ssh|file)://))"
+    r"|(?<![\da-f])(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]*:"
+    r"|(?:\.local(?:domain)?|(?<![a-z\d])localhost)(?![a-z\d_-])"
+    r"|(?:ssh|scp)\s+[^@\s]+@|(?:/Users/|/home/|[a-z]:\\Users\\|(?:ssh|file|socks5?|ftp|wss?)://))"
 )
+_ESCAPE = re.compile(r"%[a-fA-F0-9]{2}")
 
 
 def public_text(text: str) -> bool:
     # Unicode word boundaries do not separate Latin credential prefixes from CJK.
     normalized = unicodedata.normalize("NFKC", text)
-    if _PRIVATE.search(normalized) or ("@" in normalized and _EMAIL.search(normalized)):
-        return False
-    # Printable characters never include control, format or surrogate codepoints.
-    return normalized.isprintable() or all(
-        ch in "\t\n\r" or unicodedata.category(ch) not in {"Cc", "Cf", "Cs"} for ch in normalized
-    )
+    # Check what a configuration editor or URL decoder would display as well
+    # as the literal input. Never substitute decoded text in an actual request.
+    for depth in range(3):
+        normalized = normalized.replace("\\/", "/").replace("\\:", ":")
+        if _PRIVATE.search(normalized) or ("@" in normalized and _EMAIL.search(normalized)):
+            return False
+        if not normalized.isprintable() and any(
+            ch not in "\t\n\r" and unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in normalized
+        ):
+            return False
+        if not _ESCAPE.search(normalized):
+            return True
+        if depth < 2:
+            try:
+                normalized = unicodedata.normalize("NFKC", unquote(normalized, errors="strict"))
+            except UnicodeError:
+                return False
+    return False
