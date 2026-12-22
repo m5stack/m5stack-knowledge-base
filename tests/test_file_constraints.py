@@ -67,6 +67,9 @@ def test_exclusions_require_positive_evidence_of_alternative(tail):
         "Point 的第几张图里有指示灯？",
         "我在找资料，Point 的固件怎么升级？",
         "Point の回路図 PDF はありますか？",
+        "Point v2.1 用的 XYZ9876，能给我芯片资料 PDF 吗？",
+        "Point 主板原理图，不要扩展板",
+        "另外一个型号的重量，给我 Point 结构文件",
         "Give me the schematic PDF for Point, what is the display size?",
     ],
 )
