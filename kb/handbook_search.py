@@ -11,8 +11,8 @@ import sqlite3
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from . import handbook_evidence, knowledge, media, pdf_query, semantic, titles
 from . import handbook_terms as terms
-from . import knowledge, media, pdf_query, semantic, titles
 from .catalog import filter_assets, select_files
 from .center import HANDBOOK
 from .db import canonical, check
@@ -44,7 +44,7 @@ _REMOTE = re.compile(
     re.IGNORECASE,
 )
 _CODE = re.compile(r"(?<![a-zA-Z0-9])[A-Z]{2}(?![a-zA-Z0-9])")
-_IDENTIFIER = re.compile(r"(?<![a-z0-9])[a-z]+[-_]?\d+[a-z0-9-]*")
+_IDENTIFIER = re.compile(r"(?<![a-z0-9])[a-z]+[-_]?\d+[a-z0-9-]*(?:\.\d+)*")
 _MULTIPLE = re.compile(r"和|与|以及|还有|分别|同时|[、,，]|\band\b", re.ASCII)
 _QUESTION = re.compile(
     r"还是|哪一个|分不清|没分清|不知道(?:是哪|范围)|不确定.{0,4}(?:范围|型号)|二选一"
@@ -165,7 +165,7 @@ def _score(p, query, words, banned, focused, direction):
     title = tokens(label)
     if not query.strip():
         return 1.0
-    if p.point and not terms.quantities(query) <= terms.quantities(combined):
+    if not handbook_evidence.supported(query, combined):
         return 0.0
     subject = tokens(heading)
     for denied in banned:
@@ -296,7 +296,14 @@ def _matches(candidates, body, available):
             # A named family can disambiguate a printed feature from a
             # procedure performed on another feature in that family.
             targets = (targets & family_ids) or family_ids
-    if direction == "chip" and not targets and _IDENTIFIER.search(query):
+    # A file mentioned in the entry can use a family name distinct from the
+    # chip. Only use those names for questions about the attachment itself.
+    if (
+        direction == "chip"
+        and not targets
+        and _IDENTIFIER.search(query)
+        and not re.search(r"文件|入库|附件|文档|手册原件|下载|收录", raw)
+    ):
         return [], "insufficient_evidence", "没有匹配完整型号的芯片条目。"
     if _QUESTION.search(raw) and len(targets) > 1:
         return [], "ambiguous", "请分别指定测试功能和适用范围。"
@@ -334,7 +341,6 @@ def _matches(candidates, body, available):
             words
             and not targets
             and unknown
-            and not _MULTIPLE.search(query)
             and not all(contains(norm(a["title"] + " " + a["_body"]), s) for s in unknown)
         ):
             continue

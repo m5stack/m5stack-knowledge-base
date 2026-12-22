@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal, localcontext
 from functools import lru_cache
 
 from .center import HANDBOOK
@@ -384,14 +385,50 @@ def norm(text):
 
 
 _QUANTITY = re.compile(
-    r"(?<![a-z0-9.])(\d+(?:\.\d+)?)\s*(ms|s|秒|分钟|次|小时|米|mm|cm|ma|mv|v|khz|mhz|hz|dbm|%|℃|°c)(?![a-z0-9])"
+    r"(?<![a-z0-9.])([+-]?\d+(?:\.\d+)?)\s*"
+    r"(ns|μs|us|ms|s|纳秒|微秒|毫秒|秒|分钟|次|小时|毫米|厘米|米|mm|cm|μa|ua|ma|a|μv|uv|mv|v|"
+    r"khz|mhz|ghz|hz|dbm|%|°c)(?![a-z0-9])"
 )
 
+# Decimal powers keep prefixes exact. Use integer coefficients for minutes and
+# hours to avoid ever rounding a printed value to a nearby specification.
+_UNITS = {
+    "ns": ("s", -9),
+    "纳秒": ("s", -9),
+    "μs": ("s", -6),
+    "us": ("s", -6),
+    "微秒": ("s", -6),
+    "ms": ("s", -3),
+    "毫秒": ("s", -3),
+    "秒": ("s", 0),
+    "μa": ("a", -6),
+    "ua": ("a", -6),
+    "ma": ("a", -3),
+    "μv": ("v", -6),
+    "uv": ("v", -6),
+    "mv": ("v", -3),
+    "khz": ("hz", 3),
+    "mhz": ("hz", 6),
+    "ghz": ("hz", 9),
+    "mm": ("米", -3),
+    "毫米": ("米", -3),
+    "cm": ("米", -2),
+    "厘米": ("米", -2),
+}
 
+
+@lru_cache(maxsize=4096)
 def quantities(value):
-    return {
-        (number, {"秒": "s", "℃": "°c"}.get(unit, unit)) for number, unit in _QUANTITY.findall(value)
-    }
+    values = set()
+    for number, unit in _QUANTITY.findall(value):
+        if unit in ("分钟", "小时"):
+            with localcontext() as ctx:
+                ctx.prec = len(number) + 4
+                values.add((Decimal(number) * (60 if unit == "分钟" else 3600), "s"))
+            continue
+        base, power = _UNITS.get(unit, (unit, 0))
+        values.add((Decimal(number + "e" + str(power)), base))
+    return frozenset(values)
 
 
 @lru_cache(maxsize=4096)
