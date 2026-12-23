@@ -341,7 +341,10 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         elif component_notes.relevant(body.q):
             members = by_collection(store, db, [collection], indexed=True)
             scoped = filter_assets(members, body.filters, body.include_history)
-            notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
+            try:
+                notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
+            except sqlite3.DatabaseError:
+                return _index_unavailable(body, index_generation, related)
     # A lookup guide can use a chip as its example. Keep an actual register
     # match ahead of a bare, identically spelled response field.
     if (

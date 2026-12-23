@@ -176,3 +176,35 @@ def test_conflicting_names_cannot_become_generic_mode_results(notes):
     assert not notes("Probe7 工厂模式 Unknown9 0x02")["results"]
     assert not notes("Probe7 与 Probe8 普通模式 TD_COUNT")["results"]
     assert not notes("Probe7 普通模式 0x02 和 0x99")["results"]
+
+
+def test_register_constraints_bind_to_one_definition_per_clause(notes):
+    for q in (
+        "工厂模式 TD_COUNT 和普通模式 FACT_COUNT",
+        "普通模式 TD_COUNT 0x01 和 PIN_MODE 0x02",
+        "普通模式 TD_COUNT 地址 0x01",
+        "普通模式 TD_COUNT，地址 0x01",
+        "普通模式 TD_COUNT 地址=0x01",
+        "普通模式 TD_COUNT 地址 0x01 值为 0x02",
+        "普通模式 TD_COUNT 地址 0x02 值为 0x02",
+        "普通模式 TD_COUNT 地址 0x02 和工厂模式 FACT_COUNT 地址 0x02 值为 0x01",
+    ):
+        assert notes("Probe7 " + q)["outcome"] == "not_found", q
+    for q, lines in [
+        ("普通模式 TD_COUNT 地址 0x02 值为 0x01", {8}),
+        ("普通模式 PIN_MODE 地址 0x01 值为 0x02", {7}),
+        ("普通模式 PIN_MODE，地址=0x01，默认值为 0x02", {7}),
+        ("普通模式 TD_COUNT 0x02 和 PIN_MODE 0x01", {7, 8}),
+        ("普通模式 TD_COUNT 和工厂模式 FACT_COUNT 值为 0x04", {8, 16}),
+    ]:
+        answer = notes("Probe7 " + q)
+        assert {r["citation"]["line_start"] for r in answer["results"]} == lines, q
+
+
+def test_implicit_register_lookup_reports_index_unavailable(notes, store):
+    assert notes("TD_COUNT", retrieval="local")["outcome"] == "found"
+    (store.root / "index.sqlite").rename(store.root / "missing.sqlite")
+    for args in ({}, {"collections": [COLLECTION]}):
+        answer = notes("TD_COUNT", retrieval="local", **args)
+        assert answer["outcome"] == "insufficient_evidence" and not answer["results"]
+        assert answer["degraded"] == "index_unavailable"
