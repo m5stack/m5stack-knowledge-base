@@ -268,3 +268,65 @@ def test_legacy_moved_key_does_not_reduce_approved_scope(repo, store):
             repo,
         )
     assert state(store) == before
+
+
+def test_history_cannot_edit_active_commit(repo, store, client, key):
+    headers = key(scopes=["files.read"], files_collections=[COLLECTION])
+
+    def listing():
+        return (
+            client.get("/api/v1/files", params={"collection": COLLECTION}, headers=headers)
+            .raise_for_status()
+            .json()["results"]
+        )
+
+    initial = sync(store, plan(A), repo)
+    visible = listing()
+    before = state(store)
+    assert len(visible) == 2 and all(r["is_current"] and r["revision"] == 1 for r in visible)
+    historical = plan(A, current_release=False)
+    replay = sync(store, historical, repo)
+    assert replay["snapshot"] == initial["snapshot"] and replay["changed"] == 0
+    (repo / A / "extra.cpp").write_text("// added")
+    for entries in (
+        [{"path": "demo.cpp"}],
+        [{"path": "demo.cpp", "metadata": {"role": "guide"}}, {"path": "LICENSE"}],
+        [{"path": "demo.cpp"}, {"path": "LICENSE"}, {"path": "extra.cpp"}],
+    ):
+        with pytest.raises(HTTPException) as blocked:
+            sync(store, plan(A, current_release=False, entries=entries), repo)
+        assert blocked.value.status_code == 409
+    (repo / A / "demo.cpp").write_text("// rewritten")
+    with pytest.raises(HTTPException, match="explicit code release"):
+        sync(store, historical, repo)
+    assert state(store) == before and listing() == visible
+    assert sync(store, plan(A), repo)["changed"] == 1
+
+
+def test_history_rechecks_head_after_staging(repo, store, monkeypatch):
+    initial = sync(store, plan(A, current_release=False), repo)
+    sync(store, plan(B), repo)
+    stage = importer.stage
+
+    def activate(*args):
+        blob = stage(*args)
+        monkeypatch.setattr(importer, "stage", stage)
+        sync(store, plan(A, expected_head=B, expected_snapshot=initial["snapshot"]), repo)
+        return blob
+
+    monkeypatch.setattr(importer, "stage", activate)
+    with pytest.raises(HTTPException, match="Concurrent code"):
+        sync(store, plan(A, current_release=False), repo)
+    assert state(store)[0] == A
+
+
+def test_release_checks_previous_head_originals(repo, store):
+    from kb.originals import blob_path
+    from kb.recovery import checksum
+
+    sync(store, plan(A), repo)
+    before = state(store)
+    blob_path(store, checksum(repo / A / "demo.cpp")).unlink()
+    with pytest.raises(HTTPException, match="Originals changed"):
+        sync(store, plan(B), repo)
+    assert state(store) == before
