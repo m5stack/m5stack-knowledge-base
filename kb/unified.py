@@ -48,6 +48,7 @@ from .retrieval import (
     SearchQuery,
     TextRequest,
     UnifiedQuery,
+    authorize_content,
     read,
     ready,
     search,
@@ -544,6 +545,12 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
         if target and not target.startswith(("不到", "不了", "不出", "失败", "出错")):
             body = body.model_copy(update={"q": target, "retrieval": "local"})
     q, plan = _plan(store, db, user, body)
+    mode = "facts" if body.mode == "facts" else "search"
+    if q is not None:
+        schema = ContentQuery if mode == "facts" else SearchQuery
+        query = schema.model_validate({**body.model_dump(include=set(schema.model_fields)), "q": q})
+        if plan and plan.cursor:
+            authorize_content(user, query, mode)
     # Validate *both* branches before running a potentially metered search.
     files = find_files(store, db, user, plan) if plan is not None else None
     if files is not None and (q is None or plan.cursor):
@@ -556,14 +563,11 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             "retrieval": semantic.local(body.retrieval, "files"),
             **({"index_generation": snapshot.index} if "trace" in files else {}),
         }
-    facts = body.mode == "facts"
-    schema = ContentQuery if facts else SearchQuery
-    query = schema.model_validate({**body.model_dump(include=set(schema.model_fields)), "q": q})
-    result = search(store, db, user, query, "facts" if facts else "search")
+    result = search(store, db, user, query, mode)
     if body.context_chars:
         _context(store, db, user, result, body.context_chars, q)
     if files is not None:
         result["files"] = files
-    elif not (facts or body.related or body.include_history or body.attribute):
+    elif not (mode == "facts" or body.related or body.include_history or body.attribute):
         uiflow_navigation.attach(store, db, user, result)
     return result

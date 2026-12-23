@@ -145,3 +145,11 @@ def test_field_question_requires_a_product_and_preserves_shared_sku_ambiguity(mo
     assert shared["outcome"] == "ambiguous"
     assert all(item["reference_match"] == "candidate" for item in shared["results"])
     assert not search(None, scope, "X77 Dial 英文产品页的 Idle current 是多少？", 2)["results"]
+
+
+@pytest.mark.parametrize("locale", [[], {}, 1, True, None])
+def test_locale_type_checked_before_content_and_file_routing(live, locale):
+    args = {"q": "Board Seven", "filters": {"locale": locale}}
+    for path in ("search", "facts", "files/search"):
+        assert live.post("/api/v1/" + path, json=args).status_code == 400
+    assert live.post("/api/v1/search", json={"q": "Board Seven", "files": args}).status_code == 400

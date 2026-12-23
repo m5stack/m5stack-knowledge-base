@@ -37,7 +37,7 @@ from . import (
 from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
-from .files import FileQuery, Query, by_collection, link
+from .files import FileQuery, Query, Revision, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes, verify_index_source
 from .parsers_facts import LABELS, fold, requested_keys
 from .worker import reindex
@@ -61,7 +61,7 @@ class SearchQuery(ContentQuery):
 
 class TextRequest(Model):
     doc_id: Short
-    revision: int = Field(ge=1)
+    revision: Revision
     offset: int = Field(default=0, ge=0, le=16777216)
     limit: int = Field(default=4000, ge=1, le=16000)
     line: int | None = Field(default=None, ge=1, le=16777216, strict=True)
@@ -252,13 +252,32 @@ def _index_unavailable(body, generation, related):
     }
 
 
-@consistent_read
-def search(store, db, user, body: ContentQuery, mode, *, snapshot):
+def authorize_content(user, body, mode):
+    """翻页可跳过正文检索，不能跳过本次请求的授权和参数检查。"""
     allowed = user.restrict("search", body.collections, body.filters)
     related = isinstance(body, SearchQuery) and body.related
     if getattr(body, "criteria", None) is not None:
         user.restrict("search", [center.HANDBOOK])
         check(mode == "search" and center.HANDBOOK in allowed, 400, "Expected a handbook search")
+        return allowed, related
+    if related:
+        check(
+            mode == "search"
+            and body.q.strip()
+            and not body.attribute.strip()
+            and not body.include_history,
+            400,
+            "Related passages require a current search question without an attribute",
+        )
+    check(
+        body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
+    )
+    return allowed, related
+
+
+@consistent_read
+def search(store, db, user, body: ContentQuery, mode, *, snapshot):
+    allowed, related = authorize_content(user, body, mode)
     if (
         mode == "search"
         and center.HANDBOOK in allowed
@@ -275,18 +294,6 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         return handbook_search.search(store, db, user, body, snapshot=snapshot)
     if center.HANDBOOK in allowed:
         allowed = [c for c in allowed if c != center.HANDBOOK]
-    if related:
-        check(
-            mode == "search"
-            and body.q.strip()
-            and not body.attribute.strip()
-            and not body.include_history,
-            400,
-            "Related passages require a current search question without an attribute",
-        )
-    check(
-        body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
-    )
     if (
         mode == "search"
         and not related

@@ -193,6 +193,38 @@ def test_uploaded_pdf_uses_physical_pages_without_media(store, client, key):
         assert result["outcome"] == "insufficient_evidence" and not result["results"]
 
 
+def test_revision_is_strict_and_fits_sqlite(store, client, key, admin):
+    user = key(
+        scopes=["write", "text.read"], write_collections=["progress"], text_collections=["progress"]
+    )
+    item = edit(client, user, 1)
+    assert run(store, once=True) == {"ready": 1}
+    doc = item["doc_id"]
+    for revision, status in (
+        (1, 200),
+        (2**63 - 1, 404),
+        (2**63, 400),
+        (0, 400),
+        (True, 400),
+        ("1", 400),
+        (1.0, 400),
+    ):
+        pin = {"doc_id": doc, "revision": revision}
+        assert client.post("/api/v1/search", headers=user, json={"read": pin}).status_code == status
+        if type(revision) is int:
+            path = f"/api/v1/docs/{doc}/revisions/{revision}/text"
+            assert client.get(path, headers=user).status_code == status
+        if status == 400:
+            assert (
+                client.post(
+                    f"/api/v1/admin/docs/{doc}/rollback",
+                    headers=admin,
+                    json={"revision": revision, "expected_revision": 1},
+                ).status_code
+                == 400
+            )
+
+
 def test_text_offset_cannot_cite_past_end(store, client, key):
     user = key(
         scopes=["write", "text.read"], write_collections=["progress"], text_collections=["progress"]
@@ -207,3 +239,57 @@ def test_text_offset_cannot_cite_past_end(store, client, key):
         == 400
     )
     assert client.get(url, headers=user, params={"offset": info["total"]}).json()["text"] == ""
+
+
+def test_component_cursor_expires_after_index_only_change(store, client, key, tmp_path):
+    from kb.db import generation
+
+    editor = key(scopes=["write"], write_collections=["progress"])
+    reader = key(
+        scopes=["files.read", "search"],
+        files_collections=["datasheets"],
+        search_collections=["progress"],
+    )
+    edit(client, editor, 1)
+    source = Source(
+        collection="datasheets",
+        source="demo",
+        source_rev="1",
+        connector="references",
+        entries=[
+            {
+                "path": f"{name}.pdf",
+                "metadata": {"kind": "datasheet", "subject": "PX2238", "product": "Scout7"},
+            }
+            for name in ("manual", "reference")
+        ],
+    )
+    sync(store, source, tmp_path)
+    run(store, once=True)
+    client.put(
+        UPDATE + "-other",
+        headers=editor,
+        json={
+            "markdown": SPEC.format(8).replace("PX2238", "PX9000"),
+            "expected_revision": 0,
+            "metadata": {"product": "Scout7"},
+        },
+    ).raise_for_status()
+    body = {
+        "q": "找 Scout7 管供电的芯片手册",
+        "collections": ["datasheets"],
+        "limit": 1,
+        "selection": "list",
+    }
+    with store.connect() as db:
+        before = generation(db)
+        first = client.post(FIND, headers=reader, json=body).raise_for_status().json()
+        assert first["total"] == 2 and first["next_cursor"]
+        next_page = {**body, "cursor": first["next_cursor"]}
+        second = client.post(FIND, headers=reader, json=next_page).raise_for_status().json()
+        assert first["results"][0]["path"] != second["results"][0]["path"]
+        assert run(store, once=True) == {"ready": 1}
+        after = generation(db)
+        assert before.catalog == after.catalog and before.index < after.index
+        assert client.post(FIND, headers=reader, json=body).json()["total"] == 0
+        assert client.post(FIND, headers=reader, json=next_page).status_code == 409

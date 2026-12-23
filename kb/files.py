@@ -7,11 +7,11 @@ import json
 import re
 import sqlite3
 from bisect import bisect_left
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Header, Request, Response, UploadFile
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from . import (
     attachment_labels,
@@ -38,6 +38,7 @@ from .catalog import (
     CatalogView,
     _skus,
     _spelling,
+    _validate,
     filter_assets,
     resolve_query,
     select_files,
@@ -76,6 +77,13 @@ class Query(Model):
     include_history: bool = False
     limit: int = Field(default=20, ge=1, le=100)
 
+    @field_validator("filters")
+    @classmethod
+    def validate_filters(cls, value):
+        # 意图分流也会使用过滤值。提前验证，保留请求原文用于游标绑定。
+        _validate(value)
+        return value
+
 
 class FileQuery(Query):
     selection: Literal["one", "list"] | None = None
@@ -99,9 +107,12 @@ class DocumentUpdate(Model):
     expected_revision: int | None = Field(default=None, ge=0, strict=True)
 
 
+Revision = Annotated[int, Field(ge=1, le=2**63 - 1, strict=True)]
+
+
 class Rollback(Model):
-    revision: int = Field(ge=1)
-    expected_revision: int = Field(ge=1)
+    revision: Revision
+    expected_revision: Revision
 
 
 def _refresh_catalog(cache, db):
@@ -898,7 +909,10 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
                 subject = media.dimension_subject(query.q)
             if subject:
                 assets = [a for a in assets if dimensions.current_file(store, db, user, a)]
-        result = select_files(assets, raw)
+        if conditions and conditions.exclude:
+            result = select_files(assets, raw, accepts=conditions.accepts)
+        else:
+            result = select_files(assets, raw)
         if literal and result["outcome"] == "not_found" and "design-sources" in allowed:
             result = structure_requests.model_filename(assets, query) or result
         if attachment:
@@ -943,7 +957,9 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
         if not rows:
             result = {"outcome": "not_found", "resolved_filters": result["resolved_filters"]}
     result["total"] = len(rows)
-    rows, result["next_cursor"] = page(db, user, original_query, generation, rows)
+    # 元件手册候选依赖规格证据；后台索引完成时目录代次可能不变。
+    cursor_generation = (generation, snapshot.index) if "trace" in result else generation
+    rows, result["next_cursor"] = page(db, user, original_query, cursor_generation, rows)
     pages = {}
     result["results"] = [
         project(

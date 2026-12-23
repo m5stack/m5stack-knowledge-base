@@ -1708,7 +1708,7 @@ def _merge_hints(assets: list[dict], filters: dict, intent: _Intent) -> None:
             intent.inconsistent = True
 
 
-def select_files(assets: list[dict], request: dict) -> dict:
+def select_files(assets: list[dict], request: dict, *, accepts=None) -> dict:
     """Resolve all visible candidates; callers paginate *after* deciding ambiguity."""
     q = request.get("q") or ""
     filters = _validate(request.get("filters", {}))
@@ -1809,6 +1809,9 @@ def select_files(assets: list[dict], request: dict) -> dict:
                 _versions(rows, False, separate_products=len(intent.products) > 1) + explicit_releases
             )
         rows = list({r["asset_id"]: r for r in rows}.values())
+        # 先选当前资料再排除，避免排除新版时复活历史版；随后才判定歧义。
+        if accepts:
+            rows = [row for row in rows if accepts(row)]
         # Preserve the selected relationship for citation projection. Never
         # invent a product for a neutral query or decide from a single page.
         if intent.bindings and any(r["asset_id"] in intent.bindings for r in rows):
