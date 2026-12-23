@@ -164,3 +164,101 @@ def test_explicit_unbounded_and_independent_app_gates(monkeypatch):
         assert not a.locked()
 
     asyncio.run(exercise())
+
+
+def test_cancelled_dispatch_holds_slot_until_worker_exits(store, admin):
+    from types import SimpleNamespace
+
+    from kb.access import identify
+
+    gate = Held()
+    entered, release, second = (threading.Event() for _ in range(3))
+    with store.connect() as db:
+        user = identify(db, token=admin["Authorization"].split()[1])
+    request = SimpleNamespace(
+        state=SimpleNamespace(identity=user), app=SimpleNamespace(state=SimpleNamespace(read_gate=gate))
+    )
+
+    def hold(*args):
+        entered.set()
+        assert release.wait(8)
+        raise ValueError("cancelled read failed")
+
+    async def exercise():
+        first = asyncio.create_task(read_schedule.dispatch(request, store, hold))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            later = asyncio.create_task(read_schedule.dispatch(request, store, lambda *_: second.set()))
+            assert await asyncio.to_thread(gate.waiting.wait, 3)
+            assert gate.locked() and not second.is_set()
+        finally:
+            release.set()
+        await asyncio.wait_for(later, 3)
+        assert second.is_set() and not gate.locked()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("transport", ["asgi", "https"])
+def test_cancelled_request_or_client_disconnect_holds_read_slot(
+    store, key, monkeypatch, tmp_path, transport
+):
+    import ssl
+
+    import httpx
+    from uvicorn.protocols.http.h11_impl import H11Protocol
+
+    from kb.app import create_app
+    from tests.test_agent_setup import https_service
+
+    headers = key(scopes=["search"], search_collections=["products-docs"])
+    app = create_app(store)
+    gate = app.state.read_gate = Held()
+    entered, release, second, disconnected = (threading.Event() for _ in range(4))
+    lost = H11Protocol.connection_lost
+
+    def observe(self, exc):
+        lost(self, exc)
+        if self.cycle and self.cycle.disconnected:
+            disconnected.set()
+
+    def hold(store, db, user, body):
+        if body.q == "first":
+            entered.set()
+            assert release.wait(10)
+        else:
+            second.set()
+        return {"results": []}
+
+    monkeypatch.setattr(H11Protocol, "connection_lost", observe)
+    monkeypatch.setattr(unified, "lookup", hold)
+
+    async def exercise(url, **options):
+        async with httpx.AsyncClient(base_url=url, headers=headers, trust_env=False, **options) as http:
+            first = asyncio.create_task(http.post(BASE + "/search", json={"q": "first"}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 3)
+                first.cancel()
+                if transport == "https":
+                    assert await asyncio.to_thread(disconnected.wait, 3)
+                later = asyncio.create_task(http.post(BASE + "/search", json={"q": "second"}))
+                assert await asyncio.to_thread(gate.waiting.wait, 3)
+                assert gate.locked() and not second.is_set()
+            finally:
+                release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            assert (await later).status_code == 200 and second.is_set()
+            assert not gate.locked()
+
+    try:
+        if transport == "https":
+            with https_service(app, tmp_path) as (url, crt):
+                asyncio.run(exercise(url, verify=ssl.create_default_context(cafile=crt)))
+        else:
+            asyncio.run(exercise("http://testserver", transport=httpx.ASGITransport(app=app)))
+    finally:
+        app.state.store.models.close()
