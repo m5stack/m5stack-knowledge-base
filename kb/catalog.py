@@ -15,6 +15,7 @@ from functools import cached_property
 from itertools import chain
 
 from . import identity
+from .query_syntax import EQUALITY
 
 _FIELDS = {
     "asset_id",
@@ -650,7 +651,7 @@ def bind_text_scope(assets, q, filters):
     if q is None:
         return [], None
     raw = " ".join(unicodedata.normalize("NFC", q).split())
-    if not _TYPED_VERSION.search(raw):
+    if not (_TYPED_VERSION.search(raw) or _HARDWARE_CONDITION.search(raw)):
         return assets, q
     targets, text, spans = _mentions(text_records(assets), raw)
     if len(text) != len(raw):
@@ -666,6 +667,13 @@ def bind_text_scope(assets, q, filters):
             return [], q
         versions[key] = value
         removed.append((*match.span(), ""))
+    # 无法解析的硬件版次比较不能退化成无版本查询。完整型号及已绑定的其他版本除外。
+    # 用原始位置核对标签，避免后置的「2.0 资料」抢走前一条未识别的硬件限制。
+    if any(
+        not any(start <= cue.start() < end for start, end, _ in spans + removed)
+        for cue in _HARDWARE_CONDITION.finditer(text)
+    ):
+        return [], q
     if not versions:
         return assets, q
     # 先前能识别的产品不可因筛选版本而消失并把问题转交另一个产品。
@@ -1187,7 +1195,12 @@ _VERSION_KIND = r"硬件|hardware|hw|资料|文档|图纸|document|release"
 _VERSION_TITLE = r"版[次本]|version|rev(?:ision|\.)?"
 _VERSION_ASSIGN = (
     r"\s*(?:号|number|no\.?)?\s*"
-    r"(?:(?:应(?:该)?|必须)?(?:为|是|等于)|is|(?:should|must) be|equals?)?\s*[:：=＝?？]?\s*"
+    rf"(?:{EQUALITY})?\s*[:：=＝?？]?\s*"
+)
+_HARDWARE_CONDITION = re.compile(
+    rf"(?:硬件\s*版[次本]?|\b(?:hardware|hw)\s*(?:{_VERSION_TITLE})|\brev(?:ision)?\b)"
+    r"[^,，;；。!?！？\d]*\d",
+    re.IGNORECASE | re.ASCII,
 )
 _TYPED_VERSION = re.compile(
     rf"(?:(?P<kind>{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)?"

@@ -218,6 +218,13 @@ def test_weighing_capacity_cannot_use_the_catalog_weight(specs):
     "label",
     [
         "硬件版本号为 ",
+        "硬件版本号需为 ",
+        "硬件版本号应当为 ",
+        "硬件版次需要等于 ",
+        "硬件版本号必须是 ",
+        "hardware revision should equal ",
+        "hardware version must equal ",
+        "hardware revision needs to be ",
         "硬件版本应为 ",
         "硬件版本号应该是 ",
         "硬件版次应等于 ",
@@ -237,6 +244,21 @@ def test_hardware_revision_assignments(specs, label):
     assert specs(f"Unit Pond {label}1.0 的重量") == {("Unit Pond", "13g")}
     assert specs(f"{label}v2.0 的重量") == {("Lime", "32g")}
     assert not specs(f"Lime {label}2.0 重量", filters={"hardware_version": "1.0"})
+
+
+def test_hardware_version_is_not_optional_or_a_document_version(specs):
+    assert specs("Unit Pond hardware revision should equal 1.0 weight") == {("Unit Pond", "13g")}
+    assert specs("Unit Pond 资料版本号需为 2.0 的重量") == {("Unit Pond", "13g")}
+    for question in (
+        "Unit Pond 硬件版本号需为 9.9 的重量",
+        "Unit Pond hardware revision should equal 2.0 weight",
+        "Unit Pond 硬件版本号恰好对应 2.0 的重量",
+        "Unit Pond 硬件版本号不小于 2.0 资料版本的重量",
+        "Unit Pond hardware revision no earlier than 2.0 weight",
+        "硬件版本号大于 1.0 的重量",
+        "Unit Pond 资料版本为 2.0 硬件版本不低于 2.0 的重量",
+    ):
+        assert not specs(question), question
 
 
 @pytest.mark.parametrize(
