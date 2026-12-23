@@ -38,7 +38,7 @@ _SPEC = re.compile(
 # gross weight or RAM and storage must not supply one another's answers.
 _TOPICS = [
     (
-        r"长度|多长|几米|厘米|多少米|长短|线长|多少公分|几公分|每根长|单根长|每条长|长さ|\b(?:length|long)\b",
+        r"长度|多长|几米|厘米|多少米|(?:多少|几)\s*(?:cm|mm|m)\b|长短|线长|多少公分|几公分|每根长|单根长|每条长|长さ|\b(?:length|long)\b",
         r"长度|\d\s*(?:cm|mm|m)\b",
     ),
     (r"灯珠|几颗灯|灯数|\bleds?\b", r"灯珠|灯带|\bLED\b"),

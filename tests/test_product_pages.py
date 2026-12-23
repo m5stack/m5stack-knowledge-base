@@ -499,3 +499,14 @@ def test_shared_page_requires_all_requested_skus_within_filter(library):
         assert answer["outcome"] == "insufficient_evidence" and not answer["results"]
     row = ask(library, q="X320 的长度是多少", filters=filters)["results"][0]
     assert row["selected_sku"] == "X320" and "10cm" in row["snippet"]
+
+
+def test_shared_page_filter_blocks_sibling_before_passage_search(library):
+    filters = {"sku": "X320"}
+    for q in ("X320-B 每根多少 cm", "x320-b 导轨", "X320-B", "Ｘ３２０－Ｂ 导轨"):
+        result = ask(library, q=q, filters=filters, retrieval="local")
+        assert result["outcome"] == "insufficient_evidence" and not result["results"], q
+    for code, length, options in [("X320", "10cm", filters), ("X320-B", "40cm", {})]:
+        result = ask(library, q=f"{code} 每根多少 cm", filters=options)
+        (row,) = result["results"]
+        assert row["selected_sku"] == code and length in row["snippet"]
