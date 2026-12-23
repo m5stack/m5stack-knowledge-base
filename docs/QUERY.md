@@ -64,6 +64,8 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 芯片对照表单独放在 `component-notes`。例如 `{"q":"FT6336U 寄存器 0x02"}` 可能有不止一个工作模式，`outcome=ambiguous` 时请按模式区分。已知符号时，可查 `{"q":"工厂模式 Work_Mode","collections":["component-notes"]}`。这里的摘录保留 `review_required=true`，要核对表头、模式和原表位置，不能作为板卡工作电压、型号兼容或写入步骤的证据。若原始链接名和工作簿文件名存在差异，按说明保留两种拼写，不自动互换。协议原文仍查 `product-protocols`。
 
+核对寄存器时，把工作模式、符号、地址和默认值写在同一子句中。裸写的十六进制数按地址匹配，十进制地址请写明“地址”，例如 `地址 2`。用“默认值”“复位值”或 `default value` 指定默认值，按同一行的默认值列核对。数值支持十进制整数（最多 10 位）和带 `0x` 前缀的十六进制整数（最多 8 位），正负号紧贴数字。`1`、`+1` 和 `+0x01` 等值，`-1` 不会转换为无符号字节。不计算算式。查询多个符号时可用“和”或 `and` 分隔，分别写出各自的数值条件，工作模式可沿用上一子句。
+
 查通信协议时可以直接问 `{"q":"GO PLUS 2 的 B2 方向默认值是什么？"}`。在当前 M025-B 的 I2C 协议中，第 71 行表头与第 77 行数据对应。`table_cell.selector` 的第 3 列是 B2 地址 `0x81`，`table_cell` 的第 6 列才是方向默认值 `0（输出）`。`citation.header_line`、`citation.line_start` 和 `citation.column` 都从 1 开始计数。HTTP、MCP 和 `kb query` 保留表头 `table_header` 与完整行 `snippet`，可按文档、修订和原件 ID 回读。只在同一修订里仅有一个匹配行和列时提供选中值。缺少通道、存在多条定义或值未指定时，请补充引脚、寄存器名或地址，不能把空白作零处理。
 
 若同步时启用了[示例导航](UIFLOW-SYNC.md#可选的同主题示例导航)，HTTP 和 MCP 的 `search` 首条 UIFlow2 API 结果可能带有 `results[0].topic_examples`。`scope=topic_only` 仅表示该主题的原始 RST 引用了这些示例，不能据此推断某个方法的用法。`source.commit`、`source.sha256` 与 `items[].rst_line` 标识 RST 依据，和 API 引用行分开核对。当前读者须有该集合的 `files.read` 权限。隐藏路径时仍提供文件名和版本，单次最多四个文件。按 `items[].asset_id` 回读文件详情，核对修订和 `sha256` 后取件。完整路径仅随允许展示路径的检索结果返回。`kb query` 保留身份、文件名、摘要、引用行和版本，省略下载链接及目录。网页点「同主题示例」里的文件名会重新核对版本。缺少导航时仍可按文件名查询。
