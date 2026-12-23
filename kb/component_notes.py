@@ -135,13 +135,23 @@ def _field(snippet):
     return _modes(fold(cells[1])), int(lo, 16), int(hi or lo, 16), name
 
 
-_CLAUSE = re.compile(r"[,，、;；和与及/+]|\band\b", re.ASCII)
+# 数值开头的正号属于数值，两个符号或地址之间的加号仍然分句。
+_CLAUSE = re.compile(r"[,，、;；和与及/]|\band\b|(?<=\w)\+|\+(?!\d)", re.ASCII)
+_INTEGER = re.compile(r"(?<![\w.+-])[+-]?(?:0x[0-9a-f]{1,8}|\d{1,10})(?!\w|\.\w)", re.ASCII)
 _ASSIGN = r"\s*(?:应(?:该)?[为是]|[为是]|等于|is|of|should be|must be|equals?)?\s*[:：=]?\s*$"
 _ADDRESS_LABEL = re.compile(r"(?:地址|\baddress)" + _ASSIGN, re.ASCII)
 _VALUE_LABEL = re.compile(
     r"默认值?|缺省值?|初始值|复位值|值|\b(?:(?:default|reset|initial)(?:\s+value)?|value)\b", re.ASCII
 )
 _VALUE = re.compile(rf"(?:{_VALUE_LABEL.pattern})" + _ASSIGN, re.ASCII)
+_VALUE_QUESTION = re.compile(
+    r"\s*(?:(?:应(?:该)?)?[为是]?\s*(?:多少|什么|几|多大|如何)呢?)?\s*[?？。!]*"
+)
+
+
+def _integer(text):
+    # 十进制允许前导零，不能交给 int(..., 0) 推断进制。
+    return int(text, 16 if "0x" in text else 10)
 
 
 def _conditions(q):
@@ -156,8 +166,9 @@ def _conditions(q):
         if names or explicit_modes:
             value_context = False
         addresses, defaults = set(), set()
+        explicit_address = False
         start = 0
-        for match in _HEX.finditer(clause):
+        for match in _INTEGER.finditer(clause):
             # 只解释上一个数字之后的提示词。无法解析的默认值不能退回裸地址。
             prefix = clause[start : match.start()]
             if _VALUE_LABEL.search(prefix):
@@ -166,18 +177,26 @@ def _conditions(q):
                 target = defaults
             elif _ADDRESS_LABEL.search(prefix):
                 target = addresses
+                explicit_address = True
             elif prefix.rstrip().endswith("="):
                 target = defaults
             elif value_context:
                 # 斜杠或加号也可能出现在值表达式内，不能凭分隔符推断新的地址。
                 return None
+            elif "0x" not in match[0]:
+                # 只有明确标为地址或默认值的十进制数才是条件，避免把位号当成地址。
+                continue
             else:
                 target = addresses
             value_context = target is defaults
-            target.add(int(match[0], 16))
+            target.add(_integer(match[0]))
             start = match.end()
-        if _VALUE_LABEL.search(clause[start:]):
-            if "0x" in clause[start:]:
+        tail = clause[start:]
+        if value_context and re.search(r"[\d+*/=|&<>-]", tail):
+            return None
+        if label := _VALUE_LABEL.search(tail):
+            # 保留只询问默认值的问法，不能忽略格式错误的赋值后仅按符号命中。
+            if not _VALUE_QUESTION.fullmatch(tail[label.end() :]):
                 return None
             value_context = True
         if not (names or addresses or defaults):
@@ -185,7 +204,7 @@ def _conditions(q):
         if len(modes) > 1 or len(names) > 1 or len(addresses) > 1 or len(defaults) > 1:
             return None
         # 逗号后的“地址……”或“默认值……”补充同一符号，不能成为独立命中。
-        if not names and conditions and (defaults or _ADDRESS_LABEL.search(clause.split("0x")[0])):
+        if not names and conditions and (defaults or explicit_address):
             previous, symbol, location, value = conditions[-1]
             if modes != previous or (addresses and location) or (defaults and value):
                 return None
@@ -220,8 +239,8 @@ def _default(idx, row):
             "initial value",
         } and i < len(cells):
             value = fold(cells[i])
-            if _HEX.fullmatch(value):
-                return int(value, 16)
+            if _INTEGER.fullmatch(value):
+                return _integer(value)
     return None
 
 
