@@ -9,6 +9,7 @@ from .parsers_facts import fold
 
 COLLECTION = "component-notes"
 _SYMBOL = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.ASCII)
+_SYMBOL_PAIR = re.compile(rf"{_SYMBOL.pattern}\s*/\s*(?={_SYMBOL.pattern})", re.ASCII)
 _HEX = re.compile(r"\b0x[0-9a-f]{1,8}\b", re.ASCII)
 _SOURCE = re.compile(
     r"工作簿|原件|原表|整理|来源|字节序|(?:固件|硬件|表格)版本|\b(?:word|docx|xlsx|provenance)\b",
@@ -71,7 +72,8 @@ def requested(store, text, rows):
     # Restrict implicit lookup to identifiers in the authorized text, never
     # a filename, a hidden source path or an unrestricted product catalog.
     symbols = set(_SYMBOL.findall(q))
-    if len(symbols) > 8 or re.search(r"[/\\.]", q):
+    # 只放行两个完整寄存器符号之间的斜杠，路径仍不能触发隐式查询。
+    if len(symbols) > 8 or re.search(r"[/\\.]", _SYMBOL_PAIR.sub(" ", q)):
         return None
     rest = _SYMBOL.sub(" ", _HEX.sub(" ", q))
     codes = [w for w in knowledge.unbound_codes(rest, named=True) if not re.fullmatch(r"bit\d+|i2c", w)]
@@ -133,23 +135,51 @@ def _field(snippet):
     return _modes(fold(cells[1])), int(lo, 16), int(hi or lo, 16), name
 
 
-_CLAUSE = re.compile(r"[,，、;；和与及]|\band\b", re.ASCII)
-_ADDRESS_LABEL = re.compile(r"(?:地址|\baddress)\s*(?:为|是|is)?\s*[:：=]?\s*$", re.ASCII)
-_VALUE = re.compile(r"(?:值(?:为|是)?|\bvalue(?: of| is)?|=)\s*[:：]?\s*$", re.ASCII)
+_CLAUSE = re.compile(r"[,，、;；和与及/+]|\band\b", re.ASCII)
+_ASSIGN = r"\s*(?:应(?:该)?[为是]|[为是]|等于|is|of|should be|must be|equals?)?\s*[:：=]?\s*$"
+_ADDRESS_LABEL = re.compile(r"(?:地址|\baddress)" + _ASSIGN, re.ASCII)
+_VALUE_LABEL = re.compile(
+    r"默认值?|缺省值?|初始值|复位值|值|\b(?:(?:default|reset|initial)(?:\s+value)?|value)\b", re.ASCII
+)
+_VALUE = re.compile(rf"(?:{_VALUE_LABEL.pattern})" + _ASSIGN, re.ASCII)
 
 
 def _conditions(q):
     # 模式可以向后沿用，地址、默认值和符号只约束所在子句。
     modes = set()
     conditions = []
+    value_context = False
     for clause in _CLAUSE.split(q):
-        modes = _modes(clause) or modes
+        explicit_modes = _modes(clause)
+        modes = explicit_modes or modes
         names = set(_SYMBOL.findall(clause))
+        if names or explicit_modes:
+            value_context = False
         addresses, defaults = set(), set()
+        start = 0
         for match in _HEX.finditer(clause):
-            prefix = clause[: match.start()]
-            value = _VALUE.search(prefix) and not _ADDRESS_LABEL.search(prefix)
-            (defaults if value else addresses).add(int(match[0], 16))
+            # 只解释上一个数字之后的提示词。无法解析的默认值不能退回裸地址。
+            prefix = clause[start : match.start()]
+            if _VALUE_LABEL.search(prefix):
+                if not _VALUE.search(prefix):
+                    return None
+                target = defaults
+            elif _ADDRESS_LABEL.search(prefix):
+                target = addresses
+            elif prefix.rstrip().endswith("="):
+                target = defaults
+            elif value_context:
+                # 斜杠或加号也可能出现在值表达式内，不能凭分隔符推断新的地址。
+                return None
+            else:
+                target = addresses
+            value_context = target is defaults
+            target.add(int(match[0], 16))
+            start = match.end()
+        if _VALUE_LABEL.search(clause[start:]):
+            if "0x" in clause[start:]:
+                return None
+            value_context = True
         if not (names or addresses or defaults):
             continue
         if len(modes) > 1 or len(names) > 1 or len(addresses) > 1 or len(defaults) > 1:
@@ -179,9 +209,16 @@ def _default(idx, row):
         return None
     cells = row["snippet"].split("|")
     for i, key in enumerate(header[0][0].split("|")):
-        if fold(key) in {"默认值", "缺省值", "default", "default value", "reset value"} and i < len(
-            cells
-        ):
+        if fold(key) in {
+            "默认值",
+            "缺省值",
+            "初始值",
+            "复位值",
+            "default",
+            "default value",
+            "reset value",
+            "initial value",
+        } and i < len(cells):
             value = fold(cells[i])
             if _HEX.fullmatch(value):
                 return int(value, 16)

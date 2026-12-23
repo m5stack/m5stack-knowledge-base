@@ -569,10 +569,14 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
 
 
 _MODEL_CUE = re.compile(
-    r"(?P<deny>不要|不需要|排除|不是|别给|\b(?:not|except|excluding)\b)"
+    r"(?P<deny>(?:不要|不需要|(?<![分区识辨])别|排除|除了|不是|而非)\s*"
+    r"(?:给我|给|我)?\s*(?:(?:看|查|显示|列出)(?:一下)?)?"
+    r"|\b(?:not|except(?: for)?|without|exclude|excluding)\b(?:\s+the\b)?)"
     r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
     re.ASCII,
 )
+# 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
+_MODEL_POSTFIX = re.compile(r"\s*(?:的\s*)?(?:不要|不需要|排除)\s*(?=$|[，,；;。!?！？])")
 
 
 def _positive_targets(assets, q):
@@ -586,22 +590,30 @@ def _positive_targets(assets, q):
     previous = 0
     markers = []
     action = None
+    except_clause = False
     for start, end, label in spans:
         gap = text[previous:start].strip()
         cues = list(_MODEL_CUE.finditer(gap))
         if cues and cues[-1].end() == len(gap):
             action = cues[-1].lastgroup
+            except_clause = cues[-1][0].startswith(("除了", "except"))
             offset = previous + text[previous:start].index(gap)
             markers.append((offset + cues[-1].start(), offset + cues[-1].end(), ""))
-        elif gap not in _JOINERS:
+        elif gap not in _JOINERS or (except_clause and gap in {"，", ","}):
             action = None
+        previous = end
+        if postfix := _MODEL_POSTFIX.match(text, end):
+            action = "deny"
+            previous = postfix.end()
+            markers.append((*postfix.span(), ""))
         owners = labels[label]
         if action == "deny":
             denied.update(owners)
         elif action == "only":
             selected.update(owners)
         mentions.append((start, end, owners, action))
-        previous = end
+        if postfix:
+            action = None
     if not denied and not selected:
         return assets, q
     positive = selected or {n for _, _, names, act in mentions if act != "deny" for n in names}
@@ -1159,7 +1171,8 @@ _COMMIT = re.compile(r"(?<![a-z0-9])(?:[a-f0-9]{40}|[a-f0-9]{64})(?![a-z0-9])")
 _COMMIT_CUE = re.compile(r"(?:\bcommit|\bsha|提交)\s*[:：=]?\s*([a-f0-9]{4,64})(?![a-z0-9])", re.ASCII)
 _VERSION = r"v?\d+(?:\.\d+)*"
 _TYPED_VERSION = re.compile(
-    rf"(硬件|hardware|hw|资料|图纸|document|release)(?:版次?|版本|\s*version)?\s*[:：]?\s*({_VERSION})"
+    r"(硬件|hardware|hw|资料|图纸|document|release)\s*(?:版[次本]?|version|rev(?:ision|\.)?)?"
+    rf"\s*(?:为|是|等于|is|equals?)?\s*[:：=＝]?\s*({_VERSION})"
     rf"|(?<![a-z0-9_])({_VERSION})\s*(硬件|hardware|资料|图纸)",
     re.IGNORECASE | re.ASCII,
 )

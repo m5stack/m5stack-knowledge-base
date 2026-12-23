@@ -4,11 +4,13 @@ import sqlite3
 import pytest
 from fastapi import HTTPException
 
-from kb import knowledge
-from kb.db import generation
+from kb import knowledge, pdf_index
+from kb.db import generation, transaction
 from kb.indexes import build_index, switch_index
+from kb.originals import publish, stage
 from kb.recovery import checksum, verify
 from kb.worker import run
+from tests.test_knowledge import _pdf
 
 URL = "/api/v1"
 DOC = URL + "/collections/progress/docs/"
@@ -249,3 +251,33 @@ def test_live_verify_checks_manifest_parser_stamp(store, client, editor):
         db.execute("UPDATE assets SET indexed_version=NULL")
     with pytest.raises(HTTPException, match="Stale index version"):
         verify(store)
+
+
+@pytest.mark.parametrize("revision", [1, 2])
+def test_live_pdf_verify_scopes_pages_to_ready_history(store, client, admin, revision):
+    def add(name, previous=0):
+        path = name + ".pdf"
+        data = _pdf([name, f"page revision {previous + 1}"])
+        with store.connect() as db, transaction(db):
+            return publish(
+                db, "products-docs", name, {"path": path}, stage(store, path, data), expected=previous
+            )
+
+    old, gone = add("live"), add("retired")
+    assert run(store, once=True) == {"ready": 2}
+    current = add("live", 1)
+    assert run(store, once=True) == {"ready": 1}
+    client.delete(
+        URL + "/admin/docs/" + gone["doc_id"], headers={**admin, "If-Match": '"1"'}
+    ).raise_for_status()
+    assert verify(store)["indexed_revisions"] == 2
+    with store.connect(index=True) as idx:
+        delete = "DELETE FROM pdf_page_index WHERE asset_id=? AND page=2"
+        assert idx.execute(delete, (gone["asset_id"],)).rowcount == 1
+        assert verify(store)["indexed_revisions"] == 2
+        assert pdf_index.validated_count(idx, complete=True) is None
+        target = old if revision == 1 else current
+        assert idx.execute(delete, (target["asset_id"],)).rowcount == 1
+    with pytest.raises(HTTPException, match="Invalid PDF page index") as error:
+        verify(store)
+    assert error.value.status_code == 409

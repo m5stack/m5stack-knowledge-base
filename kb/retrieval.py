@@ -521,7 +521,12 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     try:
         with store.connect(index=True) as idx:
             context = {}
-            if pages and (result := product_pages.lookup(idx, pages, focus, body)):
+            if not (physical or notes or protocol) and product_pages.sku_conflict(
+                idx, pages or candidates, body
+            ):
+                result = product_pages.sku_mismatch(body)
+                result["retrieval"] = semantic.local(body.retrieval, "product_page")
+            elif pages and (result := product_pages.lookup(idx, pages, focus, body)):
                 candidates.update(pages)
                 result["retrieval"] = semantic.local(body.retrieval, "product_page")
             elif not candidates:

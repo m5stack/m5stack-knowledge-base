@@ -1,0 +1,129 @@
+"""通过 HTTP 检查规格查询在路由前后都保留产品约束。"""
+
+import pytest
+
+from tests.test_knowledge import SPEC
+from tests.test_models import seed
+
+
+@pytest.fixture(params=["search", "facts"])
+def specs(store, client, key, request):
+    for name, value, hardware in [("Unit Pond", 13, "v1.0"), ("Lime", 32, "v2.0")]:
+        seed(
+            store,
+            SPEC + f"| 产品重量 | {value}g |\n| Flash | {value}MB |\n",
+            key=name.lower().replace(" ", "-"),
+            product=name,
+            version="2.0",
+            hardware_version=hardware,
+        )
+    headers = key(scopes=["search"], search_collections=["products-docs"])
+
+    def query(q, **extra):
+        body = {"q": q, "mode": request.param, "retrieval": "local", **extra}
+        result = client.post("/api/v1/search", headers=headers, json=body).raise_for_status().json()
+        if result["results"]:
+            assert result["outcome"] == "found", q
+        else:
+            assert result["outcome"] in {"ambiguous", "insufficient_evidence"}, q
+        return {(r["product"], r["value"]) for r in result["results"]}
+
+    return query
+
+
+WEIGHTS = {("Unit Pond", "13g"), ("Lime", "32g")}
+FLASH = {("Unit Pond", "13MB"), ("Lime", "32MB")}
+
+
+def test_unknown_subject_in_spec_questions(specs):
+    for q in (
+        "what is ghostboard weight?",
+        "how much flash does ghostboard have?",
+        "How much Flash does gHostBoard have?",
+        "how many MB of flash does ghostboard have?",
+        "what is the weight of GhostBoard?",
+        "请告诉我 ghostboard 的重量",
+        "帮我查一下 ghostboard 的重量",
+        "weight of Lime and ghostboard",
+        "compare the Flash of ghostboard and Unit Pond",
+        "ghostboard's weight",
+        "how heavy is ghostboard?",
+        "what is the weight of ghostboard in grams?",
+        "how much flash does ghostboard support?",
+        "ghostboard has how much flash?",
+        "请问ghostboard有多重？",
+        "ghostboard有多少Flash",
+    ):
+        assert not specs(q), q
+    assert specs("what is Lime weight?") == {("Lime", "32g")}
+    assert specs("how much flash does Unit Pond have?") == {("Unit Pond", "13MB")}
+    assert specs("how many MB of flash does Unit Pond have?") == {("Unit Pond", "13MB")}
+    assert specs("what is the total weight of Lime?") == {("Lime", "32g")}
+
+
+def test_spec_comparisons_and_bare_fields(specs):
+    for q in (
+        "weight of Lime and Unit Pond",
+        "Unit Pond and Lime weight",
+        "what is the product weight of Unit Pond and Lime?",
+        "重量是多少",
+        "分别查 Lime 和 Unit Pond 的重量",
+        "区别 Lime 和 Unit Pond 的重量",
+        "product weight",
+    ):
+        assert specs(q) == WEIGHTS, q
+    for q in ("compare the Flash of Lime and Unit Pond", "how much SPI flash?", "Flash"):
+        assert specs(q) == FLASH, q
+
+
+def test_hyphenated_edition_requires_whole_model(specs, store):
+    for q in (
+        "Unit Pond-MAX 重量",
+        "Unit Pond-ADV Flash",
+        "Unit Pond-ADV版的重量",
+        "Unit Pond–ADV 的重量",
+        "Unit Pond -ADV 的重量",
+        "Unit Pond-ADV 和 Lime 重量",
+    ):
+        assert not specs(q), q
+    seed(store, SPEC + "| 产品重量 | 77g |", key="adv", product="Unit Pond-ADV")
+    for q in ("Unit Pond-ADV版的重量", "Unit Pond ADV 重量", "Unit Pond–ADV 重量"):
+        assert specs(q) == {("Unit Pond-ADV", "77g")}, q
+
+
+def test_explicit_hardware_version_connectors(specs):
+    for label in (
+        "硬件版本为 ",
+        "硬件版本是 ",
+        "硬件版本=",
+        "硬件版本：",
+        "硬件版本等于 ",
+        "hardware version ",
+        "hardware version is ",
+        "HW rev. ",
+        "hw rev ",
+        "HW revision: ",
+    ):
+        assert not specs(f"Unit Pond {label}2.0 的重量"), label
+        assert specs(f"Unit Pond {label}1.0 的重量") == {("Unit Pond", "13g")}, label
+        assert specs(f"{label}2.0 的重量") == {("Lime", "32g")}, label
+    assert specs("资料版本为 2.0 的重量") == WEIGHTS
+    assert not specs("Lime HW rev 2.0 重量", filters={"hardware_version": "1.0"})
+
+
+def test_model_exclusions_with_intervening_words(specs):
+    for q in (
+        "查 Lime 的重量，别给我 Unit Pond",
+        "Lime 的重量，不要给我 Unit Pond 的",
+        "排除 Unit Pond，只看 Lime 的重量",
+        "除了 Unit Pond 以外，查 Lime 的重量",
+        "除了 Unit Pond，Lime 的重量",
+        "不是 Unit Pond 而是 Lime 的重量",
+        "Lime weight except for Unit Pond",
+        "Lime weight without Unit Pond",
+        "Lime weight, exclude the Unit Pond",
+        "weight of Lime, not Unit Pond",
+        "Lime 的重量，Unit Pond 不要",
+    ):
+        assert specs(q) == {("Lime", "32g")}, q
+    assert specs("Lime 和 Unit Pond 的重量，不要给我毛重") == WEIGHTS

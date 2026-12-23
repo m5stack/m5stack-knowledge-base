@@ -208,3 +208,43 @@ def test_implicit_register_lookup_reports_index_unavailable(notes, store):
         answer = notes("TD_COUNT", retrieval="local", **args)
         assert answer["outcome"] == "insufficient_evidence" and not answer["results"]
         assert answer["degraded"] == "index_unavailable"
+
+
+def test_register_default_cues_never_fall_back_to_address(notes):
+    for cue in (
+        "默认值应为",
+        "默认",
+        "值",
+        "值为",
+        "初始值是",
+        "缺省值：",
+        "default",
+        "default value should be",
+        "reset",
+        "reset value =",
+    ):
+        q = f"Probe7 普通模式 TD_COUNT {cue} {{}} 和 PIN_MODE {cue} {{}}"
+        assert notes(q.format("0x02", "0x01"))["outcome"] == "not_found", cue
+        assert notes(q.format("0x01", "0x01"))["outcome"] == "not_found", cue
+        rows = notes(q.format("0x01", "0x02"))["results"]
+        assert {row["citation"]["line_start"] for row in rows} == {7, 8}, cue
+    for q in (
+        "默认值大约为 0x02",
+        "default unclear 0x02",
+        "默认值应为 0xZZ",
+        "默认值应为 +0x02",
+        "默认值 0x01/0x02",
+        "default 0x01 0x02",
+    ):
+        assert notes("Probe7 普通模式 TD_COUNT " + q)["outcome"] == "not_found", q
+
+
+@pytest.mark.parametrize("separator", ["/", "+", "和", "and"])
+def test_register_list_separators_keep_clause_bindings(notes, separator):
+    implicit = notes(f"普通模式 TD_COUNT {separator} PIN_MODE")
+    assert {row["citation"]["line_start"] for row in implicit["results"]} == {7, 8}
+    q = f"Probe7 普通模式 TD_COUNT {{}} {separator} PIN_MODE {{}}"
+    for first, second in [("", ""), ("地址 0x02", "默认值 0x02")]:
+        rows = notes(q.format(first, second))["results"]
+        assert {row["citation"]["line_start"] for row in rows} == {7, 8}
+    assert notes(q.format("地址 0x01", "默认值 0x01"))["outcome"] == "not_found"
