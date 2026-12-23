@@ -6,6 +6,7 @@ import re
 
 from . import knowledge
 from .parsers_facts import fold
+from .query_syntax import EQUALITY
 
 COLLECTION = "component-notes"
 _SYMBOL = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.ASCII)
@@ -135,16 +136,19 @@ def _field(snippet):
     return _modes(fold(cells[1])), int(lo, 16), int(hi or lo, 16), name
 
 
-# 数值开头的正号属于数值，两个符号或地址之间的加号仍然分句。
-_CLAUSE = re.compile(r"[,，、;；和与及/]|\band\b|(?<=\w)\+|\+(?!\d)", re.ASCII)
+# 加号和斜杠只在下一项有选择条件时分句，保留数值的正号和不完整的算式。
+_SELECTOR = "|".join(rx.pattern for rx in (_SYMBOL, _HEX, *_MODES.values()))
+_CLAUSE = re.compile(
+    rf"[,，、;；和与及]|\band\b|(?:/|(?<=\w)\+|\+(?!\d))(?=\s*(?:{_SELECTOR}))", re.ASCII
+)
 _INTEGER = re.compile(r"(?<![\w.+-])[+-]?(?:0x[0-9a-f]{1,8}|\d{1,10})(?!\w|\.\w)", re.ASCII)
-_ASSIGN = r"\s*(?:应(?:该)?[为是]|[为是]|等于|is|of|should be|must be|equals?)?\s*[:：=]?\s*$"
-_ADDRESS_LABEL = re.compile(r"(?:地址|\baddress)" + _ASSIGN, re.ASCII)
+_EXPRESSION_TAIL = re.compile(r"\s*[\d+*/|&<>-]")
+_ASSIGN = re.compile(rf"\s*(?:{EQUALITY}|of)?\s*[:：=]?\s*", re.ASCII)
+_ADDRESS_LABEL = re.compile(r"地址|\baddress\b", re.ASCII)
 _VALUE_LABEL = re.compile(
     r"默认值?|缺省值?|初始值|复位值|值|\b(?:(?:default|reset|initial)(?:\s+value)?|value)\b", re.ASCII
 )
-_VALUE = re.compile(rf"(?:{_VALUE_LABEL.pattern})" + _ASSIGN, re.ASCII)
-_VALUE_QUESTION = re.compile(
+_FIELD_QUESTION = re.compile(
     r"\s*(?:(?:应(?:该)?)?[为是]?\s*(?:多少|什么|几|多大|如何)呢?)?\s*[?？。!]*"
 )
 
@@ -169,15 +173,14 @@ def _conditions(q):
         explicit_address = False
         start = 0
         for match in _INTEGER.finditer(clause):
-            # 只解释上一个数字之后的提示词。无法解析的默认值不能退回裸地址。
+            # 先确定列，再验证连接词。地址或默认值赋值失败不能退回裸数字或仅按符号查找。
             prefix = clause[start : match.start()]
-            if _VALUE_LABEL.search(prefix):
-                if not _VALUE.search(prefix):
+            address = _ADDRESS_LABEL.search(prefix)
+            if label := address or _VALUE_LABEL.search(prefix):
+                if not _ASSIGN.fullmatch(prefix[label.end() :]):
                     return None
-                target = defaults
-            elif _ADDRESS_LABEL.search(prefix):
-                target = addresses
-                explicit_address = True
+                target = addresses if address else defaults
+                explicit_address |= bool(address)
             elif prefix.rstrip().endswith("="):
                 target = defaults
             elif value_context:
@@ -191,15 +194,18 @@ def _conditions(q):
             value_context = target is defaults
             target.add(_integer(match[0]))
             start = match.end()
+            # 运算符不能被下一个列名吞掉。只看紧随整数的内容，避免误伤后面的 bit3 等位号。
+            if _EXPRESSION_TAIL.match(clause, start):
+                return None
         tail = clause[start:]
         if "=" in tail or (value_context and re.search(r"[\d+*/|&<>-]", tail)):
             return None
         if value_context and not defaults and tail.strip():
             # 斜杠、加号后的未知操作数不能让前半个表达式单独命中。
             return None
-        if label := _VALUE_LABEL.search(tail):
-            # 保留只询问默认值的问法，不能忽略格式错误的赋值后仅按符号命中。
-            if not _VALUE_QUESTION.fullmatch(tail[label.end() :]):
+        if label := _ADDRESS_LABEL.search(tail) or _VALUE_LABEL.search(tail):
+            # 保留只询问该列的问法，不能忽略格式错误的赋值后仅按符号命中。
+            if not _FIELD_QUESTION.fullmatch(tail[label.end() :]):
                 return None
             value_context = True
         if not (names or addresses or defaults):
