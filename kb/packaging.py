@@ -140,23 +140,25 @@ _PRODUCT = r"产品|本体|机身|整机|设备|单品|主机|裸机|机器|本�
 # Model removal leaves the article in “can the <model> measure”. Bind the
 # object to its measuring verb in either voice, before interpreting weight.
 _MASS_OBJECT = r"(?:weight|load|mass|heavy|(?:kilo)?grams?)"
-_AGENT = r"(?:(?:it|the(?:\s+(?:device|scale|unit|board))?)\s+)?"
-_CAN = rf"\b(?:can|could|is\s+able\s+to)\s+{_AGENT}(?:accurately\s+)?"
+_AGENT = r"(?:(?:it|i|we|you|the(?:\s+(?:device|scale|unit|board))?)\s+)?"
+_CAN = rf"\b(?:can|could|may|is\s+able\s+to)\s+{_AGENT}(?:accurately\s+)?"
 _MEASURABLE = (
     r"(?:(?:is\s+)?(?:measurable|weighable)"
     r"|(?:(?:can|could|may)\s+be|is)\s+(?:accurately\s+)?(?:measured|weighed))"
 )
-_CN_MASS = r"(?:重量|质量|多重|(?:多少|几)\s*(?:重量|千?克|公斤|k?g))"
-_CN_OBJECT = r"(?:(?:物体|物品|东西|对象)的?)?"
+_CN_MASS = r"(?:重量|质量|多重|重多少|(?:多少|几)\s*(?:重量|千?克|公斤|k?g))"
+_CN_OBJECT = r"(?:(?:物体|物品|物件|东西|对象)的?)?"
+_CN_MEASURE = r"(?:(?:能够?|可以?|被)测量?|(?<!实)测量|(?<!标)称[重量]?)"
+_CN_EXTENT = r"(?:最[大小多少重轻])?(?:能够?|可以?)?(?:有|达到?)?"
 WEIGHING_CAPACITY = (
     r"(?:最大|最多)(?:能够?|可以?)?称(?:量|重)?|(?:能够?|可以?)称(?:量|重)?(?:多少|几|多重)"
-    r"|(?<!标)称[重量](?:范围|量程|能力|上限)"
-    rf"|(?:(?:能够?|可以?)测量?|(?<!实)测量|(?<!标)称[重量]?)的?{_CN_OBJECT}"
-    rf"(?:最大|最多)?{_CN_MASS}"
-    r"|(?:重量|质量)(?:测量|称量|称重)?的?(?:量程|范围|上限)|测量(?:重量|质量)的?范围"
+    r"|(?<!标)称[重量]的?(?:范围|量程|能力|[上下]限)"
+    rf"|{_CN_MEASURE}的?{_CN_OBJECT}{_CN_EXTENT}{_CN_MASS}"
+    r"|(?:重量|质量)(?:测量|称量|称重)?的?(?:量程|范围|[上下]限)|测量(?:重量|质量)的?范围"
+    r"|\b(?:weight|mass)\s+range\b"
     rf"|\b(?:weighing|{_MASS_OBJECT}\s+measurement)\s+(?:capacity|range|limit)\b"
     rf"|\bmeasurement capacity\b|{_CAN}weigh\b"
-    rf"|\b{_MASS_OBJECT}\s+(?:(?:that|which)\s+)?(?:{_MEASURABLE}|{_AGENT}{_CAN}measure)\b"
+    rf"|\b{_MASS_OBJECT}\s+(?:(?:an? (?:object|item)|that|which)\s+)?(?:{_MEASURABLE}|{_AGENT}{_CAN}measure)\b"
     rf"|\b{_MEASURABLE}\s+{_MASS_OBJECT}\b"
 )
 _WEIGHING = re.compile(WEIGHING_CAPACITY, _FLAGS)
@@ -197,7 +199,8 @@ _AXES = re.compile(
     r"长[、,，和x×* ]*宽[、,，和x×* ]*高|\blength[, x×*]+width[, x×*]+(?:and )?height\b", _FLAGS
 )
 _SKIP = re.compile(
-    r"不要|不需要|不问|不是|而非|(?<![分区识辨特差类个])别(?:给|返回)|不看|\b(?:not (?:the )?(?!including|only)|ignore)\b",
+    r"不要|不需要|不问|不是|而非|(?<![分区识辨特差类个])别(?:给|返回|列)|不看|忽略|略去"
+    r"|\b(?:not (?:the )?(?!including|only)|ignore|omit|leave out)\b",
     _FLAGS,
 )
 _CONTENTS = re.compile(r"几[只个件片颗套根]|数量|多少个|清单|内容|\b(?:count|contents?)\b", _FLAGS)

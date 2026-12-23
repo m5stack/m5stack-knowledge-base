@@ -414,6 +414,43 @@ def test_positive_lists_and_multiple_exclusions(three_products):
 
 
 @pytest.mark.parametrize(
+    "cue,group",
+    [
+        ("都不要列出来", "Unit Pond 和 Plum"),
+        ("请别列", "Unit Pond 和 Plum"),
+        ("都不列出", "Unit Pond 和 Plum"),
+        ("都不要列进去", "Unit Pond 和 Plum"),
+        ("都不要列在结果里", "Unit Pond 和 Plum"),
+        ("都不要显示在结果里", "Unit Pond 和 Plum"),
+        ("请忽略", "Unit Pond 和 Plum"),
+        ("请略去", "Unit Pond 和 Plum"),
+        ("please leave out", "Unit Pond and Plum"),
+        ("please ignore", "Unit Pond and Plum"),
+        ("please omit", "Unit Pond and Plum"),
+        ("do not include", "Unit Pond and Plum"),
+        ("do not list", "Unit Pond and Plum"),
+    ],
+)
+def test_exclusion_actions_apply_to_the_whole_group(three_products, cue, group):
+    lime = {("Lime", "32g")}
+    assert three_products(f"查 Lime 重量，{group} {cue}") == lime
+    assert three_products(f"{cue} {group}，查 Lime 重量") == lime
+    assert three_products(f"Lime weight, {cue} {group}") == lime
+    assert three_products(f"Lime 的重量是多少？{cue} {group}") == lime
+    assert not three_products(f"{cue} {group}，只看 Plum 的重量")
+
+
+def test_list_complements_do_not_exclude_positive_targets(three_products):
+    for q in (
+        "分别列出 Lime 和 Unit Pond 的重量",
+        "Lime 和 Unit Pond 不要列出毛重，查产品重量",
+        "Lime 和 Unit Pond 请忽略毛重，查产品重量",
+        "What is the weight of not only Lime but also Unit Pond?",
+    ):
+        assert three_products(q) == WEIGHTS
+
+
+@pytest.mark.parametrize(
     ("question", "value"),
     [
         ("How much flash is on the {}?", "13MB"),

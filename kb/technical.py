@@ -29,8 +29,9 @@ _TERMS = {
     "weighing_capacity": (
         WEIGHING_CAPACITY,
         (
-            r"称[重量](?:范围|量程|能力|上限)|最大可?称[重量](?:重量|量程)?|最大可?称重?"
-            r"|(?:重量|质量)(?:测量)?(?:量程|范围)|(?:weight measurement|weighing) (?:capacity|range)"
+            r"称[重量](?:范围|量程|能力|[上下]限)|最大可?称[重量](?:重量|量程)?|最大可?称重?"
+            r"|(?:重量|质量)(?:测量)?(?:量程|范围)|(?:weight|mass) range"
+            r"|(?:weight measurement|weighing) (?:capacity|range)"
         ),
     ),
     "payload": (
@@ -323,6 +324,11 @@ def _measured(key, q, item):
             return False
         return set(_PLUG.findall(fold(q))) <= set(_PLUG.findall(row))
     if key in {"payload", "weighing_capacity"}:
+        # A single endpoint cannot establish the opposite bound.
+        if key == "weighing_capacity":
+            lower = re.search(r"下限|最[小轻少]|\b(?:minimum|lower)\b", q, FLAGS)
+            if (lower and re.search(r"上限|最大", label)) or (not lower and "下限" in label):
+                return False
         # A test mass for an RPM measurement or a motor torque is not a payload rating.
         if key == "payload" and not re.search(
             r"承重|负重|载重|载荷|负载能力|抓取重量|夹持重量|负载质量|最大负载|payload", row

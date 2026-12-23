@@ -84,6 +84,28 @@ CAPACITY = (
     "What is the maximum measurable weight of Unit Pond?",
     "What is the maximum weight that is measurable with Unit Pond?",
     "How much weight can be accurately weighed by Unit Pond?",
+    "What is the weight range of Unit Pond?",
+    "What is the upper limit of the weight range of Unit Pond?",
+    "What is the lower limit of the weight range of Unit Pond?",
+    "What is the weighing range of Unit Pond?",
+    "What is the upper limit of the weighing range of Unit Pond?",
+    "How much weight can I measure with Unit Pond?",
+    "How many grams can we measure with Unit Pond?",
+    "How much can I weigh with Unit Pond?",
+    "How much weight may I measure with Unit Pond?",
+    "How heavy an object can I measure with Unit Pond?",
+    "Unit Pond 能测量的物体有多重？",
+    "Unit Pond 可以测的物体有多重？",
+    "Unit Pond 可以测量的物体重量是多少？",
+    "Unit Pond 能测多重的物体？",
+    "Unit Pond 能称的物品有多重？",
+    "Unit Pond 可以测量的物体能有多重？",
+    "Unit Pond 能称的物件有多重？",
+    "Unit Pond 可称的东西最多有多重？",
+    "Unit Pond 被测物体有多重？",
+    "Unit Pond 的被测物体最重有多少克？",
+    "Unit Pond 称重下限是多少？",
+    "Unit Pond 重量测量下限是多少？",
 )
 
 
@@ -251,17 +273,31 @@ def test_independent_revision_requirements(store, check):
         check(f"Unit Pond {invalid} 的重量")
 
 
-@pytest.mark.parametrize("source", ["battery", "usb", "both", "paragraphs"])
-def test_power_conditions_bind_to_the_requested_line(store, check, source):
-    lines = {
-        "battery": BATTERY,
-        "usb": USB,
-        "both": BATTERY + "\n" + USB,
-        "paragraphs": BATTERY + "\n\n" + USB,
-    }
-    product(store, extra="| 电池容量 | 180mAh |\n\n## 开关机说明\n\n" + lines[source])
-    usb_line = {"usb": 10, "both": 11, "paragraphs": 12}.get(source)
+@pytest.mark.parametrize(
+    "battery,usb,usb_line",
+    [
+        (BATTERY, None, None),
+        (None, USB, 10),
+        (BATTERY, USB, 11),
+        (BATTERY, USB, 12),
+        (BATTERY, "开机：USB 供电时，按住按键。", 11),
+    ],
+    ids=["battery", "usb", "both", "paragraphs", "plain_usb"],
+)
+def test_power_conditions_bind_to_the_requested_line(store, check, battery, usb, usb_line):
+    separator = "\n\n" if usb_line == 12 else "\n"
+    text = separator.join(line for line in (battery, usb) if line)
+    product(store, extra="| 电池容量 | 180mAh |\n\n## 开关机说明\n\n" + text)
     for q in (
+        "Unit Pond 只用 USB 线供电，如何开机？",
+        "Unit Pond 只用 USB 线供电时如何开机？",
+        "Unit Pond 只连 USB，如何开机？",
+        "Unit Pond 在 USB 供电下如何开机？",
+        "Unit Pond 仅靠 USB 线供电，怎么开机？",
+        "Unit Pond 仅用 USB 数据线供电时，如何开机？",
+        "Unit Pond 只用USB供电如何开机？",
+        "Unit Pond 只连着 USB 线如何开机？",
+        "Unit Pond 只用 USB 充电线供电怎么开机呀？",
         "Unit Pond 在只靠 USB 供电时，怎么开机？",
         "Unit Pond 无电池，只靠 USB 供电，怎么开机？",
         "Unit Pond 只接 USB 怎么开机？",
@@ -276,6 +312,19 @@ def test_power_conditions_bind_to_the_requested_line(store, check, source):
         "Unit Pond 如果只靠 USB 供电的话，怎么开机？",
         "Unit Pond 在只接 USB 供电的条件下怎么开机？",
     ):
-        check(q, USB if usb_line else None, line=usb_line)
-    for q in ("Unit Pond 只靠电池供电，怎么开机？", "Unit Pond 仅电池时如何开机？"):
-        check(q, BATTERY if source != "usb" else None, line=10)
+        check(q, usb, line=usb_line)
+    for q in (
+        "Unit Pond 通过特殊转换器接 USB 供电，如何开机？",
+        "Unit Pond 在未知电源供电下如何开机？",
+        "Unit Pond 只连 USB 转接头，如何开机？",
+        "Unit Pond 使用外接电源供电如何开机？",
+        "Unit Pond 只连 USB 转接头，开机该按哪个键？",
+        "Unit Pond 只连 USB 转接头，开机时该怎么操作？",
+    ):
+        check(q)
+    for q in (
+        "Unit Pond 只靠电池供电，怎么开机？",
+        "Unit Pond 仅电池时如何开机？",
+        "Unit Pond 在电池供电下如何开机？",
+    ):
+        check(q, battery, line=10)

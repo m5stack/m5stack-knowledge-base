@@ -253,3 +253,16 @@ def test_weighing_range_requires_its_own_measurement(query, mode):
     both = query("product weight and maximum weight it can measure", mode=mode, extra=cells)
     assert both["outcome"] == "found"
     assert {row["value"] for row in both["results"]} == {"41g", "0–500 g"}
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_weighing_limits_and_units_remain_distinct(query, mode):
+    for bound, direction, value in [("上限", "upper", "500 g"), ("下限", "lower", "5 g")]:
+        q = f"what is the {direction} limit of the weight range?"
+        cells = [("称量上限", "500 g"), ("称量下限", "5 g")]
+        answer = query(q, mode=mode, extra=cells)
+        assert answer["outcome"] == "found"
+        assert [(r["attribute"], r["value"]) for r in answer["results"]] == [("称量" + bound, value)]
+        assert not query(q, mode=mode, extra=[("Weight range", "7 kg·cm")])["results"]
+        result = query(q, mode=mode, extra=[("Weight range", "0–500 g")])
+        assert [r["value"] for r in result["results"]] == ["0–500 g"]
