@@ -56,6 +56,7 @@ class Controls:
 # Parse qualifiers before removing filler words. A requested supply, key,
 # location or duration is a requirement on the individual printed action.
 _NO_USB = r"(?:[不未](?:连接|使用|接入|接|插)|没有|无|断开|拔掉)\s*usb(?:\s*线)?"
+_SUPPLY = r"(?:(?:只|仅)?(?:依?靠|使用|用|通过)|只有|仅|在)?\s*"
 _BUTTON = re.compile(r"\bbutton\s+([a-z]\d?)\b", re.ASCII)
 _NUMBER = {
     word: str(i)
@@ -85,10 +86,11 @@ _CONTROL_TARGET = re.compile(
 _DETAILS = {
     name: (re.compile(query, re.ASCII), re.compile(source, re.ASCII))
     for name, query, source in (
-        ("unplugged", _NO_USB + r"(?:外部)?(?:供电)?(?:时)?|\bwithout usb\b", _NO_USB),
+        ("unplugged", _NO_USB + r"\s*(?:外部)?(?:供电)?(?:时)?|\bwithout usb\b", _NO_USB),
         (
             "usb",
             (
+                rf"{_SUPPLY}usb\s*供电时?|"
                 r"(?:连着|连接|插着?|接|用)\s*usb\s*(?:线)?(?:供电)?时?|"
                 r"\b(?:if|when|while) usb is plugged in\b|"
                 r"\b(?:(?:while|when)(?: it is)? )?(?:connected to|powered by|plugged into) usb(?: power)?\b"
@@ -100,7 +102,7 @@ _DETAILS = {
         (
             "battery",
             (
-                r"(?:只靠|只用|仅用|仅|只有|在)?电池供电时?|"
+                rf"{_SUPPLY}电池供电时?|"
                 r"\b(?:(?:while|when) (?:running )?)?on battery(?: alone| only)?\b"
             ),
             r"(?<![无没])(?<!没有)(?<!断开)电池供电|\bon battery\b",

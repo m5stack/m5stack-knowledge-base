@@ -15,6 +15,7 @@ from functools import cached_property
 from itertools import chain
 
 from . import identity
+from .query_syntax import EQUALITY
 
 _FIELDS = {
     "asset_id",
@@ -527,7 +528,9 @@ def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
 
 
 _ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ")
-_JOINERS = {"和", "与", "及", "或", "、", "，", ",", "&", "and", "or"}
+_LIST_JOINERS = {"和", "与", "及", "以及", "或", "、", "&", "and", "or"}
+_JOINERS = _LIST_JOINERS | {"，", ","}
+_MODEL_JOINERS = _LIST_JOINERS | {"and the", "or the", "as well as", "as well as the"}
 _BRAND = re.compile(r"(?<![a-z0-9_.+/-])m5stack(?![a-z0-9_.+/-])", re.IGNORECASE | re.ASCII)
 
 
@@ -577,13 +580,13 @@ _ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|
 _MODEL_CUE = re.compile(
     rf"\bnot only\b|(?P<deny>{_NEGATIVE_REQUEST}|{_EXCLUDE}|除了|不含|不包括|不包含|不是|而非"
     r"|\b(?:(?:do not|don['’]t|not)(?: (?:return|include|show|give|list)(?: me)?)?"
-    r"|except(?: for)?|without|exclud(?:e|ing)|omit(?:ting)?)\b(?:\s+the\b)?)"
+    r"|except(?: for)?|without|exclud(?:e|ing)|omit(?:ting)?)\b(?:\s+both\b)?(?:\s+the\b)?)"
     r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
     re.ASCII,
 )
 # 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
 _MODEL_POSTFIX = re.compile(
-    rf"\s*(?:的\s*)?(?:{_NEGATIVE_REQUEST}|{_EXCLUDE}|除外|\b(?:excluded|omitted)\b)"
+    rf"\s*(?:的\s*)?(?:[都均]\s*)?(?:{_NEGATIVE_REQUEST}|{_EXCLUDE}|除外|\b(?:excluded|omitted)\b)"
     r"\s*(?=$|[，,；;。.!?！？])",
     re.ASCII,
 )
@@ -595,13 +598,20 @@ def _positive_targets(assets, q):
     if not (_MODEL_CUE.search(text) or _MODEL_POSTFIX.search(text)):
         return assets, q
     labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
+    # 先合并由明确并列词连接的目标，前置和后置限定都作用于整组。逗号还可分隔请求。
     spans = _model_spans(text, labels)
-    denied, selected, mentions = set(), set(), []
+    groups = []
+    for start, end, label in spans:
+        owners = labels[label]
+        if groups and text[groups[-1][1] : start].strip() in _MODEL_JOINERS:
+            start, _, earlier = groups.pop()
+            owners = earlier | owners
+        groups.append((start, end, owners))
+    denied, selected, included = set(), set(), set()
     previous = 0
     markers = []
     action = None
-    has_positive = False
-    for start, end, label in spans:
+    for start, end, owners in groups:
         gap = text[previous:start].strip()
         cues = list(_MODEL_CUE.finditer(gap))
         if cues and cues[-1].end() == len(gap):
@@ -611,28 +621,28 @@ def _positive_targets(assets, q):
             offset = previous + text[previous:start].index(gap)
             markers.append((offset + cues[-1].start(), offset + cues[-1].end(), ""))
         # 前置的“排除 A，B 的重量”在逗号处换目标，后置的“B 重量，排除 A，C”继续列举。
-        elif gap not in _JOINERS or (action == "deny" and not has_positive and gap in {"，", ","}):
+        elif gap not in _JOINERS or (action == "deny" and not included and gap in {"，", ","}):
             action = None
         previous = end
         if postfix := _MODEL_POSTFIX.match(text, end):
             action = "deny"
             previous = postfix.end()
             markers.append((*postfix.span(), ""))
-        owners = labels[label]
         if action == "deny":
             denied.update(owners)
-        elif action == "only":
-            selected.update(owners)
-        has_positive |= action != "deny"
-        mentions.append((start, end, owners, action))
+        else:
+            included.update(owners)
+            if action == "only":
+                selected.update(owners)
         if postfix:
             action = None
     if not denied and not selected:
         return assets, q
-    positive = selected or {n for _, _, names, act in mentions if act != "deny" for n in names}
+    positive = selected or included
     if not positive or positive & denied:
         return [], None
-    removed = [(s, e, "") for s, e, names, _ in mentions if names.isdisjoint(positive)]
+    # “A 和 B，只看 B”需要在先前的并列组内逐个移除未选中的型号。
+    removed = [(s, e, "") for s, e, label in spans if labels[label].isdisjoint(positive)]
     # 仅移除作用于型号的限定词；例如“不要毛重”仍须保留给规格解析。
     raw = " ".join(unicodedata.normalize("NFC", q).split())
     if len(raw) != len(text):
@@ -650,7 +660,7 @@ def bind_text_scope(assets, q, filters):
     if q is None:
         return [], None
     raw = " ".join(unicodedata.normalize("NFC", q).split())
-    if not _TYPED_VERSION.search(raw):
+    if not (_TYPED_VERSION.search(raw) or _HARDWARE_CONDITION.search(raw)):
         return assets, q
     targets, text, spans = _mentions(text_records(assets), raw)
     if len(text) != len(raw):
@@ -666,6 +676,13 @@ def bind_text_scope(assets, q, filters):
             return [], q
         versions[key] = value
         removed.append((*match.span(), ""))
+    # 无法解析的硬件版次比较不能退化成无版本查询。完整型号及已绑定的其他版本除外。
+    # 用原始位置核对标签，避免后置的「2.0 资料」抢走前一条未识别的硬件限制。
+    if any(
+        not any(start <= cue.start() < end for start, end, _ in spans + removed)
+        for cue in _HARDWARE_CONDITION.finditer(text)
+    ):
+        return [], q
     if not versions:
         return assets, q
     # 先前能识别的产品不可因筛选版本而消失并把问题转交另一个产品。
@@ -1187,7 +1204,12 @@ _VERSION_KIND = r"硬件|hardware|hw|资料|文档|图纸|document|release"
 _VERSION_TITLE = r"版[次本]|version|rev(?:ision|\.)?"
 _VERSION_ASSIGN = (
     r"\s*(?:号|number|no\.?)?\s*"
-    r"(?:(?:应(?:该)?|必须)?(?:为|是|等于)|is|(?:should|must) be|equals?)?\s*[:：=＝?？]?\s*"
+    rf"(?:{EQUALITY})?\s*[:：=＝?？]?\s*"
+)
+_HARDWARE_CONDITION = re.compile(
+    rf"(?:硬件\s*版[次本]?|\b(?:hardware|hw)\s*(?:{_VERSION_TITLE})|\brev(?:ision)?\b)"
+    r"[^,，;；。!?！？\d]*\d",
+    re.IGNORECASE | re.ASCII,
 )
 _TYPED_VERSION = re.compile(
     rf"(?:(?P<kind>{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)?"

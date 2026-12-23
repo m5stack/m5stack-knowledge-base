@@ -179,3 +179,19 @@ def test_explicit_conditions_can_never_fall_back_to_unqualified_hits(db, q, supp
 )
 def test_an_unrelated_delay_condition_or_port_does_not_count(db, q, paragraph):
     assert not answer(db, paragraph, q)
+
+
+@pytest.mark.parametrize("supply", ["只靠 USB 供电", "仅用 USB 供电", "USB 供电时", "只使用USB供电"])
+def test_usb_startup_requires_usb_in_the_startup_instruction(db, supply):
+    q = f"Unit Pond {supply}，怎么开机？"
+    battery = "开机：仅电池供电时，按下按键。"
+    usb = "开机：仅 USB 供电时，按下蓝色按键。"
+    for source, wanted in [(battery, False), (usb, True)]:
+        page = local.add(db, "## 开关机说明\n\n" + source, model="Unit Pond")
+        result = local.ask(db, [page], q)
+        if wanted:
+            assert [r["snippet"] for r in result["results"]] == [usb]
+        else:
+            assert result["outcome"] == "insufficient_evidence" and not result["results"]
+            rows = local.ask(db, [page], "Unit Pond 只靠电池供电，怎么开机？")["results"]
+            assert [r["snippet"] for r in rows] == [battery]

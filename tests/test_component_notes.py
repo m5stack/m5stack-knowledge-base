@@ -327,3 +327,45 @@ def test_decimal_table_cells_match_hex_queries(notes):
 @pytest.mark.parametrize("condition", ["= 1.0", "= unknown", "默认值为 1+foo", "default 0x01/unknown"])
 def test_incomplete_assignments_do_not_match_a_numeric_prefix(notes, condition):
     assert notes("Probe7 普通模式 TD_COUNT " + condition)["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("address", "default"),
+    [
+        ("地址必须是", "默认值应为"),
+        ("地址应为", "默认值应为"),
+        ("地址需等于", "默认值应当为"),
+        ("address should equal", "default value is"),
+        ("address must equal", "reset value should equal"),
+    ],
+)
+def test_explicit_address_and_default_bind_independently(notes, address, default):
+    q = f"Probe7 普通模式 TD_COUNT {address} {{}} {default} {{}}"
+    for location in ("2", "0x02"):
+        result = notes(q.format(location, "1"), retrieval="local")
+        assert result["outcome"] == "found"
+        assert [r["citation"]["line_start"] for r in result["results"]] == [8]
+    for location, value in [("1", "1"), ("0x01", "1"), ("2", "2")]:
+        assert notes(q.format(location, value), retrieval="local")["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "地址大约是 1 默认值应为 1",
+        "address other than 1 default value is 1",
+        "地址 2.0 默认值应为 1",
+        "地址必须是 0xZZ 默认值应为 1",
+        "地址 2+，默认值应为 1",
+        "地址 2+0 默认值应为 1",
+        "地址 2，默认值应为 1+",
+        "地址 2，默认值应为 1/",
+        "地址 2，默认值应为 1 / ?",
+        "地址 2，默认值应为 1+0",
+        "默认值应为 1+0",
+    ],
+)
+def test_unparsed_numeric_constraints_never_leave_a_partial_match(notes, condition):
+    q = "Probe7 普通模式 TD_COUNT，"
+    assert notes(q + condition, retrieval="local")["outcome"] == "not_found"
+    assert notes(q + "地址 2，默认值应为 1", retrieval="local")["outcome"] == "found"
