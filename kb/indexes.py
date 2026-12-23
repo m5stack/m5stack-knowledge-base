@@ -59,7 +59,7 @@ def validate(idx, rows, parser, *, complete_pages=False, exact=True):
         )
     versions = dict(idx.execute("SELECT asset_id,parser FROM extracted" + scope, params))
     check(versions == dict.fromkeys(rows, parser), 409, "Index does not cover all ready revisions")
-    pages = pdf_index.validated_count(idx, complete=complete_pages)
+    pages = pdf_index.validated_count(idx, complete=complete_pages, asset_ids=None if exact else rows)
     check(pages is not None, 409, "Invalid PDF page index")
     if not exact or parser not in {"local-1", "local-2", "local-3"}:
         check(

@@ -109,15 +109,15 @@ def matches(db, sid, entries):
     return all(row is not None and tuple(row) == entry for row, entry in zip_longest(rows, entries))
 
 
-def validated_count(db, *, complete=False):
+def validated_count(db, *, complete=False, asset_ids=None):
     """Return None on damage, or the number of validated pages including history."""
     try:
-        return _validate(db, complete)
+        return _validate(db, complete, asset_ids)
     except (sqlite3.DatabaseError, ValueError, TypeError, OverflowError):
         return None
 
 
-def _validate(db, complete):
+def _validate(db, complete, asset_ids):
     if not present(db):
         _check(not complete)
         return 0
@@ -128,10 +128,14 @@ def _validate(db, complete):
         ).fetchone()[0]
         == 2
     )
+    # 在线校验与正文共用就绪修订范围，封存包仍全量核对孤立页和页边界。
+    scope = "" if asset_ids is None else " AND asset_id IN (SELECT value FROM json_each(?))"
+    params = () if asset_ids is None else (json.dumps(list(asset_ids)),)
     _check(
         not db.execute(
-            """SELECT 1 FROM pdf_page_index p LEFT JOIN extracted e USING(asset_id)
-               WHERE e.asset_id IS NULL LIMIT 1"""
+            f"""SELECT 1 FROM pdf_page_index p LEFT JOIN extracted e USING(asset_id)
+               WHERE e.asset_id IS NULL{scope} LIMIT 1""",
+            params,
         ).fetchone()
     )
     where = "EXISTS(SELECT 1 FROM pdf_page_index p WHERE p.asset_id=e.asset_id)"
@@ -139,7 +143,7 @@ def _validate(db, complete):
         where += " OR e.page_starts <> '[]'"
     total = 0
     for sid, parser, text, starts in db.execute(
-        "SELECT asset_id,parser,text,page_starts FROM extracted e WHERE " + where
+        f"SELECT asset_id,parser,text,page_starts FROM extracted e WHERE ({where}){scope}", params
     ):
         _check(matches(db, sid, positions(sid, parser, text, starts)))
         total += len(json.loads(starts))
