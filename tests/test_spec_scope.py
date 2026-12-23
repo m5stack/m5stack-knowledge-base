@@ -95,6 +95,8 @@ def test_explicit_hardware_version_connectors(specs):
     for label in (
         "硬件版本为 ",
         "硬件版本是 ",
+        "硬件版本应为 ",
+        "硬件版本号应为 ",
         "硬件版本=",
         "硬件版本：",
         "硬件版本等于 ",
