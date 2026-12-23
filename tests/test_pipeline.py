@@ -183,12 +183,26 @@ def test_uploaded_pdf_uses_physical_pages_without_media(store, client, key):
             .json()
         )
 
-    for q in ("Kale PDF 第2页的原文", "Page 2 of Manual.pdf"):
+    for q in (
+        "Kale PDF 第2页的原文",
+        "Page 2 of Manual.pdf",
+        "Manual.pdf 第2页是否包含 beta",
+        "Manual.pdf 第2页是否包含 “beta”",
+        "Manual.pdf 第2页是否提到 beta middle？",
+    ):
         result = search(q)
         assert result["outcome"] == "found"
         (hit,) = result["results"]
         assert hit["citation"]["page"] == 2 and "beta middle" in hit["snippet"]
-    for q in ("Kale PDF 第20页的 alpha", "Kale PDF 第2页是否包含 alpha", "Page 1 of Missing.pdf"):
+    for q in (
+        "Kale PDF 第20页的 alpha",
+        "Kale PDF 第2页是否包含 alpha",
+        "Page 1 of Missing.pdf",
+        "Manual.pdf 第2页是否包含 delta",
+        "Manual.pdf 第2页是否包含 bet",
+        "Manual.pdf 第2页是否包含 beta 和 gamma",
+        "Manual.pdf 第2页 K999 是否包含 beta",
+    ):
         result = search(q)
         assert result["outcome"] == "insufficient_evidence" and not result["results"]
 

@@ -59,7 +59,8 @@ _PACKET = re.compile(
 )
 _AT_FORM = re.compile(r"(?<![a-z0-9_])at\+[a-z0-9_]+=(?:\?|[+-]?\d+(?:,\d+)*(?![a-z0-9_,.]))", _FLAGS)
 _LITERAL_REQUEST = re.compile(
-    r"(?<=页)\s*[里上中]?\s*有|(?:提及|提到|包含|写有|能找到|有没有)(?:了|过)?|\b(?:mentions?|contains?|includes?)\b",
+    r"(?<=页)\s*[里上中]?\s*有|(?:是否\s*)?(?:提及|提到|包含|写有|能找到|有没有)(?:了|过)?|"
+    r"\b(?:mentions?|contains?|includes?)\b",
     _FLAGS,
 )
 _JOIN = re.compile(r"(?<!校验)(?<!饱)和|与|以及|、|\band\b", _FLAGS)
