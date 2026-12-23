@@ -144,7 +144,7 @@ _CLAUSE = re.compile(
 _INTEGER = re.compile(r"(?<![\w.+-])[+-]?(?:0x[0-9a-f]{1,8}|\d{1,10})(?!\w|\.\w)", re.ASCII)
 _RADIX = re.compile(r"\s*\(\s*(十六进制|十进制|hex(?:adecimal)?|decimal)\s*\)")
 _CONFIRMATION = re.compile(
-    r"(?<=[0-9a-f)])(?:\s*,)?\s*(?:是?(?:对|正确|没错)的?[吗么吧]|对不对|是?[吗呢吧]"
+    r"(?<=[0-9a-f)])(?:\s*,)?\s*(?:请问\s*,?\s*)?(?:是?(?:对|正确|没错)的?[吗么吧]|对不对|是?[吗呢吧]"
     r"|\b(?:is (?:that|this) )?(?:right|correct))\s*[?。!.]*$",
     re.ASCII,
 )

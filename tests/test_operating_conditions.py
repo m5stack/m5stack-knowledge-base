@@ -200,3 +200,22 @@ def test_usb_startup_requires_usb_in_the_startup_instruction(db, supply):
             assert result["outcome"] == "insufficient_evidence" and not result["results"]
             rows = local.ask(db, [page], "Unit Pond 只靠电池供电，怎么开机？")["results"]
             assert [r["snippet"] for r in rows] == [battery]
+
+
+@pytest.mark.parametrize(
+    "condition,required,forbidden",
+    [
+        ("插上 USB 线", {"usb"}, set()),
+        ("仅由 USB 供电", {"usb"}, {"battery"}),
+        ("只接 USB", {"usb"}, {"battery"}),
+        ("没电池，接上 USB", {"usb"}, {"battery"}),
+        ("只靠电池", {"battery"}, {"usb"}),
+        ("电池和 USB 同时供电", {"battery", "usb"}, set()),
+        ("不接 USB", set(), {"usb"}),
+    ],
+)
+def test_power_polarity_survives_filler_removal(condition, required, forbidden):
+    request = operating.for_device(f"{condition}怎么开机？")
+    assert request and request.actions == {"on"}
+    assert request.supply.required == required
+    assert request.supply.forbidden == forbidden

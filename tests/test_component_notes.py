@@ -472,3 +472,28 @@ def test_register_confirmations_require_complete_matching_integers(notes, mode):
     ):
         answer = lookup(condition)
         assert answer["outcome"] == "not_found" and not answer["results"], condition
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_polite_register_confirmations(notes, mode):
+    for ending in ("请问对吗？", "请问是正确的吗？", "请问对不对？", "请问，没错吧？"):
+        for address, value in (
+            ("2", "1"),
+            ("0x02", "1（十进制）"),
+            ("3", "1"),
+            ("2", "2"),
+            ("2+", "1"),
+            ("2", "1/"),
+            ("2", "1+0"),
+            ("2", "1（十六进制）"),
+        ):
+            q = f"Probe7 普通模式 TD_COUNT，地址 {address}，默认值为 {value}，{ending}"
+            result = notes(q, mode=mode, retrieval="local")
+            valid = (address, value) in {("2", "1"), ("0x02", "1（十进制）")}
+            if valid and mode == "search":
+                assert result["outcome"] == "found" and result["total"] == 1, q
+                (row,) = result["results"]
+                assert row["citation"]["line_start"] == row["citation"]["line_end"] == 8
+                assert row["snippet"] == SAMPLE.splitlines()[7]
+            else:
+                assert result["outcome"] == "not_found" and not result["results"], q

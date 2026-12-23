@@ -530,7 +530,7 @@ def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
 _ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ")
 _LIST_JOINERS = {"和", "与", "及", "以及", "或", "、", "&", "and", "or"}
 _JOINERS = _LIST_JOINERS | {"，", ","}
-_MODEL_JOINERS = _LIST_JOINERS | {"and the", "or the", "as well as", "as well as the"}
+_MODEL_JOINERS = _LIST_JOINERS | {"as well as", ", and", "，and"}
 _BRAND = re.compile(r"(?<![a-z0-9_.+/-])m5stack(?![a-z0-9_.+/-])", re.IGNORECASE | re.ASCII)
 
 
@@ -571,41 +571,67 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
     return _mentions(assets, q)[0]
 
 
-_RESULT_LOCATION = r"在(?:查询|搜索)?结果[里中]"
-_NEGATIVE_REQUEST = (
-    r"(?:不要|不需要|不必|不用|不(?=返回|显示|列|提供)|请勿|(?<![分区识辨特差类个])别)\s*(?:再\s*)?(?:给我|给|我)?\s*"
-    rf"(?:(?:{_RESULT_LOCATION})?(?:看|查询?|返回|提供|显示|列|包括|包含)"
-    rf"(?:出(?:来)?|进去)?(?:一下|给我)?(?:{_RESULT_LOCATION})?)?"
+# Bind operators only at the edge of a complete model group. Token roles
+# separate polarity from listing verbs and optional politeness/quantifiers.
+# In particular, "分别" and "区别" do not contain a negative command.
+_MODEL_OPERATOR = re.compile(
+    r"(?P<positive>而是|但要|\b(?:not only|but(?: also)?)\b)"
+    r"|(?P<only>只要|仅要|只看|只查|仅限|\bonly\b)"
+    r"|(?P<except>除了)"
+    r"|(?P<exclude>排除掉?|除去|去掉|去除|剔除掉?|忽略|略去|跳过|略过|避开|移除|删掉|删除|除外|而非"
+    r"|\b(?:skip|ignore|omit|leave (?:out|off)|drop|remove|exclude|except(?: for)?|without"
+    r"|excluding|omitting|skipping|skipped|ignored|omitted|left (?:out|off)|dropped|removed|excluded)\b)"
+    r"|(?P<negative>不要|不需要|不必|不用|不是|不|请勿|(?<![分区识辨特差类个])别|\b(?:do not|don['’]t|not)\b)",
+    re.ASCII,
 )
-_EXCLUDE = r"(?:排除掉?|除去|去掉|去除|剔除掉?|忽略|略去)"
-_EN_EXCLUDE = r"(?:exclude|omit|ignore|leave out)"
-_EN_NEGATIVE = r"(?:do not|don['’]t|not) (?:return|include|show|give|list)(?: me)?"
-# 礼貌词和范围副词可以换序，是否否定仍取决于其后的动作和分句边界。
-_MODEL_ADVERBS = r"(?:(?:请|也|都|均|全部|一起)\s*)*"
-_MODEL_DENIAL = rf"{_MODEL_ADVERBS}(?:{_NEGATIVE_REQUEST}|{_EXCLUDE})"
+_MODEL_WORD = re.compile(
+    _MODEL_OPERATOR.pattern + r"|(?P<list>看|查询?|返回|提供|显示|列|包括|包含|含|给我?"
+    r"|\b(?:return|show|list|include|give|returned|shown|included|listed)\b)"
+    r"|(?P<modifier>请|也|都|均|全部|一起|再|一下|出来?|进去|在(?:查询|搜索)?结果[里中]"
+    r"|\b(?:please|also|both|all|together|the|me|should|must|shall|be)\b)",
+    re.ASCII,
+)
 _ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|请|查|看)|也要)")
-_MODEL_CUE = re.compile(
-    rf"\b(?:please )?not only\b|(?P<deny>{_MODEL_DENIAL}|除了|不含|不包括|不包含|不是|而非"
-    rf"|\b(?:please\s+)?(?:{_EN_NEGATIVE}|{_EN_EXCLUDE}|do not|don['’]t|not"
-    r"|except(?: for)?|without|excluding|omitting)\b(?:\s+both\b)?(?:\s+the\b)?)"
-    r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
-    re.ASCII,
-)
-# 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
-_MODEL_POSTFIX = re.compile(
-    rf"\s*(?:的\s*)?(?:{_MODEL_DENIAL}|{_MODEL_ADVERBS}(?:除外|不)"
-    r"|\b(?:(?:should|must|shall)\s+)?(?:be\s+)?(?:excluded|omitted|ignored|left out)\b"
-    r"|\b(?:(?:should|must|shall)\s+)?not\s+be\s+(?:returned|shown|included|listed)\b"
-    rf"|\b(?:please\s+)?(?:{_EN_NEGATIVE}|{_EN_EXCLUDE})\b)"
-    r"\s*(?=$|[，,；;。.!?！？])",
-    re.ASCII,
-)
+_CLAUSE_END = re.compile(r"[，,；;。.!?！？]")
+
+
+def _model_operator(gap, *, postfix=False):
+    """A prefix ends at the next name. A postfix must fill the remaining clause."""
+    if postfix and (boundary := _CLAUSE_END.search(gap)):
+        gap = gap[: boundary.start()]
+    tokens = []
+    end = 0
+    for word in _MODEL_WORD.finditer(gap):
+        if gap[end : word.start()].strip():
+            tokens.clear()
+        tokens.append(word)
+        end = word.end()
+    if not tokens or gap[end:].strip():
+        return
+    start = tokens[0].start()
+    if postfix:
+        if gap[:start].strip() not in {"", "的"}:
+            return
+        start = 0
+    # A listing verb has no polarity of its own. "Do not include" and
+    # "do not skip" differ in the polarity of the action being negated.
+    roles = [m.lastgroup for m in tokens if m.lastgroup not in {"modifier", "list"}]
+    if not roles:
+        return
+    role = roles[-1]
+    if role in {"exclude", "except"} and "negative" in roles:
+        role = "positive"
+    if role in {"exclude", "negative"}:
+        role = "deny"
+    if postfix and role != "deny":
+        return
+    return start, end, role
 
 
 def _positive_targets(assets, q):
     """先按最长完整型号划分作用域，避免被排除的型号参与覆盖度、限额或排序。"""
     text = _query_text(q)
-    if not (_MODEL_CUE.search(text) or _MODEL_POSTFIX.search(text)):
+    if not _MODEL_OPERATOR.search(text):
         return assets, q
     labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
     # 先合并由明确并列词连接的目标，前置和后置限定都作用于整组。逗号还可分隔请求。
@@ -613,7 +639,7 @@ def _positive_targets(assets, q):
     groups = []
     for start, end, label in spans:
         owners = labels[label]
-        if groups and text[groups[-1][1] : start].strip() in _MODEL_JOINERS:
+        if groups and text[groups[-1][1] : start].strip().removesuffix(" the") in _MODEL_JOINERS:
             start, _, earlier = groups.pop()
             owners = earlier | owners
         groups.append((start, end, owners))
@@ -621,23 +647,29 @@ def _positive_targets(assets, q):
     previous = 0
     markers = []
     action = None
-    for start, end, owners in groups:
-        gap = text[previous:start].strip()
-        cues = list(_MODEL_CUE.finditer(gap))
-        if cues and cues[-1].end() == len(gap):
-            action = cues[-1].lastgroup
-            if cues[-1][0] == "除了" and _ALSO.match(text, end):
-                action = None
-            offset = previous + text[previous:start].index(gap)
-            markers.append((offset + cues[-1].start(), offset + cues[-1].end(), ""))
+    for i, (start, end, owners) in enumerate(groups):
+        gap = text[previous:start]
+        if prefix := _model_operator(gap):
+            lo, hi, action = prefix
+            if action == "except":
+                action = None if _ALSO.match(text, end) else "deny"
+            markers.append((previous + lo, previous + hi, ""))
         # 前置的“排除 A，B 的重量”在逗号处换目标，后置的“B 重量，排除 A，C”继续列举。
-        elif gap not in _JOINERS or (action == "deny" and not included and gap in {"，", ","}):
+        elif gap.strip() not in _JOINERS or (
+            action == "deny" and not included and gap.strip() in {"，", ","}
+        ):
             action = None
         previous = end
-        if postfix := _MODEL_POSTFIX.match(text, end):
+        after = text[end : groups[i + 1][0]] if i + 1 < len(groups) else text[end:]
+        # Without a clause boundary the next model owns the intervening
+        # operator ("Lime excluding Plum"), not the model on its left.
+        postfix = None
+        if i + 1 == len(groups) or _CLAUSE_END.search(after):
+            postfix = _model_operator(after, postfix=True)
+        if postfix:
             action = "deny"
-            previous = postfix.end()
-            markers.append((*postfix.span(), ""))
+            previous = end + postfix[1]
+            markers.append((end, previous, ""))
         if action == "deny":
             denied.update(owners)
         else:
@@ -652,7 +684,16 @@ def _positive_targets(assets, q):
     if not positive or positive & denied:
         return [], None
     # “A 和 B，只看 B”需要在先前的并列组内逐个移除未选中的型号。
-    removed = [(s, e, "") for s, e, label in spans if labels[label].isdisjoint(positive)]
+    removed = []
+    for start, end, owners in groups:
+        if owners.isdisjoint(positive):
+            removed.append((start, end, ""))
+        elif owners - positive:
+            removed.extend(
+                (s, e, "")
+                for s, e, label in spans
+                if start <= s < end and labels[label].isdisjoint(positive)
+            )
     # 仅移除作用于型号的限定词；例如“不要毛重”仍须保留给规格解析。
     raw = " ".join(unicodedata.normalize("NFC", q).split())
     if len(raw) != len(text):

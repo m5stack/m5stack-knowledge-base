@@ -43,26 +43,111 @@ _QUALIFIER = re.compile(
 _DEVICE = re.compile(r"\b([\w.+-]+)(?:\s+(?:board|device)\b|\s*设备)", re.ASCII)
 
 
+# Strip negative mentions before looking for positive evidence. Merely naming
+# a port is not a power condition, but an extra battery requirement (even
+# without the word 供电) contradicts a USB-only request.
+_USB = r"usb\b(?:\s*(?:数据|连接|电源|供电|充电)?线)?"
+_CONNECTION = r"(?:依?靠|使用|用|由|通过|连[着接上]?|插[着上入]?|接[上入]?)"
+_ABSENT = {
+    "usb": rf"(?:[不未]{_CONNECTION}|没有|无|断开|拔掉)\s*{_USB}(?:\s*外部)?(?:\s*供电)?|\bwithout usb\b",
+    "battery": (
+        rf"(?:[不未](?:安装|装|{_CONNECTION})|无|没有?|断开|取出|不需要|无需)\s*电池(?:供电)?"
+        r"|\bwithout (?:a )?battery\b"
+    ),
+}
+_POWERED = {
+    "usb": re.compile(rf"{_USB}\s*供电|\b(?:powered by usb|usb power)\b", re.ASCII),
+    "battery": re.compile(r"电池\s*供电|\b(?:on battery|powered by (?:a )?battery)\b", re.ASCII),
+}
+_SHARED_POWER = re.compile(
+    rf"(?:电池\s*(?:和|与|及|或)\s*{_USB}|{_USB}\s*(?:和|与|及|或)\s*电池)\s*(?:同时)?供电",
+    re.ASCII,
+)
+_CONNECTED = re.compile(rf"(?:连接?|接[上入]?|插[着上入]?)\s*{_USB}\s*时", re.ASCII)
+_SOURCES = {
+    "usb": re.compile(r"\busb\b", re.ASCII),
+    "battery": re.compile(r"电池|\bbattery\b", re.ASCII),
+}
+_WHEN = r"(?:(?:如果|假如|若|当)\s*)?(?:在\s*)?"
+_DURING = r"(?:\s*(?:时(?:候)?|后|的?(?:情况|条件|前提)下|下|的话))?"
+# Parse polarity, exclusivity and the source independently before filler
+# removal. A second qualifier must agree with the first one.
+_SUPPLY = re.compile(
+    rf"{_WHEN}(?:(?P<no_usb>{_ABSENT['usb']})|(?P<no_battery>{_ABSENT['battery']})|"
+    rf"(?P<only>[只仅]有?|单[独单]?)?\s*(?:同时)?(?:{_CONNECTION})?\s*"
+    rf"(?P<source>{_USB}|电池)\s*(?:(?:同时)?供电)?){_DURING}"
+    r"|\b(?:(?:if|while|when) (?:it is )?)?(?:running )?"
+    r"(?:connected to|powered by|plugged into|using|with|on|via) "
+    r"(?P<exclusive>only )?(?P<en>usb|battery)(?: power)?(?P<alone> alone| only)?\b"
+    r"|\b(?P<plugged>(?:if|when|while) usb is plugged in)\b",
+    re.ASCII,
+)
+
+
+@dataclass(frozen=True)
+class Supply:
+    required: frozenset[str] = frozenset()
+    forbidden: frozenset[str] = frozenset()
+
+    def __bool__(self):
+        return bool(self.required or self.forbidden)
+
+    def supported(self, body):
+        absent = set()
+        for name, pattern in _ABSENT.items():
+            body, count = re.subn(pattern, " ", body, flags=re.ASCII)
+            if count:
+                absent.add(name)
+        mentioned = {name for name, pattern in _SOURCES.items() if pattern.search(body)}
+        if self.forbidden & mentioned or self.required & absent:
+            return False
+        powered = {name for name, pattern in _POWERED.items() if pattern.search(body)}
+        if len(mentioned) > 1:
+            # A combined condition is not evidence for either supply alone.
+            shared = _SHARED_POWER.search(body)
+            if shared and "或" in shared[0]:
+                if len(self.required) != 1:
+                    return False
+            elif self.required != mentioned:
+                return False
+            if shared:
+                powered = mentioned
+        # A standalone power instruction can establish single-source use.
+        # A connection alone cannot prove operation without a second supply.
+        if self.forbidden - absent and not (self.required and self.required <= powered):
+            return False
+        return self.required <= powered or (self.required == {"usb"} and bool(_CONNECTED.search(body)))
+
+
+def _supplies(text):
+    required, forbidden = set(), set()
+
+    def consume(match):
+        if match["no_usb"] or match["no_battery"]:
+            forbidden.add("usb" if match["no_usb"] else "battery")
+        else:
+            label = match["source"] or match["en"] or "usb"
+            name = "usb" if label.startswith("usb") else "battery"
+            required.add(name)
+            if match["only"] or match["exclusive"] or match["alone"]:
+                forbidden.update(_SOURCES.keys() - {name})
+        return " "
+
+    rest = _SUPPLY.sub(consume, text)
+    return rest, Supply(frozenset(required), frozenset(forbidden))
+
+
 @dataclass(frozen=True)
 class Controls:
     actions: frozenset[str] = frozenset()
     details: frozenset[str] = frozenset()
     seconds: tuple[str, str] | None = None
+    supply: Supply = Supply()
 
     def __bool__(self):
         return bool(self.actions)
 
 
-# Parse qualifiers before removing filler words. A requested supply, key,
-# location or duration is a requirement on the individual printed action.
-_USB = r"usb(?:\s*(?:数据|连接|电源|供电|充电)?线)?"
-_CONNECTION = r"(?:依?靠|使用|用|通过|连[着接]?|插着?|接入?)"
-_NO_USB = rf"(?:[不未]{_CONNECTION}|没有|无|断开|拔掉)\s*{_USB}"
-_WHEN = r"(?:(?:如果|假如|若|当)\s*)?(?:在\s*)?"
-_DURING = r"(?:\s*(?:时(?:候)?|的?(?:情况|条件|前提)下|下|的话))?"
-_SUPPLY = rf"(?:只(?:有)?|仅)?\s*(?:{_CONNECTION})?\s*"
-_NO_BATTERY = r"(?:未安装|未装|不装|无|没有?|未接|不接)\s*电池(?:供电)?"
-_USB_POWER = rf"{_USB}\s*供电"
 _SUPPLY_HINT = re.compile(
     r"供电|电池|电源(?!键|按键|按钮|开关)|适配器|\b(?:usb|battery|powered by)\b", re.ASCII
 )
@@ -100,28 +185,7 @@ _CONTROL_TARGET = re.compile(
 _DETAILS = {
     name: (re.compile(query, re.ASCII), re.compile(source, re.ASCII))
     for name, query, source in (
-        ("unplugged", rf"{_WHEN}{_NO_USB}\s*(?:外部)?(?:供电)?{_DURING}|\bwithout usb\b", _NO_USB),
-        (
-            "usb",
-            (
-                rf"{_WHEN}{_SUPPLY}{_USB_POWER}{_DURING}|"
-                rf"{_WHEN}(?:只|仅)?\s*{_CONNECTION}\s*{_USB}{_DURING}|"
-                r"\b(?:if|when|while) usb is plugged in\b|"
-                r"\b(?:(?:while|when)(?: it is)? )?(?:connected to|powered by|plugged into) usb(?: power)?\b"
-            ),
-            rf"(?:连接?|接入?|插着?)\s*{_USB}\s*时|{_USB_POWER}|usb\s*数据线或电池供电|\bpowered by usb\b",
-        ),
         ("charging", r"\b(?:while|when) (?:it is )?charging (?:over|via) usb\b", r"usb\s*充电"),
-        ("no_battery", rf"{_WHEN}{_NO_BATTERY}{_DURING}|\bwithout (?:a )?battery\b", _NO_BATTERY),
-        (
-            "battery",
-            (
-                rf"{_WHEN}{_SUPPLY}电池供电{_DURING}|"
-                rf"{_WHEN}(?:只有?|仅)(?:{_CONNECTION})?\s*电池{_DURING}|"
-                r"\b(?:(?:while|when) (?:running )?)?on battery(?: alone| only)?\b"
-            ),
-            r"(?<![无没])(?<!没有)(?<!断开)电池供电|\bon battery\b",
-        ),
         ("off_state", r"关机状态(?:下|时)?", r"关机状态"),
         ("sleep", r"还是只?休眠", r"休眠"),
         (
@@ -183,6 +247,7 @@ def request(rest, unresolved=(), *, unbound=None):
         text, count = question.subn(" ", text)
         if count:
             details.add(name)
+    text, supply = _supplies(text)
     text = " ".join(_GRAMMAR.sub(" ", text).split())
     wanted = set()
     for name, action in _ACTIONS.items():
@@ -190,7 +255,7 @@ def request(rest, unresolved=(), *, unbound=None):
         if count:
             wanted.update(("on", "off") if name == "both" else (name,))
     remaining = text.strip(" \t?!。！？，,、./")
-    if details:
+    if details or supply:
         remaining = re.sub(r"可以|会真?|是|需要|要|能|时|[吗呀啊]|按|[\s,、?]", "", remaining)
         if len(wanted) > 1 and remaining in {"相同", "一样"}:
             remaining = ""
@@ -212,7 +277,9 @@ def request(rest, unresolved=(), *, unbound=None):
         # permission to show a different device's instructions.
         return Controls()
     if wanted and not remaining:
-        return Controls(frozenset(wanted), frozenset(details)) if unbound is None else Controls()
+        if unbound is not None or supply.required & supply.forbidden:
+            return Controls()
+        return Controls(frozenset(wanted), frozenset(details), supply=supply)
     # A partially parsed supply must not fall through to a keyword hit for
     # 开机. Keep other targets (e.g. 开机电流 or turning on a USB port) separate.
     if "on" in wanted and _START_REQUEST.search(original) and _SUPPLY_HINT.search(original):
@@ -294,32 +361,28 @@ def _qualified(requested, claim, item):
         }
         if not printed or (requested.seconds and requested.seconds not in printed):
             return False
+    body = claim
+    if requested.supply or "sleep" in requested.details:
+        # Retain parenthetical caveats and later notes about this action only.
+        first, *notes = re.split(r"[。;]", item)
+        labels = [s for s, action in _NAMES.items() if action in requested.actions]
+        body = " ".join(
+            [first]
+            + [
+                s
+                for s in notes
+                if any(t in s for t in labels)
+                or (not possible(s) and re.search(r"需要|必须|仍需|\brequires?\b", s, re.ASCII))
+            ]
+        )
+        if requested.supply and not requested.supply.supported(body):
+            return False
     for name in requested.details:
         if name not in _DETAILS:
             if name not in _BUTTON.findall(claim):
                 return False
             continue
-        body = claim
-        if name in {"usb", "unplugged", "battery", "no_battery", "sleep"}:
-            # Keep parenthetical caveats and later notes explicitly
-            # referring to the requested operation.
-            first, *notes = re.split(r"[。;]", item)
-            labels = [s for s, action in _NAMES.items() if action in requested.actions]
-            body = " ".join([first, *(s for s in notes if any(t in s for t in labels))])
-            if name == "usb":
-                body = re.sub(_NO_USB, "", body)
-            elif name == "battery":
-                body = re.sub(_NO_BATTERY, "", body)
-            elif (
-                name == "no_battery"
-                and "usb" in requested.details
-                and not re.search(r"电池|\bbattery\b", body, re.ASCII)
-                and re.search(_USB_POWER, body)
-            ):
-                # A standalone USB power instruction applies here. A mere
-                # connection or a combined USB/battery condition does not.
-                continue
-        if not _DETAILS[name][1].search(body):
+        if not _DETAILS[name][1].search(body if name == "sleep" else claim):
             return False
     return True
 
@@ -417,7 +480,7 @@ def evidence(db, page, wanted):
     choices = []
     # One indexed paragraph can contain separate instructions for each supply.
     # Quote only an independently complete line, keeping its original location.
-    if wanted.details & {"usb", "unplugged", "battery", "no_battery"}:
+    if wanted.supply:
         for part in parts:
             citation = part["citation"]
             same_action = []

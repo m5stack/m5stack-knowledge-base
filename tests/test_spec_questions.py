@@ -39,6 +39,8 @@ def check(client, key, request):
         assert r["outcome"] == "found" and r["total"] == 1, (q, r)
         (item,) = r["results"]
         assert item["product"] == owner and item["snippet" if line else "value"] == expected, (q, r)
+        if expected == RANGE:
+            assert item["key"] != "product_weight" and item["matched_key"] == "weighing_capacity", q
         if line:
             assert item["citation"]["line_start"] == item["citation"]["line_end"] == line, (q, r)
 
@@ -339,3 +341,112 @@ def test_power_conditions_bind_to_the_requested_line(store, check, battery, usb,
         "Unit Pond 在电池供电下如何开机？",
     ):
         check(q, battery, line=10)
+
+
+MEASUREMENTS = (
+    "Unit Pond 能测到的最大重量是多少？",
+    "Unit Pond 最多能测出多重的物体？",
+    "Unit Pond 能测量的物体最重是多少克？",
+    "Unit Pond 能测的物件最多有多少克？",
+    "Unit Pond 最大可测物体重量",
+    "Unit Pond 的称重量程",
+    "Unit Pond 量程上限是多少？",
+    "Unit Pond 的量程下限",
+    "Unit Pond 量程上限是多少克？",
+    "Unit Pond 的最大量程是多少克？",
+    "Unit Pond 最多能测多少？",
+    "How much can I measure with Unit Pond?",
+    "Unit Pond 能称多少？",
+    "Unit Pond 最多可称多少？",
+    "Unit Pond 最重能称多少克？",
+    "What is the heaviest weight I can measure with Unit Pond?",
+    "What is the heaviest object that Unit Pond can weigh?",
+    "What's the heaviest I can weigh with Unit Pond?",
+    "How heavy an item can you measure with Unit Pond?",
+    "What is the maximum weight I can weigh using Unit Pond?",
+    "How many grams can Unit Pond measure?",
+    "What is the weight range of Unit Pond?",
+    "What is the weighing range of Unit Pond?",
+    "What is the heaviest load that can be measured by Unit Pond?",
+    "How much weight can be weighed on Unit Pond?",
+)
+
+
+@pytest.mark.parametrize("source", ["mass", "load", "scale", "non_mass"])
+def test_measurement_roles_and_evidence(store, check, source):
+    extra = "| 最大负载 | 7 kg |\n" if source == "load" else ""
+    if source in {"scale", "non_mass"}:
+        extra += f"| 称量范围 | {RANGE if source == 'scale' else '0–500 mV'} |\n"
+    product(store, extra=extra)
+    wanted = RANGE if source == "scale" else None
+    for q in MEASUREMENTS:
+        check(q, wanted)
+    # Change both the measuring verb and the order of the quantity and the limit.
+    for verb in ("测到", "测出", "测得", "测量", "量出", "称出"):
+        for clause in ("最多能{}多重的东西", "可{}的物体最重有几克", "最大重量能{}多少"):
+            check(f"Unit Pond {clause.format(verb)}？", wanted)
+    for q in ("标称重量", "实测重量", "产品重量", "实际净重"):
+        check(f"Unit Pond {q}是多少克？", "13g")
+    check("How much does Unit Pond weigh?", "13g")
+    check("What is the measured weight of Unit Pond?", "13g")
+    check("What is the measured weight of ghostboard?")
+    check("Unit Pond 最大承重", "7 kg" if source == "load" else None)
+    check("Unit Pond 最大负载", "7 kg" if source == "load" else None)
+    check("What is the heaviest weight I can measure with Unit Pond and ghostboard?")
+    check("What is the heaviest weight ghostboard can measure with Unit Pond?")
+
+
+PLAIN_USB = "开机：USB 供电时，按住按键。"
+DUAL = "开机：必须同时使用电池和 USB 供电，按住按键。"
+POWER_QUERIES = (
+    "Unit Pond 只靠 USB 供电，怎么开机？",
+    "Unit Pond 只接 USB 怎么开机？",
+    "Unit Pond 无电池，只靠 USB 供电，怎么开机？",
+    "Unit Pond 只用 USB 线供电，如何开机？",
+    "Unit Pond 只连 USB 怎么开机？",
+    "Unit Pond 在 USB 供电下如何开机？",
+    "Unit Pond 仅由 USB 供电时如何开机？",
+    "Unit Pond 插上 USB 线怎么开机？",
+    "Unit Pond 仅靠 USB 怎么开机？",
+    "Unit Pond 只用 USB 线供电时如何开机？",
+    "Unit Pond 仅插上 USB 数据线怎么开机？",
+    "Unit Pond 单靠 USB 供电时怎样开机？",
+    "Unit Pond 只接 USB，不接电池怎么开机？",
+    "Unit Pond 仅靠 USB 供电，不需要电池怎么开机？",
+    "Unit Pond 只连USB，没电池怎么开机？",
+    "Unit Pond 单独使用 USB 供电时如何开机？",
+    "Unit Pond 没有电池，接上 USB 线后怎么开机？",
+    "How do I turn on Unit Pond using only USB power?",
+    "How do I turn on Unit Pond when powered by USB alone?",
+)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        None,
+        PLAIN_USB,
+        DUAL,
+        "开机：USB 供电时仍需要电池，按住按键。",
+        "开机：USB 供电时，按住按键。仍需要电池。",
+        "开机：必须同时使用 USB 和电池供电，按住按键。",
+        "开机：没有 USB 供电时，按住按键。",
+    ],
+    ids=["battery", "usb", "dual", "requires_battery", "caveat", "reverse_dual", "no_usb"],
+)
+def test_supply_constraints_apply_to_one_direction(store, check, second):
+    text = BATTERY + ("\n" + second if second else "")
+    product(store, extra="| 电池容量 | 180mAh |\n\n## 开关机说明\n\n" + text)
+    for q in POWER_QUERIES:
+        check(q, PLAIN_USB if second == PLAIN_USB else None, line=11)
+    check("Unit Pond 只用电池供电怎么开机？", BATTERY, line=10)
+    for clause in ("同时使用电池和 USB 供电", "USB 和电池同时供电"):
+        check(f"Unit Pond {clause}怎么开机？", second if second and "同时" in second else None, line=11)
+    for q in (
+        "Unit Pond 无电池，只用电池供电怎么开机？",
+        "Unit Pond 只用 USB 和电池供电怎么开机？",
+        "Unit Pond 插上 USB 转接器怎么开机？",
+        "Unit Pond 仅由未知供电模块供电时如何开机？",
+        "Unit Pond 和 ghostboard 只接 USB，不用电池怎么开机？",
+    ):
+        check(q)
