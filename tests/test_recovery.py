@@ -240,3 +240,29 @@ def test_destination_rechecked_at_publication(tmp_path, substitute):
     assert not list(parent.glob(".kb-partial-*"))
     if substitute == "target":
         assert target.is_symlink() and not moved.exists()
+
+
+def test_restore_before_initialization_keeps_current_key_receipts(store, tmp_path):
+    from kb.db import setting
+    from tests.conftest import bearer
+
+    store.migrate()
+    archive = tmp_path / "early"
+    saved = backup(store, archive)
+    headers = {**bearer(bootstrap(store)["token"]), "Idempotency-Key": "test-early"}
+    policy = {"name": "example", "scopes": []}
+    url = URL + "/admin/keys"
+    with TestClient(create_app(store)) as live:
+        issued = live.post(url, headers=headers, json=policy).raise_for_status().json()["id"]
+
+    restored = Store(tmp_path / "restored")
+    restore(store, archive, restored.root, expected=saved["manifest_sha256"])
+    with pytest.raises(HTTPException, match="Already initialized"):
+        bootstrap(restored)
+    with TestClient(create_app(restored)) as client:
+        replay = client.post(url, headers=headers, json=policy)
+        assert replay.status_code == 200 and replay.json() == {"id": issued, "status": "committed"}
+        assert client.post(url, headers=headers, json=dict(policy, name="other")).status_code == 409
+    with restored.connect() as db:
+        assert setting(db, "initialized") == "1"
+        assert db.execute("SELECT count(*) FROM api_keys").fetchone()[0] == 2

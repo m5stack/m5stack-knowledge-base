@@ -771,3 +771,15 @@ def test_nested_file_cursor_stays_with_file_query(site):
     second = ask(site, **dict(query, files=dict(files, cursor=cursor)))["files"]
     assert first["results"][0]["asset_id"] != second["results"][0]["asset_id"]
     assert site.post(URL, json=dict(query, cursor=cursor)).status_code == 400
+
+
+def test_lookup_prefix_keeps_context_on_inline_hit(site, store):
+    text = "# Guide\n\n" + "word " * 110 + "FrostSignal " + "tail " * 25
+    seed(store, text, key="long", product="Cedar")
+    hit = ask(site, q="在知识库查询 FrostSignal", retrieval="semantic", context_chars=32)
+    row = hit["results"][0]
+    assert "FrostSignal" in row["context"]["text"]
+    assert row["context"]["citation"]["asset_id"] == row["citation"]["asset_id"]
+    route = hit["retrieval"]
+    assert route["requested"] == "semantic" and route["route"] == "local"
+    assert route["forced_local"] == "lookup_prefix" and not route["embedding"] and not route["judge"]
