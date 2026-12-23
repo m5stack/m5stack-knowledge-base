@@ -14,6 +14,7 @@ import stat
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing, contextmanager, nullcontext
+from datetime import datetime
 from itertools import combinations, groupby
 from pathlib import Path
 from threading import Event
@@ -38,20 +39,18 @@ from .pdf_review import Review
 from .worker import ensure_index, parse_source, reindex
 
 
-@contextmanager
-def new_directory(target: Path):
-    target = target.resolve()
-    check(not target.exists(), 409, "Choose an unused destination")
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = Path(tempfile.mkdtemp(prefix=".kb-partial-", dir=target.parent))
+def _destination(target: Path):
+    target = target.absolute()
+    check(not os.path.lexists(target), 409, "Choose an unused destination")
     try:
-        yield Store(temp)
-        sync_dir(temp)
-        os.rename(temp, target)
-        sync_dir(target.parent)
-    except BaseException:
-        shutil.rmtree(temp, ignore_errors=True)
-        raise
+        check(
+            ".." not in target.parts and target.parent.resolve() == target.parent,
+            409,
+            "Choose a destination without symbolic links",
+        )
+    except (OSError, RuntimeError):
+        check(False, 409, "Invalid destination parent")
+    return target
 
 
 def checksum(filename):
@@ -176,8 +175,14 @@ def _backup_inventory(source: Path, expected: str | None = None):
         409,
         "Expected a closed backup",
     )
+
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        check(len(fields) == len(pairs), 409, "Duplicate backup metadata field")
+        return fields
+
     try:
-        meta = json.loads(info.read_text(encoding="utf-8"))
+        meta = json.loads(info.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
         checksum_before = checksum(manifest)
         check(
             isinstance(meta, dict) and meta.get("manifest_sha256") == checksum_before,
@@ -194,9 +199,16 @@ def _backup_inventory(source: Path, expected: str | None = None):
             )
             blobs = _restorable_objects(db)
             report = _report(db, blobs)
-        check(all(meta.get(k) == v for k, v in report.items()), 409, "Invalid backup inventory")
+        check(
+            meta.keys() == report.keys() | {"created_at", "manifest_sha256"}
+            and isinstance(meta["created_at"], str)
+            and datetime.fromisoformat(meta["created_at"]).tzinfo is not None
+            and all(type(meta[k]) is int and meta[k] >= 0 and meta[k] == v for k, v in report.items()),
+            409,
+            "Invalid backup inventory",
+        )
         return {**report, "manifest_sha256": checksum_before}, blobs
-    except (sqlite3.Error, ValueError, OSError, TypeError):
+    except (sqlite3.Error, ValueError, OSError, TypeError, RecursionError):
         check(False, 409, "Invalid or incomplete backup")
 
 
@@ -362,13 +374,16 @@ def _directory(name, parent=None, *, create=False):
 
 
 @contextmanager
-def _link_destination(target):
-    # Anchor publication and failure cleanup to the same parent, even if an
-    # ancestor is renamed or replaced while prior objects are being checked.
+def new_directory(target: Path):
+    target = _destination(target)
+    # 逐层禁止跟随链接。创建完成后只保留父目录句柄，给并行复制留足文件描述符。
     with ExitStack() as stack:
         parent = stack.enter_context(_directory(target.anchor))
         for part in target.parts[1:-1]:
             parent = stack.enter_context(_directory(part, parent, create=True))
+        identity = os.fstat(parent)
+    with _directory(target.parent) as parent:
+        check(os.path.samestat(identity, os.fstat(parent)), 409, "Destination parent changed")
         check(not os.path.lexists(target), 409, "Choose an unused destination")
         temp = target.with_name(".kb-partial-" + secrets.token_hex(16))
         os.mkdir(temp.name, 0o700, dir_fd=parent)
@@ -376,8 +391,12 @@ def _link_destination(target):
         try:
             check(os.path.samestat(initial, temp.lstat()), 409, "Destination changed")
             yield Store(temp)
+            with _directory(temp.name, parent) as staged:
+                check(os.path.samestat(initial, os.fstat(staged)), 409, "Destination changed")
+                os.fsync(staged)
             check(
                 not os.path.lexists(target)
+                and os.path.samestat(identity, target.parent.lstat())
                 and temp.resolve() == temp
                 and os.path.samestat(initial, temp.lstat())
                 and os.path.samestat(initial, _object_stat(parent, temp.name)),
@@ -579,7 +598,7 @@ def backup(store, target, *, link_from=None, expected=None):
         "Supply both --link-from and its trusted --manifest-sha256",
     )
     try:
-        roots = [Path(p).absolute() for p in (store.root, link_from, target)]
+        roots = [store.root.absolute(), Path(link_from).absolute(), _destination(Path(target))]
         check(
             all(".." not in p.parts and p.resolve() == p for p in roots)
             and all(
@@ -588,15 +607,13 @@ def backup(store, target, *, link_from=None, expected=None):
             409,
             "Use separate storage and backup paths without symbolic links",
         )
-        check(not os.path.lexists(roots[2]), 409, "Choose an unused destination")
         return _backup(store, roots[2], _Reuse(store, roots[1], expected))
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         check(False, 409, "Unsafe or unavailable backup path or object")
 
 
 def _backup(store, target, reuse=None):
-    staging = new_directory(target) if reuse is None else _link_destination(target)
-    with staging as out:
+    with new_directory(target) as out:
         if reuse is not None:
             check(_live_stamp(store.root) == reuse.storage, 409, "Live storage changed")
         with store.connect() as db, out.connect(create=True) as dest:
@@ -816,7 +833,8 @@ def reconcile(authority, db):
 
 def restore(authority: Store, source: Path, target: Path, *, expected: str | None = None):
     check((authority.root / "manifest.sqlite").is_file(), 409, "Current authority manifest required")
-    check(not target.resolve().is_relative_to(source.resolve()), 409, "Restore outside the backup")
+    target = _destination(target)
+    check(not target.is_relative_to(source.resolve()), 409, "Restore outside the backup")
     review_policy.require(authority)
     meta, _ = _backup_inventory(source, expected)
     with new_directory(target) as dest:

@@ -238,3 +238,45 @@ def test_old_archive_with_unresolved_incident_cannot_pass_or_restore(saved, stor
     with pytest.raises(HTTPException, match="unresolved"):
         restore(store, archive, target, expected=receipt["manifest_sha256"])
     assert not target.exists() and files(archive) == before
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("bytes", True),
+        ("unique_blobs", True),
+        ("catalog_generation", True),
+        ("revisions", True),
+        ("bytes", 1.0),
+        ("revisions", -1),
+        ("created_at", None),
+        ("extra", 1),
+        ("duplicate", True),
+    ],
+)
+def test_backup_metadata_rejects_invalid_types_and_fields(store, admin, tmp_path, field, value):
+    page = tmp_path / "one.md"
+    page.write_bytes(b"x")
+    source = Source(
+        collection="products-docs",
+        source="sample",
+        source_rev="1",
+        root=".",
+        entries=[{"path": page.name}],
+    )
+    sync(store, source, tmp_path)
+    archive = tmp_path / "archive"
+    meta = backup(store, archive)
+    assert all(meta[k] == 1 for k in ("bytes", "unique_blobs", "catalog_generation", "revisions"))
+    if field == "duplicate":
+        summary = '{"bytes":true,' + json.dumps(meta)[1:]
+    else:
+        summary = json.dumps({**meta, field: value})
+    (archive / "backup.json").write_text(summary)
+    target = tmp_path / "restored"
+    with pytest.raises(HTTPException) as verification:
+        verify_backup(archive)
+    with pytest.raises(HTTPException) as restoration:
+        restore(store, archive, target)
+    assert verification.value.status_code == restoration.value.status_code == 409
+    assert not target.exists()

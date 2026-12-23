@@ -198,3 +198,45 @@ def test_restore_early_backup_keeps_current_initialization(store, tmp_path):
         assert setting(db, "initialized") == "1"
         assert db.execute("SELECT count(*) FROM api_keys").fetchone()[0] == 1
         assert identify(db, token=first["token"]).id == first["id"]
+
+
+@pytest.mark.parametrize("operation", ["backup", "restore", "index"])
+@pytest.mark.parametrize("link", ["dangling", "parent"])
+def test_destinations_reject_links(store, admin, tmp_path, operation, link):
+    from kb.indexes import build_index
+
+    archive = tmp_path / "backup"
+    backup(store, archive)
+    actual = tmp_path / "outside"
+    alias = tmp_path / "alias"
+    alias.symlink_to(actual, target_is_directory=True)
+    target = alias if link == "dangling" else alias / "output"
+    with pytest.raises(HTTPException) as blocked:
+        if operation == "restore":
+            restore(store, archive, target)
+        elif operation == "backup":
+            backup(store, target)
+        else:
+            build_index(store, target)
+    assert blocked.value.status_code == 409
+    assert alias.is_symlink() and not actual.exists()
+
+
+@pytest.mark.parametrize("substitute", ["parent", "target"])
+def test_destination_rechecked_at_publication(tmp_path, substitute):
+    from kb.recovery import new_directory
+
+    parent = tmp_path / "parent"
+    target = parent / "published"
+    moved = tmp_path / "moved"
+    with pytest.raises(HTTPException, match="Destination changed"), new_directory(target) as out:
+        (out.root / "sample").write_bytes(b"data")
+        if substitute == "parent":
+            parent.rename(moved)
+            parent.symlink_to(moved, target_is_directory=True)
+        else:
+            target.symlink_to(moved, target_is_directory=True)
+    assert not target.exists()
+    assert not list(parent.glob(".kb-partial-*"))
+    if substitute == "target":
+        assert target.is_symlink() and not moved.exists()
