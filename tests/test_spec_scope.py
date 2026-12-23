@@ -177,3 +177,46 @@ def test_modified_fields_without_a_model(specs):
         assert specs(q) == WEIGHTS, q
     for q in ("internal flash", "How much usable onboard flash?", "实际可用闪存"):
         assert specs(q) == FLASH, q
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "硬件版本号为 ",
+        "硬件版本应为 ",
+        "硬件版本号应该是 ",
+        "硬件版次应等于 ",
+        "硬件版本应为？",
+        "硬件版本号：",
+        "硬件版本号 = ",
+        "hardware version should be ",
+        "hw version number is ",
+        "hardware revision must be ",
+        "HW rev. equals ",
+        "rev: ",
+        "rev. 应为 ",
+    ],
+)
+def test_hardware_revision_assignments(specs, label):
+    assert not specs(f"Unit Pond {label}2.0 的重量")
+    assert specs(f"Unit Pond {label}1.0 的重量") == {("Unit Pond", "13g")}
+    assert specs(f"{label}v2.0 的重量") == {("Lime", "32g")}
+    assert not specs(f"Lime {label}2.0 重量", filters={"hardware_version": "1.0"})
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "资料版本号为 ",
+        "图纸版本应为 ",
+        "文档版本号是 ",
+        "document rev. is ",
+        "版本号应为 ",
+        "version = ",
+    ],
+)
+def test_document_revision_keeps_hardware_independent(specs, label):
+    assert specs(f"{label}2.0 的重量") == WEIGHTS
+    assert not specs(f"Unit Pond {label}1.0 的重量")
+    assert specs(f"Unit Pond {label}2.0 硬件版本号为 1.0 重量") == {("Unit Pond", "13g")}
+    assert not specs(f"Unit Pond 硬件版本号为 1.0 {label}1.0 重量")

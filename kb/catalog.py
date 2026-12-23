@@ -636,9 +636,9 @@ def bind_text_scope(assets, q, filters):
     assets, q = _positive_targets(assets, bound)
     if q is None:
         return [], None
-    if not _TYPED_VERSION.search(q):
-        return assets, q
     raw = " ".join(unicodedata.normalize("NFC", q).split())
+    if not _TYPED_VERSION.search(raw):
+        return assets, q
     targets, text, spans = _mentions(text_records(assets), raw)
     if len(text) != len(raw):
         return [], q
@@ -1170,18 +1170,26 @@ _FILE_WORD = re.compile(
 _COMMIT = re.compile(r"(?<![a-z0-9])(?:[a-f0-9]{40}|[a-f0-9]{64})(?![a-z0-9])")
 _COMMIT_CUE = re.compile(r"(?:\bcommit|\bsha|提交)\s*[:：=]?\s*([a-f0-9]{4,64})(?![a-z0-9])", re.ASCII)
 _VERSION = r"v?\d+(?:\.\d+)*"
+_VERSION_KIND = r"硬件|hardware|hw|资料|文档|图纸|document|release"
+_VERSION_TITLE = r"版[次本]|version|rev(?:ision|\.)?"
+_VERSION_ASSIGN = (
+    r"\s*(?:号|number|no\.?)?\s*"
+    r"(?:(?:应(?:该)?|必须)?(?:为|是|等于)|is|(?:should|must) be|equals?)?\s*[:：=＝?？]?\s*"
+)
 _TYPED_VERSION = re.compile(
-    r"(硬件|hardware|hw|资料|图纸|document|release)\s*(?:版[次本]?|version|rev(?:ision|\.)?)?"
-    rf"\s*(?:为|是|等于|is|equals?)?\s*[:：=＝]?\s*({_VERSION})"
-    rf"|(?<![a-z0-9_])({_VERSION})\s*(硬件|hardware|资料|图纸)",
+    rf"(?:(?P<kind>{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)?"
+    rf"|(?<![\w\u3400-\u9fff])(?P<title>{_VERSION_TITLE}))"
+    rf"{_VERSION_ASSIGN}(?P<number>{_VERSION})(?![\w+-]|\.\w)"
+    rf"|(?<![a-z0-9_])(?P<before>{_VERSION})\s*(?P<after>{_VERSION_KIND})",
     re.IGNORECASE | re.ASCII,
 )
 
 
 def _version_pair(match):
-    label = (match[1] or match[4]).casefold()
-    key = "hardware_version" if label in {"硬件", "hardware", "hw"} else "version"
-    return key, match[2] or match[3]
+    # 显式类别优先。例如 document rev. 是资料版次，单独的 rev. 指硬件修订。
+    label = (match["kind"] or match["after"] or match["title"]).casefold()
+    hardware = label in {"硬件", "hardware", "hw"} or label.startswith("rev")
+    return ("hardware_version" if hardware else "version"), match["number"] or match["before"]
 
 
 def _sheet_labels(assets, text, subjects, labels):
