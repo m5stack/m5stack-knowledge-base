@@ -180,3 +180,21 @@ def test_older_authority_does_not_withdraw_a_document_it_never_knew(
     with pytest.raises(HTTPException, match="diverged"):
         restore(older, latest, target)
     assert not target.exists()
+
+
+def test_restore_early_backup_keeps_current_initialization(store, tmp_path):
+    from kb.access import identify
+    from kb.db import setting
+
+    store.migrate()
+    archive = tmp_path / "before-init"
+    backup(store, archive)
+    first = bootstrap(store)
+    restored = Store(tmp_path / "restored")
+    restore(store, archive, restored.root)
+    with pytest.raises(HTTPException, match="Already initialized"):
+        bootstrap(restored)
+    with restored.connect() as db:
+        assert setting(db, "initialized") == "1"
+        assert db.execute("SELECT count(*) FROM api_keys").fetchone()[0] == 1
+        assert identify(db, token=first["token"]).id == first["id"]

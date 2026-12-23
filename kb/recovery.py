@@ -706,6 +706,15 @@ def reconcile(authority, db):
             409,
             "Authority belongs to a different library",
         )
+        # 初始化只能前进。允许初始化前的备份继承当前身份，禁止反向恢复抹去授权。
+        initialized = (
+            "SELECT 1 FROM settings WHERE k='initialized' UNION ALL SELECT 1 FROM api_keys LIMIT 1"
+        )
+        if live.execute(initialized).fetchone():
+            check(issuer and issuer[0] == "1", 409, "Inconsistent authority initialization")
+            db.execute("INSERT OR REPLACE INTO settings VALUES('initialized','1')")
+        else:
+            check(not db.execute(initialized).fetchone(), 409, "Authority predates initialization")
         review_policy.reconcile(live, db)
         # Withdrawn documents still reserve their keys and paths and retain every revision.
         current_assets = """SELECT d.doc_id,d.current_revision,d.deleted_at,a.asset_id
