@@ -839,19 +839,10 @@ def verify(store: Store):
         result = {"objects": len(blobs), "catalog_generation": int(setting(db, "catalog_generation"))}
         ready = db.execute(ASSET + "AND parse_status='ready'").fetchall()
         if ready:
-            with store.connect(index=True) as idx:
-                check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Invalid index")
-                check(pdf_index.validated_count(idx) is not None, 409, "Invalid PDF page index")
-                from .titles import valid
+            from .indexes import validate
 
-                check(valid(idx, [r["asset_id"] for r in ready]), 409, "Invalid title index")
-                for row in ready:
-                    check(
-                        idx.execute(
-                            "SELECT 1 FROM extracted WHERE asset_id=? AND parser=?",
-                            (row["asset_id"], knowledge.PARSER_VERSION),
-                        ).fetchone(),
-                        409,
-                        "Incomplete index",
-                    )
+            rows = {row["asset_id"]: as_asset(row) for row in ready}
+            with store.connect(index=True) as idx:
+                idx.execute("BEGIN")
+                validate(idx, rows, knowledge.PARSER_VERSION, exact=False)
         return dict(result, indexed_revisions=len(ready))

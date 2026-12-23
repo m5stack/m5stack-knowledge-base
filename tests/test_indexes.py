@@ -191,3 +191,61 @@ def test_queued_work_survives_an_index_switch(store, editor, client, tmp_path):
     assert run(store, once=True) == {"ready": 1}
     assert search(client, editor, "summer")["total"] == 1
     assert search(client, editor, "subzero")["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "damage,reason",
+    [
+        ("DELETE FROM chunks_fts", "Incomplete full-text"),
+        ("DROP TABLE chunks_fts", "Missing full-text"),
+        ("UPDATE extracted SET num_chunks=num_chunks+1", "Invalid index citations"),
+        ("UPDATE chunks SET line_end=10000", "Invalid index citations"),
+        ("UPDATE facts SET header_line=line", "Invalid index citations"),
+        ("INSERT INTO center_fts(rowid) SELECT id FROM chunks", "Incomplete full-text"),
+    ],
+)
+def test_live_verify_detects_incomplete_ready_index(store, client, editor, damage, reason):
+    edit(
+        client, editor, "story", "# Scout7\n## 规格参数\n|规格|参数|\n|--|--|\n|Flash|8 MB|\n\nSundial"
+    )
+    assert run(store, once=True) == {"ready": 1}
+    assert verify(store)["indexed_revisions"] == 1
+    assert search(client, editor, "Sundial")["total"] == 1
+    with store.connect(index=True) as idx:
+        assert idx.execute(damage).rowcount != 0
+    if damage.startswith("DELETE"):
+        assert search(client, editor, "Sundial")["total"] == 0
+    with pytest.raises(HTTPException, match=reason) as failure:
+        verify(store)
+    assert failure.value.status_code == 409
+
+
+def test_live_verify_ignores_retired_rows_but_checks_ready_history(store, client, editor, admin):
+    old = edit(client, editor, "story", "First")
+    gone = edit(client, editor, "gone", "Withdrawn")
+    run(store, once=True)
+    edit(client, editor, "story", "Second", revision=1)
+    run(store, once=True)
+    client.delete(
+        URL + "/admin/docs/" + gone["doc_id"], headers={**admin, "If-Match": '"1"'}
+    ).raise_for_status()
+    with store.connect(index=True) as idx:
+        assert idx.execute(
+            "UPDATE chunks SET line_start=0 WHERE asset_id=?", (gone["asset_id"],)
+        ).rowcount
+        assert verify(store)["indexed_revisions"] == 2
+        idx.execute(
+            "DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE asset_id=?)",
+            (old["asset_id"],),
+        )
+    with pytest.raises(HTTPException, match="Incomplete full-text"):
+        verify(store)
+
+
+def test_live_verify_checks_manifest_parser_stamp(store, client, editor):
+    edit(client, editor, "story", "Sundial")
+    assert run(store, once=True) == {"ready": 1}
+    with store.connect() as db:
+        db.execute("UPDATE assets SET indexed_version=NULL")
+    with pytest.raises(HTTPException, match="Stale index version"):
+        verify(store)
