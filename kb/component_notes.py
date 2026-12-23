@@ -137,20 +137,38 @@ def _field(snippet):
 
 
 # 加号和斜杠只在下一项有选择条件时分句，保留数值的正号和不完整的算式。
-_SELECTOR = "|".join(rx.pattern for rx in (_SYMBOL, _HEX, *_MODES.values()))
+_SELECTOR = "|".join(rx.pattern for rx in (_SYMBOL, *_MODES.values()))
 _CLAUSE = re.compile(
     rf"[,，、;；和与及]|\band\b|(?:/|(?<=\w)\+|\+(?!\d))(?=\s*(?:{_SELECTOR}))", re.ASCII
 )
 _INTEGER = re.compile(r"(?<![\w.+-])[+-]?(?:0x[0-9a-f]{1,8}|\d{1,10})(?!\w|\.\w)", re.ASCII)
-_EXPRESSION_TAIL = re.compile(r"\s*[\d+*/|&<>-]")
 _ASSIGN = re.compile(rf"\s*(?:{EQUALITY}|of)?\s*[:：=]?\s*", re.ASCII)
 _ADDRESS_LABEL = re.compile(r"地址|\baddress\b", re.ASCII)
 _VALUE_LABEL = re.compile(
     r"默认值?|缺省值?|初始值|复位值|值|\b(?:(?:default|reset|initial)(?:\s+value)?|value)\b", re.ASCII
 )
+# 只接受完整整数后可开始的语法单元。不要枚举运算符，未知符号、自然语言算式
+# 和残缺表达式都不能命中数值前缀。数字本身也不是 + 或 / 后的新寄存器选择器。
+_INTEGER_END = re.compile(
+    r"\s*(?:[?。!]*\.?$|(?:的|且|with(?:\s+a)?\b)?\s*"
+    rf"(?:{_ADDRESS_LABEL.pattern}|{_VALUE_LABEL.pattern}|{_SELECTOR}"
+    rf"|{_REGISTER.pattern}|\bbit\d+\b|位|[吗呢]\s*[?。!]*$))",
+    re.ASCII,
+)
 _FIELD_QUESTION = re.compile(
     r"\s*(?:(?:应(?:该)?)?[为是]?\s*(?:多少|什么|几|多大|如何)呢?)?\s*[?？。!]*"
 )
+
+
+def register_definition(text):
+    """A register symbol qualified by its mode and columns is not a board property."""
+    q = fold(text)
+    return bool(
+        _SYMBOL.search(q)
+        and (
+            _REGISTER.search(q) or (_modes(q) and (_ADDRESS_LABEL.search(q) or _VALUE_LABEL.search(q)))
+        )
+    )
 
 
 def _integer(text):
@@ -188,17 +206,19 @@ def _conditions(q):
                 return None
             elif "0x" not in match[0]:
                 # 只有明确标为地址或默认值的十进制数才是条件，避免把位号当成地址。
+                # 但上一地址后的“和 3”不能成为被忽略的第二个操作数。
+                if conditions and not (names or explicit_modes or prefix.strip()):
+                    return None
                 continue
             else:
                 target = addresses
             value_context = target is defaults
             target.add(_integer(match[0]))
             start = match.end()
-            # 运算符不能被下一个列名吞掉。只看紧随整数的内容，避免误伤后面的 bit3 等位号。
-            if _EXPRESSION_TAIL.match(clause, start):
+            if not _INTEGER_END.match(clause, start):
                 return None
         tail = clause[start:]
-        if "=" in tail or (value_context and re.search(r"[\d+*/|&<>-]", tail)):
+        if "=" in tail:
             return None
         if value_context and not defaults and tail.strip():
             # 斜杠、加号后的未知操作数不能让前半个表达式单独命中。

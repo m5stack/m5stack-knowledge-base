@@ -94,7 +94,7 @@ def packing_line(text, request):
 
 def asks_contents(text):
     return bool(_INCLUDED.search(text)) and not re.search(
-        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|量程|范围|温度|几度|精度|分辨率|\b(?:weight|dimensions|capacity|size|voltage|range|temperature|accuracy)\b",
+        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|量程|范围|温度|几度|精度|分辨率|\b(?:weight|dimensions|capacity|size|voltage|range|temperature|accuracy|flash|memory|mcu)\b",
         text,
         _FLAGS,
     )
@@ -137,16 +137,29 @@ _PACKED = (
     rf"|\b(?:gross|packed|packaged|boxed|shipping|shipment|parcel|{_EN_BOX})\b"
 )
 _PRODUCT = r"产品|本体|机身|整机|设备|单品|主机|裸机|机器|本身|自身|自己|\b(?:product|unit|device|itself|net)\b"
-# Once the catalog has removed the model, the subject of "can measure"
-# may be implicit. Keep ordinary "how much does it weigh" as device mass.
-_CAN = r"\bcan\s+(?:it\s+)?(?:accurately\s+)?"
+# Model removal leaves the article in “can the <model> measure”. Bind the
+# object to its measuring verb in either voice, before interpreting weight.
+_MASS_OBJECT = r"(?:weight|load|mass|heavy|(?:kilo)?grams?)"
+_AGENT = r"(?:(?:it|the(?:\s+(?:device|scale|unit|board))?)\s+)?"
+_CAN = rf"\b(?:can|could|is\s+able\s+to)\s+{_AGENT}(?:accurately\s+)?"
+_MEASURABLE = (
+    r"(?:(?:is\s+)?(?:measurable|weighable)"
+    r"|(?:(?:can|could|may)\s+be|is)\s+(?:accurately\s+)?(?:measured|weighed))"
+)
+_CN_MASS = r"(?:重量|质量|多重|(?:多少|几)\s*(?:重量|千?克|公斤|k?g))"
+_CN_OBJECT = r"(?:(?:物体|物品|东西|对象)的?)?"
 WEIGHING_CAPACITY = (
     r"(?:最大|最多)(?:能够?|可以?)?称(?:量|重)?|(?:能够?|可以?)称(?:量|重)?(?:多少|几|多重)"
     r"|(?<!标)称[重量](?:范围|量程|能力|上限)"
-    rf"|\b(?:weighing (?:capacity|range)|measurement capacity)\b|{_CAN}weigh\b"
-    r"|\b(?:weight|load|mass|heavy|(?:kilo)?grams?)\s+(?:that\s+)?"
-    rf"(?:(?:it|the (?:device|scale|unit))\s+)?{_CAN}measure\b"
+    rf"|(?:(?:能够?|可以?)测量?|(?<!实)测量|(?<!标)称[重量]?)的?{_CN_OBJECT}"
+    rf"(?:最大|最多)?{_CN_MASS}"
+    r"|(?:重量|质量)(?:测量|称量|称重)?的?(?:量程|范围|上限)|测量(?:重量|质量)的?范围"
+    rf"|\b(?:weighing|{_MASS_OBJECT}\s+measurement)\s+(?:capacity|range|limit)\b"
+    rf"|\bmeasurement capacity\b|{_CAN}weigh\b"
+    rf"|\b{_MASS_OBJECT}\s+(?:(?:that|which)\s+)?(?:{_MEASURABLE}|{_AGENT}{_CAN}measure)\b"
+    rf"|\b{_MEASURABLE}\s+{_MASS_OBJECT}\b"
 )
+_WEIGHING = re.compile(WEIGHING_CAPACITY, _FLAGS)
 _OTHER = (
     rf"{ACCESSORY}|配件|附件|底座|支架|表带|电池|屏幕|显示|像素|图像|安装|外壳|开槽"
     r"|随附|附赠|附带|配套|线缆|线材|(?:网|充电|数据|电源|连接|转接|供电|杜邦)线"
@@ -157,7 +170,7 @@ _OTHER = (
     r"|运费|快递费|芯片|封装|快递价格|\bshipping (?:rates?|fees?)\b"
     r"|\b(?:accessor(?:y|ies)|screws?|stickers?|cables?|battery|screen|display|image|pixels?"
     r"|connectors?|plugs?|straps?|chargers?|brackets?|stands?|speakers?|cameras?|sensors?"
-    r"|payload|load|lift|carry|support|capacity|tare|volumetric|dimensional|file|flash|memory|ram)\b"
+    r"|payload|load|lift|carry|support|handle|capacity|tare|volumetric|dimensional|file|flash|memory|ram)\b"
 )
 _SCOPE = re.compile(
     rf"(?P<unboxed>{_EXCLUDED})|(?P<other>{_OTHER})|(?P<box>{_PACKED})|(?P<body>{_PRODUCT})",
@@ -202,9 +215,9 @@ _KEYS = {
 
 
 def measure_qualifier(word):
-    """重量和尺寸查询中的包装状态、本体及包装名称。"""
+    """重量和尺寸查询中的包装状态、本体、包装及配件名称。"""
     match = _SCOPE.fullmatch(word)
-    return match and match.lastgroup in {"unboxed", "box", "body"}
+    return bool(match and match.lastgroup in {"unboxed", "box", "body"} or _PART_NAME.fullmatch(word))
 
 
 def _phrases(sentence):
@@ -213,6 +226,10 @@ def _phrases(sentence):
     coupled = len(parts) > 1 and _MEASURE.search(sentence)
     for index, part in enumerate(parts):
         if not part.strip() or _SKIP.search(part):
+            continue
+        # Scope a measurement independently of any coordinated net or gross mass.
+        if _WEIGHING.search(part):
+            yield "other", set(), False
             continue
         scopes = list(_SCOPE.finditer(part))
         measures = list(_MEASURE.finditer(part))
@@ -286,9 +303,6 @@ def requested(text):
     # Expand lexical contractions before splitting lists. No answer values
     # are read, calculated, subtracted or inferred at this step.
     text = _AXES.sub("长宽高", text)
-    # Treat the entire verb phrase as a qualifier. Counting "weigh" again
-    # would split "unit ... weight it can weigh" into two measurements.
-    text = re.sub(rf"{_CAN}(?:measure|weigh)\b", "capacity", text, flags=_FLAGS)
     text = re.sub(r"(?:毛净|净毛)重", "净重和毛重", text)
     text = text.replace("毛重", "包装重量").replace("净重", "本体重量").replace("自重", "自身重量")
     if not (_MEASURE.search(text) or _WEAK_SIZE.search(text)):
@@ -315,6 +329,7 @@ _PART_NAMES = {
     "other": rf"{ACCESSORY}|键盘|电源适配器|充电器|麦克风|扬声器|喇叭|摄像头|屏幕|手柄|风扇",
 }
 _PART = "|".join(f"(?P<{k}>{v})" for k, v in _PART_NAMES.items())
+_PART_NAME = re.compile(_PART, _FLAGS)
 _ASSEMBLY = re.compile(
     r"(?:(?P<minus>不(?:包括|包含|含|带|算上?|计入?|加|装)|未(?:包括|包含|装|含|加|带)|无|没有|去掉?|去除|"
     r"拆下|拆除|拆掉?|拆去|卸下|卸掉|移除|拿掉|取下|扣除|扣掉|减去|除去|\b(?:without|excluding|minus|not including)\b)"

@@ -369,3 +369,57 @@ def test_unparsed_numeric_constraints_never_leave_a_partial_match(notes, conditi
     q = "Probe7 普通模式 TD_COUNT，"
     assert notes(q + condition, retrieval="local")["outcome"] == "not_found"
     assert notes(q + "地址 2，默认值应为 1", retrieval="local")["outcome"] == "found"
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_register_assignment_grammar(notes, mode):
+    def lookup(address, default):
+        q = f"Probe7 普通模式 TD_COUNT，地址 {address}，默认值应为 {default}"
+        return notes(q, mode=mode, retrieval="local")
+
+    # Only search returns component excerpts. Neither mode may return a board fact.
+    for a, d in [("2", "1"), ("+0x02", "+1"), ("２", "０ｘ０１")]:
+        result = lookup(a, d)
+        if mode == "search":
+            assert [r["citation"]["line_start"] for r in result["results"]] == [8]
+        else:
+            assert result["outcome"] == "not_found" and not result["results"]
+    invalid = [("2", "2"), ("2×3", "1"), ("2÷2", "1"), ("2^1", "1"), ("2%1", "1")]
+    for op in (
+        "×",
+        "÷",
+        "^",
+        "%",
+        "*",
+        "/",
+        "+",
+        "-",
+        "＾",
+        "％",
+        "＊",
+        "／",
+        "＋",
+        "－",
+        "−",
+        "**",
+        "<<",
+        "乘以",
+        "除以",
+        "加",
+        "减",
+        " plus ",
+        " times ",
+        " divided by ",
+    ):
+        invalid.extend([(f"2{op}3", "1"), ("2", f"1{op}"), ("2", f"1{op}0x02")])
+    invalid.extend([("2 and 3", "1"), ("2 和 3", "1"), ("2/0x01", "1"), ("2+0x01", "1")])
+    for address, default in invalid:
+        result = lookup(address, default)
+        assert not result["results"] and result["outcome"] == "not_found", (address, default, result)
+    for condition in (
+        "address 2 times 3, default value should equal 1",
+        "address is 2, default value is 1 divided by 2",
+        "address is 2, default value is 1 ×",
+    ):
+        result = notes("Probe7 normal mode TD_COUNT " + condition, mode=mode, retrieval="local")
+        assert result["outcome"] == "not_found" and not result["results"]
