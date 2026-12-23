@@ -211,6 +211,22 @@ def test_modified_fields_without_a_model(specs):
         assert specs(q) == FLASH, q
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What is the maximum weight Unit Pond can measure?",
+        "Unit Pond maximum weight it can measure?",
+        "what is the max weight Unit Pond can weigh?",
+        "Unit Pond 最大称量重量",
+        "Unit Pond 最大可称重量",
+        "Unit Pond 量程是多少",
+    ],
+)
+def test_capacity_and_mass_in_the_same_catalog(three_products, question):
+    assert not three_products(question)
+    assert three_products("What is the weight of Unit Pond?") == {("Unit Pond", "13g")}
+
+
 def test_weighing_capacity_cannot_use_the_catalog_weight(specs):
     assert specs("Unit Pond 的标称重量是多少？") == {("Unit Pond", "13g")}
     assert not specs("Unit Pond 最大可以称量多少克？")
@@ -332,7 +348,8 @@ def test_exclusion_words_do_not_remove_positive_comparisons(specs):
         assert specs(q) == WEIGHTS, q
 
 
-def test_positive_lists_and_multiple_exclusions(specs, store):
+@pytest.fixture
+def three_products(specs, store):
     seed(
         store,
         SPEC + "| 产品重量 | 57g |\n| Flash | 57MB |\n",
@@ -341,6 +358,25 @@ def test_positive_lists_and_multiple_exclusions(specs, store):
         version="2.0",
         hardware_version="v3.0",
     )
+    return specs
+
+
+@pytest.mark.parametrize(
+    "postfix", ["请不要返回", "也不要返回", "请别返回", "也排除", "请排除", "也别返回", "请都不要返回"]
+)
+def test_modified_exclusions_bind_only_complete_clauses(three_products, postfix):
+    ask = three_products
+    lime = {("Lime", "32g")}
+    assert ask(f"Lime 重量，Unit Pond 和 Plum {postfix}") == lime
+    assert ask(f"Unit Pond 和 Plum {postfix}，查 Lime 的重量") == lime
+    assert ask(f"Lime 重量，Plum {postfix}，Unit Pond {postfix}") == lime
+    assert ask(f"Lime 和 Unit Pond 重量，Plum {postfix}") == WEIGHTS
+    assert ask(f"Lime 重量，{postfix} Unit Pond 和 Plum") == lime
+    assert not ask(f"Unit Pond 和 Plum {postfix}，只看 Plum 的重量")
+
+
+def test_positive_lists_and_multiple_exclusions(three_products):
+    specs = three_products
     for q in (
         "Compare the weight of not only Lime but also Unit Pond",
         "除了 Lime 还要 Unit Pond 的重量",
@@ -366,6 +402,8 @@ def test_positive_lists_and_multiple_exclusions(specs, store):
         assert specs(q) == {("Lime", "32g")}, q
     for q in (
         "Lime、Unit Pond 以及 Plum 的重量",
+        "Lime 和 Unit Pond 以及 Plum 请不要返回毛重，查产品重量",
+        "Lime、Unit Pond 和 Plum 也别返回毛重，查产品重量",
         "Lime 和 Unit Pond 以及 Plum 不要返回毛重，查产品重量",
         "Compare the weights of both Lime and Unit Pond, and Plum",
     ):

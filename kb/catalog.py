@@ -576,9 +576,10 @@ _NEGATIVE_REQUEST = (
     r"(?:(?:看|查询?|返回|提供|显示|列出|包括|包含)(?:一下|给我)?)?"
 )
 _EXCLUDE = r"(?:排除掉?|除去|去掉|去除|剔除掉?)"
+_MODEL_DENIAL = rf"(?:请\s*)?(?:也\s*)?(?:[都均]\s*)?(?:{_NEGATIVE_REQUEST}|{_EXCLUDE})"
 _ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|请|查|看)|也要)")
 _MODEL_CUE = re.compile(
-    rf"\bnot only\b|(?P<deny>{_NEGATIVE_REQUEST}|{_EXCLUDE}|除了|不含|不包括|不包含|不是|而非"
+    rf"\bnot only\b|(?P<deny>{_MODEL_DENIAL}|除了|不含|不包括|不包含|不是|而非"
     r"|\b(?:(?:do not|don['’]t|not)(?: (?:return|include|show|give|list)(?: me)?)?"
     r"|except(?: for)?|without|exclud(?:e|ing)|omit(?:ting)?)\b(?:\s+both\b)?(?:\s+the\b)?)"
     r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
@@ -586,7 +587,7 @@ _MODEL_CUE = re.compile(
 )
 # 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
 _MODEL_POSTFIX = re.compile(
-    rf"\s*(?:的\s*)?(?:[都均]\s*)?(?:{_NEGATIVE_REQUEST}|{_EXCLUDE}|除外|\b(?:excluded|omitted)\b)"
+    rf"\s*(?:的\s*)?(?:{_MODEL_DENIAL}|(?:[都均]\s*)?(?:除外|\b(?:excluded|omitted)\b))"
     r"\s*(?=$|[，,；;。.!?！？])",
     re.ASCII,
 )

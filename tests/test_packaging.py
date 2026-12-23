@@ -208,10 +208,48 @@ def test_explicit_attribute_and_conflicts_are_preserved(query):
 
 @pytest.mark.parametrize(
     "question",
-    ["最大可以称量多少克？", "最多能称量几公斤？", "称量范围是多少克？", "可以称多重的东西？"],
+    [
+        "最大可以称量多少克？",
+        "最多能称量几公斤？",
+        "称量范围是多少克？",
+        "可以称多重的东西？",
+        "最大称量重量",
+        "最大可称重量",
+        "maximum weight it can measure?",
+        "maximum weight it can weigh",
+        "max weight it can measure",
+        "maximum load it can measure",
+        "largest weight it can weigh",
+        "how much weight can it measure?",
+        "how much can it weigh?",
+        "weighing capacity",
+        "measurement capacity",
+        "can weigh up to",
+    ],
 )
 def test_weighing_capacity_is_not_the_device_mass(query, question):
+    assert not set(requested_keys(question, "")) & CUES.keys()
     for mode in ("facts", "search"):
-        assert not query(question, mode=mode)["results"]
+        missing = query(question, mode=mode, extra=[("最大负载", "7 kg")])
+        assert missing["outcome"] in {"not_found", "insufficient_evidence"}
+        assert not missing["results"]
         result = query("标称重量是多少克？", mode=mode)
         assert [r["value"] for r in result["results"]] == ["41g"]
+
+
+@pytest.mark.parametrize("mode", ["facts", "search"])
+def test_weighing_range_requires_its_own_measurement(query, mode):
+    cells = [("最大负载", "7 kg"), ("称量范围", "0–500 g")]
+    for q, value in [
+        ("maximum weight it can measure?", "0–500 g"),
+        ("最大称量重量", "0–500 g"),
+        ("最大承重", "7 kg"),
+        ("How much does it weigh?", "41g"),
+    ]:
+        result = query(q, mode=mode, extra=cells)
+        assert result["outcome"] == "found"
+        assert [row["value"] for row in result["results"]] == [value]
+    assert not query("最大称量重量", mode=mode, extra=[("称量范围", "7 kg·cm")])["results"]
+    both = query("product weight and maximum weight it can measure", mode=mode, extra=cells)
+    assert both["outcome"] == "found"
+    assert {row["value"] for row in both["results"]} == {"41g", "0–500 g"}
