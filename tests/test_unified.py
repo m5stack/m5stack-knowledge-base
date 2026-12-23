@@ -734,3 +734,10 @@ def test_origin_safety(origin):
 )
 def test_conflicting_options_are_rejected(site, args):
     assert site.post(URL, json=args).status_code == 400
+
+
+def test_model_exclusion_precedes_limit_and_title_overlap(site, store):
+    seed(store, SPEC, key="base", product="Point")
+    seed(store, SPEC.replace("32g", "99g"), key="pro", product="Point Pro")
+    row = ask(site, q="不要 Point Pro，只要 Point 的重量", limit=1)["results"][0]
+    assert row["product"] == "Point" and row["value"] == "32g"

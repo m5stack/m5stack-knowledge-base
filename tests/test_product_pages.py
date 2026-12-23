@@ -485,3 +485,17 @@ def test_agent_cli_keeps_exact_and_page_level_qualifiers(library, flags):
         query.evidence(first | {"source_lines": [2, 6, 17]})
     with pytest.raises(query.Failure):
         query.evidence(first | {"selected_sku": "X320"})
+
+
+def test_shared_page_requires_all_requested_skus_within_filter(library):
+    filters = {"sku": "x320"}
+    for q in (
+        "X320-B 多长，几根",
+        "X320 和 X320-B 的长度",
+        "X320 和 X320-C 的长度",
+        "X320-B 的用途是什么",
+    ):
+        answer = ask(library, q=q, filters=filters, retrieval="local")
+        assert answer["outcome"] == "insufficient_evidence" and not answer["results"]
+    row = ask(library, q="X320 的长度是多少", filters=filters)["results"][0]
+    assert row["selected_sku"] == "X320" and "10cm" in row["snippet"]

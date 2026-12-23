@@ -190,6 +190,12 @@ _KEYS = {
 }
 
 
+def measure_qualifier(word):
+    """重量和尺寸查询中的包装状态、本体及包装名称。"""
+    match = _SCOPE.fullmatch(word)
+    return match and match.lastgroup in {"unboxed", "box", "body"}
+
+
 def _phrases(sentence):
     """Distinguish a new subject from a shared qualifier, including postfix ones."""
     parts = _JOIN.split(sentence)

@@ -35,6 +35,7 @@ from .catalog import (
     CatalogView,
     _skus,
     _visible,
+    bind_text_scope,
     filter_assets,
     has_spoken_label,
     names_in_query,
@@ -46,7 +47,7 @@ from .catalog import (
 from .catalog import text_owner as _owner
 from .catalog import text_record as _owner_record
 from .parsers import PARSER_VERSION, Parsed, parse
-from .parsers_facts import choose_facts, fold, key_for, requested_keys
+from .parsers_facts import LABELS, QUESTIONS, choose_facts, fold, key_for, requested_keys
 
 __all__ = ["PARSER_VERSION", "init_index", "parse", "publish", "query", "read_text", "series_in_query"]
 
@@ -827,6 +828,62 @@ def series_in_query(assets: list[dict], q: str) -> str | None:
     return None
 
 
+_SUBJECT = re.compile(
+    r"(?P<cue>[和与及、，,&]|对比|\b(?:and|vs|for|of|compare)\b|请问|查询|^)\s*"
+    r"([a-z]+(?:-[a-z]+)*)(?![\w.+-])\s*(?:的\s*)?",
+    re.ASCII,
+)
+_GRAMMAR = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "what",
+        "how",
+        "which",
+        "show",
+        "list",
+        "all",
+        "is",
+        "are",
+        "does",
+        "has",
+        "have",
+        "much",
+        "many",
+        "long",
+    ]
+)
+
+
+def _unbound_subjects(rest, attribute):
+    # 型号已从原问题中移除。只检查规格前或并列目标位置，保留单独的字段及复合字段。
+    text = fold(rest)
+    if packaging.assembly(text, mass_attribute=bool(attribute)):
+        text = packaging.without_parts(text)
+    for match in _SUBJECT.finditer(text):
+        word = match[2]
+        if word in _GRAMMAR or packaging.measure_qualifier(word) or requested_keys(word, ""):
+            continue
+        tail = text[match.end() :]
+        if not (
+            ((attribute or match["cue"] in {"of", "for"}) and not tail.strip(" ?？。."))
+            or any(rx.match(tail) for rx in QUESTIONS.values())
+            or any(rx.match(tail) for rx in LABELS.values())
+            or (re.match(r"(?:[和与及、，,&]|and\b|vs\b)", tail, re.ASCII) and requested_keys(tail, ""))
+        ):
+            continue
+        # 并列字段可共用末尾的名词，如 operating and standby current。
+        phrase = text[match.start(2) :]
+        shared = re.match(r"and\s+[a-z]+\s+([a-z]+)", tail)
+        if any(
+            rx.match(phrase) or (shared and rx.fullmatch(word + " " + shared[1]))
+            for rx in LABELS.values()
+        ):
+            continue
+        yield word
+
+
 def unbound_codes(rest, *, named):
     """Unresolved identifiers outside the recognized product labels."""
     return [
@@ -1282,6 +1339,16 @@ def _topic_pages(db, pdfs, text, terms, limit):
     return hits, count
 
 
+def clarify_target(filters):
+    return {
+        "results": [],
+        "total": 0,
+        "outcome": "ambiguous",
+        "resolved_filters": filters,
+        "clarification": "请明确要查询的产品型号，并将排除的型号单独列出。",
+    }
+
+
 def query(
     db: sqlite3.Connection,
     assets: list[dict],
@@ -1324,6 +1391,9 @@ def query(
         assets = [a for a in assets if a["collection"] != "uiflow2-docs"]
         if members is not None:
             members = [a for a in members if a["collection"] != "uiflow2-docs"]
+    members, q = bind_text_scope(assets if members is None else members, q, resolved)
+    if q is None:
+        return clarify_target(resolved)
     scope, names, q, unknown, api_scope, rest, family = _scope(
         assets,
         q.strip(),
@@ -1405,6 +1475,8 @@ def query(
     # A product called "Battery Base" can have dimensions, weight and
     # current. Its name does not request an extra battery fact.
     keys = requested_keys(rest, attribute)
+    if keys and not api_scope:
+        unknown.extend(_unbound_subjects(rest, attribute))
     if attribute:
         resolved["attribute"] = keys[0]
     # An interrogative ending ("精度如何？") still asks for a value.

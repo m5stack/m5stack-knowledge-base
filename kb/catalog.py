@@ -568,6 +568,107 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
     return _mentions(assets, q)[0]
 
 
+_MODEL_CUE = re.compile(
+    r"(?P<deny>不要|不需要|排除|不是|别给|\b(?:not|except|excluding)\b)"
+    r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
+    re.ASCII,
+)
+
+
+def _positive_targets(assets, q):
+    """先按最长完整型号划分作用域，避免被排除的型号参与覆盖度、限额或排序。"""
+    text = _query_text(q)
+    if not _MODEL_CUE.search(text):
+        return assets, q
+    labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
+    spans = _model_spans(text, labels)
+    denied, selected, mentions = set(), set(), []
+    previous = 0
+    markers = []
+    action = None
+    for start, end, label in spans:
+        gap = text[previous:start].strip()
+        cues = list(_MODEL_CUE.finditer(gap))
+        if cues and cues[-1].end() == len(gap):
+            action = cues[-1].lastgroup
+            offset = previous + text[previous:start].index(gap)
+            markers.append((offset + cues[-1].start(), offset + cues[-1].end(), ""))
+        elif gap not in _JOINERS:
+            action = None
+        owners = labels[label]
+        if action == "deny":
+            denied.update(owners)
+        elif action == "only":
+            selected.update(owners)
+        mentions.append((start, end, owners, action))
+        previous = end
+    if not denied and not selected:
+        return assets, q
+    positive = selected or {n for _, _, names, act in mentions if act != "deny" for n in names}
+    if not positive or positive & denied:
+        return [], None
+    removed = [(s, e, "") for s, e, names, _ in mentions if names.isdisjoint(positive)]
+    # 仅移除作用于型号的限定词；例如“不要毛重”仍须保留给规格解析。
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    if len(raw) != len(text):
+        return [], None
+    remaining = _without(raw, sorted(removed + markers))
+    return [a for a in assets if text_owner(a) in positive], remaining.strip(" ，,；;")
+
+
+def bind_text_scope(assets, q, filters):
+    """显式版本与调用方约束求交，只在已授权的候选中继续筛选。"""
+    bound = bind_editions(assets, q)
+    if bound is None:
+        return [], q
+    assets, q = _positive_targets(assets, bound)
+    if q is None:
+        return [], None
+    if not _TYPED_VERSION.search(q):
+        return assets, q
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    targets, text, spans = _mentions(text_records(assets), raw)
+    if len(text) != len(raw):
+        return [], q
+    versions = {}
+    removed = []
+    for match in _TYPED_VERSION.finditer(text):
+        # 完整型号可能包含 HW7 一类的字样，不能拆成额外约束。
+        if any(start <= match.start() and match.end() <= end for start, end, _ in spans):
+            continue
+        key, value = _version_pair(match)
+        if any(key in group and not _equal(key, group[key], value) for group in (filters, versions)):
+            return [], q
+        versions[key] = value
+        removed.append((*match.span(), ""))
+    if not versions:
+        return assets, q
+    # 先前能识别的产品不可因筛选版本而消失并把问题转交另一个产品。
+    assets = filter_assets(assets, versions, True)
+    if targets and not set(targets) <= {text_owner(a) for a in assets}:
+        assets = []
+    filters.update(versions)
+    return assets, _without(raw, removed)
+
+
+def bind_editions(assets, q):
+    """在缩小候选范围和 NFKC 折叠罗马数字前，按可见目录核实完整型号。"""
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    text = raw.casefold()
+    if not identity.edition_spelling_request(text):
+        return q
+    labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
+    spans = _model_spans(text, labels)
+    if len(text) != len(raw) or identity.edition_marker(_without(text, spans)):
+        return None
+    for start, end, label in reversed(spans):
+        if identity.separated_edition(text[end:]):
+            return None
+        if identity.edition_spelling_request(label) and len(labels[label]) == 1:
+            raw = raw[:start] + next(iter(labels[label])) + raw[end:]
+    return raw
+
+
 def shared_target(assets, q):
     """Preserve specific SKUs and revision constraints across two clauses."""
     names, text, spans = _mentions(assets, q)
@@ -1059,8 +1160,15 @@ _COMMIT_CUE = re.compile(r"(?:\bcommit|\bsha|提交)\s*[:：=]?\s*([a-f0-9]{4,64
 _VERSION = r"v?\d+(?:\.\d+)*"
 _TYPED_VERSION = re.compile(
     rf"(硬件|hardware|hw|资料|图纸|document|release)(?:版次?|版本|\s*version)?\s*[:：]?\s*({_VERSION})"
-    rf"|(?<![a-z0-9_])({_VERSION})\s*(硬件|hardware|资料|图纸)"
+    rf"|(?<![a-z0-9_])({_VERSION})\s*(硬件|hardware|资料|图纸)",
+    re.IGNORECASE | re.ASCII,
 )
+
+
+def _version_pair(match):
+    label = (match[1] or match[4]).casefold()
+    key = "hardware_version" if label in {"硬件", "hardware", "hw"} else "version"
+    return key, match[2] or match[3]
 
 
 def _sheet_labels(assets, text, subjects, labels):
@@ -1246,9 +1354,7 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         return " "
 
     def version_word(match: re.Match) -> str:
-        label = match[1] or match[4]
-        key = "hardware_version" if label in {"硬件", "hardware", "hw"} else "version"
-        intent.add(key, match[2] or match[3])
+        intent.add(*_version_pair(match))
         return " "
 
     if pdf := _named_pdf(assets, text):

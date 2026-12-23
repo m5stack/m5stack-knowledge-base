@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from pydantic import Field
 
 from . import (
+    catalog,
     center,
     command_tables,
     component_notes,
@@ -417,6 +418,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             originals = {a["asset_id"]: a for a in visible if a["asset_id"] in owners}
             visible = [owners.get(a["asset_id"], a) for a in visible]
     rows = filter_assets(visible, body.filters, body.include_history)
+    original_body = body
+    if not (physical or protocol or notes):
+        filters = dict(body.filters)
+        rows, bound = catalog.bind_text_scope(rows, body.q, filters)
+        if bound is None:
+            return {
+                **knowledge.clarify_target(filters),
+                "retrieval": semantic.local(body.retrieval, "clarification"),
+                "index_generation": snapshot.index,
+                "index_status": {},
+            }
+        if bound != body.q:
+            body = body.model_copy(update={"q": bound, "filters": filters})
     focus = None
     pages = {}
     if (
@@ -536,7 +550,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 if product_pages.constrain_facts(idx, candidates, body, result):
                     result["retrieval"] = semantic.local(body.retrieval, "product_page")
                 else:
-                    semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
+                    semantic.apply(store, db, user, idx, original_body, mode, result, context, snapshot)
             if (
                 not protocol
                 and result["outcome"] == "found"
