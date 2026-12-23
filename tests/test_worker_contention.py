@@ -276,3 +276,84 @@ def test_publication_encoding_error_rolls_back_and_marks_job_failed(queue, monke
     with queue.connect() as db, queue.connect(index=True) as index:
         assert receipt(db, doc) == ("failed", None, "parse_failed")
         assert not index.execute("SELECT 1 FROM extracted").fetchone()
+
+
+@pytest.mark.parametrize("phase", ["parse", "publish"])
+def test_heartbeat_retains_ticket_during_long_work(queue, monkeypatch, phase):
+    from threading import Event
+
+    enqueue(queue)
+    renewed = Event()
+    renew = worker._renew
+    operation = "parse_source" if phase == "parse" else "finish"
+    original = getattr(worker, operation)
+
+    def observe(*args):
+        result = renew(*args)
+        if result:
+            renewed.set()
+        return result
+
+    def slow(*args):
+        with queue.connect() as other:
+            other.execute("UPDATE jobs SET updated_at='2000-01-01'")
+            renewed.clear()
+            assert renewed.wait(3)
+            assert worker.claim(other) is None
+        return original(*args)
+
+    monkeypatch.setattr(worker, "_HEARTBEAT_SECONDS", 0.025)
+    monkeypatch.setattr(worker, "_renew", observe)
+    monkeypatch.setattr(worker, operation, slow)
+    assert worker.run(queue, once=True) == {"ready": 1}
+
+
+def test_failed_heartbeat_cannot_retake_replaced_ticket(queue, monkeypatch):
+    from threading import Event
+
+    enqueue(queue)
+    failed = Event()
+    renew = worker._renew
+    parse = worker.parse_source
+
+    def break_renewal(*args):
+        failed.set()
+        raise OSError("unavailable")
+
+    with queue.connect() as db, queue.connect() as other:
+        first = worker.claim(db)
+
+        def replace(*args):
+            assert failed.wait(3)
+            other.execute("UPDATE jobs SET updated_at='2000-01-01'")
+            second = worker.claim(other)
+            assert second["claim"] != first["claim"]
+            assert not renew(queue, first)
+            parsed = parse(*args)
+            assert worker.finish(queue, other, second, parsed) == "ready"
+            return parsed
+
+        monkeypatch.setattr(worker, "_HEARTBEAT_SECONDS", 0.025)
+        monkeypatch.setattr(worker, "_renew", break_renewal)
+        monkeypatch.setattr(worker, "parse_source", replace)
+        assert worker.process(queue, db, first) == "superseded"
+        assert receipt(db, first) == ("ready", None, None)
+
+
+def test_expired_attempts_are_bounded_and_reindex_starts_fresh(queue):
+    doc = enqueue(queue)
+    with queue.connect() as db:
+        for _ in range(worker._MAX_ATTEMPTS):
+            job = worker.claim(db)
+            assert job["job_id"] == doc["job_id"]
+            db.execute("UPDATE jobs SET updated_at='2000-01-01'")
+        with transaction(db):
+            publish(db, "products-docs", "next", {"path": "next.md"}, stage(queue, "next.md", b"OK"))
+        assert worker.run(queue, once=True) == {"failed": 1, "ready": 1}
+        assert receipt(db, doc) == ("failed", None, "lease_expired")
+        assert lookup(db, doc["asset_id"])["parse_status"] == "failed"
+        assert worker.process(queue, db, job) == "superseded"
+        with transaction(db):
+            assert worker.reindex(db, "fixture", doc_id=doc["doc_id"]) == 1
+        assert worker.run(queue, once=True) == {"ready": 1}
+        assert receipt(db, doc) == ("failed", None, "lease_expired")
