@@ -572,11 +572,13 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
 
 
 _NEGATIVE_REQUEST = (
-    r"(?:不要|不需要|不必|请勿|(?<![分区识辨特差类个])别)\s*(?:再\s*)?(?:给我|给|我)?\s*"
+    r"(?:不要|不需要|不必|不用|不(?=返回|显示|列出|提供)|请勿|(?<![分区识辨特差类个])别)\s*(?:再\s*)?(?:给我|给|我)?\s*"
     r"(?:(?:看|查询?|返回|提供|显示|列出|包括|包含)(?:一下|给我)?)?"
 )
 _EXCLUDE = r"(?:排除掉?|除去|去掉|去除|剔除掉?)"
-_MODEL_DENIAL = rf"(?:请\s*)?(?:也\s*)?(?:[都均]\s*)?(?:{_NEGATIVE_REQUEST}|{_EXCLUDE})"
+# 礼貌词和范围副词可以换序，是否否定仍取决于其后的动作和分句边界。
+_MODEL_ADVERBS = r"(?:(?:请|也|都|均|全部|一起)\s*)*"
+_MODEL_DENIAL = rf"{_MODEL_ADVERBS}(?:{_NEGATIVE_REQUEST}|{_EXCLUDE})"
 _ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|请|查|看)|也要)")
 _MODEL_CUE = re.compile(
     rf"\bnot only\b|(?P<deny>{_MODEL_DENIAL}|除了|不含|不包括|不包含|不是|而非"
@@ -587,7 +589,10 @@ _MODEL_CUE = re.compile(
 )
 # 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
 _MODEL_POSTFIX = re.compile(
-    rf"\s*(?:的\s*)?(?:{_MODEL_DENIAL}|(?:[都均]\s*)?(?:除外|\b(?:excluded|omitted)\b))"
+    rf"\s*(?:的\s*)?(?:{_MODEL_DENIAL}|{_MODEL_ADVERBS}(?:除外|不)"
+    r"|\b(?:(?:should|must|shall)\s+)?(?:be\s+)?(?:excluded|omitted)\b"
+    r"|\b(?:(?:should|must|shall)\s+)?not\s+be\s+(?:returned|shown|included|listed)\b"
+    r"|\b(?:please\s+)?(?:do not return|omit|exclude)\b)"
     r"\s*(?=$|[，,；;。.!?！？])",
     re.ASCII,
 )
@@ -661,7 +666,7 @@ def bind_text_scope(assets, q, filters):
     if q is None:
         return [], None
     raw = " ".join(unicodedata.normalize("NFC", q).split())
-    if not (_TYPED_VERSION.search(raw) or _HARDWARE_CONDITION.search(raw)):
+    if not (_TYPED_VERSION.search(raw) or _VERSION_CONDITION.search(raw)):
         return assets, q
     targets, text, spans = _mentions(text_records(assets), raw)
     if len(text) != len(raw):
@@ -675,13 +680,16 @@ def bind_text_scope(assets, q, filters):
         key, value = _version_pair(match)
         if any(key in group and not _equal(key, group[key], value) for group in (filters, versions)):
             return [], q
+        # 拒绝范围、算式或候选列表，不能把第一个数当作完整等值条件。
+        if _VERSION_CONTINUATION.match(text, match.end()):
+            return [], q
         versions[key] = value
         removed.append((*match.span(), ""))
-    # 无法解析的硬件版次比较不能退化成无版本查询。完整型号及已绑定的其他版本除外。
+    # 逐个核销资料和硬件版次标签。某个条件已绑定不代表其他条件也能解析。
     # 用原始位置核对标签，避免后置的「2.0 资料」抢走前一条未识别的硬件限制。
     if any(
-        not any(start <= cue.start() < end for start, end, _ in spans + removed)
-        for cue in _HARDWARE_CONDITION.finditer(text)
+        not any(start <= cue.start() and cue.end() <= end for start, end, _ in spans + removed)
+        for cue in _VERSION_CONDITION.finditer(text)
     ):
         return [], q
     if not versions:
@@ -1201,16 +1209,24 @@ _FILE_WORD = re.compile(
 _COMMIT = re.compile(r"(?<![a-z0-9])(?:[a-f0-9]{40}|[a-f0-9]{64})(?![a-z0-9])")
 _COMMIT_CUE = re.compile(r"(?:\bcommit|\bsha|提交)\s*[:：=]?\s*([a-f0-9]{4,64})(?![a-z0-9])", re.ASCII)
 _VERSION = r"v?\d+(?:\.\d+)*"
-_VERSION_KIND = r"硬件|hardware|hw|资料|文档|图纸|document|release"
-_VERSION_TITLE = r"版[次本]|version|rev(?:ision|\.)?"
+_VERSION_KIND = r"硬件|资料|文档|图纸|\b(?:hardware|hw|document|release)"
+_VERSION_TITLE = r"修订版?|版[次本]|version|ver\.?|rev(?:ision|\.)?"
 _VERSION_ASSIGN = (
     r"\s*(?:号|number|no\.?)?\s*"
     rf"(?:{EQUALITY})?\s*[:：=＝?？]?\s*"
 )
-_HARDWARE_CONDITION = re.compile(
-    rf"(?:硬件\s*版[次本]?|\b(?:hardware|hw)\s*(?:{_VERSION_TITLE})|\brev(?:ision)?\b)"
-    r"[^,，;；。!?！？\d]*\d",
+# “版本不确定”是在描述不完整型号。无类别的通用版本词只有在引出数值或
+# 赋值时才构成条件。明确的资料和硬件版次即使没写完也不能丢弃。
+_VERSION_CONDITION = re.compile(
+    rf"(?:{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)(?![a-z_])"
+    rf"|(?<![\w\u3400-\u9fff])(?:{_VERSION_TITLE})(?![a-z_])"
+    rf"(?=\s*(?:号|number|no\.?)?\s*(?:{EQUALITY}|要求|[:：=＝]|[^,，;；。!?！？\d]*\d))",
     re.IGNORECASE | re.ASCII,
+)
+_VERSION_CONTINUATION = re.compile(
+    r"\s*(?:[+*/~～×÷^%–—-]|以[上下]|或更|or\s+(?:higher|lower|later|earlier|newer|older)\b"
+    r"|(?:或|到|至|和|and\b|or\b|to\b|[,、])\s*v?\d)",
+    re.ASCII,
 )
 _TYPED_VERSION = re.compile(
     rf"(?:(?P<kind>{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)?"
@@ -1224,7 +1240,7 @@ _TYPED_VERSION = re.compile(
 def _version_pair(match):
     # 显式类别优先。例如 document rev. 是资料版次，单独的 rev. 指硬件修订。
     label = (match["kind"] or match["after"] or match["title"]).casefold()
-    hardware = label in {"硬件", "hardware", "hw"} or label.startswith("rev")
+    hardware = label in {"硬件", "hardware", "hw"} or label.startswith(("rev", "修订"))
     return ("hardware_version" if hardware else "version"), match["number"] or match["before"]
 
 

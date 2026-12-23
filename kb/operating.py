@@ -56,7 +56,12 @@ class Controls:
 # Parse qualifiers before removing filler words. A requested supply, key,
 # location or duration is a requirement on the individual printed action.
 _NO_USB = r"(?:[不未](?:连接|使用|接入|接|插)|没有|无|断开|拔掉)\s*usb(?:\s*线)?"
-_SUPPLY = r"(?:(?:只|仅)?(?:依?靠|使用|用|通过)|只有|仅|在)?\s*"
+_WHEN = r"(?:(?:如果|假如|若|当)\s*)?(?:在\s*)?"
+_DURING = r"(?:\s*(?:时(?:候)?|的?(?:情况|条件|前提)下|的话))?"
+_CONNECTION = r"(?:依?靠|使用|用|通过|连着|连接|插着?|接入?)"
+_SUPPLY = rf"(?:只(?:有)?|仅)?\s*(?:{_CONNECTION})?\s*"
+_NO_BATTERY = r"(?:未安装|未装|不装|无|没有?|未接|不接)\s*电池(?:供电)?"
+_ONLY_USB = r"(?:只(?:有)?|仅)\s*(?:靠|用|使用|接入?)?\s*usb\s*供电"
 _BUTTON = re.compile(r"\bbutton\s+([a-z]\d?)\b", re.ASCII)
 _NUMBER = {
     word: str(i)
@@ -86,23 +91,24 @@ _CONTROL_TARGET = re.compile(
 _DETAILS = {
     name: (re.compile(query, re.ASCII), re.compile(source, re.ASCII))
     for name, query, source in (
-        ("unplugged", _NO_USB + r"\s*(?:外部)?(?:供电)?(?:时)?|\bwithout usb\b", _NO_USB),
+        ("unplugged", rf"{_WHEN}{_NO_USB}\s*(?:外部)?(?:供电)?{_DURING}|\bwithout usb\b", _NO_USB),
         (
             "usb",
             (
-                rf"{_SUPPLY}usb\s*供电时?|"
-                r"(?:连着|连接|插着?|接|用)\s*usb\s*(?:线)?(?:供电)?时?|"
+                rf"{_WHEN}{_SUPPLY}usb\s*供电{_DURING}|"
+                rf"{_WHEN}(?:只|仅)?{_CONNECTION}\s*usb\s*线?{_DURING}|"
                 r"\b(?:if|when|while) usb is plugged in\b|"
                 r"\b(?:(?:while|when)(?: it is)? )?(?:connected to|powered by|plugged into) usb(?: power)?\b"
             ),
-            r"连接\s*usb\s*时|usb\s*(?:数据线或电池)?供电|\bpowered by usb\b",
+            r"(?:连接|接入?|插着?)\s*usb\s*时|usb\s*(?:数据线或电池)?供电|\bpowered by usb\b",
         ),
         ("charging", r"\b(?:while|when) (?:it is )?charging (?:over|via) usb\b", r"usb\s*充电"),
-        ("no_battery", r"\bwithout (?:a )?battery\b", r"未安装电池|未装电池|无电池"),
+        ("no_battery", rf"{_WHEN}{_NO_BATTERY}{_DURING}|\bwithout (?:a )?battery\b", _NO_BATTERY),
         (
             "battery",
             (
-                rf"{_SUPPLY}电池供电时?|"
+                rf"{_WHEN}{_SUPPLY}电池供电{_DURING}|"
+                rf"{_WHEN}(?:只有?|仅)(?:{_CONNECTION})?\s*电池{_DURING}|"
                 r"\b(?:(?:while|when) (?:running )?)?on battery(?: alone| only)?\b"
             ),
             r"(?<![无没])(?<!没有)(?<!断开)电池供电|\bon battery\b",
@@ -281,7 +287,7 @@ def _qualified(requested, claim, item):
                 return False
             continue
         body = claim
-        if name in {"usb", "unplugged", "battery", "sleep"}:
+        if name in {"usb", "unplugged", "battery", "no_battery", "sleep"}:
             # Keep parenthetical caveats and later notes explicitly
             # referring to the requested operation.
             first, *notes = re.split(r"[。;]", item)
@@ -289,6 +295,11 @@ def _qualified(requested, claim, item):
             body = " ".join([first, *(s for s in notes if any(t in s for t in labels))])
             if name == "usb":
                 body = re.sub(_NO_USB, "", body)
+            elif name == "battery":
+                body = re.sub(_NO_BATTERY, "", body)
+            elif name == "no_battery" and "usb" in requested.details and re.search(_ONLY_USB, body):
+                # An explicitly USB-only start does not depend on battery power.
+                continue
         if not _DETAILS[name][1].search(body):
             return False
     return True
@@ -385,6 +396,27 @@ def evidence(db, page, wanted):
     # on/off request must not count as evidence for the complete operation.
     parts = sorted(hits, key=lambda row: row["citation"]["line_start"])
     choices = []
+    # One indexed paragraph can contain separate instructions for each supply.
+    # Quote only an independently complete line, keeping its original location.
+    if wanted.details & {"usb", "unplugged", "battery", "no_battery"}:
+        for part in parts:
+            citation = part["citation"]
+            same_action = []
+            for n in range(citation["line_start"], citation["line_end"] + 1):
+                snippet = _excerpt(lines, n, n)
+                if wanted.actions <= directions(snippet):
+                    same_action.append((n, snippet))
+            if len(same_action) < 2:
+                continue
+            for n, snippet in same_action:
+                if wanted.actions <= directions(snippet, wanted):
+                    choices.append(
+                        part
+                        | {
+                            "snippet": snippet,
+                            "citation": {**citation, "line_start": n, "line_end": n},
+                        }
+                    )
     for i, first in enumerate(parts):
         lo = first["citation"]["line_start"]
         label = first["snippet"].lstrip("-*+ ")

@@ -28,7 +28,10 @@ _TERMS = {
     ),
     "weighing_capacity": (
         WEIGHING_CAPACITY,
-        r"称[重量](?:范围|量程|能力|上限)|最大可?称(?:量(?:重量)?|重量?)|weighing (?:capacity|range)",
+        (
+            r"称[重量](?:范围|量程|能力|上限)|最大可?称[重量](?:重量|量程)?|最大可?称重?"
+            r"|(?:重量|质量)(?:测量)?(?:量程|范围)|(?:weight measurement|weighing) (?:capacity|range)"
+        ),
     ),
     "payload": (
         (
