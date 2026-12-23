@@ -22,7 +22,7 @@ kb get --lan-readonly --mcp --asset-id "$asset_id" --sha256 "$sha256" \
   --pdf-page 1 --output ./sheet.webp
 ```
 
-`--mcp` 用于核对元数据或回读文字。图片仅从已配置服务的固定 HTTPS 路径取回。`kb read` 需要正文和文件权限，`kb get` 只需要文件权限。两种命令都要求新的 `.webp` 文件名。无页图时不会改为下载整份手册。仅使用 MCP 的客户端也可展示文档、页码和出处，交给读者在网页核对。
+`--mcp` 用于核对元数据或回读文字。图片仅从已配置服务的固定 HTTPS 路径取回。`kb read --page-image` 需要正文和文件权限，`kb get` 只需要文件权限。两种命令都要求新的 `.webp` 文件名。无页图时不会改为下载整份手册。仅使用 MCP 的客户端也可展示文档、页码和出处，交给读者在网页核对。
 
 ## 接口和限制
 
@@ -51,6 +51,8 @@ uv run --frozen python -m ops.pdf_previews verify "$new_dir/previews.json" \
 ```
 
 若同步了[外语产品页增量](PRODUCT-MEDIA-SUPPLEMENT.md)，生成时再传入 `--supplement "$SUPPLEMENT" --supplement-sha256 "$PIN"`，和媒体同步使用同一个独立审批摘要。工具重新核对产品版本、外语引用、原件、文字收据和 PDF 实际打印权限。复用旧图库也会执行这些检查。未获批准的文件继续排除。漏传增量会使该批文件没有页图，发布前请核对完整目录。
+
+要同时发布[嵌软手册页图](EMBEDDED-HANDBOOK.md#发布验证与撤回)，用本次核验过的纯产品预览库执行 `ops.pdf_previews handbook`，再校验合并清单。部署时一起切换清单与摘要，分别抽查两类 PDF。
 
 ## 部署与验证
 

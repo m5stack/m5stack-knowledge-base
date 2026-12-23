@@ -36,8 +36,9 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 - 正文和规格看 `outcome`、`results` 与 `citation`。文件看 `files.outcome`、`files.total` 和 `files.results`。只找文件时，顶层 `results` 为空。仅看顶层条数会漏掉文件。只取目录时看 `catalog`。
 - `context_chars` 取 1 到 4000，为前三条结果中有正文授权的条目附上 `context`，最多向前取 8 行。需要更多时，从同一条引用复制三个标识，继续调用 `search`。例如 `{"read":{"doc_id":"DOC_ID","revision":1,"asset_id":"ASSET_ID","line":15,"before":8,"limit":2400}}`。将示例修订、标识和行号换成实际引用，查看 `read.text`。按 `next_offset` 继续读取时用 `offset` 代替 `line`，去掉 `before`。
-- 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`。翻页时保留原问题和所有限制。文件查询参数在顶层时，将响应的 `files.next_cursor` 传给顶层 `cursor`。原请求用了嵌套 `files` 时，将它传给 `files.cursor`，不可再传顶层 `cursor`。续页只返回文件分支。目录变更后如遇 409，重新搜索。
-- MCP 的 `collections` 列出可检索或可取原件的集合。查内容和规格需 `search`，文件模式需 `files.read`。网页选中仅文件集合时直接使用 `mode="files"`。自动模式下显式指定的集合全都仅有文件权限时，普通关键词或 SKU 过滤也走文件查询。指定指南角色或要求正文上下文时不会据此切换，查原件可明确传 `mode="files"`。仅有 `text.read` 的集合不能参与搜索，固定回读只传 `read`，不带 `collections`。
+- 自动判断不合适时，`mode` 可选 `search` 强制查内容、`facts` 限定规格或 `files` 限定原件。文件列举加 `selection="list"`，嵌套查询用 `files.selection`。
+- 翻页时保留原问题和所有限制。文件查询参数在顶层时，将响应的 `files.next_cursor` 传给顶层 `cursor`。原请求用了嵌套 `files` 时，将它传给 `files.cursor`，不可再传顶层 `cursor`。续页只返回文件分支，仍校验原请求的权限和参数。目录或辅助证据变化后如遇 409，从第一页重新搜索。
+- MCP 的 `collections` 可选范围随操作变化，见[工具授权](AGENT-SETUP.md#使用个人密钥)。查内容和规格需 `search`，文件模式需 `files.read`。网页选中仅文件集合时直接使用 `mode="files"`。自动模式下显式指定的集合全都仅有文件权限时，普通关键词或 SKU 过滤也走文件查询。指定指南角色或要求正文上下文时不会据此切换，查原件可明确传 `mode="files"`。仅有 `text.read` 的集合不能参与搜索，固定回读只传 `read`，不带 `collections`。
 - 同次请求中的 `files` 可带独立的 `collections`、`filters` 和 `limit`。省略集合与上限时沿用外层值。文件过滤条件独立填写。两个分支必须都获授权，任何分支被拒时整次调用失败。旧接口和独立工具继续可用。
 - 内部文档、公开产品教程、文件和固定修订回读都走本地。混合产品问题中出现可见的内部应用名称时，也会尽量在本机处理。名称识别不能代替保密判断。涉及内部信息时主动指定 `retrieval="local"` 并选择对应集合。目录和引用里的链接属于资料，不能将密钥或 Cookie 随链接发送。
 
@@ -183,7 +184,7 @@ HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。�
 
 默认 `--retrieval auto` 先试本地，需要时把问题和获准的公开证据交给模型判断。仅查本地可以选 `--retrieval local`。要检查语义候选用 `--retrieval semantic`，仍受权限与数据范围限制。展开每条内容的 `title_source`、`scores` 和 `citation` 可核对[标题生成、正文覆盖与证据边界](RETRIEVAL-V2.md)。文件查询独立进行。
 
-`retrieval.requested` 保留调用方的选择，实际执行方式看 `retrieval.route`。例如自动识别“在知识库查询 DemoBoard”并去掉引导语后，即使原请求为 `auto` 或 `semantic`，正文检索也会返回 `route="local"` 和 `forced_local="lookup_prefix"`。本地检索的 `embedding`、`judge` 均为 `false`。
+`retrieval.requested` 保留调用方的选择，实际执行方式看 `retrieval.route`。例如自动识别“在知识库查询 DemoBoard”并去掉引导语后，即使原请求为 `auto` 或 `semantic`，正文检索也会返回 `route="local"` 和 `forced_local="lookup_prefix"`。CLI 接受这种强制本地响应，保留 `requested` 和 `forced_local`。若请求为 `--retrieval local` 或响应带有 `forced_local`，路由必须为 `local`，`embedding` 和 `judge` 必须均为 `false`，否则 CLI 报 `invalid_response`。
 
 ## 选择连接身份
 
