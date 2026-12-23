@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+from copy import copy
 
 from . import (
     constraints,
@@ -179,14 +180,15 @@ def _same_cell(fact, passage):
     )
 
 
+def _annotation(row, entries):
+    if row["type"] != "fact":
+        return entries.get(ranking.point(row))
+    matches = [value for key, value in entries.items() if key[:3] == ranking.location(row)]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _change(result, body, ctx, choices, decision):
     """Keep typed facts local. Scored excerpts remain leads with an explicit review boundary."""
-    scores = {
-        ranking.point(c.row): (c, value) for c, value in zip(choices, decision.scores, strict=True)
-    }
-    for r in result["results"]:
-        if (pair := scores.get(ranking.point(r))) is not None:
-            pair[0].annotate(r, pair[1])
     if _protected_answer(ctx, result) or body.attribute or ctx["literal"]:
         return "structured"
     selected = []
@@ -206,7 +208,8 @@ def _change(result, body, ctx, choices, decision):
             source = " ".join(c.row.get(k) or "" for k in ("heading", "table_header", "snippet"))
             if not requires(source):
                 continue
-        row = dict(c.row, review_required=True)
+        row = copy(c.row)
+        row["review_required"] = True
         c.annotate(row, value)
         supported[ranking.point(row)] = matches
         selected.append(row)
@@ -308,10 +311,10 @@ def _change(result, body, ctx, choices, decision):
         first, duplicates = knowledge._partition_fields(known, ctx["keys"])
         # A single value can contain a second, explicitly labelled reading.
         # Cite it once without assigning another structured key or value.
-        bound = {ranking.point(r): r for r in known if r["type"] == "fact"}
+        bound = {ranking.location(r): r for r in known if r["type"] == "fact"}
         additional = []
         for row in selected:
-            fact = bound.get(ranking.point(row))
+            fact = bound.get(ranking.location(row))
             if fact and _same_cell(fact, row):
                 fact["review_required"] = True
                 if "table_header" in row:
@@ -478,7 +481,7 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
         if not rt.settings.judge:
             by_id = {ranking.point(c.row): c for c in choices}
             for row in result["results"]:
-                if (item := by_id.get(ranking.point(row))) is not None:
+                if (item := _annotation(row, by_id)) is not None:
                     item.annotate(row)
             meta.update(route="hybrid", reason="titles_only")
             return
@@ -493,11 +496,14 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
             before_send=check_source,
         )
         check_source()
-        if mode == "facts":
+        scores = {
+            ranking.point(c.row): (c, value) for c, value in zip(choices, answer.scores, strict=True)
+        }
+        if not identity:
             for row in result["results"]:
-                for item, score in zip(choices, answer.scores, strict=True):
-                    if ranking.point(row) == ranking.point(item.row):
-                        item.annotate(row, score)
+                if (pair := _annotation(row, scores)) is not None:
+                    pair[0].annotate(row, pair[1])
+        if mode == "facts":
             reason = "structured"
         else:
             if identity:

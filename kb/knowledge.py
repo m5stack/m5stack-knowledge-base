@@ -262,21 +262,22 @@ def _context_offset(text, line, before, limit, *, start=0, stop=None, snippet=No
     target = offset = _line_offset(text, line)
     if target < start or (stop is not None and target >= stop):
         raise ValueError("Line outside context page")
+    leading = limit // 2
     if snippet:
-        # Long PDF lines create several chunks with the same line number.
-        # Never locate a snippet in a different row, even on the same sheet.
+        # 只在引用行内锚定片段，并为命中保留足够的窗口。
         fragment = snippet.partition("\n")[0].strip()
         end = text.find("\n", target, stop)
         at = text.find(fragment, target, stop if end < 0 else end)
-        if at > target:
-            centered = at - max(0, limit - len(fragment)) // 2
-            if centered > target:
-                return centered
+        if at >= target:
+            space = max(0, limit - len(fragment))
+            if at - target > space // 2:
+                return at - space // 2
+            leading = min(leading, space - (at - target))
     for _ in range(min(before, line - 1)):
         if offset <= start:
             break
         earlier = max(start, text.rfind("\n", start, offset - 1) + 1)
-        if target - earlier > limit // 2:
+        if target - earlier > leading:
             break
         offset = earlier
     return offset
@@ -292,6 +293,7 @@ def read_text(
     before=0,
     page=None,
     page_focus=None,
+    line_focus=None,
 ) -> dict | None:
     """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
     if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
@@ -345,11 +347,15 @@ def read_text(
     elif line is not None:
         if offset:
             raise ValueError("Choose a line or a character offset")
-        offset = _context_offset(text, line, before, limit)
+        offset = _context_offset(text, line, before, limit, snippet=line_focus)
     elif before:
         raise ValueError("Context requires a line number")
+    if offset > boundary:
+        raise ValueError("Offset outside revision")
     segment = text[offset - base : min(boundary, offset + limit) - base]
     first += text.count("\n", 0, offset - base)
+    if page is None and not segment and offset and text.endswith("\n"):
+        first -= 1
     last = first + segment[:-1].count("\n")
     cite = _citation(asset, first, last)
     if pages is None:
@@ -509,18 +515,29 @@ def _bm25(n, average, df):
     return rank_candidate
 
 
-def _passage(asset, row, score, fields):
-    return {
-        "type": "passage",
-        "product": _owner(asset),
-        "sku": asset.get("sku"),
-        "version": asset.get("version"),
-        "heading": row["heading"],
-        "snippet": row["snippet"],
-        "score": round(score, 6),
-        **({"scores": fields} if fields else {}),
-        "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
-    }
+class Passage(dict):
+    """片段编号只在本次索引快照内有效，不写入对外引用或模型输入。"""
+
+    def __init__(self, chunk_id, data):
+        super().__init__(data)
+        self.chunk_id = chunk_id
+
+
+def _passage(asset, row, score, fields, *, chunk_id=None):
+    return Passage(
+        chunk_id,
+        {
+            "type": "passage",
+            "product": _owner(asset),
+            "sku": asset.get("sku"),
+            "version": asset.get("version"),
+            "heading": row["heading"],
+            "snippet": row["snippet"],
+            "score": round(score, 6),
+            **({"scores": fields} if fields else {}),
+            "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
+        },
+    )
 
 
 def _passages(
@@ -760,7 +777,8 @@ def _passages(
             total = len(stats)
             ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
     results = [
-        _passage(assets[row["asset_id"]], row, score, fields) for score, row, fields in ranked[:limit]
+        _passage(assets[row["asset_id"]], row, score, fields, chunk_id=row["id"])
+        for score, row, fields in ranked[:limit]
     ]
     return results, total
 

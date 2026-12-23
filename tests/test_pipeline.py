@@ -156,3 +156,54 @@ def test_both_protocols():
     report = replay(live=True)
     assert report["passed"]
     assert report["protocols"]["mcp"]["cases_passed"] == 18
+
+
+def test_uploaded_pdf_uses_physical_pages_without_media(store, client, key):
+    from tests.test_knowledge import _pdf
+
+    user = key(
+        scopes=["write", "search"], write_collections=["progress"], search_collections=["progress"]
+    )
+    client.post(
+        "/api/v1/collections/progress/files",
+        headers=user,
+        files={"file": ("Manual.pdf", _pdf(["alpha start", "beta middle", "gamma end"]))},
+        data={"metadata": json.dumps({"product": "Kale"})},
+    ).raise_for_status()
+    assert run(store, once=True) == {"ready": 1}
+
+    def search(q):
+        return (
+            client.post(
+                "/api/v1/search",
+                headers=user,
+                json={"q": q, "limit": 1, "retrieval": "local"},
+            )
+            .raise_for_status()
+            .json()
+        )
+
+    for q in ("Kale PDF 第2页的原文", "Page 2 of Manual.pdf"):
+        result = search(q)
+        assert result["outcome"] == "found"
+        (hit,) = result["results"]
+        assert hit["citation"]["page"] == 2 and "beta middle" in hit["snippet"]
+    for q in ("Kale PDF 第20页的 alpha", "Kale PDF 第2页是否包含 alpha", "Page 1 of Missing.pdf"):
+        result = search(q)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
+def test_text_offset_cannot_cite_past_end(store, client, key):
+    user = key(
+        scopes=["write", "text.read"], write_collections=["progress"], text_collections=["progress"]
+    )
+    item = edit(client, user, 1)
+    assert run(store, once=True) == {"ready": 1}
+    url = text_url(item)
+    info = client.get(url, headers=user).json()
+    assert client.get(url, headers=user, params={"offset": 999}).status_code == 400
+    assert (
+        client.get(url, headers=user, params={"line": info["citation"]["line_end"] + 1}).status_code
+        == 400
+    )
+    assert client.get(url, headers=user, params={"offset": info["total"]}).json()["text"] == ""

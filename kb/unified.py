@@ -451,13 +451,23 @@ def _plan(store, db, user, body):
     return q, None
 
 
-def _context(store, db, user, result, n):
+def _context(store, db, user, result, n, q):
     """Expand at most three rows. Never substitute an updated page for an older citation."""
     for row in result["results"][:3]:
         cite = row["citation"]
         if cite["collection"] not in user.allowed("text.read"):
             continue
         pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
+        snippet = row.get("snippet", "")
+        if len(snippet) > n:
+            # 上下文短于命中块时，优先让实际命中词留在窗口内。
+            terms = sorted(dict.fromkeys(knowledge._WORD.findall(fold(q))), key=len, reverse=True)
+            for term in terms:
+                at = snippet.casefold().find(term)
+                if at >= 0:
+                    start = max(0, at - max(0, n - len(term)) // 2)
+                    snippet = snippet[start : start + n]
+                    break
         if cite["collection"] == center.HANDBOOK and cite.get("handbook", {}).get("test_id"):
             # Never attach a neighbouring, differently flagged criterion to a
             # hit. The snippet is the complete verified range in this path.
@@ -473,11 +483,15 @@ def _context(store, db, user, result, n):
                 db,
                 user,
                 TextRequest(**pin, page=page, limit=n),
-                page_focus=(cite["line_start"], row.get("snippet")),
+                page_focus=(cite["line_start"], snippet),
             )
         else:
             row["context"] = read(
-                store, db, user, TextRequest(**pin, line=cite["line_start"], before=8, limit=n)
+                store,
+                db,
+                user,
+                TextRequest(**pin, line=cite["line_start"], before=8, limit=n),
+                line_focus=snippet,
             )
 
 
@@ -547,7 +561,7 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
     query = schema.model_validate({**body.model_dump(include=set(schema.model_fields)), "q": q})
     result = search(store, db, user, query, "facts" if facts else "search")
     if body.context_chars:
-        _context(store, db, user, result, body.context_chars)
+        _context(store, db, user, result, body.context_chars, q)
     if files is not None:
         result["files"] = files
     elif not (facts or body.related or body.include_history or body.attribute):

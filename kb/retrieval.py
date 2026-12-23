@@ -443,8 +443,10 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         and (focus := product_pages.request(body.q))
     ):
         pages = {a["asset_id"]: a for a in rows if a["collection"] == media.PRODUCTS and ready(a)}
-    physical = physical and any(
-        a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
+    # 普通上传的 PDF 也有物理页索引。明确翻页时即使筛选后没有 PDF 也不能回退全文。
+    physical = physical and (
+        media.page_number(body.q) is not None
+        or any(a.get("path", "").lower().endswith(".pdf") for a in rows)
     )
     series = None if physical or protocol or notes else knowledge.series_in_query(rows, body.q)
     # Do not discard suffix variants before the model clarification step.
@@ -600,7 +602,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     return result
 
 
-def read(store, db, user, body: TextRequest, *, page_focus=None):
+def read(store, db, user, body: TextRequest, *, page_focus=None, line_focus=None):
     user.require("text.read")
     item = as_asset(
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
@@ -621,6 +623,7 @@ def read(store, db, user, body: TextRequest, *, page_focus=None):
                 before=body.before,
                 page=body.page,
                 page_focus=page_focus,
+                line_focus=line_focus,
             )
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")
