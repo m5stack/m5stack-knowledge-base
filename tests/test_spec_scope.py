@@ -145,8 +145,37 @@ def test_comparison_adverbs_preserve_subjects(specs, question):
 
 
 @pytest.mark.parametrize(
+    "question",
+    [
+        "What are the respective weights of Lime and {}?",
+        "What is the weight of not only Lime, but also {}?",
+        "What is the weight of not only {}, but also Lime?",
+        "Compare the exact weights of {} and Lime",
+    ],
+)
+def test_coordinated_subjects_must_all_resolve(specs, question):
+    assert specs(question.format("Unit Pond")) == WEIGHTS
+    for unknown in ("ghostboard", "unknown_board"):
+        assert not specs(question.format(unknown)), unknown
+
+
+@pytest.mark.parametrize(
     ("question", "value"),
     [
+        ("What is the exact weight of {}?", "32g"),
+        ("How much does {} actually weigh?", "32g"),
+        ("How much does {} really weigh?", "32g"),
+        ("How much flash does {} include?", "32MB"),
+        ("How much flash does {} actually include?", "32MB"),
+        ("How much embedded flash does {} have?", "32MB"),
+        ("How much integrated flash does {} contain?", "32MB"),
+        ("请问 {} 上有多少 Flash？", "32MB"),
+        ("请问 {} 上配备了多少 Flash？", "32MB"),
+        ("请问 {} 上 有多少 Flash？", "32MB"),
+        ("请帮忙查一下{}板上有多少内置闪存？", "32MB"),
+        ("{} 这款产品的重量是多少？", "32g"),
+        ("请问 {} 这款开发板的实际重量是多少？", "32g"),
+        ("请问{}这块板子的实际重量是多少？", "32g"),
         ("What is the actual weight of {}?", "32g"),
         ("What is the actual product weight of {} in grams?", "32g"),
         ("The nominal weight for the {}?", "32g"),
@@ -169,8 +198,8 @@ def test_comparison_adverbs_preserve_subjects(specs, question):
 )
 def test_modified_fields_bind_only_known_subjects(specs, question, value):
     assert specs(question.format("Lime")) == {("Lime", value)}
-    assert not specs(question.format("ghostboard"))
-    assert not specs(question.format("unlisted-board"))
+    for unknown in ("ghostboard", "unlisted-board", "unknown_board", "ghost_board"):
+        assert not specs(question.format(unknown)), unknown
 
 
 def test_modified_fields_without_a_model(specs):

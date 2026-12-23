@@ -854,9 +854,8 @@ def series_in_query(assets: list[dict], q: str) -> str | None:
     return None
 
 
-_SUBJECT = re.compile(
-    r"(?<![\w.+-])([a-z]+(?:-[a-z]+)*)(?![\w+-]|\.\w)(?:['’]s)?\s*(?:的\s*)?", re.ASCII
-)
+_SUBJECT_WORD = r"[a-z]+(?:[-_][a-z]+)*"
+_SUBJECT = re.compile(rf"(?<![\w.+-])({_SUBJECT_WORD})(?![\w+-]|\.\w)(?:['’]s)?\s*(?:的\s*)?", re.ASCII)
 _GRAMMAR = re.compile(
     r"a|an|the|what|how|which|show|list|all|total|is|are|do|does|has|have|much|many|long|"
     r"and|or|vs|versus|compare|between|of|for|in|on|with|without|to|its|it|s|they|their|please|tell|me|"
@@ -869,18 +868,28 @@ _FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUEST
 # 型号可能含空格。其末词仍可受前面的介词或助动词约束，如 on the Unit Pond。
 _SUBJECT_CUE = re.compile(
     r"\b(?:(?:of|for|on|in|does|do|how (?:heavy|large|big) (?:is|are))\s+"
-    r"(?:both\s+)?(?:the\s+)?(?:[a-z]+(?:-[a-z]+)*\s+){0,2}"
+    rf"(?:both\s+)?(?:the\s+)?(?:{_SUBJECT_WORD}\s+){{0,2}}"
     r"|(?:and|or|vs|versus|compare|between)\s+(?:the\s+)?)$",
     re.ASCII,
 )
-_SUBJECT_VERB = re.compile(r"(?:have|has|weighs?|supports?|provides?|comes? with)\b", re.ASCII)
-_FIELD_LEAD = re.compile(r"^(?:的|有|是|带有|配备了?)\s*(?:多少|几)?\s*")
+_SUBJECT_VERB = re.compile(
+    r"(?:(?:actually|really|typically|normally|exactly)\s+)?"
+    r"(?:have|has|weighs?|supports?|provides?|includes?|contains?|comes? with)\b",
+    re.ASCII,
+)
+_FIELD_LEAD = re.compile(
+    r"^(?:的|板?上面?|里面?|有|是|带有|配备了?|搭载了?|"
+    r"[这那][款个台块]\s*(?:产品|设备|开发板|板子?)?)\s*(?:多少|几)?\s*"
+)
 _JOINED = re.compile(r"[和与及、，,&]|(?:and|or|vs|versus)\b", re.ASCII)
 
 
 def _unbound_subjects(rest, attribute):
     # 型号已从原问题中移除。只检查字段、并列目标或疑问句的主语位置，不限定句首措辞。
     text = fold(rest)
+    # 关联词两侧都是正向目标。保留并列位置，才能检查逗号后未绑定的第二个型号。
+    text = re.sub(r"\bnot only\b", "both", text, flags=re.ASCII)
+    text = re.sub(r"\b(?:but also|as well as)\b", "and", text, flags=re.ASCII)
     if packaging.assembly(text, mass_attribute=bool(attribute)):
         text = packaging.without_parts(text)
     # 复合字段整体占位，避免把 battery capacity 里的 capacity 当成并列的产品。

@@ -120,8 +120,8 @@ QUESTIONS = {key: re.compile(rule, re.IGNORECASE | re.ASCII) for key, rule in _Q
 # 仅用于识别问句中字段的边界，不改变原表的字段含义或数值约束。
 FIELD_MODIFIER = re.compile(
     r"(?:(?:实际|额定|标称|典型|最[大小]|可用|有效|内置|外置|板载|总计?|各自|分别)的?"
-    r"|(?:actual|rated|nominal|typical|minimum|maximum|total|internal|external|"
-    r"on-?board|built-in|usable|available|installed)\b)\s*",
+    r"|(?:actual|exact|precise|respective|rated|nominal|typical|minimum|maximum|total|"
+    r"internal|external|embedded|integrated|on-?board|built-in|usable|available|installed)\b)\s*",
     re.ASCII,
 )
 
