@@ -127,3 +127,53 @@ def test_model_exclusions_with_intervening_words(specs):
     ):
         assert specs(q) == {("Lime", "32g")}, q
     assert specs("Lime 和 Unit Pond 的重量，不要给我毛重") == WEIGHTS
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Weight of Lime and {} respectively",
+        "What are the actual weights of both {} and Lime, respectively?",
+        "Compare the product weight of Lime and {} in grams",
+        "Both Lime and {} total weight",
+        "Lime 和 {} 各自的实际重量是多少？",
+    ],
+)
+def test_comparison_adverbs_preserve_subjects(specs, question):
+    assert specs(question.format("Unit Pond")) == WEIGHTS
+    assert not specs(question.format("ghostboard"))
+
+
+@pytest.mark.parametrize(
+    ("question", "value"),
+    [
+        ("What is the actual weight of {}?", "32g"),
+        ("What is the actual product weight of {} in grams?", "32g"),
+        ("The nominal weight for the {}?", "32g"),
+        ("{} 的实际重量是多少？", "32g"),
+        ("帮我查一下{}实际的产品重量", "32g"),
+        ("请问 {} 的实际净重是多少？", "32g"),
+        ("{}的总重量是多少", "32g"),
+        ("How much internal flash does {} have?", "32MB"),
+        ("How much flash is on {}?", "32MB"),
+        ("How much external flash is in the {}?", "32MB"),
+        ("How much usable flash is available for {}?", "32MB"),
+        ("How many MB of onboard SPI flash does {} have?", "32MB"),
+        ("How much flash is installed on {} in total?", "32MB"),
+        ("How much built-in flash does the {} provide?", "32MB"),
+        ("{}'s usable internal flash capacity", "32MB"),
+        ("{} 的实际可用闪存容量是多少？", "32MB"),
+        ("请告诉我 {} 有多少板载 Flash", "32MB"),
+    ],
+)
+def test_modified_fields_bind_only_known_subjects(specs, question, value):
+    assert specs(question.format("Lime")) == {("Lime", value)}
+    assert not specs(question.format("ghostboard"))
+    assert not specs(question.format("unlisted-board"))
+
+
+def test_modified_fields_without_a_model(specs):
+    for q in ("actual weight", "实际重量是多少", "total product weight"):
+        assert specs(q) == WEIGHTS, q
+    for q in ("internal flash", "How much usable onboard flash?", "实际可用闪存"):
+        assert specs(q) == FLASH, q
