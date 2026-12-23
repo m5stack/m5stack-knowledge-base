@@ -75,7 +75,11 @@ export function makeQuery(mode, collections, search, reset) {
   form.addEventListener('input', countExtra);
   compact.addEventListener('change', countExtra);
   drawer.addEventListener('invalid', () => toggle(true), true);
-  const fixedLocal = () => unified && range.value === HANDBOOK;
+  const filesOnly = () => unified && range.value && has('files.read')
+    && person.files_collections.includes(range.value) && !person.search_collections.includes(range.value);
+  const fixedLocal = () => unified && (range.value === HANDBOOK || !!filesOnly());
+  const fileHint = unified && el('p', 'sub', '此集合仅可查找文件，使用本地检索。');
+  if (fileHint) fileHint.hidden = true;
   const requestMode = () => fixedLocal() ? 'local' : retrievalMode();
   const routing = unified && retrievalControl(mode, reset);
   const guide = unified && collections.includes(HANDBOOK) && el('div', 'routing',
@@ -87,9 +91,10 @@ export function makeQuery(mode, collections, search, reset) {
     const daily = range.value === 'daily-reports';
     controls.author.required = controls.doc_date.required = daily;
     if (daily) toggle(true);
-    if (guide && routing.hidden !== fixedLocal()) {
+    if (fileHint) fileHint.hidden = !filesOnly();
+    if (guide) guide.hidden = range.value !== HANDBOOK || !!filesOnly();
+    if (routing && routing.hidden !== fixedLocal()) {
       routing.hidden = fixedLocal();
-      guide.hidden = !routing.hidden;
       reset();
     }
   }
@@ -107,7 +112,7 @@ export function makeQuery(mode, collections, search, reset) {
   }, 'quiet');
   if (unified) {
     form.append(el('div', 'search-tools',
-      el('div', 'actions', range, more, clear), routing, guide));
+      el('div', 'actions', range, more, clear), routing, guide, fileHint));
   } else {
     filters.append(el('div', 'actions', more, clear));
     form.append(filters);
@@ -122,6 +127,7 @@ export function makeQuery(mode, collections, search, reset) {
       if (control.value.trim() && key !== 'attribute') filters[key] = control.value.trim();
     }
     const body = { q: q.value.trim(), filters, limit: Number(limit.value) || 20, include_history: history.checked };
+    if (filesOnly()) body.mode = 'files';
     if (range.value) body.collections = [range.value];
     if (evidence && evidence.value) body.evidence_collections = [evidence.value];
     // Omit the default so the catalog can also infer an explicit list request from q.

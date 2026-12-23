@@ -1,11 +1,11 @@
 import { api, button, canReadFile, collectionName, copy, dialog, el, field, heading, idPart,
-  info, input, kinds, notify, person, run, select, setBusy, status } from './core.js';
+  info, input, uploadKinds, notify, person, run, select, setBusy, status } from './core.js';
 import { canEdit, writable } from './access.js';
 import { getBytes, openAsset, parseStates } from './original.js';
 
 const displayStatus = value => Object.hasOwn(parseStates, value) ? parseStates[value] : value;
 
-function receipts(navigate) {
+export function receipts(navigate) {
   const id = input('job_id', '输入任务标识');
   id.required = true;
   const refresh = button('查询回执', null, 'outline', 'refresh');
@@ -28,31 +28,49 @@ function receipts(navigate) {
       details.append(button('查看原件', () => openAsset(job.asset_id, navigate), 'outline', 'file'));
     }
   }
-  async function lookup(value, times = 0) {
+  let controller;
+  let sequence = 0;
+  function cancel() {
     clearTimeout(timer);
-    await run(refresh, message, '正在读取回执…', async () => {
-      const job = await api('/jobs/' + idPart(value));
-      if (id.value.trim() !== value) return;
+    controller?.abort();
+    sequence++;
+    setBusy(refresh, false);
+  }
+  async function lookup(value, times = 0) {
+    cancel();
+    const request = sequence;
+    controller = new AbortController();
+    if (current?.job_id !== value) details.replaceChildren();
+    setBusy(refresh, true);
+    notify(message, '正在读取回执…');
+    try {
+      const job = await api('/jobs/' + idPart(value), { signal: controller.signal });
+      if (request !== sequence || id.value.trim() !== value) return;
+      if (job.job_id !== value) throw new Error('回执标识不一致，请核对任务。');
       render({ ...job, collection: current?.job_id === value ? current.collection || job.collection : job.collection });
       notify(message);
       if (times && ['pending', 'queued', 'running', 'processing'].includes(job.parse_status || job.status)) {
         timer = setTimeout(() => {
-          if (id.value.trim() === value && output.getClientRects().length && !document.hidden) lookup(value, times - 1);
+          if (request === sequence && id.value.trim() === value && output.getClientRects().length && !document.hidden) lookup(value, times - 1);
         }, 1600);
       }
-    });
+    } catch (error) {
+      if (request === sequence && error.name !== 'AbortError') notify(message, error.message, 'error');
+    } finally {
+      if (request === sequence) setBusy(refresh, false);
+    }
   }
   form.addEventListener('submit', event => {
     event.preventDefault();
     lookup(id.value.trim());
   });
   id.addEventListener('input', () => {
-    clearTimeout(timer);
+    cancel();
     details.replaceChildren();
     notify(message);
   });
   function show(job) {
-    clearTimeout(timer);
+    cancel();
     id.value = job.job_id || '';
     render(job);
     if (job.job_id) {
@@ -75,7 +93,7 @@ function writeForm(edit, onSuccess) {
   const path = input('path', edit ? '新建时可指定 .md 相对路径' : '默认使用原文件名');
   const expected = input('expected_revision', '新建留空，更新必填', 'number');
   expected.min = 1;
-  const kind = select('kind', Object.entries(kinds));
+  const kind = select('kind', Object.entries(uploadKinds));
   kind.value = 'document';
   const author = input('author_id');
   const date = input('report_date', '', 'date');
@@ -91,7 +109,8 @@ function writeForm(edit, onSuccess) {
   const fields = el('fieldset', 'form-fields',
     el('div', 'form-grid', field('目标集合', collection), field('文档键', key),
       edit ? field('基准修订号', expected) : field('资料类型', kind), field('相对路径', path)),
-    hint, daily, edit ? field('文档内容', text) : field('选择文件', file));
+    hint, !edit && el('p', 'sub', '普通图片请选择「文档」。图片类型仅用于已核验来源和媒体信息的连接器。'),
+    daily, edit ? field('文档内容', text) : field('选择文件', file));
   const extra = el('div', 'form-grid');
   const metadata = {};
   for (const [name, label] of Object.entries({

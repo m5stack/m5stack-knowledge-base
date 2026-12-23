@@ -1,6 +1,6 @@
 import { afterDialogClose, api, button, bytes, collectionName, dateTime, dialog, el, field, has, heading, idPart,
   info, input, notify, person, run, scopes, select, setBusy, status } from './core.js';
-import { issue, showToken } from './key-form.js';
+import { issue, issueKey, showToken } from './key-form.js';
 import { parseStates } from './original.js';
 import { retrievalOverview } from './retrieval.js';
 
@@ -15,7 +15,7 @@ function operation(title, description, actionLabel, perform, onSuccess, highImpa
   const { panel, content } = dialog(title);
   const message = status();
   const confirm = button(actionLabel, () => run(confirm, message, '正在提交…', async () => {
-    const response = await perform();
+    const response = await perform(confirm);
     if (!panel.open && response.token) {
       onSuccess({ discarded: true });
       return;
@@ -95,7 +95,8 @@ function keyDetails(item, done) {
     const verb = rotate ? '轮换' : '撤销';
     operation(verb + '密钥', `“${item.name}”的现有密钥和登录会话将立即失效。`
       + (rotate ? '新密钥继承现有权限与到期时间。' : ''), verb,
-      () => api(`/admin/keys/${idPart(item.id)}/${rotate ? 'rotate' : 'revoke'}`, { method: 'POST', body: {} }),
+      submit => rotate ? issueKey(`/admin/keys/${idPart(item.id)}/rotate`, {}, submit)
+        : api(`/admin/keys/${idPart(item.id)}/revoke`, { method: 'POST', body: {} }),
       response => { panel.close(); done(response); });
   }
   content.append(el('div', 'actions', button('轮换密钥', () => change(true)),
@@ -198,7 +199,9 @@ export function management() {
   const section = select('section', Object.entries(sections));
   section.setAttribute('aria-label', '管理栏目');
   const timezone = el('span', 'sub', '时间按上海时区显示');
-  const refresh = button('刷新', () => requestPage(offset), 'outline', 'refresh');
+  const refresh = button('刷新', () => {
+    if (body.getAttribute('aria-busy') !== 'true') load(section.value === 'audit' ? 0 : offset, '', true);
+  }, 'outline', 'refresh');
   const toolbar = el('div', 'subnav', readable && section, readable && refresh);
   const message = status();
   const body = el('div', 'admin-records');
@@ -218,6 +221,7 @@ export function management() {
   const root = el('section', 'management', heading('系统管理', explanation, readable && keys, writable && create),
     el('div', 'panel', toolbar, message, body, pager));
   let offset = 0;
+  const before = new Map();
   let inFlight;
   if (writable) {
     toolbar.append(button('新建集合', () => addCollection(done)), button('重建索引', () => reindex(done)));
@@ -242,6 +246,7 @@ export function management() {
     keys.textContent = section.value === 'keys' ? '运行概况' : '访问密钥';
     timezone.hidden = section.value === 'retrieval';
     offset = 0;
+    before.clear();
     body.replaceChildren();
     pager.hidden = true;
     load(0, success);
@@ -249,19 +254,26 @@ export function management() {
   function requestPage(start) {
     if (body.getAttribute('aria-busy') !== 'true') load(start);
   }
-  async function load(start, success) {
+  async function load(start, success, fresh = false) {
     inFlight?.abort();
     inFlight = new AbortController();
     const signal = inFlight.signal;
     const key = section.value;
     const summary = key === 'status' || key === 'retrieval';
-    const suffix = summary ? '' : `?limit=31&offset=${start}`;
+    const suffix = summary ? '' : key !== 'audit' ? `?limit=31&offset=${start}`
+      : '?limit=31' + (!fresh && before.has(start) ? '&before_id=' + before.get(start) : '');
     notify(message, '正在读取…');
     body.setAttribute('aria-busy', 'true');
     for (const btn of [prev, next, refresh]) setBusy(btn, true);
     try {
       const data = await api('/admin/' + key + suffix, { signal });
       if (signal.aborted) return;
+      if (fresh) before.clear();
+      if (key === 'audit' && data.results.length) {
+        // 固定第一页上界，返回上一页时跳过读列表本身产生的审计记录。
+        if (!start) before.set(0, data.results[0].id + 1);
+        if (data.results.length > 30) before.set(start + 30, data.results[29].id);
+      }
       offset = start;
       const result = key === 'retrieval' ? retrievalOverview(data)
         : key === 'status' ? overview(data) : listing(key, data.results.slice(0, 30), done, body.firstElementChild);
@@ -277,7 +289,7 @@ export function management() {
         body.replaceChildren();
         notify(message, '当前服务版本未提供检索与模型报告。');
       } else {
-        notify(message, error.message, 'error', button('重试', () => load(start)));
+        notify(message, error.message, 'error', button('重试', () => load(start, '', fresh)));
       }
     } finally {
       if (!signal.aborted) {

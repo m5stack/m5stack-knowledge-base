@@ -134,7 +134,7 @@ python -m ops.handbook_sync preview "$BUNDLE" \
 
 再次预览应无变更。没有常驻索引进程的恢复副本可执行 `python -m kb.cli worker --once`。核对目录版本、角色数量、审核状态和条款总数，逐项回读测试条件及附件。正文未获准的 PDF 和图片不会计入可检索正文数。核对完成后按需把 `embedded-handbook` 追加到 `KB_LAN_COLLECTIONS`。仅向已授权读者开放，重启相关服务后再次以真实读者身份检查。需要原站链接时，单独在 API 环境设置 `KB_HANDBOOK_ORIGIN`。脱敏条目不返回原站直达链接。
 
-如需预览，在有 PDF 渲染依赖的工作站将此版本附加到已核对的**纯产品**预览库。早期混合库不能作为下一次的产品基线。
+符合[页图审核与读取条件](PDF-PREVIEWS.md#接口和限制)的嵌软手册 PDF 可预览。在有 PDF 渲染依赖的工作站将此版本附加到已核对的**纯产品**预览库。早期混合库不能作为下一次的产品基线。
 
 ```sh
 python -m ops.pdf_previews handbook "$BUNDLE" "$COMBINED" \

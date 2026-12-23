@@ -778,6 +778,12 @@ def reconcile(authority, db):
         for row in live.execute("SELECT * FROM collections"):
             db.execute("INSERT OR REPLACE INTO collections VALUES(?,?,?)", tuple(row))
         db.execute("DELETE FROM sessions")
+        # 幂等回执与授权一起以当前权威库为准，避免恢复后重复签发。
+        db.execute("DELETE FROM settings WHERE k GLOB 'key-operation:*'")
+        db.executemany(
+            "INSERT INTO settings(k,v) VALUES(?,?)",
+            live.execute("SELECT k,v FROM settings WHERE k GLOB 'key-operation:*'"),
+        )
         db.execute("DELETE FROM api_keys")
         db.executemany(
             "INSERT INTO api_keys VALUES(?,?,?,?,?,?,?,?)", live.execute("SELECT * FROM api_keys")

@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__, media, read_schedule
 from .access import Collection, Model, Short
-from .center import CENTER, HANDBOOK, INTERNAL, LANGUAGES, overview
+from .center import CENTER, GUIDES, HANDBOOK, INTERNAL, LANGUAGES, overview
 from .db import canonical, digest
 from .files import (
     Directory,
@@ -108,7 +108,10 @@ TOOLS = {
     "write_document": (
         "write",
         WriteDocument,
-        "Publish the complete Markdown document under a write grant. On conflict, stop and reread before merging.",
+        (
+            "Publish the complete Markdown document under a write grant. Missing expected_revision is "
+            "a tool error (400). HTTP PUT without an update condition returns 428. On conflict, reread."
+        ),
     ),
     "get_write_job": (
         "write",
@@ -116,6 +119,76 @@ TOOLS = {
         "Check the status of your own submission. This does not return document content.",
     ),
 }
+
+
+def search_schema(args, primary, files, text):
+    # 固定回读不接受集合参数。普通查询和文件查询分别使用各自的授权。
+    props = args["properties"]
+    modes = ["auto"]
+    if primary:
+        modes.extend(["search", "facts"])
+        if primary & GUIDES:
+            modes.append("catalog")
+    if files:
+        modes.append("files")
+        nested = args["$defs"]["FileQuery"]["properties"]["collections"]
+        nested["anyOf"][0]["items"]["enum"] = sorted(files)
+    else:
+        del props["files"]
+    if text:
+        modes.append("read")
+    else:
+        del props["read"], props["context_chars"]
+    props["mode"]["enum"] = modes
+    if not (primary or files):
+        args["properties"] = {"mode": props["mode"], "read": {"$ref": "#/$defs/TextRequest"}}
+        args["required"] = ["read"]
+        args["description"] = "Only pinned read is available. Pass read alone. Omit collections and q."
+        return args["description"]
+    args["allOf"] = []
+    for values, choices in (
+        (["search", "facts"], primary),
+        (["catalog"], primary & GUIDES),
+        (["files"], files),
+    ):
+        if choices:
+            args["allOf"].append(
+                {
+                    "if": {"required": ["mode"], "properties": {"mode": {"enum": values}}},
+                    "then": {"properties": {"collections": {"items": {"enum": sorted(choices)}}}},
+                }
+            )
+    if text:
+        args["allOf"].append(
+            {
+                "if": {
+                    "anyOf": [
+                        {"required": ["read"]},
+                        {"required": ["mode"], "properties": {"mode": {"const": "read"}}},
+                    ]
+                },
+                "then": {
+                    "required": ["read"],
+                    "properties": {
+                        "mode": {"enum": ["auto", "read"]},
+                        "read": {"$ref": "#/$defs/TextRequest"},
+                    },
+                    "additionalProperties": False,
+                },
+            }
+        )
+    props["collections"]["description"] = (
+        f"Search or facts: {sorted(primary)}. Use mode=files for originals: {sorted(files)}. "
+        "Omit collections on pinned read."
+    )
+    if primary:
+        return (
+            TOOLS["search"][2] + " Use mode=files for file-only collections. Omit collections on read."
+        )
+    args["description"] = "Use mode=files for originals."
+    if text:
+        args["description"] += " For pinned read pass read alone."
+    return args["description"]
 
 
 def list_tools(store, user):
@@ -134,10 +207,12 @@ def list_tools(store, user):
         primary = writable if scope == "write" else user.allowed(scope)
         allowed = primary
         if name == "search":
-            allowed = allowed | user.allowed("files.read") | user.allowed("text.read")
+            allowed = primary | user.allowed("files.read")
         if name == "docs_center" and CENTER not in allowed:
             continue
-        if not allowed or (name == "applicable_rules" and "rules" not in allowed):
+        if not allowed and not (name == "search" and user.allowed("text.read")):
+            continue
+        if name == "applicable_rules" and "rules" not in allowed:
             continue
         operations = {"readOnlyHint": True, "openWorldHint": False}
         args = schema.model_json_schema()
@@ -146,6 +221,8 @@ def list_tools(store, user):
             for choice in choices:
                 if choice.get("type") == "array":
                     choice["items"]["enum"] = sorted(allowed)
+        if name == "search":
+            desc = search_schema(args, primary, user.allowed("files.read"), user.allowed("text.read"))
         if name == "list_files":
             args["properties"]["collection"]["enum"] = sorted(allowed)
         if name in {"search", "read", "facts", "list_files", "find_files", "get_original_file"}:
@@ -263,6 +340,8 @@ def invoke(store, db, user, name, arguments, req):
         user.require(scope)
     if name == "applicable_rules":
         user.restrict("search", ["rules"])
+    if name == "write_document" and "expected_revision" not in arguments:
+        raise HTTPException(400, "expected_revision required: 0 to create, current revision to update")
     body = schema.model_validate(arguments)
     if name == "search":
         return lookup(store, db, user, body)

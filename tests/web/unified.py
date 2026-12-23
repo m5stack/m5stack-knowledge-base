@@ -472,7 +472,10 @@ def journey(browser, width, shots, limited=False):
     scope.select_option("schematics")
     versions = {"outcome": "ambiguous", "results": FILES, "total": 2}
     request = ask("找原理图", answer(files=versions))
-    assert request["collections"] == ["schematics"] and "mode" not in request
+    assert request["collections"] == ["schematics"] and request["mode"] == "files"
+    assert request["retrieval"] == "local"
+    expect(form.get_by_text("此集合仅可查找文件，使用本地检索。")).to_be_visible()
+    expect(form.get_by_role("radiogroup")).to_have_count(0)
     expect(results).not_to_contain_text("没有符合条件的结果")
     expect(button(results, "补充问题")).to_have_count(0)
     expect(button(files, "选定")).to_have_count(2)
@@ -524,6 +527,8 @@ def journey(browser, width, shots, limited=False):
     expect(page.get_by_role("dialog").locator(".copy-note")).to_have_count(1)
     page.keyboard.press("Escape")
 
+    # 关闭正文弹窗会异步回退历史，等回退完成再访问深链接。
+    page.wait_for_function("() => !document.querySelector('dialog[open]') && !history.state?.panel")
     # Deep links on an already-open session must still work without a login or reload.
     mock.reply = answer(PAGE)
     page.goto(ORIGIN + "/#center")

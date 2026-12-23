@@ -241,6 +241,14 @@ class Client:
             with conn.getresponse() as response:
                 if response.status not in (200, 202):
                     problem = Failure("http_error", response.status)
+                    if (
+                        response.status == 503
+                        and response.getheader("X-KB-Error") == "write_outcome_unknown"
+                    ):
+                        problem = Failure("write_outcome_unknown", 503)
+                        problem.report["hint"] = (
+                            "Check state before any further write. Do not resubmit."
+                        )
                     if response.status == 429:
                         delay = response.getheader("Retry-After", "")
                         if re.fullmatch(r"[1-9]|[1-5][0-9]|60", delay):

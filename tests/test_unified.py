@@ -741,3 +741,33 @@ def test_model_exclusion_precedes_limit_and_title_overlap(site, store):
     seed(store, SPEC.replace("32g", "99g"), key="pro", product="Point Pro")
     row = ask(site, q="不要 Point Pro，只要 Point 的重量", limit=1)["results"][0]
     assert row["product"] == "Point" and row["value"] == "32g"
+
+
+def test_explicit_file_only_collection_uses_catalog(site, key):
+    headers = key(
+        scopes=["files.read", "search", "text.read"],
+        files_collections=["shapes"],
+        search_collections=["products-docs"],
+        text_collections=[INTERNAL],
+    )
+    for args in ({"q": "Magnolia"}, {"filters": {"sku": "TEST-B"}}):
+        body = {"collections": ["shapes"], **args}
+        response = site.post(URL, headers=headers, json=body)
+        assert response.status_code == 200
+        assert response.json() == site.post(URL, headers=headers, json=dict(body, mode="files")).json()
+        assert response.json()["retrieval"]["reason"] == "files"
+        assert site.post(URL, headers=headers, json=dict(body, mode="search")).status_code == 403
+    assert (
+        site.post(URL, headers=headers, json={"q": "Orbit", "collections": [INTERNAL]}).status_code
+        == 403
+    )
+
+
+def test_nested_file_cursor_stays_with_file_query(site):
+    files = {"collections": ["shapes"], "q": "结构文件", "selection": "list", "limit": 1}
+    query = {"q": "Magnolia 重量", "collections": ["products-docs"], "files": files}
+    first = ask(site, **query)["files"]
+    cursor = first["next_cursor"]
+    second = ask(site, **dict(query, files=dict(files, cursor=cursor)))["files"]
+    assert first["results"][0]["asset_id"] != second["results"][0]["asset_id"]
+    assert site.post(URL, json=dict(query, cursor=cursor)).status_code == 400
