@@ -379,7 +379,7 @@ uv run kb query 'AI Pyramid-Pro 麦克风' --facts --collection products-docs
 uv run kb query 'AI Pyramid-Pro 有几个麦克风' --facts --collection products-docs
 ```
 
-CardKB 原文写有 50 个键位，未提供每通道的键位数量。AI Pyramid-Pro 的 `ES7210` 一行能定位音频输入信息，料号里的数字不能用来推算麦克风数量。相同原则适用于待机、低温、供电电压、负载和量程等限制。只采用明确支持所问条件的原文，未写出的逐通道值不能用总数填充。
+CardKB 原文写有 50 个键位，未提供每通道的键位数量。AI Pyramid-Pro 的 `ES7210` 一行能定位音频输入信息，料号里的数字不能用来推算麦克风数量。相同原则适用于待机、低温、供电电压、负载和量程等限制。只采用明确支持所问条件的原文，未写出的逐通道值不能用总数填充。问最大称量能力时，产品自重不能作为量程依据。
 
 ### 核对按键与供电状态
 

@@ -209,6 +209,11 @@ def test_modified_fields_without_a_model(specs):
         assert specs(q) == FLASH, q
 
 
+def test_weighing_capacity_cannot_use_the_catalog_weight(specs):
+    assert specs("Unit Pond 的标称重量是多少？") == {("Unit Pond", "13g")}
+    assert not specs("Unit Pond 最大可以称量多少克？")
+
+
 @pytest.mark.parametrize(
     "label",
     [

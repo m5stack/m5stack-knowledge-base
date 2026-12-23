@@ -204,3 +204,14 @@ def test_explicit_attribute_and_conflicts_are_preserved(query):
     conflict = query("不含包装的重量", extra=[("净重", "43g")])
     assert conflict["outcome"] == "conflict"
     assert [r["value"] for r in conflict["results"]] == ["41g", "43g"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["最大可以称量多少克？", "最多能称量几公斤？", "称量范围是多少克？", "可以称多重的东西？"],
+)
+def test_weighing_capacity_is_not_the_device_mass(query, question):
+    for mode in ("facts", "search"):
+        assert not query(question, mode=mode)["results"]
+        result = query("标称重量是多少克？", mode=mode)
+        assert [r["value"] for r in result["results"]] == ["41g"]
