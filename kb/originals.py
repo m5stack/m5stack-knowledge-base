@@ -578,7 +578,11 @@ def metadata(collection, key, values):
                 "Invalid PDF metadata",
             )
     if m.kind == "image":
-        check(m.media and m.media.method == "image", 400, "Expected a verified image")
+        check(
+            m.media and m.media.method == "image",
+            400,
+            "Expected a verified image from a media connector. Use document for ordinary uploads.",
+        )
     if m.kind == "schematic_pdf":
         check(ext == "pdf", 415, "Expected PDF")
     if m.kind == "source_code":

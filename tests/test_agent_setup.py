@@ -394,3 +394,22 @@ def test_download_detects_changed_bytes_before_publish(tmp_path):
         )
         assert result == {"error": "digest_mismatch"}
         assert not path.exists() and not list(tmp_path.glob(".m5kb-*"))
+
+
+def test_skill_reports_uncertain_write_without_replay(live, monkeypatch):
+    from kb import request_audit
+
+    dispatch = request_audit.dispatch
+    writes = []
+
+    async def observe(writer, store, actor, action, code, fields):
+        if action == "mcp.write_document":
+            writes.append(code)
+            return False
+        return await dispatch(writer, store, actor, action, code, fields)
+
+    monkeypatch.setattr(request_audit, "dispatch", observe)
+    doc = {"collection": "progress", "doc_key": "notes", "expected_revision": 0, "markdown": "测试进度"}
+    error = live.invoke("call", "write_document", env=live.env("editor"), stdin=json.dumps(doc), code=1)
+    assert error["error"] == "write_outcome_unknown" and error["status"] == 503
+    assert "Do not resubmit" in error["hint"] and writes == [200]

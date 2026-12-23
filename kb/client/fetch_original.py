@@ -110,6 +110,12 @@ def client(*, lan_readonly=False):
 def checked(response):
     if response.status_code != 200:
         problem = Failure("http_error", response.status_code)
+        if (
+            response.status_code == 503
+            and response.headers.get("X-KB-Error") == "write_outcome_unknown"
+        ):
+            problem = Failure("write_outcome_unknown", 503)
+            problem.report["hint"] = "Check state before any further write. Do not resubmit."
         if response.status_code == 429:
             delay = response.headers.get("Retry-After", "")
             if re.fullmatch(r"[1-9]|[1-5][0-9]|60", delay):
@@ -827,6 +833,13 @@ def get(http, args):
     return result
 
 
+def page_limit(value):
+    size = int(value)
+    if not 1 <= size <= 100:
+        raise argparse.ArgumentTypeError("Expected 1-100 results")
+    return size
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.exit(2, "Use --help to check arguments.\n")
@@ -850,7 +863,7 @@ def parse(argv):
         "--collection", dest="collections", action="append", help="Repeat for each collection"
     )
     search.add_argument("--evidence-collection", dest="evidence_collections", action="append")
-    search.add_argument("--limit", type=int)
+    search.add_argument("--limit", type=page_limit)
     search.add_argument("--cursor")
     search.add_argument("--include-history", action="store_true")
     fetch = commands.add_parser(

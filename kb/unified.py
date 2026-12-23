@@ -429,9 +429,17 @@ def _plan(store, db, user, body):
                 and not body.filters
                 and named_attachment(store, db, readable, body)
             )
-        ):
+        ) and (not scope or not scope <= readable - search):
             return q, None
-        if readable and (not scope or scope <= readable):
+        # 指定指南角色或要求正文上下文时仍按内容权限校验。
+        if (
+            scope
+            and scope <= readable - search
+            and not body.context_chars
+            and not (scope & center.GUIDES and body.filters.get("role"))
+        ):
+            mode = "files"
+        elif readable and (not scope or scope <= readable):
             separate = None if specific else _separate(store, db, user, body)
             if not separate and (
                 body.selection
@@ -519,6 +527,7 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
     if body.context_chars:
         user.require("text.read")
     check(body.mode != "facts" or not body.related, 400, "Related text requires a search")
+    requested = body.retrieval
     # A human or an agent can explicitly name the search service before the
     # actual target. Keep the original local privacy boundary.
     if (
@@ -539,13 +548,15 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             "total": 0,
             "files": files,
             "catalog_generation": files["catalog_generation"],
-            "retrieval": semantic.local(body.retrieval, "files"),
+            "retrieval": semantic.local(requested, "files"),
             **({"index_generation": snapshot.index} if "trace" in files else {}),
         }
     facts = body.mode == "facts"
     schema = ContentQuery if facts else SearchQuery
     query = schema.model_validate({**body.model_dump(include=set(schema.model_fields)), "q": q})
     result = search(store, db, user, query, "facts" if facts else "search")
+    if requested != body.retrieval and "retrieval" in result:
+        result["retrieval"].update(requested=requested, forced_local="lookup_prefix")
     if body.context_chars:
         _context(store, db, user, result, body.context_chars)
     if files is not None:

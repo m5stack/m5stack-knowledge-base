@@ -493,3 +493,26 @@ def test_bad_configuration_is_local_and_redacted(monkeypatch, capsys):
     assert query.main(MIXED) == 2
     stream = capsys.readouterr()
     assert not stream.out and json.loads(stream.err) == {"error": "invalid_configuration"}
+
+
+def test_lookup_prefix_preserves_requested_retrieval(live):
+    invoke, *_ = live
+    for requested in ("auto", "semantic", "local"):
+        route = invoke("在知识库查询 DemoBoard", "--retrieval", requested)["content"]["retrieval"]
+        assert route["requested"] == requested
+        assert route["route"] == "local" and not route["embedding"] and not route["judge"]
+        if requested != "local":
+            assert route["forced_local"] == "lookup_prefix"
+
+
+def test_local_routing_rejects_external_model_flags():
+    route = {
+        "requested": "local",
+        "route": "local",
+        "reason": "requested",
+        "embedding": False,
+        "judge": False,
+    }
+    for change in ({"route": "hybrid"}, {"embedding": True}, {"judge": True}):
+        with pytest.raises(query.Failure):
+            query.routing({**route, **change})

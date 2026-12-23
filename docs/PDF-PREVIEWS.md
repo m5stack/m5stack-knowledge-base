@@ -30,7 +30,7 @@ kb get --lan-readonly --mcp --asset-id "$asset_id" --sha256 "$sha256" \
 - 用相同身份请求 `GET /api/v1/files/{asset_id}/pdf-pages/{page}?revision={revision}&sha256={sha256}`。其中 `sha256` 是原 PDF 的完整小写十六进制摘要。必须只有这两个查询参数，且每个仅传一次。
 - 客户端核对 `X-Original-SHA256`、`X-Revision`、`X-PDF-Page`、`X-PDF-Pages` 和 `Content-Type: image/webp`。核对 `Content-Length`、`X-Page-Width`、`X-Page-Height`，并将实际图像字节的摘要与 `X-Page-SHA256` 比较。不要把页图摘要当成原件摘要。响应禁止缓存。
 - `409` 表示引用不一致，需要重新查找。`404` 可能是无权访问、无页图或超出范围。`503` 表示验证失败。页面读取失败时可重试或单独回读有权限的正文、原件。不要静默改用其他修订或同名文件。
-- 仅有明确 `approved` 审核、允许复制及打印、存在可用文字提取记录且审核通过的产品 PDF 才进入页图库。`source_only`、`intranet_only`、型号不符、被隔离或仅供下载的附件均不提供页图。共享同一份字节的多个产品引用分别做授权和适用性检查。
+- 产品 PDF 和[嵌软手册 PDF](EMBEDDED-HANDBOOK.md#发布验证与撤回) 都可提供页图，需明确审核为 `approved`，允许复制和打印，有可用的文字提取记录且已加入预览库。`source_only`、`intranet_only`、型号不符、被隔离或仅供下载的附件均不提供页图。共享同一份字节的多个产品引用分别做授权和适用性检查。
 - 1 至 3 页的文件长边最多 3072 像素，其余最多 2304 像素。单页上限 8 MiB。放大超过渲染尺寸不会恢复额外细节。下载与复制限制继续按原件执行。
 
 ## 离线生成与增量更新

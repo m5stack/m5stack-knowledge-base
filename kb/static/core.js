@@ -10,10 +10,11 @@ export const collections = {
   'design-sources': '设计文件', datasheets: '数据手册', firmware: '固件',
   'uiflow2-docs': 'UIFlow2 文档', progress: '项目进度', 'daily-reports': '日报', rules: '规则', licenses: '许可证',
 };
-export const kinds = {
+export const uploadKinds = {
   schematic_pdf: '原理图 PDF', design_source: '设计源文件', source_code: '源码',
-  datasheet: '数据手册', firmware: '固件', document: '文档', image: '图片',
+  datasheet: '数据手册', firmware: '固件', document: '文档',
 };
+export const kinds = { ...uploadKinds, image: '图片' };
 export const collectionName = id => Object.hasOwn(collections, id) ? collections[id] : id;
 export const kindName = kind => Object.hasOwn(kinds, kind) ? kinds[kind] : kind;
 export const canReadText = id => has('text.read') && person.text_collections.includes(id);
@@ -97,7 +98,7 @@ export function setBusy(btn, active) {
   btn.setAttribute('aria-busy', String(active));
 }
 export async function run(btn, message, pending, task) {
-  if (btn.getAttribute('aria-disabled') === 'true') return;
+  if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
   setBusy(btn, true);
   notify(message, pending);
   try {
@@ -128,6 +129,10 @@ const errors = {
   428: '更新前请填写原修订号。', 429: '请求过于频繁，请稍后重试。',
   503: '服务暂时不可用，请稍后重试。',
 };
+function uncertainWrite() {
+  return Object.assign(new Error('写入可能已生效，请先核对记录或任务回执，切勿重复提交。'),
+    { code: 'write_outcome_unknown' });
+}
 export async function apiResponse(path, { method = 'GET', body, headers = {}, signal } = {}) {
   const request = {
     method, signal, cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
@@ -146,6 +151,7 @@ export async function apiResponse(path, { method = 'GET', body, headers = {}, si
     response = await fetch(path === '/mcp' ? '/mcp' : '/api/v1' + path, request);
   } catch (error) {
     if (error.name === 'AbortError') throw error;
+    if (method !== 'GET' && /^\/(admin|collections)\//.test(path)) throw uncertainWrite();
     throw new Error('无法连接服务，请检查网络后重试。');
   }
   if (!response.ok) {
@@ -159,6 +165,8 @@ export async function apiResponse(path, { method = 'GET', body, headers = {}, si
       window.dispatchEvent(new Event('kb-expired'));
     }
     const data = await response.json().catch(() => ({}));
+    if (response.status === 503 && (data?.code === 'write_outcome_unknown'
+        || response.headers.get('X-KB-Error') === 'write_outcome_unknown')) throw uncertainWrite();
     const detail = typeof data?.detail === 'string' && response.status !== 401 ? data.detail : '';
     const label = errors[response.status] || `操作失败（${response.status}）`;
     throw Object.assign(new Error(detail ? `${label} ${detail}` : label), { status: response.status });

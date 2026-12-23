@@ -103,7 +103,8 @@ export function retrievalReport(meta, requested = 'auto') {
     return [el('span', '', '服务未提供可识别的检索方式。')];
   }
   const report = el('strong', meta.route === 'fallback' ? 'fallback' : '', route);
-  const note = lookup(reasons, meta.reason) || '服务未提供详细说明';
+  const note = meta.forced_local === 'lookup_prefix' ? '已去掉知识库查询引导语，仅在本地检索'
+    : lookup(reasons, meta.reason) || '服务未提供详细说明';
   const details = [];
   if (typeof meta.embedding === 'boolean') details.push(meta.embedding ? '已计算查询向量' : '未采用向量');
   if (typeof meta.judge === 'boolean') details.push(meta.judge ? '已使用 JEV' : '未采用 JEV');

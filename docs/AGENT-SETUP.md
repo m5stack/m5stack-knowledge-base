@@ -27,7 +27,7 @@
 | 工具 | 对应授权 |
 |---|---|
 | `docs_center` | 对 `docs-center` 有 `search`，可查看当前来源版本、语言和栏目 |
-| `search` | 逐操作判断。查正文、规格和目录摘要需 `search`，取上下文或回读需 `text.read`，文件查询需 `files.read` |
+| `search` | 查内容、规格和目录需相应集合的 `search`。用 `mode="files"` 查原件需 `files.read`。顶层 `collections` 列举这两类集合，具体范围见参数说明。取上下文或固定回读需 `text.read`。仅有正文权限时只传 `read`，省略 `collections` 和问题 |
 | `facts` | 对指定集合有 `search` |
 | `read` | 对来源集合有 `text.read` |
 | `find_files`、`list_files`、`get_original_file` | 对目标集合有 `files.read`，辅助证据另需相应检索或正文权限 |
@@ -300,8 +300,11 @@ python3 -I "$client" --profile "$profile" get \
 | 个人密钥收到 `401`、`403` | 分别检查身份是否有效，以及目标操作和集合是否获准。轮换后更新密钥文件并重新启动桥接，再检查工具列表 |
 | `409`、`410` | 重新核对修订、正文索引或原件状态。写入冲突时先读回，再合并，避免盲目重试 |
 | `429` | 来自同一网络地址的免登录读者共用请求额度。降低并发，等待 HTTP 的 `Retry-After` 或客户端的 `retry_after_seconds` 所示秒数，再发起读取。桥接不会自动重试 |
+| 写入后收到 `503` 且 `code` 或客户端 `error` 为 `write_outcome_unknown` | 请求审计在业务处理之后失败（`reason=post_commit_audit_failed`）。停止提交，核对当前修订、任务回执或授权列表。若已签发但明文丢失，确认新授权 ID 后轮换或撤销它。普通 `audit_unavailable` 表示未取得成功的写入结果，仍需检查服务状态 |
 | 超时 | 检查网络和服务状态。写入超时后先核对原提交，避免重复操作 |
 | MCP 调用返回 HTTP 200 却没有结果 | 检查 `isError` 和 `structuredContent.status`。工具调用成功时还要检查业务 `outcome` |
+
+创建或轮换授权时，网页会发送随机的 `Idempotency-Key`。HTTP 客户端也可为每次操作生成一个独立标识（1–128 个英文字母、数字或 `._:-`）。原签发身份带同一请求头调用 `GET /api/v1/admin/key-operation`，需要 `admin.write`。返回 `status=committed` 和新授权 `id` 表示已提交，404 表示当前未查到，请核对是否仍在处理中。同一身份和标识重复提交相同参数也只返回状态与 ID，参数或目标不同返回 409。服务端不保存可重放的明文。网页只自动查询状态，不重放写入。
 
 ## 发布与复验
 
