@@ -571,28 +571,32 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
     return _mentions(assets, q)[0]
 
 
+_RESULT_LOCATION = r"在(?:查询|搜索)?结果[里中]"
 _NEGATIVE_REQUEST = (
-    r"(?:不要|不需要|不必|不用|不(?=返回|显示|列出|提供)|请勿|(?<![分区识辨特差类个])别)\s*(?:再\s*)?(?:给我|给|我)?\s*"
-    r"(?:(?:看|查询?|返回|提供|显示|列出|包括|包含)(?:一下|给我)?)?"
+    r"(?:不要|不需要|不必|不用|不(?=返回|显示|列|提供)|请勿|(?<![分区识辨特差类个])别)\s*(?:再\s*)?(?:给我|给|我)?\s*"
+    rf"(?:(?:{_RESULT_LOCATION})?(?:看|查询?|返回|提供|显示|列|包括|包含)"
+    rf"(?:出(?:来)?|进去)?(?:一下|给我)?(?:{_RESULT_LOCATION})?)?"
 )
-_EXCLUDE = r"(?:排除掉?|除去|去掉|去除|剔除掉?)"
+_EXCLUDE = r"(?:排除掉?|除去|去掉|去除|剔除掉?|忽略|略去)"
+_EN_EXCLUDE = r"(?:exclude|omit|ignore|leave out)"
+_EN_NEGATIVE = r"(?:do not|don['’]t|not) (?:return|include|show|give|list)(?: me)?"
 # 礼貌词和范围副词可以换序，是否否定仍取决于其后的动作和分句边界。
 _MODEL_ADVERBS = r"(?:(?:请|也|都|均|全部|一起)\s*)*"
 _MODEL_DENIAL = rf"{_MODEL_ADVERBS}(?:{_NEGATIVE_REQUEST}|{_EXCLUDE})"
 _ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|请|查|看)|也要)")
 _MODEL_CUE = re.compile(
-    rf"\bnot only\b|(?P<deny>{_MODEL_DENIAL}|除了|不含|不包括|不包含|不是|而非"
-    r"|\b(?:(?:do not|don['’]t|not)(?: (?:return|include|show|give|list)(?: me)?)?"
-    r"|except(?: for)?|without|exclud(?:e|ing)|omit(?:ting)?)\b(?:\s+both\b)?(?:\s+the\b)?)"
+    rf"\b(?:please )?not only\b|(?P<deny>{_MODEL_DENIAL}|除了|不含|不包括|不包含|不是|而非"
+    rf"|\b(?:please\s+)?(?:{_EN_NEGATIVE}|{_EN_EXCLUDE}|do not|don['’]t|not"
+    r"|except(?: for)?|without|excluding|omitting)\b(?:\s+both\b)?(?:\s+the\b)?)"
     r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
     re.ASCII,
 )
 # 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
 _MODEL_POSTFIX = re.compile(
     rf"\s*(?:的\s*)?(?:{_MODEL_DENIAL}|{_MODEL_ADVERBS}(?:除外|不)"
-    r"|\b(?:(?:should|must|shall)\s+)?(?:be\s+)?(?:excluded|omitted)\b"
+    r"|\b(?:(?:should|must|shall)\s+)?(?:be\s+)?(?:excluded|omitted|ignored|left out)\b"
     r"|\b(?:(?:should|must|shall)\s+)?not\s+be\s+(?:returned|shown|included|listed)\b"
-    r"|\b(?:please\s+)?(?:do not return|omit|exclude)\b)"
+    rf"|\b(?:please\s+)?(?:{_EN_NEGATIVE}|{_EN_EXCLUDE})\b)"
     r"\s*(?=$|[，,；;。.!?！？])",
     re.ASCII,
 )

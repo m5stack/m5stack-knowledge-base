@@ -18,7 +18,7 @@ _GRAMMAR = re.compile(
     r"\b(?:what do i do|what(?:['’]s| is) (?:the )?(?:(?:right|proper) )?way)\b|"
     r"\b(?:how|can|could|must|have to|need to|should|do|would|i|we|please|you|tell|show|me|to|my|the|a|this|it|device|board|normally)\b|"
     r"请问|请|帮我|告诉我|我想知道|我?(?:应该|该|想)|如何|怎么|怎样|才能|手动|设备是?|整机|把|分别|"
-    r"方法|说明|操作|是什么|给|的|呢|和|以及|与|どうすれば|どうやって|いいですか|を教えて|ください|には|の|は",
+    r"方法|步骤|说明|操作|是什么|给|的|呢|和|以及|与|どうすれば|どうやって|いいですか|を教えて|ください|には|の|は",
     re.ASCII,
 )
 _ACTIONS = {
@@ -55,13 +55,22 @@ class Controls:
 
 # Parse qualifiers before removing filler words. A requested supply, key,
 # location or duration is a requirement on the individual printed action.
-_NO_USB = r"(?:[不未](?:连接|使用|接入|接|插)|没有|无|断开|拔掉)\s*usb(?:\s*线)?"
+_USB = r"usb(?:\s*(?:数据|连接|电源|供电|充电)?线)?"
+_CONNECTION = r"(?:依?靠|使用|用|通过|连[着接]?|插着?|接入?)"
+_NO_USB = rf"(?:[不未]{_CONNECTION}|没有|无|断开|拔掉)\s*{_USB}"
 _WHEN = r"(?:(?:如果|假如|若|当)\s*)?(?:在\s*)?"
-_DURING = r"(?:\s*(?:时(?:候)?|的?(?:情况|条件|前提)下|的话))?"
-_CONNECTION = r"(?:依?靠|使用|用|通过|连着|连接|插着?|接入?)"
+_DURING = r"(?:\s*(?:时(?:候)?|的?(?:情况|条件|前提)下|下|的话))?"
 _SUPPLY = rf"(?:只(?:有)?|仅)?\s*(?:{_CONNECTION})?\s*"
 _NO_BATTERY = r"(?:未安装|未装|不装|无|没有?|未接|不接)\s*电池(?:供电)?"
-_ONLY_USB = r"(?:只(?:有)?|仅)\s*(?:靠|用|使用|接入?)?\s*usb\s*供电"
+_USB_POWER = rf"{_USB}\s*供电"
+_SUPPLY_HINT = re.compile(
+    r"供电|电池|电源(?!键|按键|按钮|开关)|适配器|\b(?:usb|battery|powered by)\b", re.ASCII
+)
+_START_REQUEST = re.compile(
+    r"开机(?!\s*(?:电流|功耗|电压|时间|时长|画面|动画|界面|提示音|后|前))"
+    r"|\b(?:turn|power|switch) (?:on|up)(?=$|[.?!,]| (?:with|using|via|when|while|if|on)\b)",
+    re.ASCII,
+)
 _BUTTON = re.compile(r"\bbutton\s+([a-z]\d?)\b", re.ASCII)
 _NUMBER = {
     word: str(i)
@@ -95,12 +104,12 @@ _DETAILS = {
         (
             "usb",
             (
-                rf"{_WHEN}{_SUPPLY}usb\s*供电{_DURING}|"
-                rf"{_WHEN}(?:只|仅)?{_CONNECTION}\s*usb\s*线?{_DURING}|"
+                rf"{_WHEN}{_SUPPLY}{_USB_POWER}{_DURING}|"
+                rf"{_WHEN}(?:只|仅)?\s*{_CONNECTION}\s*{_USB}{_DURING}|"
                 r"\b(?:if|when|while) usb is plugged in\b|"
                 r"\b(?:(?:while|when)(?: it is)? )?(?:connected to|powered by|plugged into) usb(?: power)?\b"
             ),
-            r"(?:连接|接入?|插着?)\s*usb\s*时|usb\s*(?:数据线或电池)?供电|\bpowered by usb\b",
+            rf"(?:连接?|接入?|插着?)\s*{_USB}\s*时|{_USB_POWER}|usb\s*数据线或电池供电|\bpowered by usb\b",
         ),
         ("charging", r"\b(?:while|when) (?:it is )?charging (?:over|via) usb\b", r"usb\s*充电"),
         ("no_battery", rf"{_WHEN}{_NO_BATTERY}{_DURING}|\bwithout (?:a )?battery\b", _NO_BATTERY),
@@ -182,7 +191,7 @@ def request(rest, unresolved=(), *, unbound=None):
             wanted.update(("on", "off") if name == "both" else (name,))
     remaining = text.strip(" \t?!。！？，,、./")
     if details:
-        remaining = re.sub(r"可以|会真?|是|需要|要|能|时|吗|按|[\s,、?]", "", remaining)
+        remaining = re.sub(r"可以|会真?|是|需要|要|能|时|[吗呀啊]|按|[\s,、?]", "", remaining)
         if len(wanted) > 1 and remaining in {"相同", "一样"}:
             remaining = ""
     if (
@@ -204,6 +213,10 @@ def request(rest, unresolved=(), *, unbound=None):
         return Controls()
     if wanted and not remaining:
         return Controls(frozenset(wanted), frozenset(details)) if unbound is None else Controls()
+    # A partially parsed supply must not fall through to a keyword hit for
+    # 开机. Keep other targets (e.g. 开机电流 or turning on a USB port) separate.
+    if "on" in wanted and _START_REQUEST.search(original) and _SUPPLY_HINT.search(original):
+        return Controls()
     return None
 
 
@@ -297,8 +310,14 @@ def _qualified(requested, claim, item):
                 body = re.sub(_NO_USB, "", body)
             elif name == "battery":
                 body = re.sub(_NO_BATTERY, "", body)
-            elif name == "no_battery" and "usb" in requested.details and re.search(_ONLY_USB, body):
-                # An explicitly USB-only start does not depend on battery power.
+            elif (
+                name == "no_battery"
+                and "usb" in requested.details
+                and not re.search(r"电池|\bbattery\b", body, re.ASCII)
+                and re.search(_USB_POWER, body)
+            ):
+                # A standalone USB power instruction applies here. A mere
+                # connection or a combined USB/battery condition does not.
                 continue
         if not _DETAILS[name][1].search(body):
             return False

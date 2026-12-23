@@ -423,3 +423,52 @@ def test_register_assignment_grammar(notes, mode):
     ):
         result = notes("Probe7 normal mode TD_COUNT " + condition, mode=mode, retrieval="local")
         assert result["outcome"] == "not_found" and not result["results"]
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_register_confirmations_require_complete_matching_integers(notes, mode):
+    def lookup(condition):
+        return notes("Probe7 普通模式 TD_COUNT，" + condition, mode=mode, retrieval="local")
+
+    for condition in (
+        "地址 2，默认值应为 1，对吗？",
+        "地址 0x02，默认值为 0x01，对吗？",
+        "地址 2，默认值 1 是对的吗？",
+        "地址 2，默认值应为 1 吧？",
+        "地址 2，默认值 1（十进制）",
+        "地址 2，默认值应为 1 吗？",
+        "地址 2（十进制），默认值 0x01（十六进制），正确吗？",
+        "地址 2，默认值 1，对吧？",
+        "地址 2，默认值 1 是正确的吗？",
+        "地址 2，默认值 1（十进制）对吗？",
+        "address 2 (decimal), default value 0x01 (hex), is that correct?",
+        "地址 2，默认值 1，是吗？",
+    ):
+        answer = lookup(condition)
+        if mode == "search":
+            assert answer["outcome"] == "found" and answer["total"] == 1, condition
+            (item,) = answer["results"]
+            assert item["citation"]["line_start"] == item["citation"]["line_end"] == 8
+            assert item["snippet"] == SAMPLE.splitlines()[7]
+        else:
+            assert answer["outcome"] == "not_found" and not answer["results"]
+    for condition in (
+        "地址必须是 1 默认值应为 1",
+        "地址必须是 0x01 默认值应为 1",
+        "地址应为 1 默认值应为 1",
+        "address should equal 1 default value is 1",
+        "地址 1，默认值 1，对吗？",
+        "地址 2，默认值 2 吧？",
+        "地址 2，默认值 1（十六进制）",
+        "地址 2，默认值 0x01（十进制）",
+        "地址 2，默认值 1（十进制）+",
+        "地址 2，默认值 1（十进制） 2",
+        "地址 2，默认值 1（十进制+0）",
+        "地址 2，默认值 1+，对吗？",
+        "地址 2，默认值 1/，对吗？",
+        "地址 2，默认值 1×2 吧？",
+        "地址 2，默认值 1e1，对吗？",
+        "地址 2，默认值 1，对吗？+",
+    ):
+        answer = lookup(condition)
+        assert answer["outcome"] == "not_found" and not answer["results"], condition

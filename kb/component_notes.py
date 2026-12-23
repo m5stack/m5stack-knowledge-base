@@ -142,6 +142,12 @@ _CLAUSE = re.compile(
     rf"[,，、;；和与及]|\band\b|(?:/|(?<=\w)\+|\+(?!\d))(?=\s*(?:{_SELECTOR}))", re.ASCII
 )
 _INTEGER = re.compile(r"(?<![\w.+-])[+-]?(?:0x[0-9a-f]{1,8}|\d{1,10})(?!\w|\.\w)", re.ASCII)
+_RADIX = re.compile(r"\s*\(\s*(十六进制|十进制|hex(?:adecimal)?|decimal)\s*\)")
+_CONFIRMATION = re.compile(
+    r"(?<=[0-9a-f)])(?:\s*,)?\s*(?:是?(?:对|正确|没错)的?[吗么吧]|对不对|是?[吗呢吧]"
+    r"|\b(?:is (?:that|this) )?(?:right|correct))\s*[?。!.]*$",
+    re.ASCII,
+)
 _ASSIGN = re.compile(rf"\s*(?:{EQUALITY}|of)?\s*[:：=]?\s*", re.ASCII)
 _ADDRESS_LABEL = re.compile(r"地址|\baddress\b", re.ASCII)
 _VALUE_LABEL = re.compile(
@@ -177,6 +183,8 @@ def _integer(text):
 
 
 def _conditions(q):
+    # 先识别句末确认语，避免逗号把“对吗”切成一个新的赋值子句。保留整个数值表达式待校验。
+    q = _CONFIRMATION.sub("", q)
     # 模式可以向后沿用，地址、默认值和符号只约束所在子句。
     modes = set()
     conditions = []
@@ -215,6 +223,10 @@ def _conditions(q):
             value_context = target is defaults
             target.add(_integer(match[0]))
             start = match.end()
+            if radix := _RADIX.match(clause, start):
+                if ("0x" in match[0]) != (radix[1] in {"十六进制", "hex", "hexadecimal"}):
+                    return None
+                start = radix.end()
             if not _INTEGER_END.match(clause, start):
                 return None
         tail = clause[start:]
