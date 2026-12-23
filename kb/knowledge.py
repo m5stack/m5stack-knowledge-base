@@ -871,6 +871,16 @@ _GRAMMAR = re.compile(
 )
 # display 表头允许任意前缀，不能据此吞掉型号。按键数量也可问 how many keys。
 _FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUESTIONS["key_count"])
+_WEIGHING = technical.TERMS["weighing_capacity"][0]
+_WEIGHING_PHRASES = (
+    *_FIELD_PHRASES,
+    _WEIGHING,
+    re.compile(
+        r"(?:max|min|largest|smallest|biggest|highest|lowest)(?=\s+(?:weight|mass|load)\b)"
+        r"|accurately(?=\s+(?:measure|weigh)\b)",
+        re.ASCII,
+    ),
+)
 # 型号可能含空格。其末词仍可受前面的介词或助动词约束，如 on the Unit Pond。
 _SUBJECT_CUE = re.compile(
     r"\b(?:of|for|on|in|into|with|to|by|from|does|do|can|powers?|is|are|and|or|vs|versus|compare|between)\s+"
@@ -894,7 +904,7 @@ _FIELD_LEAD = re.compile(
 _JOINED = re.compile(r"[和与及、，,&]|(?:and|or|vs|versus)\b", re.ASCII)
 
 
-def _unbound_subjects(rest, attribute):
+def _unbound_subjects(rest, attribute, phrases):
     # 只检查字段、并列目标或疑问句的主语位置。介词不能越过已绑定的型号。
     text = fold(rest)
     # 关联词两侧都是正向目标。保留并列位置，才能检查逗号后未绑定的第二个型号。
@@ -908,7 +918,7 @@ def _unbound_subjects(rest, attribute):
         if match.start() < field_end:
             continue
         word = match[1]
-        for rx in _FIELD_PHRASES:
+        for rx in phrases:
             if (label := rx.match(text, match.start())) and label.end() >= match.end(1):
                 field_end = max(field_end, label.end())
         if (
@@ -1548,8 +1558,12 @@ def query(
     # A product called "Battery Base" can have dimensions, weight and
     # current. Its name does not request an extra battery fact.
     keys = requested_keys(rest, attribute)
-    if keys and not api_scope:
-        unknown.extend(_unbound_subjects(subject_text, attribute))
+    # 称量量程在绑定具体产品后才解析为技术字段，仍要检查并列型号和 with 后的主体。
+    if not api_scope:
+        if _WEIGHING.search(rest):
+            unknown.extend(_unbound_subjects(subject_text, attribute, _WEIGHING_PHRASES))
+        elif keys:
+            unknown.extend(_unbound_subjects(subject_text, attribute, _FIELD_PHRASES))
     if attribute:
         resolved["attribute"] = keys[0]
     # An interrogative ending ("精度如何？") still asks for a value.

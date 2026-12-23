@@ -101,6 +101,11 @@ CAPACITY = (
     "Unit Pond 能称的物品有多重？",
     "Unit Pond 可以测量的物体能有多重？",
     "Unit Pond 能称的物件有多重？",
+    "Unit Pond 能测量的物体到底有多重？",
+    "Unit Pond 所测物体有多重？",
+    "Unit Pond 可测的物品有多沉？",
+    "What is the max weight I can measure with Unit Pond?",
+    "What is the largest weight Unit Pond can weigh?",
     "Unit Pond 可称的东西最多有多重？",
     "Unit Pond 被测物体有多重？",
     "Unit Pond 的被测物体最重有多少克？",
@@ -121,6 +126,8 @@ def test_weighing_requires_a_measurement(store, check, source):
     check("Unit Pond 的实测重量是多少？", "13g")
     check("How much weight can the ghostboard measure?")
     check("What is the maximum weight ghostboard can measure?")
+    check("What is the weight range of Unit Pond and ghostboard?")
+    check("How much weight can I measure with Unit Pond and ghostboard?")
     check("What is the weight of Unit Pond?", "13g")
     check("Unit Pond 最大承重", "7 kg" if source != "mass" else None)
 
@@ -298,6 +305,8 @@ def test_power_conditions_bind_to_the_requested_line(store, check, battery, usb,
         "Unit Pond 只用USB供电如何开机？",
         "Unit Pond 只连着 USB 线如何开机？",
         "Unit Pond 只用 USB 充电线供电怎么开机呀？",
+        "Unit Pond 在 USB 供电下开机的步骤是什么？",
+        "Unit Pond 开机的步骤是什么？只靠 USB 线供电",
         "Unit Pond 在只靠 USB 供电时，怎么开机？",
         "Unit Pond 无电池，只靠 USB 供电，怎么开机？",
         "Unit Pond 只接 USB 怎么开机？",
@@ -320,6 +329,8 @@ def test_power_conditions_bind_to_the_requested_line(store, check, battery, usb,
         "Unit Pond 使用外接电源供电如何开机？",
         "Unit Pond 只连 USB 转接头，开机该按哪个键？",
         "Unit Pond 只连 USB 转接头，开机时该怎么操作？",
+        "Unit Pond 只连 USB 转换器，开机的步骤是什么？",
+        "Unit Pond 只插外部电源，开机用哪个按键？",
     ):
         check(q)
     for q in (

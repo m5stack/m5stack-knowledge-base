@@ -113,6 +113,7 @@ def test_missing_conditions_do_not_borrow_evidence_from_another_step(db, q, text
         "如何在 UIFlow2 里读取电源键的长按事件？",
         "如何给电池供电的遥控器关机？",
         "在电池供电时，ESP32 的开机电流是多少？",
+        "在 USB 供电时，如何更换开机画面？",
         "如何长按复位键进入下载模式？",
         "按住电源键多久才能进入烧录模式？",
         "電源を切る前に音声を保存できますか？",

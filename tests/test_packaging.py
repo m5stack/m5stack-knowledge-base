@@ -250,9 +250,10 @@ def test_weighing_range_requires_its_own_measurement(query, mode):
         assert result["outcome"] == "found"
         assert [row["value"] for row in result["results"]] == [value]
     assert not query("最大称量重量", mode=mode, extra=[("称量范围", "7 kg·cm")])["results"]
-    both = query("product weight and maximum weight it can measure", mode=mode, extra=cells)
-    assert both["outcome"] == "found"
-    assert {row["value"] for row in both["results"]} == {"41g", "0–500 g"}
+    for phrase in ("product weight and maximum weight it can measure", "weight range and net weight"):
+        both = query(phrase, mode=mode, extra=cells)
+        assert both["outcome"] == "found"
+        assert {row["value"] for row in both["results"]} == {"41g", "0–500 g"}
 
 
 @pytest.mark.parametrize("mode", ["search", "facts"])

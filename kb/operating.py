@@ -18,7 +18,7 @@ _GRAMMAR = re.compile(
     r"\b(?:what do i do|what(?:['’]s| is) (?:the )?(?:(?:right|proper) )?way)\b|"
     r"\b(?:how|can|could|must|have to|need to|should|do|would|i|we|please|you|tell|show|me|to|my|the|a|this|it|device|board|normally)\b|"
     r"请问|请|帮我|告诉我|我想知道|我?(?:应该|该|想)|如何|怎么|怎样|才能|手动|设备是?|整机|把|分别|"
-    r"方法|说明|操作|是什么|给|的|呢|和|以及|与|どうすれば|どうやって|いいですか|を教えて|ください|には|の|は",
+    r"方法|步骤|说明|操作|是什么|给|的|呢|和|以及|与|どうすれば|どうやって|いいですか|を教えて|ください|には|の|は",
     re.ASCII,
 )
 _ACTIONS = {
@@ -67,7 +67,7 @@ _SUPPLY_HINT = re.compile(
     r"供电|电池|电源(?!键|按键|按钮|开关)|适配器|\b(?:usb|battery|powered by)\b", re.ASCII
 )
 _START_REQUEST = re.compile(
-    r"开机(?=$|[\s,。;?!吗呢吧呀啊]|操作|方法|步骤|时|要|需|该|应|按|只|仅|如何|怎么|怎样)"
+    r"开机(?!\s*(?:电流|功耗|电压|时间|时长|画面|动画|界面|提示音|后|前))"
     r"|\b(?:turn|power|switch) (?:on|up)(?=$|[.?!,]| (?:with|using|via|when|while|if|on)\b)",
     re.ASCII,
 )
