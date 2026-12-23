@@ -158,6 +158,7 @@ def test_absent_counterpart_is_not_replaced(query, q, omit, found):
         "芯片封装尺寸",
         "引脚尺寸图",
         "去皮后最多能称多少克",
+        "最多可以称重多少克",
         "能抓起多重的东西",
         "多重保护功能",
         "weight of the empty box",

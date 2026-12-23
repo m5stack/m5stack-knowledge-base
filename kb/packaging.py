@@ -143,7 +143,7 @@ _OTHER = (
     r"|插头|插座|插口|连接器|引脚|焊盘|喇叭|麦克风|摄像头|传感器"
     rf"|空{_BOX}|{_BOX}(?:自身|本身|清单|内容)|\bempty {_EN_BOX}|\b{_EN_BOX} (?:alone|itself|only)"
     r"|负载|载重|载荷|负重|承重|抓取|抓起|夹持|夹起|能夹|举起|吊起|抬起|提起|拉力|推力|带载"
-    r"|称重|能称|可称|量程|去皮|计费|体积重|容积|文件|容量|内存|功率|电流|电压|频率"
+    r"|(?<!标)称重|能称|可称|量程|去皮|计费|体积重|容积|文件|容量|内存|功率|电流|电压|频率"
     r"|运费|快递费|芯片|封装|快递价格|\bshipping (?:rates?|fees?)\b"
     r"|\b(?:accessor(?:y|ies)|screws?|stickers?|cables?|battery|screen|display|image|pixels?"
     r"|connectors?|plugs?|straps?|chargers?|brackets?|stands?|speakers?|cameras?|sensors?"

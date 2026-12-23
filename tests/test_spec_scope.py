@@ -151,6 +151,7 @@ def test_comparison_adverbs_preserve_subjects(specs, question):
         ("What is the actual product weight of {} in grams?", "32g"),
         ("The nominal weight for the {}?", "32g"),
         ("{} 的实际重量是多少？", "32g"),
+        ("请告诉我{}的标称重量是多少？", "32g"),
         ("帮我查一下{}实际的产品重量", "32g"),
         ("请问 {} 的实际净重是多少？", "32g"),
         ("{}的总重量是多少", "32g"),
