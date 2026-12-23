@@ -847,57 +847,62 @@ def series_in_query(assets: list[dict], q: str) -> str | None:
 
 
 _SUBJECT = re.compile(
-    r"(?P<cue>[和与及、，,&]|对比|\b(?:and|vs|for|of|compare)\b|请问|查询|^)\s*"
-    r"([a-z]+(?:-[a-z]+)*)(?![\w.+-])\s*(?:的\s*)?",
+    r"(?<![\w.+-])([a-z]+(?:-[a-z]+)*)(?![\w+-]|\.\w)(?:['’]s)?\s*(?:的\s*)?", re.ASCII
+)
+_GRAMMAR = re.compile(
+    r"a|an|the|what|how|which|show|list|all|total|is|are|do|does|has|have|much|many|long|"
+    r"and|or|vs|versus|compare|between|of|for|in|on|with|without|to|its|it|s|they|their|please|tell|me|"
+    r"rated|nominal|typical|minimum|maximum|capacity|capacities|storage|memory|"
+    rf"(?:kilo|milli)?grams?|(?:milli|centi)?met(?:er|re)s?|(?:kilo|mega|giga)?bytes?|{_UNIT}",
     re.ASCII,
 )
-_GRAMMAR = frozenset(
-    [
-        "a",
-        "an",
-        "the",
-        "what",
-        "how",
-        "which",
-        "show",
-        "list",
-        "all",
-        "is",
-        "are",
-        "does",
-        "has",
-        "have",
-        "much",
-        "many",
-        "long",
-    ]
+# display 表头允许任意前缀，不能据此吞掉型号。按键数量也可问 how many keys。
+_FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUESTIONS["key_count"])
+_SUBJECT_CUE = re.compile(
+    r"\b(?:of|for|and|or|vs|versus|compare|between|does|do|how (?:heavy|large|big) (?:is|are))"
+    r"\s+(?:the\s+)?$",
+    re.ASCII,
 )
+_SUBJECT_VERB = re.compile(r"(?:have|has|weighs?|supports?|provides?|comes? with)\b", re.ASCII)
+_FIELD_LEAD = re.compile(r"^(?:有|是|带有|配备了?)(?:多少|几)?\s*")
+_JOINED = re.compile(r"[和与及、，,&]|(?:and|or|vs|versus)\b", re.ASCII)
 
 
 def _unbound_subjects(rest, attribute):
-    # 型号已从原问题中移除。只检查规格前或并列目标位置，保留单独的字段及复合字段。
+    # 型号已从原问题中移除。只检查字段、并列目标或疑问句的主语位置，不限定句首措辞。
     text = fold(rest)
     if packaging.assembly(text, mass_attribute=bool(attribute)):
         text = packaging.without_parts(text)
+    # 复合字段整体占位，避免把 battery capacity 里的 capacity 当成并列的产品。
+    field_end = 0
     for match in _SUBJECT.finditer(text):
-        word = match[2]
-        if word in _GRAMMAR or packaging.measure_qualifier(word) or requested_keys(word, ""):
+        if match.start() < field_end:
+            continue
+        word = match[1]
+        for rx in _FIELD_PHRASES:
+            if (label := rx.match(text, match.start())) and label.end() >= match.end(1):
+                field_end = max(field_end, label.end())
+        if (
+            match.start() < field_end
+            or _GRAMMAR.fullmatch(word)
+            or packaging.measure_qualifier(word)
+            or any(rx.fullmatch(word) for rx in QUESTIONS.values())
+        ):
             continue
         tail = text[match.end() :]
+        cue = _SUBJECT_CUE.search(text[: match.start()])
+        field = _FIELD_LEAD.sub("", tail)
         if not (
-            ((attribute or match["cue"] in {"of", "for"}) and not tail.strip(" ?？。."))
-            or any(rx.match(tail) for rx in QUESTIONS.values())
-            or any(rx.match(tail) for rx in LABELS.values())
-            or (re.match(r"(?:[和与及、，,&]|and\b|vs\b)", tail, re.ASCII) and requested_keys(tail, ""))
+            ((attribute or cue) and all(_GRAMMAR.fullmatch(w) for w in _WORD.findall(tail)))
+            or (_SUBJECT_VERB.match(tail) and (cue or requested_keys(tail, "")))
+            or any(rx.match(field) for rx in QUESTIONS.values())
+            or any(rx.match(field) for rx in LABELS.values())
+            or (_JOINED.match(tail) and (cue or requested_keys(tail, "")))
         ):
             continue
         # 并列字段可共用末尾的名词，如 operating and standby current。
-        phrase = text[match.start(2) :]
         shared = re.match(r"and\s+[a-z]+\s+([a-z]+)", tail)
-        if any(
-            rx.match(phrase) or (shared and rx.fullmatch(word + " " + shared[1]))
-            for rx in LABELS.values()
-        ):
+        if shared and any(rx.fullmatch(word + " " + shared[1]) for rx in LABELS.values()):
             continue
         yield word
 

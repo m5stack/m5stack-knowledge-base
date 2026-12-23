@@ -998,3 +998,21 @@ def test_excluded_models_are_removed_before_coverage(db, mode):
         assert reply["resolved_filters"]["product"] == "Lime"
     for q in ("不要 Lime 重量", "不要 Lime，只要 Lime 的重量"):
         assert ask(db, rows, q, mode=mode)["outcome"] == "ambiguous"
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_field_only_questions_preserve_compound_labels_and_units(db, mode):
+    page = add(
+        db,
+        SPEC
+        + "| 产品重量 | 13g |\n| 产品尺寸 | 10 x 20 x 30 mm |\n| 工作电流 | 5mA |\n"
+        + "| 键盘 | 40 按键 |\n| 麦克风 | 2 个麦克风 |\n",
+    )
+    for q, expected in (
+        ("How many keys and microphones?", {"40 按键", "2 个麦克风"}),
+        ("How much do they weigh?", {"13g"}),
+        ("What is the rated operating current?", {"5mA"}),
+        ("weight and size in grams and millimeters", {"13g", "10 x 20 x 30 mm"}),
+    ):
+        result = ask(db, [page], q, mode=mode)
+        assert {row["value"] for row in result["results"]} == expected, q
