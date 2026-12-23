@@ -902,7 +902,8 @@ def _unbound_subjects(rest, attribute):
         ):
             continue
         tail = text[match.end() :]
-        cue = _SUBJECT_CUE.search(text[: match.start()])
+        # 不能跨过已识别的字段拼接型号，例如 on battery alone 中的供电条件。
+        cue = _SUBJECT_CUE.search(text, field_end, match.start())
         field = tail
         # 主语和字段之间可以有多层修饰，如“实际可用闪存”或 usable internal flash。
         while modifier := _FIELD_LEAD.match(field) or FIELD_MODIFIER.match(field):
