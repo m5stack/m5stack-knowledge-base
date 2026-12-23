@@ -871,15 +871,10 @@ _GRAMMAR = re.compile(
 )
 # display 表头允许任意前缀，不能据此吞掉型号。按键数量也可问 how many keys。
 _FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUESTIONS["key_count"])
-_WEIGHING = technical.TERMS["weighing_capacity"][0]
 _WEIGHING_PHRASES = (
     *_FIELD_PHRASES,
-    _WEIGHING,
-    re.compile(
-        r"(?:max|min|largest|smallest|biggest|highest|lowest)(?=\s+(?:weight|mass|load)\b)"
-        r"|accurately(?=\s+(?:measure|weigh)\b)",
-        re.ASCII,
-    ),
+    technical.TERMS["weighing_capacity"][0],
+    packaging.WEIGHING_WORDS,
 )
 # 型号可能含空格。其末词仍可受前面的介词或助动词约束，如 on the Unit Pond。
 _SUBJECT_CUE = re.compile(
@@ -1560,7 +1555,7 @@ def query(
     keys = requested_keys(rest, attribute)
     # 称量量程在绑定具体产品后才解析为技术字段，仍要检查并列型号和 with 后的主体。
     if not api_scope:
-        if _WEIGHING.search(rest):
+        if packaging.weighing(rest):
             unknown.extend(_unbound_subjects(subject_text, attribute, _WEIGHING_PHRASES))
         elif keys:
             unknown.extend(_unbound_subjects(subject_text, attribute, _FIELD_PHRASES))
@@ -1607,10 +1602,13 @@ def query(
         page = None
         # A supply or key is a condition on an operation, never a request for
         # battery capacity or other facts. Only search can quote instructions.
+        # In "USB, no battery", the field parser may flag USB as the first
+        # of two model names. Only relax a source bound by the action parser.
+        other_names = set(unknown) - actions.supply.required - actions.supply.forbidden
         if (
             mode == "search"
             and actions
-            and not (family or unknown or resolved.keys() & {"series", "products"})
+            and not (family or other_names or resolved.keys() & {"series", "products"})
         ):
             page = _single_product_page(scope, assets if members is None else members, resolved)
             if (

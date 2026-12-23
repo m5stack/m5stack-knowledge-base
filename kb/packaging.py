@@ -137,31 +137,39 @@ _PACKED = (
     rf"|\b(?:gross|packed|packaged|boxed|shipping|shipment|parcel|{_EN_BOX})\b"
 )
 _PRODUCT = r"产品|本体|机身|整机|设备|单品|主机|裸机|机器|本身|自身|自己|\b(?:product|unit|device|itself|net)\b"
-# Model removal leaves the article in “can the <model> measure”. Bind the
-# object to its measuring verb in either voice, before interpreting weight.
-_MASS_OBJECT = r"(?:weight|load|mass|heavy|(?:kilo)?grams?)"
-_AGENT = r"(?:(?:it|i|we|you|the(?:\s+(?:device|scale|unit|board))?)\s+)?"
-_CAN = rf"\b(?:can|could|may|is\s+able\s+to)\s+{_AGENT}(?:accurately\s+)?"
-_MEASURABLE = (
-    r"(?:(?:is\s+)?(?:measurable|weighable)"
-    r"|(?:(?:can|could|may)\s+be|is)\s+(?:accurately\s+)?(?:measured|weighed))"
-)
-_CN_MASS = r"(?:重量|质量|多[重沉]|重多少|(?:多少|几)\s*(?:重量|千?克|公斤|k?g))"
-_CN_OBJECT = r"(?:(?:物体|物品|物件|东西|对象)的?)?"
-_CN_MEASURE = r"(?:(?:能够?|可以?|被|所)测量?|(?<!实)测量|(?<!标)称[重量]?)"
-_CN_EXTENT = r"(?:到底|究竟)?(?:最[大小多少重轻])?(?:能够?|可以?)?(?:有|达到?)?"
+# A named mass range is sufficient. For a verbal question bind independent
+# roles in one clause: measuring action + mass, or weighing action + ability.
+# Bare "weigh" can instead be intransitive (how much does it weigh?).
 WEIGHING_CAPACITY = (
-    r"(?:最大|最多)(?:能够?|可以?)?称(?:量|重)?|(?:能够?|可以?)称(?:量|重)?(?:多少|几|多重)"
-    r"|(?<!标)称[重量]的?(?:范围|量程|能力|[上下]限)"
-    rf"|{_CN_MEASURE}的?{_CN_OBJECT}{_CN_EXTENT}{_CN_MASS}"
-    r"|(?:重量|质量)(?:测量|称量|称重)?的?(?:量程|范围|[上下]限)|测量(?:重量|质量)的?范围"
-    r"|\b(?:weight|mass)\s+range\b"
-    rf"|\b(?:weighing|{_MASS_OBJECT}\s+measurement)\s+(?:capacity|range|limit)\b"
-    rf"|\bmeasurement capacity\b|{_CAN}weigh\b"
-    rf"|\b{_MASS_OBJECT}\s+(?:(?:an? (?:object|item)|that|which)\s+)?(?:{_MEASURABLE}|{_AGENT}{_CAN}measure)\b"
-    rf"|\b{_MEASURABLE}\s+{_MASS_OBJECT}\b"
+    r"(?<!标)称[重量]的?(?:范围|量程|能力|[上下]限)"
+    r"|(?:重量|质量)(?:测量|称量|称重)?的?(?:量程|范围|[上下]限)"
+    r"|\b(?:(?:weight|mass)(?:\s+measurement)?\s+range"
+    r"|(?:weighing|(?:weight|mass)\s+measurement)\s+(?:capacity|range|limit)"
+    r"|measurement\s+capacity)\b"
 )
 _WEIGHING = re.compile(WEIGHING_CAPACITY, _FLAGS)
+_MASS_TARGET = re.compile(
+    r"重量|质量|多[重沉]|重多少|最[重轻]|(?:多少|几)\s*(?:千?克|公斤|k?g\b)"
+    r"|\b(?:weight|mass|load|heavy|heaviest|lightest|(?:kilo)?grams?|k?g)\b",
+    _FLAGS,
+)
+_MEASURING = re.compile(
+    r"(?<!实)测(?:量|得|到|出)|(?:能够?|可以?|被|所)测|量[出得]|量程"
+    r"|\b(?:measures?|measured(?!\s+(?:weight|mass)\b)|measuring|measurable|weighed|weighable)\b",
+    _FLAGS,
+)
+_WEIGH_VERB = re.compile(r"(?P<zh>(?<![标名简俗号])称(?!为))|\bweigh\b", _FLAGS)
+_ABILITY = re.compile(
+    r"能|可|最[大小多少重轻]|上限|下限|\b(?:can|could|may|able|maximum|minimum|heaviest|lightest)\b",
+    _FLAGS,
+)
+# Consume only individual grammar words during subject validation. A model
+# between the object and the verb must still be checked against the catalog.
+WEIGHING_WORDS = re.compile(
+    r"\b(?:max|min|largest|smallest|biggest|highest|lowest|heaviest|lightest|heavy|"
+    r"load|objects?|items?|things?|accurately|i|we|you|may|be|using|measured|weighed|measurable|weighable)\b",
+    _FLAGS,
+)
 _OTHER = (
     rf"{ACCESSORY}|配件|附件|底座|支架|表带|电池|屏幕|显示|像素|图像|安装|外壳|开槽"
     r"|随附|附赠|附带|配套|线缆|线材|(?:网|充电|数据|电源|连接|转接|供电|杜邦)线"
@@ -194,6 +202,7 @@ CUES = {
     "dimensions": _SIZE,
 }
 _MEASURE = re.compile(rf"(?P<weight>{_WEIGHT})|(?P<size>{_SIZE})", _FLAGS)
+_SENTENCE = re.compile(r"[?？。;；!\n]")
 _JOIN = re.compile(r"以及|还有|[、，,和与及/&+]|\b(?:and|or|vs\.?|versus|plus)\b", _FLAGS)
 _AXES = re.compile(
     r"长[、,，和x×* ]*宽[、,，和x×* ]*高|\blength[, x×*]+width[, x×*]+(?:and )?height\b", _FLAGS
@@ -223,6 +232,47 @@ def measure_qualifier(word):
     return bool(match and match.lastgroup in {"unboxed", "box", "body"} or _PART_NAME.fullmatch(word))
 
 
+_RANGE = re.compile(r"测量范围|量程|\bmeasurement range\b", _FLAGS)
+_AMOUNT = re.compile(r"最[大小多少]|多少|多大|\b(?:maximum|minimum|how much)\b", _FLAGS)
+_RANGE_GRAMMAR = re.compile(
+    r"的|[上下]限|是|什么|能|可|以|达|到|\s+"
+    r"|\b(?:what|is|the|upper|lower|limit|of|can|could|i|we|you|it|with|on|using)\b",
+    _FLAGS,
+)
+
+
+def untyped_range(text):
+    """Only an otherwise unqualified question can inherit a page's unique range."""
+    words, named = _RANGE.subn(" ", text)
+    words, action = _MEASURING.subn(" ", words)
+    words, amount = _AMOUNT.subn(" ", words)
+    return bool(named or (action and amount)) and not _RANGE_GRAMMAR.sub("", words)
+
+
+def _weighing_clause(part):
+    if _WEIGHING.search(part):
+        return True
+    # A carrying or support limit is a payload, even if a mass unit is given.
+    if re.search(r"承重|载重|负重|载荷|负载|\b(?:payload|lift|carry|support)\b", part, _FLAGS):
+        return False
+    mass = _MASS_TARGET.search(part)
+    if mass and _MEASURING.search(part):
+        return True
+    if verb := _WEIGH_VERB.search(part):
+        return bool(_ABILITY.search(part) or (mass and verb["zh"]))
+    return False
+
+
+def weighing(text):
+    """Use the same clause boundaries for choosing and excluding mass fields."""
+    return any(
+        _weighing_clause(part)
+        for sentence in _SENTENCE.split(text)
+        for part in _JOIN.split(sentence)
+        if not _SKIP.search(part)
+    )
+
+
 def _phrases(sentence):
     """Distinguish a new subject from a shared qualifier, including postfix ones."""
     parts = _JOIN.split(sentence)
@@ -231,7 +281,7 @@ def _phrases(sentence):
         if not part.strip() or _SKIP.search(part):
             continue
         # Scope a measurement independently of any coordinated net or gross mass.
-        if _WEIGHING.search(part):
+        if _weighing_clause(part):
             yield "other", set(), False
             continue
         scopes = list(_SCOPE.finditer(part))
@@ -313,7 +363,7 @@ def requested(text):
     # Keep “with and without” in one phrase when it qualifies a different
     # object, such as a battery. Only a package creates a two-subject request.
     text = _PAIRED.sub(lambda m: "包装和本体" if m.lastgroup else " ", text)
-    keys = {key for s in re.split(r"[?？。;；!\n]", text) for key in _fields(s)}
+    keys = {key for s in _SENTENCE.split(text) for key in _fields(s)}
     return [k for k in CUES if k in keys]
 
 
@@ -392,10 +442,13 @@ def assembly(text, *, mass_attribute=False):
     """Return only qualifiers on a mass request, never on a size alone."""
     if not mass_attribute and not _MASS_WORD.search(text):
         return set()
+    # Attachment qualifiers cannot turn an object being weighed into a
+    # second request for device weight via requested_keys or mass_prose.
     parts = [
         part
         for part in _JOIN.split(_expand_parts(text))
-        if _MASS_WORD.search(part) or not re.search(_SIZE, part, _FLAGS)
+        if (_MASS_WORD.search(part) or not re.search(_SIZE, part, _FLAGS))
+        and (mass_attribute or not _weighing_clause(part))
     ]
     return _configuration(" ".join(parts))
 

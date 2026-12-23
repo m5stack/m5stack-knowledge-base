@@ -11,7 +11,9 @@ def specs(store, client, key, request):
     for name, value, hardware in [("Unit Pond", 13, "v1.0"), ("Lime", 32, "v2.0")]:
         seed(
             store,
-            SPEC + f"| 产品重量 | {value}g |\n| Flash | {value}MB |\n",
+            SPEC
+            + f"| 产品重量 | {value}g |\n| Flash | {value}MB |\n"
+            + ("| 产品尺寸 | 32×20×8mm |\n| MCU | ESP32-S3 |\n" if name == "Lime" else ""),
             key=name.lower().replace(" ", "-"),
             product=name,
             version="2.0",
@@ -465,3 +467,85 @@ def test_compound_subject_and_modifier_order(specs, question, value):
     assert specs(question.format("Unit Pond")) == {("Unit Pond", value)}
     for unknown in ("phantom pond", "unlisted board", "ghostboard"):
         assert not specs(question.format(unknown)), unknown
+
+
+@pytest.mark.parametrize(
+    "cues,joiners",
+    [
+        (
+            (
+                "跳过",
+                "略过",
+                "避开",
+                "去掉",
+                "移除",
+                "删掉",
+                "不包含",
+                "不含",
+                "不要包含",
+                "不需要",
+                "不用列",
+                "忽略",
+            ),
+            ("和", "与", "以及", "和 the"),
+        ),
+        (
+            (
+                "skip",
+                "ignore",
+                "omit",
+                "leave out",
+                "leave off",
+                "drop",
+                "remove",
+                "exclude",
+                "without",
+                "do not include",
+                "not include",
+                "except",
+            ),
+            ("and", "and the"),
+        ),
+    ],
+)
+def test_model_group_polarity(three_products, cues, joiners):
+    for verb in cues:
+        for join in joiners:
+            group = f"Unit Pond {join} Plum"
+            cue = f"please {verb}" if verb.isascii() else f"请{verb}"
+            for question in (
+                f"查 Lime 重量，{cue} {group}",
+                f"Lime weight, {cue} {group}",
+                f"{cue} {group}；查 Lime 重量",
+                f"{group} {cue}，查 Lime 重量",
+                f"Lime weight, {group} {cue}",
+            ):
+                assert three_products(question) == {("Lime", "32g")}, question
+
+
+def test_model_operator_boundaries(three_products):
+    lime = {("Lime", "32g")}
+    for q in (
+        "查 Lime 重量，请也都一起全部均跳过 Unit Pond 和 Plum",
+        "查 Lime 重量，Unit Pond 与 Plum 均全部一起都也请移除",
+        "请跳过 Unit Pond 和 Plum。查 Lime 重量",
+        "Unit Pond 以及 Plum 都请略过；查 Lime 重量",
+        "Lime weight, Unit Pond and Plum should both be skipped",
+        "Lime weight, please leave off both the Unit Pond and the Plum",
+        "Lime weight, Unit Pond and Plum should be left off",
+        "Lime weight, Unit Pond and Plum must not be included",
+        "查 Lime 重量，请把 Unit Pond 和 Plum 都跳过",
+        "Lime weight please skip Unit Pond and Plum",
+        "Lime weight without Unit Pond and Plum",
+    ):
+        assert three_products(q) == lime, q
+    for q in (
+        "请分别列出 Lime 和 Unit Pond 以及 Plum 的重量",
+        "Lime 和 Unit Pond 以及 Plum 的重量，不含包装",
+        "Compare the weights of not only Lime but also Unit Pond and Plum",
+        "Compare Lime and Unit Pond and Plum weight without packaging",
+        "Lime weight, do not skip Unit Pond and Plum",
+        "除了 Lime 还要 Unit Pond 和 Plum 的重量",
+    ):
+        assert three_products(q) == WEIGHTS | {("Plum", "57g")}, q
+    assert not three_products("请跳过 Lime 与 Unit Pond，只看 Lime 重量")

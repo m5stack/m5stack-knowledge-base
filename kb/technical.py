@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from .packaging import ACCESSORY, WEIGHING_CAPACITY
+from .packaging import ACCESSORY, WEIGHING_CAPACITY, weighing
 from .parsers_facts import fold
 
 FLAGS = re.IGNORECASE | re.ASCII
@@ -326,7 +326,7 @@ def _measured(key, q, item):
     if key in {"payload", "weighing_capacity"}:
         # A single endpoint cannot establish the opposite bound.
         if key == "weighing_capacity":
-            lower = re.search(r"下限|最[小轻少]|\b(?:minimum|lower)\b", q, FLAGS)
+            lower = re.search(r"下限|最[小轻少]|\b(?:minimum|lower|lightest)\b", q, FLAGS)
             if (lower and re.search(r"上限|最大", label)) or (not lower and "下限" in label):
                 return False
         # A test mass for an RPM measurement or a motor torque is not a payload rating.
@@ -417,7 +417,10 @@ def properties(q, keys):
     if re.search(r"(?:能用|可以用|能撑|连续工作|能坚持).{0,3}(?:几天|多少天|几日|几个月)", text):
         keys.append("runtime")
     for code, (cue, _) in TERMS.items():
-        if cue.search(text) and (code != "operating_power" or has_operating_condition(text)):
+        if code == "weighing_capacity":
+            if weighing(text):
+                keys.append(code)
+        elif cue.search(text) and (code != "operating_power" or has_operating_condition(text)):
             keys.append(code)
     # A wiring or coexistence question mentions a property without asking
     # for the product's own numeric value. Retain any separately requested
