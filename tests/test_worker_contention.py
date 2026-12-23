@@ -261,3 +261,18 @@ def test_recheck_if_an_original_was_repaired_during_contention(queue, monkeypatc
         assert paused and receipt(db, doc) == ("ready", None, None)
         assert lookup(db, doc["asset_id"])["availability"] == "available"
         assert not db.execute("SELECT 1 FROM incidents").fetchone()
+
+
+def test_publication_encoding_error_rolls_back_and_marks_job_failed(queue, monkeypatch):
+    doc = enqueue(queue)
+    publish_index = worker.knowledge.publish
+
+    def invalid_after_insert(*args):
+        publish_index(*args)
+        "\ud800".encode()
+
+    monkeypatch.setattr(worker.knowledge, "publish", invalid_after_insert)
+    assert worker.run(queue, once=True) == {"failed": 1}
+    with queue.connect() as db, queue.connect(index=True) as index:
+        assert receipt(db, doc) == ("failed", None, "parse_failed")
+        assert not index.execute("SELECT 1 FROM extracted").fetchone()

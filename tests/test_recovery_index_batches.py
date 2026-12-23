@@ -231,3 +231,44 @@ def test_shared_original_is_reverified_before_each_parse(store, admin, tmp_path,
     assert not list(target.parent.iterdir())
     assert recovery.verify_backup(archive, expected=pin)["unique_blobs"] == 1
     assert recovery.verify(store)["objects"] == 1
+
+
+@pytest.mark.parametrize("field", ["title", "category"])
+def test_invalid_directory_unicode_isolated_during_indexing_and_restore(store, admin, tmp_path, field):
+    import json
+
+    path = "json/start_page_en.json"
+    entry = {"category": "Start", "detail": [{"title": "Guide"}]}
+    (entry if field == "category" else entry["detail"][0])[field] = "\ud800"
+    blob = stage(store, path, json.dumps({"Contents": [entry]}).encode())
+    metadata = {
+        "path": path,
+        "path_in_repo": "static/" + path,
+        "locale": "en",
+        "family": "start",
+        "kind": "document",
+        "source": "docs-center",
+        "source_rev": "1",
+        "role": "guide",
+        "title": "Start",
+    }
+    with store.connect() as db, transaction(db):
+        db.execute("INSERT INTO collections(id,channel) VALUES ('docs-center','sync')")
+        bad = publish(db, "docs-center", "bad", metadata, blob)
+    add(store, "good.md", b"Good document")
+    archive = tmp_path / "pending"
+    recovery.backup(store, archive)
+    assert worker.run(store, once=True) == {"failed": 1, "ready": 1}
+    restored = Store(tmp_path / "restored")
+    report = recovery.restore(store, archive, restored.root)
+    assert report["failed"] == report["ready"] == 1
+    for library in (store, restored):
+        assert worker.run(library, once=True) == {}
+        assert recovery.verify(library)["indexed_revisions"] == 1
+        with library.connect() as db:
+            row = db.execute(
+                """SELECT status,claim,error,parse_status FROM jobs JOIN assets USING(asset_id)
+                   WHERE job_id=?""",
+                (bad["job_id"],),
+            ).fetchone()
+            assert tuple(row) == ("failed", None, "parse_failed", "failed")

@@ -666,9 +666,9 @@ def _rebuild_batch(store, db, idx, rows, counts):
             (state, knowledge.PARSER_VERSION if state == "ready" else None, item["asset_id"]),
         )
         db.execute(
-            """UPDATE jobs SET status=?,updated_at=?,claim=NULL WHERE asset_id=?
+            """UPDATE jobs SET status=?,updated_at=?,claim=NULL,error=? WHERE asset_id=?
                    AND status IN ('pending','processing')""",
-            (state, now(), item["asset_id"]),
+            (state, now(), "parse_failed" if state == "failed" else None, item["asset_id"]),
         )
 
 

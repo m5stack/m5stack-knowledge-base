@@ -160,6 +160,11 @@ def process(store, db, job, *, wait=False):
     parsed, error = _retry(wait, _prepare, store, db, job)
     try:
         return _retry(wait, finish, store, db, job, parsed, error)
+    except (ValueError, OverflowError):
+        # 派生字段在入库时才暴露的格式错误也应隔离在当前任务内。
+        if parsed is None:
+            raise
+        return _retry(wait, finish, store, db, job, None, "parse_failed")
     except (sqlite3.DatabaseError, OSError) as exc:
         if busy(exc) or parsed is None:
             raise
