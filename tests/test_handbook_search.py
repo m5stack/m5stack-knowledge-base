@@ -372,3 +372,11 @@ def test_private_query_never_reaches_provider(corpus, args):
         assert not calls
     finally:
         rt.close()
+
+
+def test_criteria_only_exclusions_apply_to_subject_and_title(corpus):
+    store, db, _ = corpus
+    for q, word in (("排除高亮支路", "低亮支路"), ("排除 NimbusA", "NimbusB")):
+        result = ask(store, db, identity(db, [H]), q=q, criteria={})
+        assert result["total"] == 2
+        assert all(word in str(r) for r in result["results"])

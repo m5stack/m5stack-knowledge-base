@@ -5,7 +5,9 @@ import pytest
 from kb import file_constraints as clauses
 from kb import media, unified
 from kb.app import create_app
+from kb.db import transaction
 from kb.files import FileQuery
+from kb.originals import publish, stage
 from tests import test_media_sync as fixtures
 from tests.test_lan import HOST, session
 from tests.test_unified import ask
@@ -134,3 +136,68 @@ def test_apply_filters_before_download_and_keep_order(store, admin, tmp_path, mo
         paired = ask(http, q=request + "，只要 v1.2，它支持哪些开发平台？")
         assert paired["files"]["results"][0]["version"] == "v1.2"
         assert "index_generation" in paired and paired["retrieval"]["reason"] != "files"
+
+
+@pytest.fixture
+def drawings(store, client, key):
+    with store.connect() as db, transaction(db):
+        for version in ("v1.1", "v1.2"):
+            path = f"Point-{version}.pdf"
+            meta = {
+                "path": path,
+                "version": version,
+                "product": "Point",
+                "sku": "T1",
+                "kind": "schematic_pdf",
+                "role": "mainboard",
+            }
+            publish(db, "schematics", path, meta, stage(store, path, fixtures.pdf(version)))
+    client.headers.update(key(scopes=["files.read"], files_collections=["schematics"]))
+    return client
+
+
+def test_version_exclusion_precedes_file_ambiguity(drawings):
+    for tail, outcome in (("", "ambiguous"), ("，不要 v1.2", "found"), ("，只要 v1.1", "found")):
+        result = (
+            drawings.post(
+                "/api/v1/search",
+                json={
+                    "q": "给我 Point 的原理图 PDF" + tail,
+                    "mode": "files",
+                },
+            )
+            .raise_for_status()
+            .json()["files"]
+        )
+        assert result["outcome"] == outcome
+        if tail:
+            (doc,) = result["results"]
+            assert doc["version"] == "v1.1" and "clarification" not in result
+            assert drawings.get(doc["links"]["original"]).is_success
+        else:
+            assert all("links" not in row for row in result["results"])
+
+
+def test_file_cursor_rechecks_declared_content_branch(drawings, key):
+    files = {"q": "Point 原理图", "collections": ["schematics"], "selection": "list", "limit": 1}
+
+    def post(**args):
+        return drawings.post("/api/v1/search", json=args)
+
+    for authorized in (False, True):
+        if authorized:
+            drawings.headers.update(
+                key(
+                    scopes=["files.read", "search"],
+                    files_collections=["schematics"],
+                    search_collections=["products-docs"],
+                )
+            )
+        cursor = post(mode="files", **files).json()["files"]["next_cursor"]
+        assert cursor
+        args = {"q": "Board Seven 重量", "collections": ["products-docs"]}
+        for plan in (files, {**files, "cursor": cursor}):
+            assert post(**args, files=plan).status_code == (200 if authorized else 403)
+            if authorized:
+                assert post(**args, files=plan, related=True, include_history=True).status_code == 400
+                assert post(**args, files=plan, filters={"invalid": "x"}).status_code == 400

@@ -550,6 +550,16 @@ def lookup(db, pages, target, body):
         targets = {c.upper() for c in codes}.intersection(target.editions)
         return editions.evidence(db, page, codes, target.subject, targets, body)
     if _SKU.fullmatch(target.subject):
+        if (sku := body.filters.get("sku")) and target.subject.upper() not in editions.codes(
+            identity.normalized(sku)
+        ):
+            return {
+                "results": [],
+                "total": 0,
+                "outcome": "insufficient_evidence",
+                "resolved_filters": body.filters,
+                "clarification": "问题中的型号与指定的 SKU 不一致，请核对后再查。",
+            }
         marked = {
             a["asset_id"]: (a, codes, n, label)
             for a, codes, n, label in _headers(db, pages, target.subject)

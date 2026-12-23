@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sqlite3
 
 from . import knowledge
 from .parsers_facts import fold
@@ -95,33 +94,30 @@ def requested(store, text, rows):
         terms = [t for t in terms if not _modes(fold(t))]
         if not terms or len(terms) > 4:
             return None
-    try:
-        with store.connect(index=True) as idx:
-            if terms:
+    with store.connect(index=True) as idx:
+        if terms:
 
-                def mode_term(row, _):
-                    sample = fold(row["snippet"])
-                    return _modes(q) & _modes(sample) and any(fold(t) in sample for t in terms)
+            def mode_term(row, _):
+                sample = fold(row["snippet"])
+                return _modes(q) & _modes(sample) and any(fold(t) in sample for t in terms)
 
-                _, total = knowledge._passages(idx, assets, " ".join(terms), 1, support=mode_term)
-                return "clarify" if total else None
-            if reference:
-                _, total = knowledge._passages(idx, assets, codes[0], 1, required=codes)
-                return "reference" if total else None
+            _, total = knowledge._passages(idx, assets, " ".join(terms), 1, support=mode_term)
+            return "clarify" if total else None
+        if reference:
+            _, total = knowledge._passages(idx, assets, codes[0], 1, required=codes)
+            return "reference" if total else None
 
-            # Only a printed register name is a selector. A prose mention of
-            # a symbol in another field must not divert an API query.
-            missing = symbols.copy()
+        # Only a printed register name is a selector. A prose mention of
+        # a symbol in another field must not divert an API query.
+        missing = symbols.copy()
 
-            def check(row, _):
-                if field := _field(row["snippet"]):
-                    missing.discard(field[-1])
-                return False
+        def check(row, _):
+            if field := _field(row["snippet"]):
+                missing.discard(field[-1])
+            return False
 
-            knowledge._passages(idx, assets, " ".join(sorted(symbols)), 1, support=check)
-            return "exact" if not missing else None
-    except sqlite3.DatabaseError:
-        return None
+        knowledge._passages(idx, assets, " ".join(sorted(symbols)), 1, support=check)
+        return "exact" if not missing else None
 
 
 def _field(snippet):
@@ -137,6 +133,61 @@ def _field(snippet):
     return _modes(fold(cells[1])), int(lo, 16), int(hi or lo, 16), name
 
 
+_CLAUSE = re.compile(r"[,，、;；和与及]|\band\b", re.ASCII)
+_ADDRESS_LABEL = re.compile(r"(?:地址|\baddress)\s*(?:为|是|is)?\s*[:：=]?\s*$", re.ASCII)
+_VALUE = re.compile(r"(?:值(?:为|是)?|\bvalue(?: of| is)?|=)\s*[:：]?\s*$", re.ASCII)
+
+
+def _conditions(q):
+    # 模式可以向后沿用，地址、默认值和符号只约束所在子句。
+    modes = set()
+    conditions = []
+    for clause in _CLAUSE.split(q):
+        modes = _modes(clause) or modes
+        names = set(_SYMBOL.findall(clause))
+        addresses, defaults = set(), set()
+        for match in _HEX.finditer(clause):
+            prefix = clause[: match.start()]
+            value = _VALUE.search(prefix) and not _ADDRESS_LABEL.search(prefix)
+            (defaults if value else addresses).add(int(match[0], 16))
+        if not (names or addresses or defaults):
+            continue
+        if len(modes) > 1 or len(names) > 1 or len(addresses) > 1 or len(defaults) > 1:
+            return None
+        # 逗号后的“地址……”或“默认值……”补充同一符号，不能成为独立命中。
+        if not names and conditions and (defaults or _ADDRESS_LABEL.search(clause.split("0x")[0])):
+            previous, symbol, location, value = conditions[-1]
+            if modes != previous or (addresses and location) or (defaults and value):
+                return None
+            conditions[-1] = previous, symbol, location | addresses, value | defaults
+            continue
+        if defaults and not (names or addresses):
+            return None
+        conditions.append((modes, names, addresses, defaults))
+    return conditions
+
+
+def _default(idx, row):
+    # 只认同行且由表头标明的默认值列，避免误取掩码、示例值等。
+    header = idx.execute(
+        """SELECT c.snippet FROM table_headers t JOIN chunks c
+        ON c.asset_id=t.asset_id AND c.line_start=t.header_line AND c.line_end=t.header_line
+        WHERE t.asset_id=? AND t.line=? LIMIT 2""",
+        (row["asset_id"], row["line_start"]),
+    ).fetchall()
+    if len(header) != 1:
+        return None
+    cells = row["snippet"].split("|")
+    for i, key in enumerate(header[0][0].split("|")):
+        if fold(key) in {"默认值", "缺省值", "default", "default value", "reset value"} and i < len(
+            cells
+        ):
+            value = fold(cells[i])
+            if _HEX.fullmatch(value):
+                return int(value, 16)
+    return None
+
+
 def search(idx, assets, body, *, route):
     answer = {"outcome": "not_found", "results": [], "total": 0, "resolved_filters": body.filters}
     q = fold(body.q)
@@ -149,11 +200,11 @@ def search(idx, assets, body, *, route):
         assets = named
         q = fold(knowledge._without_models(q, assets.values()))
     symbols, modes = set(_SYMBOL.findall(q)), _modes(q)
-    addresses = {int(x, 16) for x in _HEX.findall(q)}
-    if len(symbols) > 8 or len(addresses) > 8:
+    conditions = _conditions(q)
+    if conditions is None or len(conditions) > 8:
         return answer
-    # A value in a comparison of named registers need not be an address.
-    by_address = bool(addresses and not re.search(r"(?:值(?:为)?|\bvalue(?: of)?|=)\s*0x", q, re.ASCII))
+    addresses = {a for _, _, group, _ in conditions for a in group}
+    by_address = bool(addresses)
     rest = _SYMBOL.sub(" ", _HEX.sub(" ", q))
     other = [x for x in knowledge.unbound_codes(rest, named=True) if not re.fullmatch(r"bit\d+|i2c", x)]
     if route != "reference" and (
@@ -166,7 +217,6 @@ def search(idx, assets, body, *, route):
     seen = set()
     matched = set()
     fields = set()
-    covered = set()
 
     def supports(row, _):
         if symbols or by_address:
@@ -174,13 +224,17 @@ def search(idx, assets, body, *, route):
             if not field:
                 return False
             scope, lo, hi, label = field
-            if (symbols and label not in symbols) or (modes and not scope & modes):
+            matches = {
+                i
+                for i, (required, names, group, defaults) in enumerate(conditions)
+                if (not names or label in names)
+                and (not required or required <= scope)
+                and all(lo <= address <= hi for address in group)
+                and (not defaults or _default(idx, row) in defaults)
+            }
+            if not matches:
                 return False
-            if by_address and not any(lo <= address <= hi for address in addresses):
-                return False
-            if label in symbols:
-                matched.add(label)
-            covered.update(n for n in addresses if lo <= n <= hi)
+            matched.update(matches)
             fields.add((lo, hi, label))
             seen.update((row["asset_id"], mode) for mode in (scope or {""}))
             return True
@@ -192,7 +246,7 @@ def search(idx, assets, body, *, route):
     found, count = knowledge._passages(
         idx, assets, terms, body.limit, required=other, support=supports, only_first=not terms.strip()
     )
-    if not found or symbols - matched or (by_address and addresses - covered):
+    if not found or len(matched) != len(conditions):
         return answer
     for row in found:
         row["review_required"] = True

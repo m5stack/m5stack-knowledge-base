@@ -48,6 +48,7 @@ from .retrieval import (
     SearchQuery,
     TextRequest,
     UnifiedQuery,
+    authorize_content,
     read,
     ready,
     search,
@@ -451,13 +452,23 @@ def _plan(store, db, user, body):
     return q, None
 
 
-def _context(store, db, user, result, n):
+def _context(store, db, user, result, n, q):
     """Expand at most three rows. Never substitute an updated page for an older citation."""
     for row in result["results"][:3]:
         cite = row["citation"]
         if cite["collection"] not in user.allowed("text.read"):
             continue
         pin = {k: cite[k] for k in ("doc_id", "revision", "asset_id")}
+        snippet = row.get("snippet", "")
+        if len(snippet) > n:
+            # 上下文短于命中块时，优先让实际命中词留在窗口内。
+            terms = sorted(dict.fromkeys(knowledge._WORD.findall(fold(q))), key=len, reverse=True)
+            for term in terms:
+                at = snippet.casefold().find(term)
+                if at >= 0:
+                    start = max(0, at - max(0, n - len(term)) // 2)
+                    snippet = snippet[start : start + n]
+                    break
         if cite["collection"] == center.HANDBOOK and cite.get("handbook", {}).get("test_id"):
             # Never attach a neighbouring, differently flagged criterion to a
             # hit. The snippet is the complete verified range in this path.
@@ -473,11 +484,15 @@ def _context(store, db, user, result, n):
                 db,
                 user,
                 TextRequest(**pin, page=page, limit=n),
-                page_focus=(cite["line_start"], row.get("snippet")),
+                page_focus=(cite["line_start"], snippet),
             )
         else:
             row["context"] = read(
-                store, db, user, TextRequest(**pin, line=cite["line_start"], before=8, limit=n)
+                store,
+                db,
+                user,
+                TextRequest(**pin, line=cite["line_start"], before=8, limit=n),
+                line_focus=snippet,
             )
 
 
@@ -530,6 +545,12 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
         if target and not target.startswith(("不到", "不了", "不出", "失败", "出错")):
             body = body.model_copy(update={"q": target, "retrieval": "local"})
     q, plan = _plan(store, db, user, body)
+    mode = "facts" if body.mode == "facts" else "search"
+    if q is not None:
+        schema = ContentQuery if mode == "facts" else SearchQuery
+        query = schema.model_validate({**body.model_dump(include=set(schema.model_fields)), "q": q})
+        if plan and plan.cursor:
+            authorize_content(user, query, mode)
     # Validate *both* branches before running a potentially metered search.
     files = find_files(store, db, user, plan) if plan is not None else None
     if files is not None and (q is None or plan.cursor):
@@ -542,14 +563,11 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             "retrieval": semantic.local(body.retrieval, "files"),
             **({"index_generation": snapshot.index} if "trace" in files else {}),
         }
-    facts = body.mode == "facts"
-    schema = ContentQuery if facts else SearchQuery
-    query = schema.model_validate({**body.model_dump(include=set(schema.model_fields)), "q": q})
-    result = search(store, db, user, query, "facts" if facts else "search")
+    result = search(store, db, user, query, mode)
     if body.context_chars:
-        _context(store, db, user, result, body.context_chars)
+        _context(store, db, user, result, body.context_chars, q)
     if files is not None:
         result["files"] = files
-    elif not (facts or body.related or body.include_history or body.attribute):
+    elif not (mode == "facts" or body.related or body.include_history or body.attribute):
         uiflow_navigation.attach(store, db, user, result)
     return result

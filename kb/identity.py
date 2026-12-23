@@ -39,6 +39,10 @@ _ROMAN = dict(zip("ⅱⅲⅳⅴⅵⅶⅷⅸ", "23456789", strict=True))
 _SEPARATED = re.compile(r" (?:plus|lite|pro|mini|max|ultra|adv|se)(?![a-z0-9_/-]|\.\w)", re.ASCII)
 
 
+def separated_edition(text):
+    return _SEPARATED.match(text) is not None
+
+
 def edition_spelling_request(text):
     return edition_marker(text) or _SEPARATED.search(text) is not None
 

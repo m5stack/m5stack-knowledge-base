@@ -174,8 +174,6 @@ def _names(assets, text, raw):
 
 
 def _score(p, query, words, banned, focused, direction):
-    if not query.strip():
-        return 1.0
     a = p.asset
     role = a["role"]
     label = norm(a["title"])
@@ -184,16 +182,6 @@ def _score(p, query, words, banned, focused, direction):
     combined = heading + " " + text
     body = tokens(combined)
     title = tokens(label)
-    if p.point and contains(query, "iperf") and not contains(combined, "iperf"):
-        return 0.0
-    # A named feature can score on its own. Elsewhere skip evidence parsing
-    # when neither the passage nor the title can contribute a single term.
-    common = words & body
-    named = words & title
-    if not focused and not (common or named):
-        return 0.0
-    if not handbook_evidence.supported(query, combined, subject=label if p.point else ""):
-        return 0.0
     subject = tokens(heading)
     for denied in banned:
         if not denied:
@@ -213,6 +201,18 @@ def _score(p, query, words, banned, focused, direction):
                 scope is not body or not (words - denied - title) & subject
             ):
                 return 0.0
+    if not query.strip():
+        return 1.0
+    if p.point and contains(query, "iperf") and not contains(combined, "iperf"):
+        return 0.0
+    # A named feature can score on its own. Elsewhere skip evidence parsing
+    # when neither the passage nor the title can contribute a single term.
+    common = words & body
+    named = words & title
+    if not focused and not (common or named):
+        return 0.0
+    if not handbook_evidence.supported(query, combined, subject=label if p.point else ""):
+        return 0.0
     if role in {"procedure", "reference"} and heading == label:
         subject = frozenset()
         common = words & tokens(text)

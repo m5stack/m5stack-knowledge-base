@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from pydantic import Field
 
 from . import (
+    catalog,
     center,
     command_tables,
     component_notes,
@@ -36,7 +37,7 @@ from . import (
 from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
-from .files import FileQuery, Query, by_collection, link
+from .files import FileQuery, Query, Revision, by_collection, link
 from .originals import ASSET, as_asset, verified_bytes, verify_index_source
 from .parsers_facts import LABELS, fold, requested_keys
 from .worker import reindex
@@ -60,7 +61,7 @@ class SearchQuery(ContentQuery):
 
 class TextRequest(Model):
     doc_id: Short
-    revision: int = Field(ge=1)
+    revision: Revision
     offset: int = Field(default=0, ge=0, le=16777216)
     limit: int = Field(default=4000, ge=1, le=16000)
     line: int | None = Field(default=None, ge=1, le=16777216, strict=True)
@@ -251,13 +252,32 @@ def _index_unavailable(body, generation, related):
     }
 
 
-@consistent_read
-def search(store, db, user, body: ContentQuery, mode, *, snapshot):
+def authorize_content(user, body, mode):
+    """翻页可跳过正文检索，不能跳过本次请求的授权和参数检查。"""
     allowed = user.restrict("search", body.collections, body.filters)
     related = isinstance(body, SearchQuery) and body.related
     if getattr(body, "criteria", None) is not None:
         user.restrict("search", [center.HANDBOOK])
         check(mode == "search" and center.HANDBOOK in allowed, 400, "Expected a handbook search")
+        return allowed, related
+    if related:
+        check(
+            mode == "search"
+            and body.q.strip()
+            and not body.attribute.strip()
+            and not body.include_history,
+            400,
+            "Related passages require a current search question without an attribute",
+        )
+    check(
+        body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
+    )
+    return allowed, related
+
+
+@consistent_read
+def search(store, db, user, body: ContentQuery, mode, *, snapshot):
+    allowed, related = authorize_content(user, body, mode)
     if (
         mode == "search"
         and center.HANDBOOK in allowed
@@ -274,18 +294,6 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         return handbook_search.search(store, db, user, body, snapshot=snapshot)
     if center.HANDBOOK in allowed:
         allowed = [c for c in allowed if c != center.HANDBOOK]
-    if related:
-        check(
-            mode == "search"
-            and body.q.strip()
-            and not body.attribute.strip()
-            and not body.include_history,
-            400,
-            "Related passages require a current search question without an attribute",
-        )
-    check(
-        body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
-    )
     if (
         mode == "search"
         and not related
@@ -340,7 +348,10 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         elif component_notes.relevant(body.q):
             members = by_collection(store, db, [collection], indexed=True)
             scoped = filter_assets(members, body.filters, body.include_history)
-            notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
+            try:
+                notes = component_notes.requested(store, body.q, [a for a in scoped if ready(a)])
+            except sqlite3.DatabaseError:
+                return _index_unavailable(body, index_generation, related)
     # A lookup guide can use a chip as its example. Keep an actual register
     # match ahead of a bare, identically spelled response field.
     if (
@@ -417,6 +428,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             originals = {a["asset_id"]: a for a in visible if a["asset_id"] in owners}
             visible = [owners.get(a["asset_id"], a) for a in visible]
     rows = filter_assets(visible, body.filters, body.include_history)
+    original_body = body
+    if not (physical or protocol or notes):
+        filters = dict(body.filters)
+        rows, bound = catalog.bind_text_scope(rows, body.q, filters)
+        if bound is None:
+            return {
+                **knowledge.clarify_target(filters),
+                "retrieval": semantic.local(body.retrieval, "clarification"),
+                "index_generation": snapshot.index,
+                "index_status": {},
+            }
+        if bound != body.q:
+            body = body.model_copy(update={"q": bound, "filters": filters})
     focus = None
     pages = {}
     if (
@@ -426,8 +450,10 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         and (focus := product_pages.request(body.q))
     ):
         pages = {a["asset_id"]: a for a in rows if a["collection"] == media.PRODUCTS and ready(a)}
-    physical = physical and any(
-        a.get("media") and a.get("path", "").lower().endswith(".pdf") for a in rows
+    # 普通上传的 PDF 也有物理页索引。明确翻页时即使筛选后没有 PDF 也不能回退全文。
+    physical = physical and (
+        media.page_number(body.q) is not None
+        or any(a.get("path", "").lower().endswith(".pdf") for a in rows)
     )
     series = None if physical or protocol or notes else knowledge.series_in_query(rows, body.q)
     # Do not discard suffix variants before the model clarification step.
@@ -536,7 +562,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 if product_pages.constrain_facts(idx, candidates, body, result):
                     result["retrieval"] = semantic.local(body.retrieval, "product_page")
                 else:
-                    semantic.apply(store, db, user, idx, body, mode, result, context, snapshot)
+                    semantic.apply(store, db, user, idx, original_body, mode, result, context, snapshot)
             if (
                 not protocol
                 and result["outcome"] == "found"
@@ -583,7 +609,7 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     return result
 
 
-def read(store, db, user, body: TextRequest, *, page_focus=None):
+def read(store, db, user, body: TextRequest, *, page_focus=None, line_focus=None):
     user.require("text.read")
     item = as_asset(
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
@@ -604,6 +630,7 @@ def read(store, db, user, body: TextRequest, *, page_focus=None):
                 before=body.before,
                 page=body.page,
                 page_focus=page_focus,
+                line_focus=line_focus,
             )
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")
