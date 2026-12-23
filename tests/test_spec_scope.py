@@ -331,7 +331,14 @@ def test_exclusion_words_do_not_remove_positive_comparisons(specs):
 
 
 def test_positive_lists_and_multiple_exclusions(specs, store):
-    seed(store, SPEC + "| 产品重量 | 57g |", key="plum", product="Plum")
+    seed(
+        store,
+        SPEC + "| 产品重量 | 57g |\n| Flash | 57MB |\n",
+        key="plum",
+        product="Plum",
+        version="2.0",
+        hardware_version="v3.0",
+    )
     for q in (
         "Compare the weight of not only Lime but also Unit Pond",
         "除了 Lime 还要 Unit Pond 的重量",
@@ -342,8 +349,28 @@ def test_positive_lists_and_multiple_exclusions(specs, store):
         "Lime weight, omit Unit Pond and Plum",
         "Lime weight, exclude Unit Pond, Plum",
         "排除掉 Unit Pond 和 Plum，Lime 重量",
+        "Lime 重量，Unit Pond 和 Plum 不要返回",
+        "Unit Pond 和 Plum 不要返回，查 Lime 的重量",
+        "Lime weight, exclude both Unit Pond and Plum",
+        "Lime weight, exclude both the Unit Pond and the Plum",
+        "Lime weight, exclude Unit Pond as well as Plum",
+        "Lime 重量，排除掉 Unit Pond 以及 Plum",
+        "Lime 重量，Unit Pond、Plum 都不要返回",
+        "Unit Pond 以及 Plum 除外，查 Lime 的重量",
+        "Omit both Unit Pond and Plum, show Lime weight",
+        "Lime weight, Unit Pond and Plum excluded",
+        "Unit Pond 和 Lime，只看 Lime 的重量",
     ):
         assert specs(q) == {("Lime", "32g")}, q
+    for q in (
+        "Lime、Unit Pond 以及 Plum 的重量",
+        "Lime 和 Unit Pond 以及 Plum 不要返回毛重，查产品重量",
+        "Compare the weights of both Lime and Unit Pond, and Plum",
+    ):
+        assert specs(q) == WEIGHTS | {("Plum", "57g")}, q
+    assert specs("Lime 和 Plum 的重量，Unit Pond 不要返回") == {("Lime", "32g"), ("Plum", "57g")}
+    assert specs("Lime、Unit Pond 和 Plum，只看 Lime 和 Unit Pond 的重量") == WEIGHTS
+    assert not specs("Unit Pond 和 Plum 不要返回，只查 Unit Pond 的重量")
 
 
 @pytest.mark.parametrize(
