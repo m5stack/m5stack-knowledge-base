@@ -176,3 +176,68 @@ def test_same_revision_replay_cannot_override_newer_import(store, admin, tmp_pat
     with store.connect() as db:
         assert db.execute("SELECT current_revision FROM documents").fetchone()[0] == 3
         assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("damage", ["missing", "digest", "length", "previous"])
+def test_import_rechecks_originals_before_commit(store, admin, tmp_path, monkeypatch, damage):
+    from fastapi import HTTPException
+
+    from kb import importer
+
+    source = Source(
+        collection="products-docs",
+        source="demo",
+        source_rev="one",
+        root=".",
+        entries=[{"path": "guide.md"}],
+    )
+    page = tmp_path / "guide.md"
+    page.write_bytes(b"old")
+    snapshot = sync(store, source, tmp_path)["snapshot"]
+    page.write_bytes(b"new")
+    stage = importer.stage
+
+    def tamper(*args):
+        blob = stage(*args)
+        sha = hashlib.sha256(b"old").hexdigest() if damage == "previous" else blob.sha256
+        target = blob_path(store, sha)
+        target.unlink()
+        if damage in ("digest", "length"):
+            target.write_bytes(b"bad" if damage == "digest" else b"new!")
+        return blob
+
+    monkeypatch.setattr(importer, "stage", tamper)
+    with pytest.raises(HTTPException, match="Originals changed") as blocked:
+        sync(store, source, tmp_path)
+    assert blocked.value.status_code == 409
+    with store.connect() as db:
+        assert [row[0] for row in db.execute("SELECT id FROM snapshots")] == [snapshot]
+        assert [row[0] for row in db.execute("SELECT revision FROM assets")] == [1]
+
+
+def test_read_local_closes_directory_descriptors(tmp_path, monkeypatch):
+    import os
+
+    from fastapi import HTTPException
+
+    from kb.importer import read_local
+
+    (tmp_path / "directory").mkdir()
+    opened = set()
+    original_open, original_close = os.open, os.close
+
+    def track(*args, **kwargs):
+        fd = original_open(*args, **kwargs)
+        opened.add(fd)
+        return fd
+
+    def release(fd):
+        original_close(fd)
+        opened.discard(fd)
+
+    monkeypatch.setattr(os, "open", track)
+    monkeypatch.setattr(os, "close", release)
+    for _ in range(10):
+        with pytest.raises(HTTPException, match="regular file"):
+            read_local(tmp_path, "directory", 100)
+        assert not opened

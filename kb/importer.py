@@ -14,7 +14,7 @@ from pydantic import Field
 
 from .access import Collection, Model, Short, relative
 from .db import advance, audit, canonical, check, digest, now, transaction, uid
-from .originals import code_head, current, metadata, publish, stage
+from .originals import blob_path, code_head, current, metadata, publish, stage, valid_blob
 
 
 class Entry(Model):
@@ -48,11 +48,12 @@ def read_local(root, path, max_bytes):
             os.close(directory)
             directory = child
         fd = os.open(parts[-1], flags | os.O_NONBLOCK, dir_fd=directory)
-        with os.fdopen(fd, "rb") as stream:
+        try:
             before = os.fstat(fd)
             check(stat.S_ISREG(before.st_mode), 400, "Expected regular file")
             check(before.st_size <= max_bytes, 413, "File too large")
-            data = stream.read(max_bytes + 1)
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                data = stream.read(max_bytes + 1)
             after = os.fstat(fd)
             check(
                 before.st_mtime_ns == after.st_mtime_ns and before.st_size == len(data),
@@ -60,6 +61,8 @@ def read_local(root, path, max_bytes):
                 "Source changed during read",
             )
             return data
+        finally:
+            os.close(fd)
     finally:
         os.close(directory)
 
@@ -96,7 +99,7 @@ def read_git(root, commit, path, max_bytes):
     return data
 
 
-def _activate(db, source, previous, reports):
+def _check_release(db, source, reports):
     # Count archived paths too. Old custom keys could move across commits,
     # leaving their earlier approved paths absent from the current directory.
     retained, ready = db.execute(
@@ -110,6 +113,10 @@ def _activate(db, source, previous, reports):
         (source.collection, source.source_rev + "/*", source.source_rev),
     ).fetchone()
     check(retained == ready == len(reports), 409, "Incomplete code release")
+
+
+def _activate(db, source, previous, reports):
+    _check_release(db, source, reports)
     db.execute(
         """INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v""",
         ("head:" + source.collection, source.source_rev),
@@ -135,7 +142,7 @@ def sync(store, source: Source, base: Path):
     entries = []
     with store.connect() as db:
         db.execute("BEGIN")
-        head = code_head(db, source.collection) if releasing else None
+        head = code_head(db, source.collection) if code else None
         start = db.execute(
             """SELECT id,source_rev FROM snapshots WHERE source=? AND collection=?
                              ORDER BY rowid DESC LIMIT 1""",
@@ -188,7 +195,7 @@ def sync(store, source: Source, base: Path):
             "Concurrent source import",
         )
         head_changed = releasing and head != source.source_rev
-        if releasing:
+        if code:
             check(code_head(db, source.collection) == head, 409, "Concurrent code release")
         if (
             head_changed
@@ -207,10 +214,24 @@ def sync(store, source: Source, base: Path):
                     409,
                     "Activating historical code requires expected_snapshot",
                 )
+        # 切换指针也会将上一个提交的原件转入历史，即便本次没有改写这些文档。
+        originals = {(blob.sha256, blob.size) for _, _, blob in entries if blob}
+        if head_changed and head:
+            originals.update(
+                (row[0], row[1])
+                for row in db.execute(
+                    """SELECT a.sha256,a.size_bytes FROM documents d JOIN assets a USING(doc_id)
+                       WHERE d.collection=? AND d.deleted_at IS NULL AND d.current_revision=a.revision
+                       AND json_extract(a.metadata,'$.commit')=? AND a.sha256 IS NOT NULL""",
+                    (source.collection, head),
+                )
+            )
         reports = []
         for key, values, blob in entries:
             old = current(db, source.collection, key)
             if old:
+                if old["sha256"]:
+                    originals.add((old["sha256"], old["size_bytes"]))
                 prior = json.loads(old["metadata"])
                 check(prior["source"] == source.source, 409, "Independent source owns key")
                 if code:
@@ -224,6 +245,14 @@ def sync(store, source: Source, base: Path):
                 )
             )
         changed = sum(r["status"] == "published" for r in reports)
+        if code and not releasing and head == source.source_rev:
+            # 即使登记为历史，读者也会按提交指针看到它。只允许完整、无变更的重放。
+            check(
+                not changed and start and start["source_rev"] == head,
+                409,
+                "Use an explicit code release to modify the current commit",
+            )
+            _check_release(db, source, reports)
         if latest and not changed and start["source_rev"] == source.source_rev:
             snapshot = latest[0]
         else:
@@ -254,6 +283,13 @@ def sync(store, source: Source, base: Path):
             check(snapshot == start_id and not head_changed, 409, "Stale expected_head")
         if head_changed:
             _activate(db, source, head, reports)
+        for sha, size in originals:
+            path = blob_path(store, sha)
+            check(
+                not path.parent.is_symlink() and valid_blob(path, sha, size),
+                409,
+                "Originals changed during publication. Run kb verify",
+            )
         return {
             "snapshot": snapshot,
             "collection": source.collection,

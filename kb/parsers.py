@@ -462,7 +462,11 @@ def _directory_entries(parsed: Parsed):
             for k, v in entries.values()
         ):
             raise ValueError("Missing directory entries")
-    except (TypeError, KeyError, AttributeError, RecursionError):
+        # 原件中的转义序列可以是合法 ASCII，但解码后的目录标题必须能写入 SQLite。
+        for category, name in entries.values():
+            category.encode("utf-8")
+            name.encode("utf-8")
+    except (TypeError, KeyError, AttributeError, RecursionError, UnicodeEncodeError):
         raise ValueError("Malformed directory") from None
 
     # object_pairs_hook sees objects in closing-brace order. Skip JSON strings

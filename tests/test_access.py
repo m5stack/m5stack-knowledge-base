@@ -142,3 +142,68 @@ def test_retry_only_current_failed_job(client, admin, key, store):
             "SELECT result,revision FROM audit WHERE job_id=? ORDER BY id DESC", (latest["job_id"],)
         ).fetchone()
     assert tuple(audit) == (409, 1)
+
+
+@pytest.mark.parametrize("failure", ["write", "short", "flush", "fsync", "close", "directory"])
+def test_init_retries_after_credential_output_failure(store, tmp_path, monkeypatch, failure):
+    import os
+    from pathlib import Path
+
+    from kb import cli, originals
+
+    target = tmp_path / "first"
+    open_path = Path.open
+
+    def fail(*args):
+        raise OSError("injected output failure")
+
+    class Output:
+        def __enter__(self):
+            self.file = open_path(target, "x")
+            return self
+
+        def __exit__(self, *args):
+            self.file.close()
+            if failure == "close":
+                fail()
+
+        def fileno(self):
+            return self.file.fileno()
+
+        def write(self, value):
+            if failure == "write":
+                fail()
+            return self.file.write(value[:1] if failure == "short" else value)
+
+        def flush(self):
+            if failure == "flush":
+                fail()
+            self.file.flush()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            Path, "open", lambda p, *a, **kw: Output() if p == target else open_path(p, *a, **kw)
+        )
+        if failure == "fsync":
+            patch.setattr(os, "fsync", fail)
+        if failure == "directory":
+            patch.setattr(originals, "sync_dir", fail)
+        with pytest.raises(OSError):
+            cli._initialize(store, target)
+    assert not target.exists()
+    with store.connect() as db:
+        for table in ("api_keys", "audit"):
+            assert not db.execute(f"SELECT 1 FROM {table}").fetchone()
+        assert not db.execute("SELECT 1 FROM settings WHERE k='initialized'").fetchone()
+    cli._initialize(store, target)
+    with store.connect() as db:
+        assert "admin.write" in identify(db, token=target.read_text().strip()).policy.scopes
+
+
+def test_init_refuses_existing_identities_without_marker(store):
+    bootstrap(store)
+    with store.connect() as db:
+        db.execute("DELETE FROM settings WHERE k='initialized'")
+        with pytest.raises(HTTPException, match="Already initialized"):
+            bootstrap(store)
+        assert db.execute("SELECT count(*) FROM api_keys").fetchone()[0] == 1
