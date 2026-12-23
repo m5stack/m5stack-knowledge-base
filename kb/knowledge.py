@@ -47,7 +47,15 @@ from .catalog import (
 from .catalog import text_owner as _owner
 from .catalog import text_record as _owner_record
 from .parsers import PARSER_VERSION, Parsed, parse
-from .parsers_facts import LABELS, QUESTIONS, choose_facts, fold, key_for, requested_keys
+from .parsers_facts import (
+    FIELD_MODIFIER,
+    LABELS,
+    QUESTIONS,
+    choose_facts,
+    fold,
+    key_for,
+    requested_keys,
+)
 
 __all__ = ["PARSER_VERSION", "init_index", "parse", "publish", "query", "read_text", "series_in_query"]
 
@@ -852,19 +860,21 @@ _SUBJECT = re.compile(
 _GRAMMAR = re.compile(
     r"a|an|the|what|how|which|show|list|all|total|is|are|do|does|has|have|much|many|long|"
     r"and|or|vs|versus|compare|between|of|for|in|on|with|without|to|its|it|s|they|their|please|tell|me|"
-    r"rated|nominal|typical|minimum|maximum|capacity|capacities|storage|memory|"
+    r"respectively|both|each|capacity|capacities|storage|memory|"
     rf"(?:kilo|milli)?grams?|(?:milli|centi)?met(?:er|re)s?|(?:kilo|mega|giga)?bytes?|{_UNIT}",
     re.ASCII,
 )
 # display 表头允许任意前缀，不能据此吞掉型号。按键数量也可问 how many keys。
 _FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUESTIONS["key_count"])
+# 型号可能含空格。其末词仍可受前面的介词或助动词约束，如 on the Unit Pond。
 _SUBJECT_CUE = re.compile(
-    r"\b(?:of|for|and|or|vs|versus|compare|between|does|do|how (?:heavy|large|big) (?:is|are))"
-    r"\s+(?:the\s+)?$",
+    r"\b(?:(?:of|for|on|in|does|do|how (?:heavy|large|big) (?:is|are))\s+"
+    r"(?:both\s+)?(?:the\s+)?(?:[a-z]+(?:-[a-z]+)*\s+){0,2}"
+    r"|(?:and|or|vs|versus|compare|between)\s+(?:the\s+)?)$",
     re.ASCII,
 )
 _SUBJECT_VERB = re.compile(r"(?:have|has|weighs?|supports?|provides?|comes? with)\b", re.ASCII)
-_FIELD_LEAD = re.compile(r"^(?:有|是|带有|配备了?)(?:多少|几)?\s*")
+_FIELD_LEAD = re.compile(r"^(?:的|有|是|带有|配备了?)\s*(?:多少|几)?\s*")
 _JOINED = re.compile(r"[和与及、，,&]|(?:and|or|vs|versus)\b", re.ASCII)
 
 
@@ -885,13 +895,19 @@ def _unbound_subjects(rest, attribute):
         if (
             match.start() < field_end
             or _GRAMMAR.fullmatch(word)
+            or FIELD_MODIFIER.fullmatch(word)
+            or _SUBJECT_VERB.match(text, match.start())
             or packaging.measure_qualifier(word)
             or any(rx.fullmatch(word) for rx in QUESTIONS.values())
         ):
             continue
         tail = text[match.end() :]
-        cue = _SUBJECT_CUE.search(text[: match.start()])
-        field = _FIELD_LEAD.sub("", tail)
+        # 不能跨过已识别的字段拼接型号，例如 on battery alone 中的供电条件。
+        cue = _SUBJECT_CUE.search(text, field_end, match.start())
+        field = tail
+        # 主语和字段之间可以有多层修饰，如“实际可用闪存”或 usable internal flash。
+        while modifier := _FIELD_LEAD.match(field) or FIELD_MODIFIER.match(field):
+            field = field[modifier.end() :]
         if not (
             ((attribute or cue) and all(_GRAMMAR.fullmatch(w) for w in _WORD.findall(tail)))
             or (_SUBJECT_VERB.match(tail) and (cue or requested_keys(tail, "")))

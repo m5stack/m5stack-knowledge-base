@@ -25,7 +25,9 @@ ln -s "$(pwd -P)" "$base/current"
 ln -s "$runtime" "$base/env"
 ```
 
-使用 `init --output` 时，程序先将凭据文件及父目录同步到磁盘，再提交引导身份。保管好新建的 0600 文件，不带 `--output` 会把密钥输出到终端。已有库会拒绝重复初始化。首次登录后在「管理」中选择「创建密钥」，或使用 `admin.write` 权限向 `POST /api/v1/admin/keys` 提交[授权策略](ACCESS-AND-FILES.md)。新密钥仅展示一次。管理权限不自动授予原件、正文或搜索权限。
+`init --output` 必须新建普通文件。已有文件和符号链接（包括悬空链接）都会使创建失败。父目录可经符号链接到达，请先确认实际写入位置。程序先将凭据文件及父目录同步到磁盘，再提交引导身份。保管好新建的 0600 文件，不带 `--output` 会把密钥输出到终端。已有库会拒绝重复初始化。
+
+首次登录后在「管理」中选择「创建密钥」，或使用 `admin.write` 权限向 `POST /api/v1/admin/keys` 提交[授权策略](ACCESS-AND-FILES.md)。新密钥仅展示一次。管理权限不自动授予原件、正文或搜索权限。
 
 个人 API 使用 Bearer 认证。网页用 `POST /api/v1/session` 换取 8 小时 HttpOnly 会话，同源写请求带 `X-KB-Request: web`。`GET /api/v1/me` 返回当前权限。撤销或轮换立即使旧会话失效。访问限额默认每分钟 6000 次，个人按身份、内网读者按直连来源计数，可用 `KB_REQUESTS_PER_MINUTE` 调整。
 
@@ -465,6 +467,8 @@ kb review-policy
 
 以下示例沿用默认布局。先确认 `KB_HOME` 指向实际生产清单、`kb` 指向与现有索引匹配的版本。备份完成后，将回执中的 `manifest_sha256` 与备份目录分开保管，并将副本转存至独立的受控存储。
 
+普通 `kb backup` 和 `kb restore` 都要求目标目录尚不存在。目标及各级父目录均不得是符号链接，路径中不得含 `..` 路径段。目标已占用（包括悬空链接）时报 `Choose an unused destination`，父目录含符号链接或路径含 `..` 时报 `Choose a destination without symbolic links`。这些冲突的内部状态码为 409，命令行打印错误并以退出码 2 结束。
+
 ```sh
 umask 077
 base="$HOME/.local/share/m5kb"
@@ -539,7 +543,7 @@ PY
 "$kb" verify-backup "$run/snapshot" --manifest-sha256 "$MANIFEST_SHA256"
 ```
 
-恢复演练使用隔离环境，正式恢复前暂停全部服务和写入者。执行 `restore` 时让 `KB_HOME` 继续指向**最新授权清单**。目标必须是备份外未使用的新路径。
+恢复演练使用隔离环境，正式恢复前暂停全部服务和写入者。执行 `restore` 时让 `KB_HOME` 继续指向**最新授权清单**。在备份目录外选择尚未使用的目标路径，按[备份目标要求](#清单和原件)确认目标及各级父目录均无符号链接，路径中也没有 `..` 路径段。
 
 ```sh
 recovered="$base/state-recovered-$(date -u +%Y%m%dT%H%M%SZ)"

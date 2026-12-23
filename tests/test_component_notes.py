@@ -30,7 +30,7 @@ SAMPLE = """# Sensor registers
 
 
 @pytest.fixture
-def notes(store, client, key):
+def notes(store, client, key, request):
     with store.connect() as db, transaction(db):
         db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (COLLECTION,))
         db.execute("INSERT INTO collections VALUES('product-protocols', 'sync', 1)")
@@ -50,7 +50,7 @@ def notes(store, client, key):
             expected=0,
         )
         for subject, role, text in [
-            ("Probe7", "register_table", SAMPLE),
+            ("Probe7", "register_table", getattr(request, "param", SAMPLE)),
             ("Probe8", "reference", "# Probe8\n\nWord 原件缺少诊断时长单位。出处见 M829-X。\n"),
         ]:
             path = subject + ".md"
@@ -248,3 +248,82 @@ def test_register_list_separators_keep_clause_bindings(notes, separator):
         rows = notes(q.format(first, second))["results"]
         assert {row["citation"]["line_start"] for row in rows} == {7, 8}
     assert notes(q.format("地址 0x01", "默认值 0x01"))["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    ("cue", "one", "two", "separator"),
+    [
+        ("默认值应为", "1", "2", "和"),
+        ("默认值应该是", "+1", "+2", "与"),
+        ("缺省值等于", "01", "002", "、"),
+        ("初始值：", "1", "0x02", "/"),
+        ("复位值为", "+0x01", "2", "+"),
+        ("default value should be", "0X01", "+0X02", "and"),
+        ("reset value =", "1", "+0x02", ";"),
+        ("initial value must be", "+0x01", "+0x02", "and"),
+        ("=", "+1", "0x02", "+"),
+    ],
+)
+def test_default_integer_formats_are_bound_per_register(notes, cue, one, two, separator):
+    q = f"Probe7 普通模式 TD_COUNT {cue} {{}} {separator} PIN_MODE {cue} {{}}"
+    answer = notes(q.format(one, two))
+    assert answer["outcome"] == "found"
+    assert {r["citation"]["line_start"] for r in answer["results"]} == {7, 8}
+    for values in ((two, one), (one, one), (two, two)):
+        assert notes(q.format(*values))["outcome"] == "not_found", values
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "默认值约为 1",
+        "默认值应为 -1",
+        "默认值应为 -0x01",
+        "默认值 1.0",
+        "默认值为 1e0",
+        "默认值为 1/2",
+        "默认值 1 + 0",
+        "默认值 1+0",
+        "默认值 0x01+0x00",
+        "默认值 0x01-1",
+        "默认值 1 2",
+        "默认值应为 +0xZZ",
+        "default value should be unknown",
+        "default unclear 2",
+        "default value 1 or 2",
+        "reset 2/0x02",
+        "default +0x02",
+    ],
+)
+def test_unsupported_default_never_matches_address_or_symbol_alone(notes, condition):
+    q = "Probe7 普通模式 TD_COUNT "
+    assert notes(q + condition)["outcome"] == "not_found"
+    assert notes(q + "默认值是多少？")["outcome"] == "found"
+
+
+@pytest.mark.parametrize("address", ["地址 2", "地址=+0x02", "address is +2", "0x02"])
+def test_register_address_and_decimal_default_must_share_one_row(notes, address):
+    q = f"Probe7 普通模式 TD_COUNT，{address}，默认值应为 "
+    result = notes(q + "1")
+    assert result["outcome"] == "found"
+    assert [r["citation"]["line_start"] for r in result["results"]] == [8]
+    assert notes(q + "2")["outcome"] == "not_found"
+    assert notes(f"Probe7 普通模式 PIN_MODE {address} 默认值应为 2")["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [SAMPLE.replace("TD_COUNT | 0x01", "TD_COUNT | 001").replace("PIN_MODE | 0x02", "PIN_MODE | +2")],
+    indirect=True,
+)
+def test_decimal_table_cells_match_hex_queries(notes):
+    q = "Probe7 普通模式 TD_COUNT 默认值应为+0x01+PIN_MODE 默认值=+0x02"
+    rows = notes(q)["results"]
+    assert {r["citation"]["line_start"] for r in rows} == {7, 8}
+    assert notes(q.replace("+0x02", "+0x01"))["outcome"] == "not_found"
+    assert notes("Probe7 普通模式 0x02+0x99")["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize("condition", ["= 1.0", "= unknown", "默认值为 1+foo", "default 0x01/unknown"])
+def test_incomplete_assignments_do_not_match_a_numeric_prefix(notes, condition):
+    assert notes("Probe7 普通模式 TD_COUNT " + condition)["outcome"] == "not_found"

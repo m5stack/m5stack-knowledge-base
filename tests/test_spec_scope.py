@@ -127,3 +127,181 @@ def test_model_exclusions_with_intervening_words(specs):
     ):
         assert specs(q) == {("Lime", "32g")}, q
     assert specs("Lime 和 Unit Pond 的重量，不要给我毛重") == WEIGHTS
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Weight of Lime and {} respectively",
+        "What are the actual weights of both {} and Lime, respectively?",
+        "Compare the product weight of Lime and {} in grams",
+        "Both Lime and {} total weight",
+        "Lime 和 {} 各自的实际重量是多少？",
+    ],
+)
+def test_comparison_adverbs_preserve_subjects(specs, question):
+    assert specs(question.format("Unit Pond")) == WEIGHTS
+    assert not specs(question.format("ghostboard"))
+
+
+@pytest.mark.parametrize(
+    ("question", "value"),
+    [
+        ("What is the actual weight of {}?", "32g"),
+        ("What is the actual product weight of {} in grams?", "32g"),
+        ("The nominal weight for the {}?", "32g"),
+        ("{} 的实际重量是多少？", "32g"),
+        ("请告诉我{}的标称重量是多少？", "32g"),
+        ("帮我查一下{}实际的产品重量", "32g"),
+        ("请问 {} 的实际净重是多少？", "32g"),
+        ("{}的总重量是多少", "32g"),
+        ("How much internal flash does {} have?", "32MB"),
+        ("How much flash is on {}?", "32MB"),
+        ("How much external flash is in the {}?", "32MB"),
+        ("How much usable flash is available for {}?", "32MB"),
+        ("How many MB of onboard SPI flash does {} have?", "32MB"),
+        ("How much flash is installed on {} in total?", "32MB"),
+        ("How much built-in flash does the {} provide?", "32MB"),
+        ("{}'s usable internal flash capacity", "32MB"),
+        ("{} 的实际可用闪存容量是多少？", "32MB"),
+        ("请告诉我 {} 有多少板载 Flash", "32MB"),
+    ],
+)
+def test_modified_fields_bind_only_known_subjects(specs, question, value):
+    assert specs(question.format("Lime")) == {("Lime", value)}
+    assert not specs(question.format("ghostboard"))
+    assert not specs(question.format("unlisted-board"))
+
+
+def test_modified_fields_without_a_model(specs):
+    for q in ("actual weight", "实际重量是多少", "total product weight"):
+        assert specs(q) == WEIGHTS, q
+    for q in ("internal flash", "How much usable onboard flash?", "实际可用闪存"):
+        assert specs(q) == FLASH, q
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "硬件版本号为 ",
+        "硬件版本应为 ",
+        "硬件版本号应该是 ",
+        "硬件版次应等于 ",
+        "硬件版本应为？",
+        "硬件版本号：",
+        "硬件版本号 = ",
+        "hardware version should be ",
+        "hw version number is ",
+        "hardware revision must be ",
+        "HW rev. equals ",
+        "rev: ",
+        "rev. 应为 ",
+    ],
+)
+def test_hardware_revision_assignments(specs, label):
+    assert not specs(f"Unit Pond {label}2.0 的重量")
+    assert specs(f"Unit Pond {label}1.0 的重量") == {("Unit Pond", "13g")}
+    assert specs(f"{label}v2.0 的重量") == {("Lime", "32g")}
+    assert not specs(f"Lime {label}2.0 重量", filters={"hardware_version": "1.0"})
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "资料版本号为 ",
+        "图纸版本应为 ",
+        "文档版本号是 ",
+        "document rev. is ",
+        "版本号应为 ",
+        "version = ",
+    ],
+)
+def test_document_revision_keeps_hardware_independent(specs, label):
+    assert specs(f"{label}2.0 的重量") == WEIGHTS
+    assert not specs(f"Unit Pond {label}1.0 的重量")
+    assert specs(f"Unit Pond {label}2.0 硬件版本号为 1.0 重量") == {("Unit Pond", "13g")}
+    assert not specs(f"Unit Pond 硬件版本号为 1.0 {label}1.0 重量")
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "不要返回",
+        "别给我返回",
+        "不要给我列出",
+        "不需要显示",
+        "别查一下",
+        "排除掉",
+        "除去",
+        "除了",
+        "去掉",
+        "不含",
+        "不包括",
+        "not",
+        "except for",
+        "exclude",
+        "without",
+        "omit",
+        "do not return",
+        "don't show me",
+    ],
+)
+def test_exclusion_phrases_before_and_after_a_request(specs, cue):
+    assert specs(f"请告诉我 Lime 的重量，{cue} Unit Pond") == {("Lime", "32g")}
+    assert specs(f"{cue} Unit Pond，Lime 重量") == {("Lime", "32g")}
+    assert specs(f"Unit Pond flash, {cue} Lime") == {("Unit Pond", "13MB")}
+    assert not specs(f"{cue} Unit Pond，只看 Unit Pond 的重量")
+
+
+@pytest.mark.parametrize(
+    "postfix", ["不要返回", "别给我显示", "排除掉", "去掉", "除外", "excluded", "omitted"]
+)
+def test_postfix_exclusion_stops_at_clause_end(specs, postfix):
+    assert specs(f"Lime 的重量，Unit Pond {postfix}") == {("Lime", "32g")}
+    assert specs(f"Unit Pond {postfix}，查 Lime 的重量") == {("Lime", "32g")}
+
+
+def test_exclusion_words_do_not_remove_positive_comparisons(specs):
+    for q in (
+        "区别 Lime 和 Unit Pond 的重量",
+        "分别返回 Lime 和 Unit Pond 的重量",
+        "分别给我列出 Unit Pond 与 Lime 的重量",
+        "Lime 和 Unit Pond 不要返回毛重，查产品重量",
+        "Lime 和 Unit Pond 的重量，不含包装",
+        "Weight of Lime and Unit Pond without packaging",
+        "Compare Lime and Unit Pond weight",
+    ):
+        assert specs(q) == WEIGHTS, q
+
+
+def test_positive_lists_and_multiple_exclusions(specs, store):
+    seed(store, SPEC + "| 产品重量 | 57g |", key="plum", product="Plum")
+    for q in (
+        "Compare the weight of not only Lime but also Unit Pond",
+        "除了 Lime 还要 Unit Pond 的重量",
+    ):
+        assert specs(q) == WEIGHTS, q
+    for q in (
+        "Lime 重量，排除掉 Unit Pond、Plum",
+        "Lime weight, omit Unit Pond and Plum",
+        "Lime weight, exclude Unit Pond, Plum",
+        "排除掉 Unit Pond 和 Plum，Lime 重量",
+    ):
+        assert specs(q) == {("Lime", "32g")}, q
+
+
+@pytest.mark.parametrize(
+    ("question", "value"),
+    [
+        ("How much flash is on the {}?", "13MB"),
+        ("How much flash does {} come with?", "13MB"),
+        ("How much internal flash does the {} have?", "13MB"),
+        ("What is the actual weight of {} in grams?", "13g"),
+        ("{} 实际有多少板载 Flash？", "13MB"),
+        ("{} 的 实际 的 重量是多少？", "13g"),
+    ],
+)
+def test_compound_subject_and_modifier_order(specs, question, value):
+    assert specs(question.format("Unit Pond")) == {("Unit Pond", value)}
+    for unknown in ("phantom pond", "unlisted board", "ghostboard"):
+        assert not specs(question.format(unknown)), unknown
