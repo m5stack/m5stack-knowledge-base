@@ -192,7 +192,10 @@ def _conditions(q):
             target.add(_integer(match[0]))
             start = match.end()
         tail = clause[start:]
-        if value_context and re.search(r"[\d+*/=|&<>-]", tail):
+        if "=" in tail or (value_context and re.search(r"[\d+*/|&<>-]", tail)):
+            return None
+        if value_context and not defaults and tail.strip():
+            # 斜杠、加号后的未知操作数不能让前半个表达式单独命中。
             return None
         if label := _VALUE_LABEL.search(tail):
             # 保留只询问默认值的问法，不能忽略格式错误的赋值后仅按符号命中。

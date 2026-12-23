@@ -866,13 +866,15 @@ _GRAMMAR = re.compile(
 )
 # display 表头允许任意前缀，不能据此吞掉型号。按键数量也可问 how many keys。
 _FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUESTIONS["key_count"])
+# 型号可能含空格。其末词仍可受前面的介词或助动词约束，如 on the Unit Pond。
 _SUBJECT_CUE = re.compile(
-    r"\b(?:of|for|on|in|and|or|vs|versus|compare|between|does|do|how (?:heavy|large|big) (?:is|are))"
-    r"\s+(?:both\s+)?(?:the\s+)?$",
+    r"\b(?:(?:of|for|on|in|does|do|how (?:heavy|large|big) (?:is|are))\s+"
+    r"(?:both\s+)?(?:the\s+)?(?:[a-z]+(?:-[a-z]+)*\s+){0,2}"
+    r"|(?:and|or|vs|versus|compare|between)\s+(?:the\s+)?)$",
     re.ASCII,
 )
 _SUBJECT_VERB = re.compile(r"(?:have|has|weighs?|supports?|provides?|comes? with)\b", re.ASCII)
-_FIELD_LEAD = re.compile(r"^(?:有|是|带有|配备了?)\s*(?:多少|几)?\s*")
+_FIELD_LEAD = re.compile(r"^(?:的|有|是|带有|配备了?)\s*(?:多少|几)?\s*")
 _JOINED = re.compile(r"[和与及、，,&]|(?:and|or|vs|versus)\b", re.ASCII)
 
 
@@ -894,16 +896,16 @@ def _unbound_subjects(rest, attribute):
             match.start() < field_end
             or _GRAMMAR.fullmatch(word)
             or FIELD_MODIFIER.fullmatch(word)
-            or _SUBJECT_VERB.fullmatch(word)
+            or _SUBJECT_VERB.match(text, match.start())
             or packaging.measure_qualifier(word)
             or any(rx.fullmatch(word) for rx in QUESTIONS.values())
         ):
             continue
         tail = text[match.end() :]
         cue = _SUBJECT_CUE.search(text[: match.start()])
-        field = _FIELD_LEAD.sub("", tail)
+        field = tail
         # 主语和字段之间可以有多层修饰，如“实际可用闪存”或 usable internal flash。
-        while modifier := FIELD_MODIFIER.match(field):
+        while modifier := _FIELD_LEAD.match(field) or FIELD_MODIFIER.match(field):
             field = field[modifier.end() :]
         if not (
             ((attribute or cue) and all(_GRAMMAR.fullmatch(w) for w in _WORD.findall(tail)))

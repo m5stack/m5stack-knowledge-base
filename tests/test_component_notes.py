@@ -322,3 +322,8 @@ def test_decimal_table_cells_match_hex_queries(notes):
     assert {r["citation"]["line_start"] for r in rows} == {7, 8}
     assert notes(q.replace("+0x02", "+0x01"))["outcome"] == "not_found"
     assert notes("Probe7 普通模式 0x02+0x99")["outcome"] == "not_found"
+
+
+@pytest.mark.parametrize("condition", ["= 1.0", "= unknown", "默认值为 1+foo", "default 0x01/unknown"])
+def test_incomplete_assignments_do_not_match_a_numeric_prefix(notes, condition):
+    assert notes("Probe7 普通模式 TD_COUNT " + condition)["outcome"] == "not_found"

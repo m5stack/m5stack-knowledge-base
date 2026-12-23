@@ -287,3 +287,20 @@ def test_positive_lists_and_multiple_exclusions(specs, store):
         "排除掉 Unit Pond 和 Plum，Lime 重量",
     ):
         assert specs(q) == {("Lime", "32g")}, q
+
+
+@pytest.mark.parametrize(
+    ("question", "value"),
+    [
+        ("How much flash is on the {}?", "13MB"),
+        ("How much flash does {} come with?", "13MB"),
+        ("How much internal flash does the {} have?", "13MB"),
+        ("What is the actual weight of {} in grams?", "13g"),
+        ("{} 实际有多少板载 Flash？", "13MB"),
+        ("{} 的 实际 的 重量是多少？", "13g"),
+    ],
+)
+def test_compound_subject_and_modifier_order(specs, question, value):
+    assert specs(question.format("Unit Pond")) == {("Unit Pond", value)}
+    for unknown in ("phantom pond", "unlisted board", "ghostboard"):
+        assert not specs(question.format(unknown)), unknown
