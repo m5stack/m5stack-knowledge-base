@@ -137,6 +137,16 @@ _PACKED = (
     rf"|\b(?:gross|packed|packaged|boxed|shipping|shipment|parcel|{_EN_BOX})\b"
 )
 _PRODUCT = r"产品|本体|机身|整机|设备|单品|主机|裸机|机器|本身|自身|自己|\b(?:product|unit|device|itself|net)\b"
+# Once the catalog has removed the model, the subject of "can measure"
+# may be implicit. Keep ordinary "how much does it weigh" as device mass.
+_CAN = r"\bcan\s+(?:it\s+)?(?:accurately\s+)?"
+WEIGHING_CAPACITY = (
+    r"(?:最大|最多)(?:能够?|可以?)?称(?:量|重)?|(?:能够?|可以?)称(?:量|重)?(?:多少|几|多重)"
+    r"|(?<!标)称[重量](?:范围|量程|能力|上限)"
+    rf"|\b(?:weighing (?:capacity|range)|measurement capacity)\b|{_CAN}weigh\b"
+    r"|\b(?:weight|load|mass|heavy|(?:kilo)?grams?)\s+(?:that\s+)?"
+    rf"(?:(?:it|the (?:device|scale|unit))\s+)?{_CAN}measure\b"
+)
 _OTHER = (
     rf"{ACCESSORY}|配件|附件|底座|支架|表带|电池|屏幕|显示|像素|图像|安装|外壳|开槽"
     r"|随附|附赠|附带|配套|线缆|线材|(?:网|充电|数据|电源|连接|转接|供电|杜邦)线"
@@ -174,7 +184,8 @@ _AXES = re.compile(
     r"长[、,，和x×* ]*宽[、,，和x×* ]*高|\blength[, x×*]+width[, x×*]+(?:and )?height\b", _FLAGS
 )
 _SKIP = re.compile(
-    r"不要|不需要|不问|不是|而非|别给|不看|\b(?:not (?:the )?(?!including|only)|ignore)\b", _FLAGS
+    r"不要|不需要|不问|不是|而非|(?<![分区识辨特差类个])别(?:给|返回)|不看|\b(?:not (?:the )?(?!including|only)|ignore)\b",
+    _FLAGS,
 )
 _CONTENTS = re.compile(r"几[只个件片颗套根]|数量|多少个|清单|内容|\b(?:count|contents?)\b", _FLAGS)
 _PAIRED = re.compile(
@@ -275,6 +286,9 @@ def requested(text):
     # Expand lexical contractions before splitting lists. No answer values
     # are read, calculated, subtracted or inferred at this step.
     text = _AXES.sub("长宽高", text)
+    # Treat the entire verb phrase as a qualifier. Counting "weigh" again
+    # would split "unit ... weight it can weigh" into two measurements.
+    text = re.sub(rf"{_CAN}(?:measure|weigh)\b", "capacity", text, flags=_FLAGS)
     text = re.sub(r"(?:毛净|净毛)重", "净重和毛重", text)
     text = text.replace("毛重", "包装重量").replace("净重", "本体重量").replace("自重", "自身重量")
     if not (_MEASURE.search(text) or _WEAK_SIZE.search(text)):

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from .packaging import ACCESSORY
+from .packaging import ACCESSORY, WEIGHING_CAPACITY
 from .parsers_facts import fold
 
 FLAGS = re.IGNORECASE | re.ASCII
@@ -25,6 +25,10 @@ _TERMS = {
     "load_temperature": (
         r"(?:空载|满载|带载|负载).{0,20}(?:工作温度|机身温度|温度)|工作温度.{0,12}(?:空载|满载)",
         r".{0,16}(?:满载|空载|负载|带载).{0,8}温度(?:范围)?",
+    ),
+    "weighing_capacity": (
+        WEIGHING_CAPACITY,
+        r"称[重量](?:范围|量程|能力|上限)|最大可?称(?:量(?:重量)?|重量?)|weighing (?:capacity|range)",
     ),
     "payload": (
         (
@@ -195,6 +199,7 @@ _LEVEL = re.compile(
 _MEASURED = {
     "ambient_temperature",
     "load_temperature",
+    "weighing_capacity",
     "payload",
     "force",
     "peak_duration",
@@ -314,9 +319,9 @@ def _measured(key, q, item):
         if not re.search(r"[公母](?:头|口|插|座|端)|\b(?:fe)?male\b", row, FLAGS):
             return False
         return set(_PLUG.findall(fold(q))) <= set(_PLUG.findall(row))
-    if key == "payload":
+    if key in {"payload", "weighing_capacity"}:
         # A test mass for an RPM measurement or a motor torque is not a payload rating.
-        if not re.search(
+        if key == "payload" and not re.search(
             r"承重|负重|载重|载荷|负载能力|抓取重量|夹持重量|负载质量|最大负载|payload", row
         ):
             return False
