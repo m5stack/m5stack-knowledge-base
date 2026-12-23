@@ -445,7 +445,8 @@ def run(docs: Path = DOCS):
         originals = sources(docs)
         report["phase"] = "temporary_service"
         with tempfile.TemporaryDirectory(prefix="kb-history-") as tmp:
-            scratch = Path(tmp)
+            # 系统临时目录可能经由符号链接；仅规范化本次创建的私有目录。
+            scratch = Path(tmp).resolve(strict=True)
             replay = Replay(Store(scratch / "primary"), originals, report)
             replay.exercise(docs, scratch)
     except Mismatch as exc:
