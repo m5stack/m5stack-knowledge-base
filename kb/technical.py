@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from .packaging import ACCESSORY
+from .packaging import ACCESSORY, WEIGHING_CAPACITY, weighing
 from .parsers_facts import fold
 
 FLAGS = re.IGNORECASE | re.ASCII
@@ -25,6 +25,14 @@ _TERMS = {
     "load_temperature": (
         r"(?:空载|满载|带载|负载).{0,20}(?:工作温度|机身温度|温度)|工作温度.{0,12}(?:空载|满载)",
         r".{0,16}(?:满载|空载|负载|带载).{0,8}温度(?:范围)?",
+    ),
+    "weighing_capacity": (
+        WEIGHING_CAPACITY,
+        (
+            r"称[重量](?:范围|量程|能力|[上下]限)|最大可?称[重量](?:重量|量程)?|最大可?称重?"
+            r"|(?:重量|质量)(?:测量)?(?:量程|范围)|(?:weight|mass) range"
+            r"|(?:weight measurement|weighing) (?:capacity|range)"
+        ),
     ),
     "payload": (
         (
@@ -195,6 +203,7 @@ _LEVEL = re.compile(
 _MEASURED = {
     "ambient_temperature",
     "load_temperature",
+    "weighing_capacity",
     "payload",
     "force",
     "peak_duration",
@@ -314,9 +323,14 @@ def _measured(key, q, item):
         if not re.search(r"[公母](?:头|口|插|座|端)|\b(?:fe)?male\b", row, FLAGS):
             return False
         return set(_PLUG.findall(fold(q))) <= set(_PLUG.findall(row))
-    if key == "payload":
+    if key in {"payload", "weighing_capacity"}:
+        # A single endpoint cannot establish the opposite bound.
+        if key == "weighing_capacity":
+            lower = re.search(r"下限|最[小轻少]|\b(?:minimum|lower|lightest)\b", q, FLAGS)
+            if (lower and re.search(r"上限|最大", label)) or (not lower and "下限" in label):
+                return False
         # A test mass for an RPM measurement or a motor torque is not a payload rating.
-        if not re.search(
+        if key == "payload" and not re.search(
             r"承重|负重|载重|载荷|负载能力|抓取重量|夹持重量|负载质量|最大负载|payload", row
         ):
             return False
@@ -403,7 +417,10 @@ def properties(q, keys):
     if re.search(r"(?:能用|可以用|能撑|连续工作|能坚持).{0,3}(?:几天|多少天|几日|几个月)", text):
         keys.append("runtime")
     for code, (cue, _) in TERMS.items():
-        if cue.search(text) and (code != "operating_power" or has_operating_condition(text)):
+        if code == "weighing_capacity":
+            if weighing(text):
+                keys.append(code)
+        elif cue.search(text) and (code != "operating_power" or has_operating_condition(text)):
             keys.append(code)
     # A wiring or coexistence question mentions a property without asking
     # for the product's own numeric value. Retain any separately requested

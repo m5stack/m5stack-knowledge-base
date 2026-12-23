@@ -15,6 +15,7 @@ from functools import cached_property
 from itertools import chain
 
 from . import identity
+from .query_syntax import EQUALITY
 
 _FIELDS = {
     "asset_id",
@@ -527,7 +528,9 @@ def _word_spans(text: str, labels) -> list[tuple[int, int, str]]:
 
 
 _ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_.+-/ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ")
-_JOINERS = {"和", "与", "及", "或", "、", "，", ",", "&", "and", "or"}
+_LIST_JOINERS = {"和", "与", "及", "以及", "或", "、", "&", "and", "or"}
+_JOINERS = _LIST_JOINERS | {"，", ","}
+_MODEL_JOINERS = _LIST_JOINERS | {"as well as", ", and", "，and"}
 _BRAND = re.compile(r"(?<![a-z0-9_.+/-])m5stack(?![a-z0-9_.+/-])", re.IGNORECASE | re.ASCII)
 
 
@@ -566,6 +569,200 @@ def _mentions(assets, q):
 def names_in_query(assets: list[dict], q: str) -> list[str]:
     """Return canonical products in mention order; conflicting aliases stay plural."""
     return _mentions(assets, q)[0]
+
+
+# Bind operators only at the edge of a complete model group. Token roles
+# separate polarity from listing verbs and optional politeness/quantifiers.
+# In particular, "分别" and "区别" do not contain a negative command.
+_MODEL_OPERATOR = re.compile(
+    r"(?P<positive>而是|但要|\b(?:not only|but(?: also)?)\b)"
+    r"|(?P<only>只要|仅要|只看|只查|仅限|\bonly\b)"
+    r"|(?P<except>除了)"
+    r"|(?P<exclude>排除掉?|除去|去掉|去除|剔除掉?|忽略|略去|跳过|略过|避开|移除|删掉|删除|除外|而非"
+    r"|\b(?:skip|ignore|omit|leave (?:out|off)|drop|remove|exclude|except(?: for)?|without"
+    r"|excluding|omitting|skipping|skipped|ignored|omitted|left (?:out|off)|dropped|removed|excluded)\b)"
+    r"|(?P<negative>不要|不需要|不必|不用|不是|不|请勿|(?<![分区识辨特差类个])别|\b(?:do not|don['’]t|not)\b)",
+    re.ASCII,
+)
+_MODEL_WORD = re.compile(
+    _MODEL_OPERATOR.pattern + r"|(?P<list>看|查询?|返回|提供|显示|列|包括|包含|含|给我?"
+    r"|\b(?:return|show|list|include|give|returned|shown|included|listed)\b)"
+    r"|(?P<modifier>请|也|都|均|全部|一起|再|一下|出来?|进去|在(?:查询|搜索)?结果[里中]"
+    r"|\b(?:please|also|both|all|together|the|me|should|must|shall|be)\b)",
+    re.ASCII,
+)
+_ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|请|查|看)|也要)")
+_CLAUSE_END = re.compile(r"[，,；;。.!?！？]")
+
+
+def _model_operator(gap, *, postfix=False):
+    """A prefix ends at the next name. A postfix must fill the remaining clause."""
+    if postfix and (boundary := _CLAUSE_END.search(gap)):
+        gap = gap[: boundary.start()]
+    tokens = []
+    end = 0
+    for word in _MODEL_WORD.finditer(gap):
+        if gap[end : word.start()].strip():
+            tokens.clear()
+        tokens.append(word)
+        end = word.end()
+    if not tokens or gap[end:].strip():
+        return
+    start = tokens[0].start()
+    if postfix:
+        if gap[:start].strip() not in {"", "的"}:
+            return
+        start = 0
+    # A listing verb has no polarity of its own. "Do not include" and
+    # "do not skip" differ in the polarity of the action being negated.
+    roles = [m.lastgroup for m in tokens if m.lastgroup not in {"modifier", "list"}]
+    if not roles:
+        return
+    role = roles[-1]
+    if role in {"exclude", "except"} and "negative" in roles:
+        role = "positive"
+    if role in {"exclude", "negative"}:
+        role = "deny"
+    if postfix and role != "deny":
+        return
+    return start, end, role
+
+
+def _positive_targets(assets, q):
+    """先按最长完整型号划分作用域，避免被排除的型号参与覆盖度、限额或排序。"""
+    text = _query_text(q)
+    if not _MODEL_OPERATOR.search(text):
+        return assets, q
+    labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
+    # 先合并由明确并列词连接的目标，前置和后置限定都作用于整组。逗号还可分隔请求。
+    spans = _model_spans(text, labels)
+    groups = []
+    for start, end, label in spans:
+        owners = labels[label]
+        if groups and text[groups[-1][1] : start].strip().removesuffix(" the") in _MODEL_JOINERS:
+            start, _, earlier = groups.pop()
+            owners = earlier | owners
+        groups.append((start, end, owners))
+    denied, selected, included = set(), set(), set()
+    previous = 0
+    markers = []
+    action = None
+    for i, (start, end, owners) in enumerate(groups):
+        gap = text[previous:start]
+        if prefix := _model_operator(gap):
+            lo, hi, action = prefix
+            if action == "except":
+                action = None if _ALSO.match(text, end) else "deny"
+            markers.append((previous + lo, previous + hi, ""))
+        # 前置的“排除 A，B 的重量”在逗号处换目标，后置的“B 重量，排除 A，C”继续列举。
+        elif gap.strip() not in _JOINERS or (
+            action == "deny" and not included and gap.strip() in {"，", ","}
+        ):
+            action = None
+        previous = end
+        after = text[end : groups[i + 1][0]] if i + 1 < len(groups) else text[end:]
+        # Without a clause boundary the next model owns the intervening
+        # operator ("Lime excluding Plum"), not the model on its left.
+        postfix = None
+        if i + 1 == len(groups) or _CLAUSE_END.search(after):
+            postfix = _model_operator(after, postfix=True)
+        if postfix:
+            action = "deny"
+            previous = end + postfix[1]
+            markers.append((end, previous, ""))
+        if action == "deny":
+            denied.update(owners)
+        else:
+            included.update(owners)
+            if action == "only":
+                selected.update(owners)
+        if postfix:
+            action = None
+    if not denied and not selected:
+        return assets, q
+    positive = selected or included
+    if not positive or positive & denied:
+        return [], None
+    # “A 和 B，只看 B”需要在先前的并列组内逐个移除未选中的型号。
+    removed = []
+    for start, end, owners in groups:
+        if owners.isdisjoint(positive):
+            removed.append((start, end, ""))
+        elif owners - positive:
+            removed.extend(
+                (s, e, "")
+                for s, e, label in spans
+                if start <= s < end and labels[label].isdisjoint(positive)
+            )
+    # 仅移除作用于型号的限定词；例如“不要毛重”仍须保留给规格解析。
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    if len(raw) != len(text):
+        return [], None
+    remaining = _without(raw, sorted(removed + markers))
+    return [a for a in assets if text_owner(a) in positive], remaining.strip(" ，,；;")
+
+
+def bind_text_scope(assets, q, filters):
+    """显式版本与调用方约束求交，只在已授权的候选中继续筛选。"""
+    bound = bind_editions(assets, q)
+    if bound is None:
+        return [], q
+    assets, q = _positive_targets(assets, bound)
+    if q is None:
+        return [], None
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    if not (_TYPED_VERSION.search(raw) or _VERSION_CONDITION.search(raw)):
+        return assets, q
+    targets, text, spans = _mentions(text_records(assets), raw)
+    if len(text) != len(raw):
+        return [], q
+    versions = {}
+    removed = []
+    for match in _TYPED_VERSION.finditer(text):
+        # 完整型号可能包含 HW7 一类的字样，不能拆成额外约束。
+        if any(start <= match.start() and match.end() <= end for start, end, _ in spans):
+            continue
+        key, value = _version_pair(match)
+        if any(key in group and not _equal(key, group[key], value) for group in (filters, versions)):
+            return [], q
+        # 拒绝范围、算式或候选列表，不能把第一个数当作完整等值条件。
+        if _VERSION_CONTINUATION.match(text, match.end()):
+            return [], q
+        versions[key] = value
+        removed.append((*match.span(), ""))
+    # 逐个核销资料和硬件版次标签。某个条件已绑定不代表其他条件也能解析。
+    # 用原始位置核对标签，避免后置的「2.0 资料」抢走前一条未识别的硬件限制。
+    if any(
+        not any(start <= cue.start() and cue.end() <= end for start, end, _ in spans + removed)
+        for cue in _VERSION_CONDITION.finditer(text)
+    ):
+        return [], q
+    if not versions:
+        return assets, q
+    # 先前能识别的产品不可因筛选版本而消失并把问题转交另一个产品。
+    assets = filter_assets(assets, versions, True)
+    if targets and not set(targets) <= {text_owner(a) for a in assets}:
+        assets = []
+    filters.update(versions)
+    return assets, _without(raw, removed)
+
+
+def bind_editions(assets, q):
+    """在缩小候选范围和 NFKC 折叠罗马数字前，按可见目录核实完整型号。"""
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    text = raw.casefold()
+    if not identity.edition_spelling_request(text):
+        return q
+    labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
+    spans = _model_spans(text, labels)
+    if len(text) != len(raw) or identity.edition_marker(_without(text, spans)):
+        return None
+    for start, end, label in reversed(spans):
+        if identity.separated_edition(text[end:]):
+            return None
+        if identity.edition_spelling_request(label) and len(labels[label]) == 1:
+            raw = raw[:start] + next(iter(labels[label])) + raw[end:]
+    return raw
 
 
 def shared_target(assets, q):
@@ -1057,10 +1254,39 @@ _FILE_WORD = re.compile(
 _COMMIT = re.compile(r"(?<![a-z0-9])(?:[a-f0-9]{40}|[a-f0-9]{64})(?![a-z0-9])")
 _COMMIT_CUE = re.compile(r"(?:\bcommit|\bsha|提交)\s*[:：=]?\s*([a-f0-9]{4,64})(?![a-z0-9])", re.ASCII)
 _VERSION = r"v?\d+(?:\.\d+)*"
-_TYPED_VERSION = re.compile(
-    rf"(硬件|hardware|hw|资料|图纸|document|release)(?:版次?|版本|\s*version)?\s*[:：]?\s*({_VERSION})"
-    rf"|(?<![a-z0-9_])({_VERSION})\s*(硬件|hardware|资料|图纸)"
+_VERSION_KIND = r"硬件|资料|文档|图纸|\b(?:hardware|hw|document|release)"
+_VERSION_TITLE = r"修订版?|版[次本]|version|ver\.?|rev(?:ision|\.)?"
+_VERSION_ASSIGN = (
+    r"\s*(?:号|number|no\.?)?\s*"
+    rf"(?:{EQUALITY})?\s*[:：=＝?？]?\s*"
 )
+# “版本不确定”是在描述不完整型号。无类别的通用版本词只有在引出数值或
+# 赋值时才构成条件。明确的资料和硬件版次即使没写完也不能丢弃。
+_VERSION_CONDITION = re.compile(
+    rf"(?:{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)(?![a-z_])"
+    rf"|(?<![\w\u3400-\u9fff])(?:{_VERSION_TITLE})(?![a-z_])"
+    rf"(?=\s*(?:号|number|no\.?)?\s*(?:{EQUALITY}|要求|[:：=＝]|[^,，;；。!?！？\d]*\d))",
+    re.IGNORECASE | re.ASCII,
+)
+_VERSION_CONTINUATION = re.compile(
+    r"\s*(?:[+*/~～×÷^%–—-]|以[上下]|或更|or\s+(?:higher|lower|later|earlier|newer|older)\b"
+    r"|(?:或|到|至|和|and\b|or\b|to\b|[,、])\s*v?\d)",
+    re.ASCII,
+)
+_TYPED_VERSION = re.compile(
+    rf"(?:(?P<kind>{_VERSION_KIND})\s*(?:{_VERSION_TITLE}|版)?"
+    rf"|(?<![\w\u3400-\u9fff])(?P<title>{_VERSION_TITLE}))"
+    rf"{_VERSION_ASSIGN}(?P<number>{_VERSION})(?![\w+-]|\.\w)"
+    rf"|(?<![a-z0-9_])(?P<before>{_VERSION})\s*(?P<after>{_VERSION_KIND})",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _version_pair(match):
+    # 显式类别优先。例如 document rev. 是资料版次，单独的 rev. 指硬件修订。
+    label = (match["kind"] or match["after"] or match["title"]).casefold()
+    hardware = label in {"硬件", "hardware", "hw"} or label.startswith(("rev", "修订"))
+    return ("hardware_version" if hardware else "version"), match["number"] or match["before"]
 
 
 def _sheet_labels(assets, text, subjects, labels):
@@ -1246,9 +1472,7 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         return " "
 
     def version_word(match: re.Match) -> str:
-        label = match[1] or match[4]
-        key = "hardware_version" if label in {"硬件", "hardware", "hw"} else "version"
-        intent.add(key, match[2] or match[3])
+        intent.add(*_version_pair(match))
         return " "
 
     if pdf := _named_pdf(assets, text):
@@ -1602,7 +1826,7 @@ def _merge_hints(assets: list[dict], filters: dict, intent: _Intent) -> None:
             intent.inconsistent = True
 
 
-def select_files(assets: list[dict], request: dict) -> dict:
+def select_files(assets: list[dict], request: dict, *, accepts=None) -> dict:
     """Resolve all visible candidates; callers paginate *after* deciding ambiguity."""
     q = request.get("q") or ""
     filters = _validate(request.get("filters", {}))
@@ -1703,6 +1927,9 @@ def select_files(assets: list[dict], request: dict) -> dict:
                 _versions(rows, False, separate_products=len(intent.products) > 1) + explicit_releases
             )
         rows = list({r["asset_id"]: r for r in rows}.values())
+        # 先选当前资料再排除，避免排除新版时复活历史版；随后才判定歧义。
+        if accepts:
+            rows = [row for row in rows if accepts(row)]
         # Preserve the selected relationship for citation projection. Never
         # invent a product for a neutral query or decide from a single page.
         if intent.bindings and any(r["asset_id"] in intent.bindings for r in rows):

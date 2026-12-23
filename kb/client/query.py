@@ -32,6 +32,7 @@ from .fetch_original import (
     guide_fields,
     lan_option,
     metadata,
+    page_limit,
     verify_reader,
 )
 
@@ -76,7 +77,9 @@ def parse(argv):
     parser.add_argument("--files", metavar="QUESTION", help="Separate file question, no download")
     parser.add_argument("--file-collection", action="append", help="File collection, repeatable")
     parser.add_argument("--file-filters", type=filters, metavar="JSON")
-    parser.add_argument("--limit", type=int, default=5, help="Results per branch, 1–100 (default 5)")
+    parser.add_argument(
+        "--limit", type=page_limit, default=5, help="Results per branch, 1–100 (default 5)"
+    )
     args = parser.parse_args(argv)
     criteria = {"status": args.criteria_status, "important": args.important}
     criteria = {k: v for k, v in criteria.items() if v is not None}
@@ -86,7 +89,6 @@ def parse(argv):
     )
     if (
         (not args.question.strip() and args.criteria is None and not browse)
-        or not 1 <= args.limit <= 100
         or (args.files is not None and not args.files.strip())
         or (args.files is None and (args.file_collection or args.file_filters is not None))
     ):
@@ -154,6 +156,14 @@ def routing(raw):
         if type(raw.get(key)) is not bool:
             raise Failure("invalid_response")
         details[key] = raw[key]
+    if "forced_local" in raw:
+        if raw["forced_local"] != "lookup_prefix":
+            raise Failure("invalid_response")
+        details["forced_local"] = raw["forced_local"]
+    if (details["requested"] == "local" or "forced_local" in details) and (
+        details["route"] != "local" or details["embedding"] or details["judge"]
+    ):
+        raise Failure("invalid_response")
     if "candidates" in raw:
         if type(raw["candidates"]) is not int:
             raise Failure("invalid_response")

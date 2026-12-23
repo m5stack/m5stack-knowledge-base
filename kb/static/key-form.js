@@ -8,6 +8,24 @@ const permissions = [
   ['write_collections', 'write', '写入'],
 ];
 
+export async function issueKey(path, body, submit) {
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+  const headers = { 'Idempotency-Key': key };
+  let result;
+  try {
+    result = await api(path, { method: 'POST', body, headers });
+    if (result.token) return result;
+  } catch (error) {
+    if (error.status && error.code !== 'write_outcome_unknown') throw error;
+    // 只读回执，绝不重放签发。查询也失败时保留操作标识供人工核对。
+    result = await api('/admin/key-operation', { headers }).catch(() => null);
+  }
+  submit.disabled = true;
+  throw new Error(result?.id ? `密钥已签发，请核对授权 ${result.id} 并轮换或撤销，切勿重复提交。`
+    : `签发可能已生效，请先核对授权，切勿重复提交。操作标识 ${key}`);
+}
+
 export function showToken(result) {
   const { content, panel, signal } = dialog('保存新密钥');
   const message = status();
@@ -195,7 +213,7 @@ export function issue(done) {
   content.append(form);
   name.focus();
   function review() {
-    if (message.classList.contains('error')) notify(message);
+    if (!create.disabled && message.classList.contains('error')) notify(message);
     // Keep any privileged grants visible when the advanced sections are folded.
     const grants = [];
     if (docs.value.trim() || paths.value.trim()) grants.push('写入指定文档或目录');
@@ -227,7 +245,7 @@ export function issue(done) {
       if (read.checked) policy.scopes.push('admin.read');
       if (write.checked) policy.scopes.push('admin.write');
       if (!policy.scopes.length) throw new Error('请授权至少一个集合或选择管理权限。');
-      const result = await api('/admin/keys', { method: 'POST', body: policy });
+      const result = await issueKey('/admin/keys', policy, create);
       if (!panel.open) {
         done({ discarded: true });
         return;

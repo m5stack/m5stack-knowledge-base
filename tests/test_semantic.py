@@ -367,3 +367,25 @@ def test_replaced_page_during_judgment_cannot_publish_a_stale_snippet(live, stor
 def test_cli_rejects_invalid_rank(bad):
     with pytest.raises(query.Failure):
         query.explanation({"scores": {"jev": bad}})
+
+
+def test_same_line_chunks_reach_judge_independently(live, store, key):
+    client, probe, runtime = live
+    line = "amber amber amber original " + "test " * 95 + "cobalt secondary signal"
+    seed(store, "# Kale\n\n## Notes\n\n" + line, key="kale", product="Kale")
+    vectors.refresh(store, runtime)
+    probe.requests.clear()
+    probe.pick = "amber"
+    client.headers.update(
+        key(scopes=["search", "text.read"], search_collections=[PRODUCTS], text_collections=[PRODUCTS])
+    )
+    rows = ask(client, "Kale amber cobalt", retrieval="local")["results"]
+    assert len(rows) == 2 and all(r["citation"]["line_start"] == 5 for r in rows)
+    result = ask(client, "Kale amber cobalt", retrieval="semantic")
+    state = next(r["state"] for r in probe.requests if r["model"] == models.JUDGE)
+    assert "amber" in state and "cobalt" in state
+    assert result["outcome"] == "found" and "amber" in result["results"][0]["snippet"]
+    for n in (300, 60):
+        row = ask(client, "Kale cobalt", retrieval="local", context_chars=n)["results"][0]
+        assert "cobalt" in row["context"]["text"]
+        assert row["context"]["citation"]["line_start"] == 5

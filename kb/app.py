@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
+import re
 import sqlite3
 import time
 from collections import deque
@@ -20,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__, lan, models, read_schedule, request_audit, review_policy, vectors
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
-from .db import Store, advance, busy, check, digest, setting, transaction
+from .db import Store, advance, busy, canonical, check, digest, setting, transaction
 
 BASE = "/api/v1"
 STATIC = Path(__file__).parent / "static"
@@ -241,9 +243,23 @@ def create_app(store: Store | None = None):
                 getattr(request.state, "result", response.status_code),
                 request.state.audit,
             ):
+                # 审计发生在业务事务之后。MCP 工具失败也会返回 HTTP 200。
+                write = action == "mcp.write_document" or (
+                    request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                    and route.startswith((BASE + "/admin/", BASE + "/collections/", BASE + "/session"))
+                )
+                unknown = write and 200 <= getattr(request.state, "result", response.status_code) < 300
+                code = "write_outcome_unknown" if unknown else "audit_unavailable"
                 response = JSONResponse(
-                    {"detail": "Audit unavailable. Check state before repeating a change."},
+                    {
+                        "code": code,
+                        "reason": "post_commit_audit_failed" if unknown else "request_audit_failed",
+                        "detail": "Audit unavailable. Check state before repeating a change."
+                        if unknown
+                        else "Audit unavailable.",
+                    },
                     status_code=503,
+                    headers={"X-KB-Error": code},
                 )
             if timings and actor != "anonymous" and response.status_code == 200:
                 response.headers["Server-Timing"] = (
@@ -357,13 +373,50 @@ def register_admin(app, store):
             ).fetchone()[0]
             return counts
 
+    def operation_key(req):
+        values = req.headers.getlist("idempotency-key")
+        check(
+            len(values) == 1 and re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", values[0]),
+            400,
+            "Expected one Idempotency-Key",
+        )
+        return "key-operation:" + digest(canonical([req.state.identity.id, values[0]]))
+
+    @app.get(base + "/key-operation")
+    def key_status(req: Request):
+        user = req.state.identity
+        user.require("admin.write")
+        with store.connect() as db:
+            row = db.execute("SELECT v FROM settings WHERE k=?", (operation_key(req),)).fetchone()
+            user.recheck(db)
+            check(row, 404, "No committed key operation found")
+            return {"status": "committed", "id": json.loads(row[0])["id"]}
+
+    def issue_once(req, db, target, perform):
+        if "idempotency-key" not in req.headers:
+            return perform()
+        # 与签发同一写事务，永久保留操作摘要和授权标识，不保存明文。
+        key = operation_key(req)
+        fingerprint = digest(canonical(target))
+        row = db.execute("SELECT v FROM settings WHERE k=?", (key,)).fetchone()
+        if row:
+            record = json.loads(row[0])
+            check(record["request"] == fingerprint, 409, "Idempotency-Key already used")
+            return JSONResponse({"status": "committed", "id": record["id"]}, status_code=200)
+        result = perform()
+        record = canonical({"request": fingerprint, "id": result["id"]})
+        db.execute("INSERT INTO settings VALUES(?,?)", (key, record))
+        return result
+
     @app.post(base + "/keys", status_code=201)
     def create_key(req: Request, body: Policy):
         user = req.state.identity
         user.require("admin.write")
         with store.connect() as db, transaction(db):
             user.recheck(db)
-            return issue(db, body, actor=user.id)
+            return issue_once(
+                req, db, body.model_dump(mode="json"), lambda: issue(db, body, actor=user.id)
+            )
 
     @app.post(base + "/keys/{key_id}/{operation}")
     def change_key(req: Request, key_id: str, operation: str):
@@ -372,7 +425,9 @@ def register_admin(app, store):
         check(operation in {"rotate", "revoke"}, 404, "Unknown operation")
         with store.connect() as db, transaction(db):
             user.recheck(db)
-            return revoke(db, user.id, key_id, rotate=operation == "rotate")
+            if operation == "rotate":
+                return issue_once(req, db, key_id, lambda: revoke(db, user.id, key_id, rotate=True))
+            return revoke(db, user.id, key_id)
 
     @app.post(base + "/collections", status_code=201)
     def add_collection(req: Request, body: NewCollection):
@@ -440,17 +495,24 @@ def register_admin(app, store):
     }
 
     @app.get(base + "/{section}")
-    def listing(req: Request, section: str, limit: int = 100, offset: int = 0):
-        import json
-
+    def listing(
+        req: Request, section: str, limit: int = 100, offset: int = 0, before_id: int | None = None
+    ):
         req.state.identity.require("admin.read")
         check(section in listings, 404, "Unknown resource")
         check(1 <= limit <= 500 and offset >= 0, 400, "Invalid page")
+        query = listings[section]
+        params = (limit, offset)
+        if before_id is not None:
+            check(
+                section == "audit" and offset == 0 and 0 < before_id < 2**63,
+                400,
+                "Invalid audit cursor",
+            )
+            query = "SELECT * FROM audit WHERE id < ? ORDER BY id DESC"
+            params = (before_id, limit, offset)
         with store.connect() as db:
-            results = [
-                dict(row)
-                for row in db.execute(listings[section] + " LIMIT ? OFFSET ?", (limit, offset))
-            ]
+            results = [dict(row) for row in db.execute(query + " LIMIT ? OFFSET ?", params)]
             for row in results:
                 row.pop("claim", None)
                 if section == "jobs":

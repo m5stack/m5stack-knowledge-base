@@ -13,6 +13,40 @@ from .access import bootstrap
 from .db import Store
 
 
+def _initialize(store, output):
+    from .originals import sync_dir
+
+    created = None
+
+    def deliver(value):
+        nonlocal created
+        if output is None:
+            print(value, flush=True)
+            return
+        with output.open("x") as out:
+            created = os.fstat(out.fileno())
+            line = value + "\n"
+            if out.write(line) != len(line):
+                raise OSError("Incomplete credential output")
+            out.flush()
+            os.fsync(out.fileno())
+        sync_dir(output.parent)
+        if not os.path.samestat(created, output.lstat()):
+            raise OSError("Credential output changed")
+
+    try:
+        # 文件关闭和父目录同步也必须在初始化事务提交前完成。
+        bootstrap(store, deliver=deliver)
+    except BaseException:
+        if created is not None:
+            try:
+                if os.path.samestat(created, output.lstat()):
+                    output.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+
 def main():
     os.umask(0o077)
     if len(sys.argv) > 1 and sys.argv[1] in ("query", "find", "get", "read", "center"):
@@ -78,15 +112,7 @@ def main():
     store = None if args.action == "verify-backup" else Store.from_env()
     try:
         if args.action == "init":
-            if args.output:
-                with args.output.open("x") as out:
-                    try:
-                        out.write(bootstrap(store)["token"] + "\n")
-                    except Exception:
-                        args.output.unlink()
-                        raise
-            else:
-                print(bootstrap(store)["token"])
+            _initialize(store, args.output)
         elif args.action == "migrate":
             store.migrate()
         elif args.action == "review-policy":

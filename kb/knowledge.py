@@ -35,6 +35,7 @@ from .catalog import (
     CatalogView,
     _skus,
     _visible,
+    bind_text_scope,
     filter_assets,
     has_spoken_label,
     names_in_query,
@@ -46,7 +47,15 @@ from .catalog import (
 from .catalog import text_owner as _owner
 from .catalog import text_record as _owner_record
 from .parsers import PARSER_VERSION, Parsed, parse
-from .parsers_facts import choose_facts, fold, key_for, requested_keys
+from .parsers_facts import (
+    FIELD_MODIFIER,
+    LABELS,
+    QUESTIONS,
+    choose_facts,
+    fold,
+    key_for,
+    requested_keys,
+)
 
 __all__ = ["PARSER_VERSION", "init_index", "parse", "publish", "query", "read_text", "series_in_query"]
 
@@ -261,21 +270,22 @@ def _context_offset(text, line, before, limit, *, start=0, stop=None, snippet=No
     target = offset = _line_offset(text, line)
     if target < start or (stop is not None and target >= stop):
         raise ValueError("Line outside context page")
+    leading = limit // 2
     if snippet:
-        # Long PDF lines create several chunks with the same line number.
-        # Never locate a snippet in a different row, even on the same sheet.
+        # 只在引用行内锚定片段，并为命中保留足够的窗口。
         fragment = snippet.partition("\n")[0].strip()
         end = text.find("\n", target, stop)
         at = text.find(fragment, target, stop if end < 0 else end)
-        if at > target:
-            centered = at - max(0, limit - len(fragment)) // 2
-            if centered > target:
-                return centered
+        if at >= target:
+            space = max(0, limit - len(fragment))
+            if at - target > space // 2:
+                return at - space // 2
+            leading = min(leading, space - (at - target))
     for _ in range(min(before, line - 1)):
         if offset <= start:
             break
         earlier = max(start, text.rfind("\n", start, offset - 1) + 1)
-        if target - earlier > limit // 2:
+        if target - earlier > leading:
             break
         offset = earlier
     return offset
@@ -291,6 +301,7 @@ def read_text(
     before=0,
     page=None,
     page_focus=None,
+    line_focus=None,
 ) -> dict | None:
     """Character offsets into normalized UTF-8 text. Lines and PDF pages are 1-based."""
     if not isinstance(offset, int) or not isinstance(limit, int) or offset < 0 or limit <= 0:
@@ -344,11 +355,15 @@ def read_text(
     elif line is not None:
         if offset:
             raise ValueError("Choose a line or a character offset")
-        offset = _context_offset(text, line, before, limit)
+        offset = _context_offset(text, line, before, limit, snippet=line_focus)
     elif before:
         raise ValueError("Context requires a line number")
+    if offset > boundary:
+        raise ValueError("Offset outside revision")
     segment = text[offset - base : min(boundary, offset + limit) - base]
     first += text.count("\n", 0, offset - base)
+    if page is None and not segment and offset and text.endswith("\n"):
+        first -= 1
     last = first + segment[:-1].count("\n")
     cite = _citation(asset, first, last)
     if pages is None:
@@ -508,18 +523,29 @@ def _bm25(n, average, df):
     return rank_candidate
 
 
-def _passage(asset, row, score, fields):
-    return {
-        "type": "passage",
-        "product": _owner(asset),
-        "sku": asset.get("sku"),
-        "version": asset.get("version"),
-        "heading": row["heading"],
-        "snippet": row["snippet"],
-        "score": round(score, 6),
-        **({"scores": fields} if fields else {}),
-        "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
-    }
+class Passage(dict):
+    """片段编号只在本次索引快照内有效，不写入对外引用或模型输入。"""
+
+    def __init__(self, chunk_id, data):
+        super().__init__(data)
+        self.chunk_id = chunk_id
+
+
+def _passage(asset, row, score, fields, *, chunk_id=None):
+    return Passage(
+        chunk_id,
+        {
+            "type": "passage",
+            "product": _owner(asset),
+            "sku": asset.get("sku"),
+            "version": asset.get("version"),
+            "heading": row["heading"],
+            "snippet": row["snippet"],
+            "score": round(score, 6),
+            **({"scores": fields} if fields else {}),
+            "citation": _citation(asset, row["line_start"], row["line_end"], row["page"]),
+        },
+    )
 
 
 def _passages(
@@ -759,7 +785,8 @@ def _passages(
             total = len(stats)
             ranked = heapq.nsmallest(limit, map(rank_candidate, stats), key=ordering)
     results = [
-        _passage(assets[row["asset_id"]], row, score, fields) for score, row, fields in ranked[:limit]
+        _passage(assets[row["asset_id"]], row, score, fields, chunk_id=row["id"])
+        for score, row, fields in ranked[:limit]
     ]
     return results, total
 
@@ -769,7 +796,7 @@ def _labels(asset):
     return [_owner(asset), *(asset.get("aliases") or []), *_skus(asset)]
 
 
-def _without_models(q, assets):
+def _without_models(q, assets, *, replacement=" "):
     """Remove whole bound labels, preserving case in the unbound query."""
     text = " ".join(unicodedata.normalize("NFKC", q).replace("‐", "-").split())
     normalized = text.casefold()
@@ -782,7 +809,7 @@ def _without_models(q, assets):
         if label in normalized:
             text = re.sub(
                 r"(?<![a-z0-9._+/-])" + re.escape(label) + r"(?![a-z0-9_+/-]|\.[a-z0-9])",
-                " ",
+                replacement,
                 text,
                 flags=re.IGNORECASE | re.ASCII,
             )
@@ -825,6 +852,103 @@ def series_in_query(assets: list[dict], q: str) -> str | None:
     if cjk and not cjk[0].endswith(("全", "各", "所有", "同一", "哪些", "哪个", "全部")):
         return cjk[0]
     return None
+
+
+_BOUND_MODEL = "\ufffc"  # Object replacement character, never an identifier.
+_SUBJECT_WORD = r"[a-z]+(?:[-_][a-z]+)*"
+_SUBJECT = re.compile(rf"(?<![\w.+-])({_SUBJECT_WORD})(?![\w+-]|\.\w)(?:['’]s)?\s*(?:的\s*)?", re.ASCII)
+_DEVICE_NOUN = r"(?:boards?|modules?|devices?|units?|products?|models?|kits?|controllers?)"
+_SUBJECT_ADVERB = r"(?:actually|really|typically|normally|exactly|precisely|alone)"
+_GRAMMAR = re.compile(
+    r"a|an|the|what|how|which|show|list|all|total|is|are|do|does|has|have|much|many|long|"
+    r"and|or|vs|versus|compare|between|of|for|in|on|into|by|from|with|without|to|please|tell|me|"
+    r"its|it|itself|own|s|they|their|this|that|these|those|my|your|each|both|one|single|per|"
+    r"can|could|able|according|specs?|specifications?|sheet|manual|datasheet|"
+    rf"respectively|{_SUBJECT_ADVERB}|"
+    rf"{_DEVICE_NOUN}|capacity|capacities|storage|memory|"
+    rf"(?:kilo|milli)?grams?|(?:milli|centi)?met(?:er|re)s?|(?:kilo|mega|giga)?bytes?|{_UNIT}",
+    re.ASCII,
+)
+# display 表头允许任意前缀，不能据此吞掉型号。按键数量也可问 how many keys。
+_FIELD_PHRASES = (*(rx for key, rx in LABELS.items() if key != "display"), QUESTIONS["key_count"])
+_WEIGHING_PHRASES = (
+    *_FIELD_PHRASES,
+    technical.TERMS["weighing_capacity"][0],
+    packaging.WEIGHING_WORDS,
+)
+# 型号可能含空格。其末词仍可受前面的介词或助动词约束，如 on the Unit Pond。
+_SUBJECT_CUE = re.compile(
+    r"\b(?:of|for|on|in|into|with|to|by|from|does|do|can|powers?|is|are|and|or|vs|versus|compare|between)\s+"
+    rf"(?:{_SUBJECT_WORD}\s+){{0,3}}$",
+    re.ASCII,
+)
+_SUBJECT_VERB = re.compile(
+    r"(?:have|has|weighs?|supports?|provides?|includes?|contains?|offers?|uses?|features?|"
+    r"(?:comes?|ships?)\s+with|(?:is\s+)?(?:equipped|fitted|supplied|provided|built|installed|included|shipped)|"
+    r"(?:(?:can|could|is\s+able\s+to)\s+(?:accurately\s+)?)?(?:measure|weigh|handle)|powers?)\b",
+    re.ASCII,
+)
+# Parse the intervening noun phrase as a sequence of roles. Product words
+# and pronouns may follow a name, and do not establish a second owner.
+_FIELD_LEAD = re.compile(
+    r"(?:的|本身|自身|自己|到底|究竟|一共|总共|是|(?:配备|搭载|采用|使用|用|装有|支持|带有|含有|有)了?|"
+    r"[这那哪][款个台块只]|产品|设备|模块|模组|开发板|板子?|机身|整机|本体|上面?|里面?|多少|多大|几|"
+    rf"(?:{_DEVICE_NOUN}|itself|{_SUBJECT_ADVERB})\b)\s*",
+    re.ASCII,
+)
+_JOINED = re.compile(r"[和与及、，,&]|(?:and|or|vs|versus)\b", re.ASCII)
+
+
+def _unbound_subjects(rest, attribute, phrases):
+    # 只检查字段、并列目标或疑问句的主语位置。介词不能越过已绑定的型号。
+    text = fold(rest)
+    # 关联词两侧都是正向目标。保留并列位置，才能检查逗号后未绑定的第二个型号。
+    text = re.sub(r"\bnot only\b", "both", text, flags=re.ASCII)
+    text = re.sub(r"\b(?:but also|as well as)\b", "and", text, flags=re.ASCII)
+    if packaging.assembly(text, mass_attribute=bool(attribute)):
+        text = packaging.without_parts(text)
+    # 复合字段整体占位，避免把 battery capacity 里的 capacity 当成并列的产品。
+    field_end = 0
+    for match in _SUBJECT.finditer(text):
+        if match.start() < field_end:
+            continue
+        word = match[1]
+        for rx in phrases:
+            if (label := rx.match(text, match.start())) and label.end() >= match.end(1):
+                field_end = max(field_end, label.end())
+        if (
+            match.start() < field_end
+            or _GRAMMAR.fullmatch(word)
+            or FIELD_MODIFIER.fullmatch(word)
+            or _SUBJECT_VERB.match(text, match.start())
+            or packaging.measure_qualifier(word)
+            or any(rx.fullmatch(word) for rx in QUESTIONS.values())
+        ):
+            continue
+        tail = text[match.end() :]
+        # 不能跨过已识别的字段拼接型号，例如 on battery alone 中的供电条件。
+        cue = _SUBJECT_CUE.search(text, field_end, match.start())
+        field = tail
+        # 主语和字段之间可以有多层修饰，如“实际可用闪存”或 usable internal flash。
+        while modifier := FIELD_MODIFIER.match(field) or _FIELD_LEAD.match(field):
+            field = field[modifier.end() :]
+        if not (
+            (
+                (attribute or cue)
+                and _BOUND_MODEL not in field
+                and all(_GRAMMAR.fullmatch(w) for w in _WORD.findall(field))
+            )
+            or (_SUBJECT_VERB.match(field) and (field_end or cue or requested_keys(field, "")))
+            or any(rx.match(field) or rx.match(tail) for rx in QUESTIONS.values())
+            or any(rx.match(field) for rx in LABELS.values())
+            or (_JOINED.match(field) and (cue or requested_keys(field, "")))
+        ):
+            continue
+        # 并列字段可共用末尾的名词，如 operating and standby current。
+        shared = re.match(r"and\s+[a-z]+\s+([a-z]+)", tail)
+        if shared and any(rx.fullmatch(word + " " + shared[1]) for rx in LABELS.values()):
+            continue
+        yield word
 
 
 def unbound_codes(rest, *, named):
@@ -870,7 +994,7 @@ def _field_owner(db, assets, catalog, names, q):
     return matches[0] if len(matches) == 1 else None
 
 
-def _scope(assets, q, resolved, members, *, field_db=None):
+def _scope(assets, q, resolved, members, *, field_db=None, model_marker=" "):
     q = re.sub(
         r"^uiflow\s*2(?:\.0)?\s+(?=[a-z_]\w*\.[a-z_])",
         "UIFlow2 ",
@@ -961,7 +1085,7 @@ def _scope(assets, q, resolved, members, *, field_db=None):
             if common and common["product"] in names
             else (a for a in catalog if _owner(a) in names)
         )
-        rest = _without_models(q, bound)
+        rest = _without_models(q, bound, replacement=model_marker)
         rest = _BRAND.sub(" ", rest)
     # A qualified method already requires an exact, whole-token match. Asking
     # for the CamelCase class separately would forbid its following dot and
@@ -1282,6 +1406,16 @@ def _topic_pages(db, pdfs, text, terms, limit):
     return hits, count
 
 
+def clarify_target(filters):
+    return {
+        "results": [],
+        "total": 0,
+        "outcome": "ambiguous",
+        "resolved_filters": filters,
+        "clarification": "请明确要查询的产品型号，并将排除的型号单独列出。",
+    }
+
+
 def query(
     db: sqlite3.Connection,
     assets: list[dict],
@@ -1324,13 +1458,20 @@ def query(
         assets = [a for a in assets if a["collection"] != "uiflow2-docs"]
         if members is not None:
             members = [a for a in members if a["collection"] != "uiflow2-docs"]
-    scope, names, q, unknown, api_scope, rest, family = _scope(
+    members, q = bind_text_scope(assets if members is None else members, q, resolved)
+    if q is None:
+        return clarify_target(resolved)
+    # Preserve bound noun positions until subject checking. Removing them
+    # early makes “does <model> offer” look like a question about “offer”.
+    scope, names, q, unknown, api_scope, subject_text, family = _scope(
         assets,
         q.strip(),
         resolved,
         members,
         field_db=None if attribute or request.get("related") or request.get("include_history") else db,
+        model_marker=_BOUND_MODEL,
     )
+    rest = subject_text.replace(_BOUND_MODEL, " ")
     if (
         not attribute
         and not request.get("related")
@@ -1402,9 +1543,22 @@ def query(
             "total": total,
             "results": matches,
         }
+    # Register definitions are citation-only. The component or protocol route
+    # must handle them before product lookup. A symbol such as FLASH_SIZE
+    # cannot select a board's Flash cell, including in facts-only mode.
+    from . import component_notes
+
+    if not (attribute or api_scope) and component_notes.register_definition(rest):
+        return {"outcome": "not_found", "results": [], "total": 0, "resolved_filters": resolved}
     # A product called "Battery Base" can have dimensions, weight and
     # current. Its name does not request an extra battery fact.
     keys = requested_keys(rest, attribute)
+    # 称量量程在绑定具体产品后才解析为技术字段，仍要检查并列型号和 with 后的主体。
+    if not api_scope:
+        if packaging.weighing(rest):
+            unknown.extend(_unbound_subjects(subject_text, attribute, _WEIGHING_PHRASES))
+        elif keys:
+            unknown.extend(_unbound_subjects(subject_text, attribute, _FIELD_PHRASES))
     if attribute:
         resolved["attribute"] = keys[0]
     # An interrogative ending ("精度如何？") still asks for a value.
@@ -1437,8 +1591,7 @@ def query(
             return page
 
     if (
-        mode == "search"
-        and not (attribute or api_scope or request.get("include_history"))
+        not (attribute or api_scope or request.get("include_history"))
         and (actions := operating.for_device(rest, unknown, unbound=None if scoped else scope.values()))
         is not None
         and any(
@@ -1447,7 +1600,16 @@ def query(
         )
     ):
         page = None
-        if actions and not (family or unknown or resolved.keys() & {"series", "products"}):
+        # A supply or key is a condition on an operation, never a request for
+        # battery capacity or other facts. Only search can quote instructions.
+        # In "USB, no battery", the field parser may flag USB as the first
+        # of two model names. Only relax a source bound by the action parser.
+        other_names = set(unknown) - actions.supply.required - actions.supply.forbidden
+        if (
+            mode == "search"
+            and actions
+            and not (family or other_names or resolved.keys() & {"series", "products"})
+        ):
             page = _single_product_page(scope, assets if members is None else members, resolved)
             if (
                 page

@@ -920,3 +920,99 @@ def test_current_resolution_is_not_operating_current(db, symbol):
             reject = ask(db, [a], f"Scout7 {q}", mode=mode)
             assert reject["outcome"] == "insufficient_evidence"
             assert reject["results"] == []
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_alphabetic_spec_subjects_are_case_insensitive(db, mode):
+    rows = [
+        add(db, SPEC + "| Flash | 12MB |\n| 产品重量 | 11g |", "a", "Unit Pond"),
+        add(db, SPEC + "| Flash | 16MB |\n| 产品重量 | 31g |", "b", "Lime"),
+    ]
+    for q in (
+        "ghostboard flash",
+        "GHOSTBOARD FLASH",
+        "Unit Pond and ghostboard weight",
+        "ghostboard product weight",
+        "what is the weight of ghostboard?",
+        "Unit Pond 和 ghostboard 重量",
+        "ghostboard 和 Lime 重量",
+        "mystery 的重量",
+    ):
+        result = ask(db, rows, q, mode=mode)
+        assert result["outcome"] == "insufficient_evidence" and not result["results"], q
+    assert not ask(db, rows, "ghostboard", mode=mode, attribute="Flash")["results"]
+    for q in ("Flash", "product weight", "SPI Flash"):
+        assert len(ask(db, rows, q, mode=mode)["results"]) == 2, q
+
+
+@pytest.mark.parametrize(
+    "suffix,title",
+    [
+        ("MAX", "Unit Pond-Max"),
+        ("ADV", "Unit Pond-ADV"),
+        ("Ⅲ", "Unit Pond3"),
+        ("ミニ", "Unit Pond Mini"),
+        ("プロ", "Unit Pond-Pro"),
+    ],
+)
+def test_spec_requires_attested_edition(db, suffix, title):
+    base = add(db, SPEC + "| 产品重量 | 11g |", "a", "Unit Pond")
+    variant = add(db, SPEC + "| 产品重量 | 31g |", "b", title)
+    for mode in ("search", "facts"):
+        question = f"Unit Pond {suffix} 重量"
+        assert not ask(db, [base], question, mode=mode)["results"]
+        result = ask(db, [base, variant], question, mode=mode)
+        assert [r["value"] for r in result["results"]] == ["31g"]
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_hardware_and_document_versions_constrain_specs_separately(db, mode):
+    rows = [
+        add(db, SPEC + "| 产品重量 | 11g |", model="Unit Pond", version="2.0", hardware_version="v1.0")
+    ]
+    for label in ("硬件版本 1.0", "硬件版本 v1.0", "HW 1.0", "资料版次 v2.0", "硬件 1.0 资料 2.0"):
+        reply = ask(db, rows, f"Unit Pond {label} 重量", mode=mode)
+        assert [r["value"] for r in reply["results"]] == ["11g"], label
+    rows.append(add(db, SPEC + "| 产品重量 | 31g |", "b", "Lime", hardware_version="v2.0"))
+    for label in ("硬件版本 2.0", "硬件版本 v2.0", "资料版本 1.0", "硬件 1.0 硬件 2.0"):
+        assert not ask(db, rows, f"Unit Pond {label} 重量", mode=mode)["results"], label
+    assert not ask(
+        db, rows, "Unit Pond 硬件 1.0 重量", mode=mode, filters={"hardware_version": "v2.0"}
+    )["results"]
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_excluded_models_are_removed_before_coverage(db, mode):
+    rows = [
+        add(db, SPEC + "| 产品重量 | 11g |", "a", "Unit Pond"),
+        add(db, SPEC + "| 产品重量 | 31g |", "b", "Lime"),
+    ]
+    for q in (
+        "不要 Unit Pond，只要 Lime 的重量",
+        "Lime 的重量，不要 Unit Pond",
+        "不是 Unit Pond 而是 Lime 重量",
+        "Unit Pond 和 Lime，只看 Lime 的重量",
+    ):
+        reply = ask(db, rows, q, mode=mode, limit=1)
+        assert reply["total"] == 1 and reply["results"][0]["product"] == "Lime", q
+        assert reply["resolved_filters"]["product"] == "Lime"
+    for q in ("不要 Lime 重量", "不要 Lime，只要 Lime 的重量"):
+        assert ask(db, rows, q, mode=mode)["outcome"] == "ambiguous"
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_field_only_questions_preserve_compound_labels_and_units(db, mode):
+    page = add(
+        db,
+        SPEC
+        + "| 产品重量 | 13g |\n| 产品尺寸 | 10 x 20 x 30 mm |\n| 工作电流 | 5mA |\n"
+        + "| 键盘 | 40 按键 |\n| 麦克风 | 2 个麦克风 |\n",
+    )
+    for q, expected in (
+        ("How many keys and microphones?", {"40 按键", "2 个麦克风"}),
+        ("How much do they weigh?", {"13g"}),
+        ("What is the rated operating current?", {"5mA"}),
+        ("weight and size in grams and millimeters", {"13g", "10 x 20 x 30 mm"}),
+    ):
+        result = ask(db, [page], q, mode=mode)
+        assert {row["value"] for row in result["results"]} == expected, q

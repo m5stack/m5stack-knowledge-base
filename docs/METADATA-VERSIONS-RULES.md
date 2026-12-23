@@ -58,7 +58,7 @@
 
 - 一人一天返回 0 或 1 篇文档。文件搜索和全文搜索均要求作者和日期。该集合不参与默认跨库查询，目录入口也要满足相同条件。缺字段或重名无法解析时返回 400 并提示澄清，不做全库回退。
 - 日期按 `Asia/Shanghai` 解释。调用方先把“昨天”换成绝对日期。普通资料可用 `{"from":"2026-12-01","to":"2026-12-31"}` 规定闭区间，日期未知的资料不命中。
-- `resolved_filters` 回显解析结果。可用日期、候选型号、总数与重复提示仅取自当前主体有权查看的数据。
+- `resolved_filters` 回显解析结果。可用日期、候选型号与总数仅取自当前主体有权查看的数据。
 
 ### 2.2 按型号、硬件和资料版次查找
 
@@ -112,7 +112,7 @@ applicable_rules(repo, paths, action, branch, as_of)
 - HTTP 与 MCP 使用同一判定逻辑。仓库、动作、分支须匹配，多个变更路径取匹配规则的并集并标明命中路径。缺必要上下文时要求补齐，不能用空规则集表示已通过。
 - 按 `effective_from ≤ as_of < effective_to` 选取当日有效的已发布规则，`effective_to: null` 表示无上界。复审到期标 `stale: true`，退役规则退出当前查询。使用记录保留规则 ID、修订和执行时间。
 - 返回 `rule_id, revision, severity, statement, priority, owner, citation`，按优先级和范围具体度排序。遇到相互冲突的强制或禁止条款，保留 `conflicts_with` 并交负责人确认，不能靠排序吞掉其中一条。
-- Agent 在操作前核对 `must / must_not / should`。宿主 hook 可提示或拦截，真正需要强制执行的规则由 CI 或 pre-commit 按 `rule_id` 对应校验。规则查询本身不能保证提交合规。
+- 调用方应在操作前核对 `must / must_not / should`。本仓库未实现 Agent 提醒、hook 拦截或 CI 强制校验。规则查询本身不能保证提交合规。
 
 ## 4. 更新、发布与去重
 
@@ -130,7 +130,7 @@ applicable_rules(repo, paths, action, branch, as_of)
 ### 4.2 写入条件
 
 - 新增文件用 `POST /api/v1/collections/{collection}/files`，按键写文档用 `PUT /api/v1/collections/{collection}/docs/{doc_key}`。服务端解析集合、键、路径和目标文档的一致性，再核对写入白名单。文档级白名单按 `(collection, doc_key)` 判定。
-- 更新已有文档须提供 `If-Match` 或 `expected_revision`。缺失返回 428，过期返回 409，同时提供且两者不一致返回 400。发布事务内再次比较，两个请求持同一基准修订更新时至多一个成功。检查通过后，内容和业务元数据均未变则返回 `unchanged`。
+- HTTP PUT 更新已有文档须提供 `If-Match` 或 `expected_revision`。缺失返回 428，过期返回 409，同时提供且两者不一致返回 400。发布事务内再次比较，两个请求持同一基准修订更新时至多一个成功。检查通过后，内容和业务元数据均未变则返回 `unchanged`。
 - `write_implies_read` 默认关闭。写入回执可用于后续条件更新，读取片段、派生长文和原件各需相应授权。
 - `DELETE /api/v1/admin/docs/{doc_id}` 需要 `admin.write` 和当前修订条件。软删后立即从普通目录、检索和历史中隐藏，后续作业不得恢复该文档。
 
@@ -150,7 +150,7 @@ applicable_rules(repo, paths, action, branch, as_of)
 | 原件未改，业务元数据更正 | 产生新修订，刷新过滤和引用。外部产品目录或关联表变化时按依赖关系重算受影响的映射与事实 |
 | 仅解析器、分词器或模型变化 | 只重建受影响的派生物，保持原件身份和修订。输入指纹须包含相关配置与依赖版本 |
 | 同步中断或只扫描了一部分 | 不把未扫描到的文件当成删除。只处理明确删除事件或确认完整的快照差异 |
-| 内容相近，来源或用途不同 | 仅在授权范围内提示相似项，人工确认后再标 `superseded`，保留来源和历史 |
+| 内容相近，来源或用途不同 | 分别保留来源和历史。全库相似项提示待实现，嵌软手册可[单独复核](EMBEDDED-HANDBOOK.md#检查跨库重名重复和另存版本) |
 
 ### 4.5 示例：修订一篇日报
 
@@ -166,7 +166,7 @@ Content-Type: application/json
 
 ## 5. 验收用例
 
-以下是规划中的验收条件，尚未执行。
+下表保留原规划的验收条件。执行范围见[评估记录](EVALUATION.md)。
 
 | 时点 | 用例 | 通过条件 |
 |---|---|---|

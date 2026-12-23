@@ -36,7 +36,14 @@ _KANA = {
 }
 _MARKER = re.compile(r"[\u2160-\u217f]|(?<![ァ-ヿ])(?:" + "|".join(_KANA) + r")(?![ァ-ヿ])")
 _ROMAN = dict(zip("ⅱⅲⅳⅴⅵⅶⅷⅸ", "23456789", strict=True))
-_SEPARATED = re.compile(r" (?:plus|lite|pro|mini|max|ultra|adv|se)(?![a-z0-9_/-]|\.\w)", re.ASCII)
+_EDITION = r"(?:plus|lite|pro|mini|max|ultra|adv|se)(?![a-z0-9_/-]|\.\w)"
+_SEPARATED = re.compile(rf" (?:- ?)?({_EDITION})", re.ASCII)
+# “可能是 -Lite”等独立后缀交给残缺型号消歧，只有紧连的后缀属于整个标识符。
+_HYPHENATED = re.compile(r"(?<=\S)-" + _EDITION, re.ASCII)
+
+
+def separated_edition(text):
+    return _SEPARATED.match(text) is not None
 
 
 def edition_spelling_request(text):
@@ -44,7 +51,8 @@ def edition_spelling_request(text):
 
 
 def edition_marker(text):
-    return _MARKER.search(text) is not None
+    # 连字符本身属于标识符，未登记的完整变体不会产生基础型号的 span。
+    return _MARKER.search(text) is not None or _HYPHENATED.search(normalized(text)) is not None
 
 
 def edition_spellings(labels, text):
@@ -64,7 +72,7 @@ def edition_spellings(labels, text):
     # A printed separator before an edition may be entered as a space.
     # Do not strip the rest of the model, shorten a SKU or infer a grade.
     for m in _SEPARATED.finditer(text):
-        suffix = "-" + m[0][1:]
+        suffix = "-" + m[1]
         for title, originals in owners.items():
             if not title.endswith(suffix):
                 continue

@@ -26,9 +26,13 @@ _SKIP = re.compile(
 )
 
 
-def point(row):
+def location(row):
     cite = row["citation"]
     return (cite["asset_id"], cite["line_start"], cite["line_end"])
+
+
+def point(row):
+    return (*location(row), getattr(row, "chunk_id", None) or 0)
 
 
 @dataclass
@@ -68,15 +72,18 @@ class Candidate:
 
 
 def _passage(a, hit):
-    return {
-        "type": "passage",
-        "product": knowledge._owner(a),
-        "sku": a.get("sku"),
-        "version": a.get("version"),
-        "heading": hit["heading"],
-        "snippet": hit["snippet"],
-        "citation": knowledge._citation(a, hit["line_start"], hit["line_end"], hit["page"]),
-    }
+    return knowledge.Passage(
+        hit["id"],
+        {
+            "type": "passage",
+            "product": knowledge._owner(a),
+            "sku": a.get("sku"),
+            "version": a.get("version"),
+            "heading": hit["heading"],
+            "snippet": hit["snippet"],
+            "citation": knowledge._citation(a, hit["line_start"], hit["line_end"], hit["page"]),
+        },
+    )
 
 
 def _selected_pages(scope, nodes, similarities, hits):
@@ -116,7 +123,7 @@ def _raw_candidates(idx, scope, chosen, hits):
 
 
 def _allowed(row, denied, required):
-    sid, first, _ = point(row)
+    sid, first, _ = location(row)
     heading = row.get("heading", "")
     snippet = row["snippet"]
     if (
@@ -149,7 +156,7 @@ def _anchors(nodes, similarities):
             documents[node.sid] = node
 
     def bind(candidate):
-        sid, line, _ = point(candidate.row)
+        sid, line, _ = location(candidate.row)
         field = fields.get((sid, line))
         if field:
             candidate.field = field.label
@@ -169,7 +176,8 @@ def _contexts(idx, rows):
     """Expose an exact, complete Markdown table header together with its data row."""
     # Read the header map first. Starting from every chunk and joining only
     # on asset_id turns each table into a quadratic scan on some SQLite builds.
-    keys = {key[0] for key in rows}
+    lines = {location(row) for row in rows.values()}
+    keys = {key[0] for key in lines}
     matches = idx.execute(
         """
         SELECT t.asset_id,t.line,t.header_line,c.snippet
@@ -183,7 +191,7 @@ def _contexts(idx, rows):
     found = {}
     for sid, line, header, text in matches:
         key = (sid, line, line)
-        if key not in rows:
+        if key not in lines:
             continue
         if key in found or len(text) > 140 or not titles.public_text(text):
             found[key] = None
@@ -231,10 +239,11 @@ def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=())
     for key, row in raw.items():
         if not _allowed(row, blocked, patterns):
             continue
-        if key in headers:
-            if not headers[key]:
+        at = location(row)
+        if at in headers:
+            if not headers[at]:
                 continue
-            line, text = headers[key]
+            line, text = headers[at]
             row["citation"]["header_line"] = line
             row["table_header"] = text
         c = Candidate(row)
@@ -252,7 +261,15 @@ def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=())
                 options[key].ranks[channel] = pos
 
     rank("fts", hits)
-    rank("local", (point(r) for r in results[:4]))
+
+    def local_points():
+        for row in results[:4]:
+            if row["type"] == "fact":
+                yield from (k for k in options if k[:3] == location(row))
+            else:
+                yield point(row)
+
+    rank("local", local_points())
     by_title = sorted(
         (k for k, c in options.items() if c.cosine is not None),
         key=lambda k: (

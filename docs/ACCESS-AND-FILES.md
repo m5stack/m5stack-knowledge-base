@@ -1,8 +1,8 @@
 # 企业知识库的访问、密钥与文件权限
 
-> **v2 使用说明** · [试用指南](PILOT.md) · [Agent 接入](AGENT-SETUP.md) · [领取原件](FETCH.md) · [运维](OPERATIONS.md)
+> **访问指南** · [试用指南](PILOT.md) · [Agent 接入](AGENT-SETUP.md) · [领取原件](FETCH.md) · [运维](OPERATIONS.md)
 >
-> 本文按 v2 代码说明可用功能。`/api/v1` 是现用 HTTP 路由前缀，升级后继续使用。2026-12-18 的 v1.3 首版计划和[示意图](assets/knowledge-base-architecture.svg)属于历史设计。相关资料见[总体架构](ARCHITECTURE.md)、[文件目录](FILE-CATALOG.md)和[版本与更新规则](METADATA-VERSIONS-RULES.md)。
+> `/api/v1` 是现用 HTTP 路由前缀，升级后继续使用。2026-12-18 的 v1.3 首版计划和[示意图](assets/knowledge-base-architecture.svg)属于历史设计。相关资料见[总体架构](ARCHITECTURE.md)、[文件目录](FILE-CATALOG.md)和[版本与更新规则](METADATA-VERSIONS-RULES.md)。
 
 ## 1. 登录后只看到文件，怎样进入管理？
 
@@ -122,14 +122,15 @@
 | 找文件 | `POST /files/search` | `find_files` 查询候选及可用性 |
 | 浏览目录 | `GET /files?collection=…&path=…` | `list_files` 按集合与相对路径列出直接子项 |
 | 查看原件详情 | `GET /files/{asset_id}` | `get_original_file` 返回指定版本的元数据及可用的下载链接 |
-| 取原件字节 | `GET /files/{asset_id}/original` | 按同一身份发起 HTTP 下载，网页预览也走此接口 |
+| 取原件字节 | `GET /files/{asset_id}/original` | 按同一身份发起 HTTP 下载 |
+| 预览 PDF 原页 | `GET /files/{asset_id}/pdf-pages/{page}?revision=…&sha256=…` | 仅对声明 `pdf_preview` 的修订提供已核验的 [WebP 页图](PDF-PREVIEWS.md#接口和限制) |
 | 检索与查规格 | `POST /search`、`POST /facts` | `search`、`facts` 返回证据、检索方式及可用分数 |
 | 回读正文 | `GET /docs/{doc_id}/revisions/{revision}/text` | `read` 可附 `asset_id` 固定原件，按行或字符偏移定位 |
 | 上传新文件 | `POST /collections/{collection}/files` | 网页或 HTTP 提交文件和元数据 |
 | 提交文档 | `PUT /collections/{collection}/docs/{doc_key}` | `write_document` 整篇提交 Markdown。更新已有文档须带版本条件 |
 | 查任务回执 | `GET /jobs/{job_id}` | `get_write_job` 只查本人仍有权写入的任务。HTTP 还允许 `admin.read` 查看 |
 
-文件的 `kind` 采用 `schematic_pdf`、`design_source`、`source_code`、`datasheet`、`firmware`、`document`。文件查找结果 `outcome` 与能否下载独立判断。
+文件的 `kind` 采用 `schematic_pdf`、`design_source`、`source_code`、`datasheet`、`firmware`、`document`、`image`。`image` 仅供连接器登记已核验来源和媒体元数据的图片，普通图片上传请选择 `document`。PDF 原页由独立的 `pdf-pages` 接口按修订和摘要提供，使用原件读取权限。文件查找结果 `outcome` 与能否下载独立判断。
 
 - `found` 表示目标明确。指定列表查询可返回多项。查单个文件时先确认唯一命中。只在可下载时提供 `links.original`。
 - `ambiguous` 返回有权访问的候选与型号、版本或路径差异，暂不提供下载链接。选定后按固定标识查看详情，或补齐条件重新查询。
@@ -137,7 +138,9 @@
 
 `links.original` 是站内路径。请求原件时，服务端核对身份、可见性、长度和 SHA-256，校验失败时停止交付。下载方应将返回字节与清单中的长度、摘要比对。分享链接只传递原件标识，已下载到本地的副本不在服务端撤权范围内。
 
-服务响应设置 `Cache-Control: private, no-store`。进程内可按集合、目录代次和索引代次复用清单元数据。链接与来源按本次授权生成。文件分页游标绑定身份、授权版本、目录代次及查询参数，过期返回 409 时从第一页重查。
+服务响应设置 `Cache-Control: private, no-store`。进程内可按集合、目录代次和索引代次复用清单元数据。链接与来源按本次授权生成。文件查询游标绑定身份、授权版本、查询参数与目录代次，使用辅助证据时还需核对索引代次，过期返回 409 时从第一页重查。
+
+管理审计 `GET /admin/audit` 按 ID 降序返回。下页用本页最后一条的 `id` 作为 `before_id`，避免列表读取产生的新记录影响翻页。旧版 `offset` 仍可单独使用，不能与游标同时指定非零偏移。
 
 ### 2.3 引用、出处与附带文件
 
@@ -156,7 +159,7 @@
 | 场景 | 行为 |
 |---|---|
 | 上传新文件 | 使用 multipart 字段 `file` 和 JSON 字符串 `metadata`。默认路径取原文件名。路径或文档键被占用时返回 409。超限返回 413，不支持的格式返回 415 |
-| 提交现有文档 | 使用 `expected_revision` 或 `If-Match`。未提供返回 428，两者不一致返回 400，修订过期返回 409 |
+| 提交现有文档 | HTTP PUT 使用 `expected_revision` 或 `If-Match`，缺少条件返回 428，两者不一致返回 400。MCP `write_document` 必填 `expected_revision`（新建填 0），缺少时 HTTP 200、`isError=true`、`structuredContent.status=400`。修订过期时 HTTP PUT 返回 409，MCP 工具的 `structuredContent.status` 为 409 |
 | 提交未变化的内容 | 内容与元数据均相同且版本条件通过时返回 `unchanged`，沿用原修订和资产标识 |
 | 有效变更 | 在同一清单事务内检查授权、版本与路径，写入修订、当前指针、任务和审计。两个基于同一修订的不同更新只能有一个成功 |
 
@@ -185,9 +188,12 @@
 | 权限 | 方法 | 资源 |
 |---|---|---|
 | `admin.read` | GET | `/status`、`/retrieval`、`/collections`、`/keys`、`/jobs`、`/snapshots`、`/audit`、`/logs`、`/usage` |
+| `admin.write` | GET | `/key-operation` 查询创建或轮换授权的提交状态，原签发身份须带原 `Idempotency-Key` |
 | `admin.write` | POST | `/keys`、`/keys/{id}/rotate`、`/keys/{id}/revoke`、`/collections`、`/reindex`、`/jobs/{job_id}/retry`、`/docs/{doc_id}/rollback`、`/rules` |
 | `admin.write` | PATCH | `/collections/{id}` 更新引用路径显示策略 |
 | `admin.write` | DELETE | `/docs/{doc_id}` 带版本条件撤回 |
+
+若收到 `503 write_outcome_unknown`，请先按[故障排查](AGENT-SETUP.md#常见问题)核对修订、任务或授权回执，勿盲目重试。
 
 「检索与模型」展示获准集合、标题数量、待嵌入数量、模型配置和 UTC 当日用量。状态包括「未启用」「索引不完整」「已就绪」「已降级」。逐次检索是否使用模型应查看该次响应的 `retrieval`。任务列表的 `retryable` 标识当前修订最近一次可重试的失败，若目标已变化，重试会返回 409。
 

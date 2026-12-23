@@ -155,16 +155,22 @@ def issue(db, policy: Policy, *, actor: str) -> dict:
     return dict(policy_json, id=key_id, token=raw, prefix=raw[:10])
 
 
-def bootstrap(store: Store):
+def bootstrap(store: Store, *, deliver=None):
     store.migrate()
     with store.connect() as db, transaction(db):
         check(
-            not db.execute("SELECT 1 FROM settings WHERE k='initialized'").fetchone(),
+            not db.execute("SELECT 1 FROM settings WHERE k='initialized'").fetchone()
+            and not db.execute("SELECT 1 FROM api_keys LIMIT 1").fetchone(),
             409,
             "Already initialized",
         )
         db.execute("INSERT INTO settings VALUES('initialized','1')")
-        return issue(db, Policy(name="bootstrap", scopes=["admin.read", "admin.write"]), actor="local")
+        issued = issue(
+            db, Policy(name="bootstrap", scopes=["admin.read", "admin.write"]), actor="local"
+        )
+        if deliver is not None:
+            deliver(issued["token"])
+        return issued
 
 
 def identify(db, *, token=None, session=None) -> Identity:

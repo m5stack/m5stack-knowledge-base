@@ -238,6 +238,43 @@ def _printed_header(page, text):
         return codes, line, lines[line - 1]
 
 
+def _page_codes(db, page):
+    codes = {c.upper() for c in catalog._skus(page) if _SKU.fullmatch(c)}
+    data = db.execute(
+        "SELECT substr(text,1,2048) FROM extracted WHERE asset_id=? AND parser=?",
+        (page["asset_id"], PARSER_VERSION),
+    ).fetchone()
+    mark = _printed_header(page, data[0]) if data else None
+    if mark:
+        codes.update(c.upper() for c in mark[0])
+    return codes, bool(mark)
+
+
+def sku_conflict(db, candidates, body):
+    """在普通片段检索前核对共享页的型号，避免把未登记的同页型号当作正文关键词。"""
+    if not (sku := body.filters.get("sku")):
+        return False
+    other = set(editions.codes(identity.normalized(body.q))).difference(
+        editions.codes(identity.normalized(sku))
+    )
+    # 芯片编号也可能符合 SKU 词形，必须由授权范围内的目录或页头确认。
+    return bool(other) and any(
+        not other.isdisjoint(_page_codes(db, page)[0])
+        for page in candidates.values()
+        if page["collection"] == "products-docs"
+    )
+
+
+def sku_mismatch(body):
+    return {
+        "results": [],
+        "total": 0,
+        "outcome": "insufficient_evidence",
+        "resolved_filters": body.filters,
+        "clarification": "问题中的型号与指定的 SKU 不一致，请核对后再查。",
+    }
+
+
 def constrain_facts(db, candidates, body, result):
     """A page match cannot turn a sibling's cell into a typed fact.
 
@@ -256,15 +293,7 @@ def constrain_facts(db, candidates, body, result):
         page = candidates[sid]
         if row["type"] == "fact" and page["collection"] == "products-docs":
             if sid not in cache:
-                codes = {c.upper() for c in catalog._skus(page) if _SKU.fullmatch(c)}
-                data = db.execute(
-                    "SELECT substr(text,1,2048) FROM extracted WHERE asset_id=? AND parser=?",
-                    (sid, PARSER_VERSION),
-                ).fetchone()
-                mark = _printed_header(page, data[0]) if data else None
-                if mark:
-                    codes.update(c.upper() for c in mark[0])
-                cache[sid] = codes, bool(mark)
+                cache[sid] = _page_codes(db, page)
             codes, has_header = cache[sid]
             if len(codes) > 1 and (members := codes.intersection(requested)):
                 printed = set(editions.codes(identity.normalized(row["snippet"])))
@@ -550,6 +579,10 @@ def lookup(db, pages, target, body):
         targets = {c.upper() for c in codes}.intersection(target.editions)
         return editions.evidence(db, page, codes, target.subject, targets, body)
     if _SKU.fullmatch(target.subject):
+        if (sku := body.filters.get("sku")) and target.subject.upper() not in editions.codes(
+            identity.normalized(sku)
+        ):
+            return sku_mismatch(body)
         marked = {
             a["asset_id"]: (a, codes, n, label)
             for a, codes, n, label in _headers(db, pages, target.subject)

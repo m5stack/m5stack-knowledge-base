@@ -22,7 +22,7 @@ kb get --lan-readonly --mcp --asset-id "$asset_id" --sha256 "$sha256" \
   --pdf-page 1 --output ./sheet.webp
 ```
 
-`--mcp` 用于核对元数据或回读文字。图片仅从已配置服务的固定 HTTPS 路径取回。`kb read` 需要正文和文件权限，`kb get` 只需要文件权限。两种命令都要求新的 `.webp` 文件名。无页图时不会改为下载整份手册。仅使用 MCP 的客户端也可展示文档、页码和出处，交给读者在网页核对。
+`--mcp` 用于核对元数据或回读文字。图片仅从已配置服务的固定 HTTPS 路径取回。`kb read --page-image` 需要正文和文件权限，`kb get` 只需要文件权限。两种命令都要求新的 `.webp` 文件名。无页图时不会改为下载整份手册。仅使用 MCP 的客户端也可展示文档、页码和出处，交给读者在网页核对。
 
 ## 接口和限制
 
@@ -30,7 +30,7 @@ kb get --lan-readonly --mcp --asset-id "$asset_id" --sha256 "$sha256" \
 - 用相同身份请求 `GET /api/v1/files/{asset_id}/pdf-pages/{page}?revision={revision}&sha256={sha256}`。其中 `sha256` 是原 PDF 的完整小写十六进制摘要。必须只有这两个查询参数，且每个仅传一次。
 - 客户端核对 `X-Original-SHA256`、`X-Revision`、`X-PDF-Page`、`X-PDF-Pages` 和 `Content-Type: image/webp`。核对 `Content-Length`、`X-Page-Width`、`X-Page-Height`，并将实际图像字节的摘要与 `X-Page-SHA256` 比较。不要把页图摘要当成原件摘要。响应禁止缓存。
 - `409` 表示引用不一致，需要重新查找。`404` 可能是无权访问、无页图或超出范围。`503` 表示验证失败。页面读取失败时可重试或单独回读有权限的正文、原件。不要静默改用其他修订或同名文件。
-- 仅有明确 `approved` 审核、允许复制及打印、存在可用文字提取记录且审核通过的产品 PDF 才进入页图库。`source_only`、`intranet_only`、型号不符、被隔离或仅供下载的附件均不提供页图。共享同一份字节的多个产品引用分别做授权和适用性检查。
+- 产品 PDF 和[嵌软手册 PDF](EMBEDDED-HANDBOOK.md#发布验证与撤回) 都可提供页图，需明确审核为 `approved`，允许复制和打印，有可用的文字提取记录且已加入预览库。`source_only`、`intranet_only`、型号不符、被隔离或仅供下载的附件均不提供页图。共享同一份字节的多个产品引用分别做授权和适用性检查。
 - 1 至 3 页的文件长边最多 3072 像素，其余最多 2304 像素。单页上限 8 MiB。放大超过渲染尺寸不会恢复额外细节。下载与复制限制继续按原件执行。
 
 ## 离线生成与增量更新
@@ -51,6 +51,8 @@ uv run --frozen python -m ops.pdf_previews verify "$new_dir/previews.json" \
 ```
 
 若同步了[外语产品页增量](PRODUCT-MEDIA-SUPPLEMENT.md)，生成时再传入 `--supplement "$SUPPLEMENT" --supplement-sha256 "$PIN"`，和媒体同步使用同一个独立审批摘要。工具重新核对产品版本、外语引用、原件、文字收据和 PDF 实际打印权限。复用旧图库也会执行这些检查。未获批准的文件继续排除。漏传增量会使该批文件没有页图，发布前请核对完整目录。
+
+要同时发布[嵌软手册页图](EMBEDDED-HANDBOOK.md#发布验证与撤回)，用本次核验过的纯产品预览库执行 `ops.pdf_previews handbook`，再校验合并清单。部署时一起切换清单与摘要，分别抽查两类 PDF。
 
 ## 部署与验证
 

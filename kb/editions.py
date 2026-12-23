@@ -38,7 +38,7 @@ _SPEC = re.compile(
 # gross weight or RAM and storage must not supply one another's answers.
 _TOPICS = [
     (
-        r"长度|多长|几米|厘米|多少米|长短|线长|多少公分|几公分|每根长|单根长|每条长|长さ|\b(?:length|long)\b",
+        r"长度|多长|几米|厘米|多少米|(?:多少|几)\s*(?:cm|mm|m)\b|长短|线长|多少公分|几公分|每根长|单根长|每条长|长さ|\b(?:length|long)\b",
         r"长度|\d\s*(?:cm|mm|m)\b",
     ),
     (r"灯珠|几颗灯|灯数|\bleds?\b", r"灯珠|灯带|\bLED\b"),
@@ -433,7 +433,6 @@ def _packet(group, lines, page, owners):
 
 def evidence(db, page, codes_on_page, q, targets, body):
     """Return original passages only. The first code in a shared header is not a default."""
-    labels = tuple(x for x in codes_on_page if x.upper() in targets)
     response = {
         "results": [],
         "total": 0,
@@ -441,6 +440,13 @@ def evidence(db, page, codes_on_page, q, targets, body):
         "resolved_filters": body.filters,
         "clarification": "同一产品页列出多个型号，未能在所查型号下核实全部条件。可以分开查询具体字段或核对原文。",
     }
+    # 整个问题的型号都须同时满足页头与显式筛选，不能只回答交集中的一部分。
+    eligible = {code.upper() for code in codes_on_page}
+    if sku := body.filters.get("sku"):
+        eligible.intersection_update(codes(identity.normalized(sku)))
+    if not targets or not targets <= eligible:
+        return response
+    labels = tuple(x for x in codes_on_page if x.upper() in targets)
     record = db.execute(
         "SELECT text FROM extracted WHERE asset_id=? AND parser=?", (page["asset_id"], PARSER_VERSION)
     ).fetchone()

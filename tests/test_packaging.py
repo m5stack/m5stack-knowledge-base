@@ -158,6 +158,7 @@ def test_absent_counterpart_is_not_replaced(query, q, omit, found):
         "芯片封装尺寸",
         "引脚尺寸图",
         "去皮后最多能称多少克",
+        "最多可以称重多少克",
         "能抓起多重的东西",
         "多重保护功能",
         "weight of the empty box",
@@ -203,3 +204,66 @@ def test_explicit_attribute_and_conflicts_are_preserved(query):
     conflict = query("不含包装的重量", extra=[("净重", "43g")])
     assert conflict["outcome"] == "conflict"
     assert [r["value"] for r in conflict["results"]] == ["41g", "43g"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "最大可以称量多少克？",
+        "最多能称量几公斤？",
+        "称量范围是多少克？",
+        "可以称多重的东西？",
+        "最大称量重量",
+        "最大可称重量",
+        "maximum weight it can measure?",
+        "maximum weight it can weigh",
+        "max weight it can measure",
+        "maximum load it can measure",
+        "largest weight it can weigh",
+        "how much weight can it measure?",
+        "how much can it weigh?",
+        "weighing capacity",
+        "measurement capacity",
+        "can weigh up to",
+    ],
+)
+def test_weighing_capacity_is_not_the_device_mass(query, question):
+    assert not set(requested_keys(question, "")) & CUES.keys()
+    for mode in ("facts", "search"):
+        missing = query(question, mode=mode, extra=[("最大负载", "7 kg")])
+        assert missing["outcome"] in {"not_found", "insufficient_evidence"}
+        assert not missing["results"]
+        result = query("标称重量是多少克？", mode=mode)
+        assert [r["value"] for r in result["results"]] == ["41g"]
+
+
+@pytest.mark.parametrize("mode", ["facts", "search"])
+def test_weighing_range_requires_its_own_measurement(query, mode):
+    cells = [("最大负载", "7 kg"), ("称量范围", "0–500 g")]
+    for q, value in [
+        ("maximum weight it can measure?", "0–500 g"),
+        ("最大称量重量", "0–500 g"),
+        ("最大承重", "7 kg"),
+        ("How much does it weigh?", "41g"),
+    ]:
+        result = query(q, mode=mode, extra=cells)
+        assert result["outcome"] == "found"
+        assert [row["value"] for row in result["results"]] == [value]
+    assert not query("最大称量重量", mode=mode, extra=[("称量范围", "7 kg·cm")])["results"]
+    for phrase in ("product weight and maximum weight it can measure", "weight range and net weight"):
+        both = query(phrase, mode=mode, extra=cells)
+        assert both["outcome"] == "found"
+        assert {row["value"] for row in both["results"]} == {"41g", "0–500 g"}
+
+
+@pytest.mark.parametrize("mode", ["search", "facts"])
+def test_weighing_limits_and_units_remain_distinct(query, mode):
+    for bound, direction, value in [("上限", "upper", "500 g"), ("下限", "lower", "5 g")]:
+        q = f"what is the {direction} limit of the weight range?"
+        cells = [("称量上限", "500 g"), ("称量下限", "5 g")]
+        answer = query(q, mode=mode, extra=cells)
+        assert answer["outcome"] == "found"
+        assert [(r["attribute"], r["value"]) for r in answer["results"]] == [("称量" + bound, value)]
+        assert not query(q, mode=mode, extra=[("Weight range", "7 kg·cm")])["results"]
+        result = query(q, mode=mode, extra=[("Weight range", "0–500 g")])
+        assert [r["value"] for r in result["results"]] == ["0–500 g"]

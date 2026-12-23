@@ -94,7 +94,7 @@ def packing_line(text, request):
 
 def asks_contents(text):
     return bool(_INCLUDED.search(text)) and not re.search(
-        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|量程|范围|温度|几度|精度|分辨率|\b(?:weight|dimensions|capacity|size|voltage|range|temperature|accuracy)\b",
+        r"重量|重[几多少]|多重|尺寸|长宽|体积|含包装|不含包装|电压|续航|电流|容量|接口|脚位|安装步骤|功耗|量程|范围|温度|几度|精度|分辨率|\b(?:weight|dimensions|capacity|size|voltage|range|temperature|accuracy|flash|memory|mcu)\b",
         text,
         _FLAGS,
     )
@@ -137,17 +137,50 @@ _PACKED = (
     rf"|\b(?:gross|packed|packaged|boxed|shipping|shipment|parcel|{_EN_BOX})\b"
 )
 _PRODUCT = r"产品|本体|机身|整机|设备|单品|主机|裸机|机器|本身|自身|自己|\b(?:product|unit|device|itself|net)\b"
+# A named mass range is sufficient. For a verbal question bind independent
+# roles in one clause: measuring action + mass, or weighing action + ability.
+# Bare "weigh" can instead be intransitive (how much does it weigh?).
+WEIGHING_CAPACITY = (
+    r"(?<!标)称[重量]的?(?:范围|量程|能力|[上下]限)"
+    r"|(?:重量|质量)(?:测量|称量|称重)?的?(?:量程|范围|[上下]限)"
+    r"|\b(?:(?:weight|mass)(?:\s+measurement)?\s+range"
+    r"|(?:weighing|(?:weight|mass)\s+measurement)\s+(?:capacity|range|limit)"
+    r"|measurement\s+capacity)\b"
+)
+_WEIGHING = re.compile(WEIGHING_CAPACITY, _FLAGS)
+_MASS_TARGET = re.compile(
+    r"重量|质量|多[重沉]|重多少|最[重轻]|(?:多少|几)\s*(?:千?克|公斤|k?g\b)"
+    r"|\b(?:weight|mass|load|heavy|heaviest|lightest|(?:kilo)?grams?|k?g)\b",
+    _FLAGS,
+)
+_MEASURING = re.compile(
+    r"(?<!实)测(?:量|得|到|出)|(?:能够?|可以?|被|所)测|量[出得]|量程"
+    r"|\b(?:measures?|measured(?!\s+(?:weight|mass)\b)|measuring|measurable|weighed|weighable)\b",
+    _FLAGS,
+)
+_WEIGH_VERB = re.compile(r"(?P<zh>(?<![标名简俗号])称(?!为))|\bweigh\b", _FLAGS)
+_ABILITY = re.compile(
+    r"能|可|最[大小多少重轻]|上限|下限|\b(?:can|could|may|able|maximum|minimum|heaviest|lightest)\b",
+    _FLAGS,
+)
+# Consume only individual grammar words during subject validation. A model
+# between the object and the verb must still be checked against the catalog.
+WEIGHING_WORDS = re.compile(
+    r"\b(?:max|min|largest|smallest|biggest|highest|lowest|heaviest|lightest|heavy|"
+    r"load|objects?|items?|things?|accurately|i|we|you|may|be|using|measured|weighed|measurable|weighable)\b",
+    _FLAGS,
+)
 _OTHER = (
     rf"{ACCESSORY}|配件|附件|底座|支架|表带|电池|屏幕|显示|像素|图像|安装|外壳|开槽"
     r"|随附|附赠|附带|配套|线缆|线材|(?:网|充电|数据|电源|连接|转接|供电|杜邦)线"
     r"|插头|插座|插口|连接器|引脚|焊盘|喇叭|麦克风|摄像头|传感器"
     rf"|空{_BOX}|{_BOX}(?:自身|本身|清单|内容)|\bempty {_EN_BOX}|\b{_EN_BOX} (?:alone|itself|only)"
     r"|负载|载重|载荷|负重|承重|抓取|抓起|夹持|夹起|能夹|举起|吊起|抬起|提起|拉力|推力|带载"
-    r"|称重|能称|可称|量程|去皮|计费|体积重|容积|文件|容量|内存|功率|电流|电压|频率"
+    r"|(?<!标)称[重量]|(?:能够?|可以?)称|量程|去皮|计费|体积重|容积|文件|容量|内存|功率|电流|电压|频率"
     r"|运费|快递费|芯片|封装|快递价格|\bshipping (?:rates?|fees?)\b"
     r"|\b(?:accessor(?:y|ies)|screws?|stickers?|cables?|battery|screen|display|image|pixels?"
     r"|connectors?|plugs?|straps?|chargers?|brackets?|stands?|speakers?|cameras?|sensors?"
-    r"|payload|load|lift|carry|support|capacity|tare|volumetric|dimensional|file|flash|memory|ram)\b"
+    r"|payload|load|lift|carry|support|handle|capacity|tare|volumetric|dimensional|file|flash|memory|ram)\b"
 )
 _SCOPE = re.compile(
     rf"(?P<unboxed>{_EXCLUDED})|(?P<other>{_OTHER})|(?P<box>{_PACKED})|(?P<body>{_PRODUCT})",
@@ -169,12 +202,15 @@ CUES = {
     "dimensions": _SIZE,
 }
 _MEASURE = re.compile(rf"(?P<weight>{_WEIGHT})|(?P<size>{_SIZE})", _FLAGS)
+_SENTENCE = re.compile(r"[?？。;；!\n]")
 _JOIN = re.compile(r"以及|还有|[、，,和与及/&+]|\b(?:and|or|vs\.?|versus|plus)\b", _FLAGS)
 _AXES = re.compile(
     r"长[、,，和x×* ]*宽[、,，和x×* ]*高|\blength[, x×*]+width[, x×*]+(?:and )?height\b", _FLAGS
 )
 _SKIP = re.compile(
-    r"不要|不需要|不问|不是|而非|别给|不看|\b(?:not (?:the )?(?!including)|ignore)\b", _FLAGS
+    r"不要|不需要|不问|不是|而非|(?<![分区识辨特差类个])别(?:给|返回|列)|不看|忽略|略去"
+    r"|\b(?:not (?:the )?(?!including|only)|ignore|omit|leave out)\b",
+    _FLAGS,
 )
 _CONTENTS = re.compile(r"几[只个件片颗套根]|数量|多少个|清单|内容|\b(?:count|contents?)\b", _FLAGS)
 _PAIRED = re.compile(
@@ -190,12 +226,63 @@ _KEYS = {
 }
 
 
+def measure_qualifier(word):
+    """重量和尺寸查询中的包装状态、本体、包装及配件名称。"""
+    match = _SCOPE.fullmatch(word)
+    return bool(match and match.lastgroup in {"unboxed", "box", "body"} or _PART_NAME.fullmatch(word))
+
+
+_RANGE = re.compile(r"测量范围|量程|\bmeasurement range\b", _FLAGS)
+_AMOUNT = re.compile(r"最[大小多少]|多少|多大|\b(?:maximum|minimum|how much)\b", _FLAGS)
+_RANGE_GRAMMAR = re.compile(
+    r"的|[上下]限|是|什么|能|可|以|达|到|\s+"
+    r"|\b(?:what|is|the|upper|lower|limit|of|can|could|i|we|you|it|with|on|using)\b",
+    _FLAGS,
+)
+
+
+def untyped_range(text):
+    """Only an otherwise unqualified question can inherit a page's unique range."""
+    words, named = _RANGE.subn(" ", text)
+    words, action = _MEASURING.subn(" ", words)
+    words, amount = _AMOUNT.subn(" ", words)
+    return bool(named or (action and amount)) and not _RANGE_GRAMMAR.sub("", words)
+
+
+def _weighing_clause(part):
+    if _WEIGHING.search(part):
+        return True
+    # A carrying or support limit is a payload, even if a mass unit is given.
+    if re.search(r"承重|载重|负重|载荷|负载|\b(?:payload|lift|carry|support)\b", part, _FLAGS):
+        return False
+    mass = _MASS_TARGET.search(part)
+    if mass and _MEASURING.search(part):
+        return True
+    if verb := _WEIGH_VERB.search(part):
+        return bool(_ABILITY.search(part) or (mass and verb["zh"]))
+    return False
+
+
+def weighing(text):
+    """Use the same clause boundaries for choosing and excluding mass fields."""
+    return any(
+        _weighing_clause(part)
+        for sentence in _SENTENCE.split(text)
+        for part in _JOIN.split(sentence)
+        if not _SKIP.search(part)
+    )
+
+
 def _phrases(sentence):
     """Distinguish a new subject from a shared qualifier, including postfix ones."""
     parts = _JOIN.split(sentence)
     coupled = len(parts) > 1 and _MEASURE.search(sentence)
     for index, part in enumerate(parts):
         if not part.strip() or _SKIP.search(part):
+            continue
+        # Scope a measurement independently of any coordinated net or gross mass.
+        if _weighing_clause(part):
+            yield "other", set(), False
             continue
         scopes = list(_SCOPE.finditer(part))
         measures = list(_MEASURE.finditer(part))
@@ -276,7 +363,7 @@ def requested(text):
     # Keep “with and without” in one phrase when it qualifies a different
     # object, such as a battery. Only a package creates a two-subject request.
     text = _PAIRED.sub(lambda m: "包装和本体" if m.lastgroup else " ", text)
-    keys = {key for s in re.split(r"[?？。;；!\n]", text) for key in _fields(s)}
+    keys = {key for s in _SENTENCE.split(text) for key in _fields(s)}
     return [k for k in CUES if k in keys]
 
 
@@ -295,6 +382,7 @@ _PART_NAMES = {
     "other": rf"{ACCESSORY}|键盘|电源适配器|充电器|麦克风|扬声器|喇叭|摄像头|屏幕|手柄|风扇",
 }
 _PART = "|".join(f"(?P<{k}>{v})" for k, v in _PART_NAMES.items())
+_PART_NAME = re.compile(_PART, _FLAGS)
 _ASSEMBLY = re.compile(
     r"(?:(?P<minus>不(?:包括|包含|含|带|算上?|计入?|加|装)|未(?:包括|包含|装|含|加|带)|无|没有|去掉?|去除|"
     r"拆下|拆除|拆掉?|拆去|卸下|卸掉|移除|拿掉|取下|扣除|扣掉|减去|除去|\b(?:without|excluding|minus|not including)\b)"
@@ -354,10 +442,13 @@ def assembly(text, *, mass_attribute=False):
     """Return only qualifiers on a mass request, never on a size alone."""
     if not mass_attribute and not _MASS_WORD.search(text):
         return set()
+    # Attachment qualifiers cannot turn an object being weighed into a
+    # second request for device weight via requested_keys or mass_prose.
     parts = [
         part
         for part in _JOIN.split(_expand_parts(text))
-        if _MASS_WORD.search(part) or not re.search(_SIZE, part, _FLAGS)
+        if (_MASS_WORD.search(part) or not re.search(_SIZE, part, _FLAGS))
+        and (mass_attribute or not _weighing_clause(part))
     ]
     return _configuration(" ".join(parts))
 

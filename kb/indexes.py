@@ -48,38 +48,55 @@ def fingerprint(rows):
     )
 
 
-def validate(idx, rows, parser, *, complete_pages=False):
+def validate(idx, rows, parser, *, complete_pages=False, exact=True):
     check(idx.execute("PRAGMA integrity_check").fetchone()[0] == "ok", 409, "Index integrity failure")
-    versions = dict(idx.execute("SELECT asset_id,parser FROM extracted"))
-    check(versions == dict.fromkeys(rows, parser), 409, "Index does not cover all ready revisions")
-    pages = pdf_index.validated_count(idx, complete=complete_pages)
-    check(pages is not None, 409, "Invalid PDF page index")
-    if parser not in {"local-1", "local-2", "local-3"}:
+    # 封存包必须精确覆盖全部输入。在线库可暂存撤回、重新排队等修订的派生数据。
+    scope = "" if exact else " WHERE asset_id IN (SELECT value FROM json_each(?1))"
+    params = () if exact else (canonical(list(rows)),)
+    if not exact:
         check(
-            titles.valid(idx, rows, exact=True, sealed=parser != "local-4"), 409, "Invalid title index"
+            all(row["indexed_version"] == parser for row in rows.values()), 409, "Stale index version"
         )
+    versions = dict(idx.execute("SELECT asset_id,parser FROM extracted" + scope, params))
+    check(versions == dict.fromkeys(rows, parser), 409, "Index does not cover all ready revisions")
+    pages = pdf_index.validated_count(idx, complete=complete_pages, asset_ids=None if exact else rows)
+    check(pages is not None, 409, "Invalid PDF page index")
+    if not exact or parser not in {"local-1", "local-2", "local-3"}:
+        check(
+            titles.valid(idx, rows, exact=exact, sealed=not exact or parser != "local-4"),
+            409,
+            "Invalid title index",
+        )
+    # 对封存包保留孤立分块和引用检查，在线校验只关联已确认就绪的正文。
+    join = "LEFT JOIN" if exact else "JOIN"
     check(
         not idx.execute(
-            """WITH bounds AS MATERIALIZED (
+            f"""WITH bounds AS MATERIALIZED (
                    SELECT asset_id, num_chunks, length(text)-length(replace(text,char(10),''))+1 AS lines,
-                          page_starts FROM extracted
+                          page_starts FROM extracted{scope}
                )
-               SELECT 1 FROM chunks c LEFT JOIN bounds e USING(asset_id)
+               SELECT 1 FROM chunks c {join} bounds e USING(asset_id)
                WHERE e.asset_id IS NULL OR c.line_start < 1 OR c.line_end < c.line_start
                OR c.line_end > e.lines OR (c.page IS NOT NULL AND (
                    c.page NOT BETWEEN 1 AND json_array_length(e.page_starts)
                    OR c.line_start < json_extract(e.page_starts, '$['||(c.page-1)||']')
                    OR c.line_end >= coalesce(json_extract(e.page_starts,'$['||c.page||']'), e.lines+1)
                ))
-               UNION ALL SELECT 1 FROM facts f LEFT JOIN bounds e USING(asset_id)
+               UNION ALL SELECT 1 FROM facts f {join} bounds e USING(asset_id)
                WHERE e.asset_id IS NULL OR f.line NOT BETWEEN 1 AND e.lines OR f.cell_column < 1
                OR f.header_line < 1 OR f.header_line >= f.line
                UNION ALL SELECT 1 FROM bounds e WHERE
                e.num_chunks != (SELECT count(*) FROM chunks c WHERE c.asset_id=e.asset_id)
-               LIMIT 1"""
+               LIMIT 1""",
+            params,
         ).fetchone(),
         409,
         "Invalid index citations",
+    )
+    check(
+        idx.execute("SELECT 1 FROM sqlite_master WHERE name='chunks_fts'").fetchone(),
+        409,
+        "Missing full-text index",
     )
     pdfs = [key for key, row in rows.items() if row.get("media")]
     check_pdfs = idx.execute("SELECT 1 FROM sqlite_master WHERE name='pdf_fts'").fetchone()
@@ -95,6 +112,13 @@ def validate(idx, rows, parser, *, complete_pages=False):
     check(language_table or not languages, 409, "Missing product language index")
     has_terms = idx.execute("SELECT 1 FROM sqlite_master WHERE name='center_terms'").fetchone()
     check(has_terms or not centers, 409, "Missing documentation page index")
+
+    # 同时检查分区中缺失和错放的行。在线模式忽略未纳入本次检查的分块。
+    def actual(name):
+        if exact:
+            return f"SELECT rowid FROM {name}"
+        return f"SELECT f.rowid FROM {name} f JOIN chunks c ON c.id=f.rowid{scope}"
+
     if has_terms:
         expected = {
             r[0]
@@ -105,26 +129,26 @@ def validate(idx, rows, parser, *, complete_pages=False):
             )
         }
         check(
-            expected == {r[0] for r in idx.execute("SELECT rowid FROM center_terms")},
+            expected == {r[0] for r in idx.execute(actual("center_terms"), params)},
             409,
             "Incomplete documentation page index",
         )
-    for name, op, scope, present in (
-        ("chunks_fts", "NOT IN", centers + portal + pdfs + languages, True),
-        ("pdf_fts", "IN", pdfs, check_pdfs),
-        ("center_fts", "IN", centers, check_center),
-        ("portal_fts", "IN", portal, check_portal),
-        ("language_fts", "IN", languages, language_table),
+    ordinary = list(rows.keys() - set(centers + portal + pdfs + languages))
+    for name, subset, present in (
+        ("chunks_fts", ordinary, True),
+        ("pdf_fts", pdfs, check_pdfs),
+        ("center_fts", centers, check_center),
+        ("portal_fts", portal, check_portal),
+        ("language_fts", languages, language_table),
     ):
         if not present:
             continue  # Pre-upgrade backups without this collection.
-        expected = f"SELECT id FROM chunks WHERE asset_id {op} (SELECT value FROM json_each(?))"
+        expected = "SELECT id FROM chunks WHERE asset_id IN (SELECT value FROM json_each(?))"
+        ids = (canonical(subset),)
         check(
-            idx.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
-            == idx.execute(f"SELECT count(*) FROM ({expected})", (canonical(scope),)).fetchone()[0]
-            and not idx.execute(
-                f"{expected} EXCEPT SELECT rowid FROM {name} LIMIT 1", (canonical(scope),)
-            ).fetchone(),
+            idx.execute(f"SELECT count(*) FROM ({actual(name)})", params).fetchone()[0]
+            == idx.execute(f"SELECT count(*) FROM ({expected})", ids).fetchone()[0]
+            and not idx.execute(f"{expected} EXCEPT SELECT rowid FROM {name} LIMIT 1", ids).fetchone(),
             409,
             "Incomplete full-text index",
         )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from . import lexical, technical
+from . import lexical, packaging, technical
 from .parsers import PARSER_VERSION, _cells
 from .parsers import _unit as _value_unit
 from .parsers_facts import (
@@ -561,6 +561,12 @@ def key(db, scope, rest, keys, *, question=""):
     if not wanted:
         return None
     table = _labels(db, scope)
+    # An unqualified range has no intrinsic unit. Only specialize it when
+    # the page has a unique range label, then require the normal mass check.
+    if not keys and packaging.untyped_range(_PREFIX.sub("", fold(rest).strip(" ?。!"))):
+        ranges = [label for label in table if re.search(r"范围|量程|range", label)]
+        if len(ranges) == 1 and technical.TERMS["weighing_capacity"][1].fullmatch(ranges[0]):
+            return "weighing_capacity"
     if not keys and (described := _description(table, rest, keys)):
         return described
     if not keys and question and len(question) <= 200 and not wanted.keys() & table.keys():

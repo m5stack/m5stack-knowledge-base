@@ -113,6 +113,7 @@ def test_missing_conditions_do_not_borrow_evidence_from_another_step(db, q, text
         "如何在 UIFlow2 里读取电源键的长按事件？",
         "如何给电池供电的遥控器关机？",
         "在电池供电时，ESP32 的开机电流是多少？",
+        "在 USB 供电时，如何更换开机画面？",
         "如何长按复位键进入下载模式？",
         "按住电源键多久才能进入烧录模式？",
         "電源を切る前に音声を保存できますか？",
@@ -169,6 +170,10 @@ def test_explicit_conditions_can_never_fall_back_to_unqualified_hits(db, q, supp
         ("Scout7 接 USB 可以开机吗？", "开机：按下电源键。\n关机：连接 USB 时长按按钮。"),
         ("Scout7 接 USB 可以开机吗？", "开机：按下按钮。连接 USB 时无法关机。"),
         ("Scout7 接 USB 可以开机吗？", "开机：不使用 USB 供电时按下电源键。"),
+        ("Scout7 只连 USB，如何开机？", "开机：不连 USB 线时，按下电源键。"),
+        ("Scout7 只用 USB 线供电，如何开机？", "开机：不靠 USB 线供电时，按下电源键。"),
+        ("Scout7 无电池，只靠 USB 供电，如何开机？", "开机：连接 USB 时，按住按键。"),
+        ("Scout7 无电池，只靠 USB 供电，如何开机？", "开机：装好电池并接入 USB 供电时，按住按键。"),
         ("Scout7 只用电池供电如何开机？", "开机：无电池供电时按下按键。"),
         ("Scout7 只用电池供电如何开机？", "开机：没有电池供电时按下按键。"),
         ("Scout7 关机是长按 5 秒吗？", "关机：长按按键十五秒。"),
@@ -179,3 +184,38 @@ def test_explicit_conditions_can_never_fall_back_to_unqualified_hits(db, q, supp
 )
 def test_an_unrelated_delay_condition_or_port_does_not_count(db, q, paragraph):
     assert not answer(db, paragraph, q)
+
+
+@pytest.mark.parametrize("supply", ["只靠 USB 供电", "仅用 USB 供电", "USB 供电时", "只使用USB供电"])
+def test_usb_startup_requires_usb_in_the_startup_instruction(db, supply):
+    q = f"Unit Pond {supply}，怎么开机？"
+    battery = "开机：仅电池供电时，按下按键。"
+    usb = "开机：仅 USB 供电时，按下蓝色按键。"
+    for source, wanted in [(battery, False), (usb, True)]:
+        page = local.add(db, "## 开关机说明\n\n" + source, model="Unit Pond")
+        result = local.ask(db, [page], q)
+        if wanted:
+            assert [r["snippet"] for r in result["results"]] == [usb]
+        else:
+            assert result["outcome"] == "insufficient_evidence" and not result["results"]
+            rows = local.ask(db, [page], "Unit Pond 只靠电池供电，怎么开机？")["results"]
+            assert [r["snippet"] for r in rows] == [battery]
+
+
+@pytest.mark.parametrize(
+    "condition,required,forbidden",
+    [
+        ("插上 USB 线", {"usb"}, set()),
+        ("仅由 USB 供电", {"usb"}, {"battery"}),
+        ("只接 USB", {"usb"}, {"battery"}),
+        ("没电池，接上 USB", {"usb"}, {"battery"}),
+        ("只靠电池", {"battery"}, {"usb"}),
+        ("电池和 USB 同时供电", {"battery", "usb"}, set()),
+        ("不接 USB", set(), {"usb"}),
+    ],
+)
+def test_power_polarity_survives_filler_removal(condition, required, forbidden):
+    request = operating.for_device(f"{condition}怎么开机？")
+    assert request and request.actions == {"on"}
+    assert request.supply.required == required
+    assert request.supply.forbidden == forbidden
