@@ -174,7 +174,7 @@ _AXES = re.compile(
     r"长[、,，和x×* ]*宽[、,，和x×* ]*高|\blength[, x×*]+width[, x×*]+(?:and )?height\b", _FLAGS
 )
 _SKIP = re.compile(
-    r"不要|不需要|不问|不是|而非|别给|不看|\b(?:not (?:the )?(?!including)|ignore)\b", _FLAGS
+    r"不要|不需要|不问|不是|而非|别给|不看|\b(?:not (?:the )?(?!including|only)|ignore)\b", _FLAGS
 )
 _CONTENTS = re.compile(r"几[只个件片颗套根]|数量|多少个|清单|内容|\b(?:count|contents?)\b", _FLAGS)
 _PAIRED = re.compile(

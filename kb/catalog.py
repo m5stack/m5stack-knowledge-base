@@ -568,21 +568,31 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
     return _mentions(assets, q)[0]
 
 
+_NEGATIVE_REQUEST = (
+    r"(?:不要|不需要|不必|请勿|(?<![分区识辨特差类个])别)\s*(?:再\s*)?(?:给我|给|我)?\s*"
+    r"(?:(?:看|查询?|返回|提供|显示|列出|包括|包含)(?:一下|给我)?)?"
+)
+_EXCLUDE = r"(?:排除掉?|除去|去掉|去除|剔除掉?)"
+_ALSO = re.compile(r"\s*(?:以外|之外)?\s*[,，]?\s*(?:还(?:要|有|需|想|请|查|看)|也要)")
 _MODEL_CUE = re.compile(
-    r"(?P<deny>(?:不要|不需要|(?<![分区识辨])别|排除|除了|不是|而非)\s*"
-    r"(?:给我|给|我)?\s*(?:(?:看|查|显示|列出)(?:一下)?)?"
-    r"|\b(?:not|except(?: for)?|without|exclude|excluding)\b(?:\s+the\b)?)"
+    rf"\bnot only\b|(?P<deny>{_NEGATIVE_REQUEST}|{_EXCLUDE}|除了|不含|不包括|不包含|不是|而非"
+    r"|\b(?:(?:do not|don['’]t|not)(?: (?:return|include|show|give|list)(?: me)?)?"
+    r"|except(?: for)?|without|exclud(?:e|ing)|omit(?:ting)?)\b(?:\s+the\b)?)"
     r"|(?P<only>只要|仅要|只看|仅限|\bonly\b)|而是|但要|\bbut\b",
     re.ASCII,
 )
 # 后置否定必须在分句末尾，不能把“不要毛重”或下一个型号的限定词作用到当前型号。
-_MODEL_POSTFIX = re.compile(r"\s*(?:的\s*)?(?:不要|不需要|排除)\s*(?=$|[，,；;。!?！？])")
+_MODEL_POSTFIX = re.compile(
+    rf"\s*(?:的\s*)?(?:{_NEGATIVE_REQUEST}|{_EXCLUDE}|除外|\b(?:excluded|omitted)\b)"
+    r"\s*(?=$|[，,；;。.!?！？])",
+    re.ASCII,
+)
 
 
 def _positive_targets(assets, q):
     """先按最长完整型号划分作用域，避免被排除的型号参与覆盖度、限额或排序。"""
     text = _query_text(q)
-    if not _MODEL_CUE.search(text):
+    if not (_MODEL_CUE.search(text) or _MODEL_POSTFIX.search(text)):
         return assets, q
     labels = _labels(text_records(_visible(assets)), text, mentions_only=True)
     spans = _model_spans(text, labels)
@@ -590,16 +600,18 @@ def _positive_targets(assets, q):
     previous = 0
     markers = []
     action = None
-    except_clause = False
+    has_positive = False
     for start, end, label in spans:
         gap = text[previous:start].strip()
         cues = list(_MODEL_CUE.finditer(gap))
         if cues and cues[-1].end() == len(gap):
             action = cues[-1].lastgroup
-            except_clause = cues[-1][0].startswith(("除了", "except"))
+            if cues[-1][0] == "除了" and _ALSO.match(text, end):
+                action = None
             offset = previous + text[previous:start].index(gap)
             markers.append((offset + cues[-1].start(), offset + cues[-1].end(), ""))
-        elif gap not in _JOINERS or (except_clause and gap in {"，", ","}):
+        # 前置的“排除 A，B 的重量”在逗号处换目标，后置的“B 重量，排除 A，C”继续列举。
+        elif gap not in _JOINERS or (action == "deny" and not has_positive and gap in {"，", ","}):
             action = None
         previous = end
         if postfix := _MODEL_POSTFIX.match(text, end):
@@ -611,6 +623,7 @@ def _positive_targets(assets, q):
             denied.update(owners)
         elif action == "only":
             selected.update(owners)
+        has_positive |= action != "deny"
         mentions.append((start, end, owners, action))
         if postfix:
             action = None

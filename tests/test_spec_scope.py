@@ -220,3 +220,70 @@ def test_document_revision_keeps_hardware_independent(specs, label):
     assert not specs(f"Unit Pond {label}1.0 的重量")
     assert specs(f"Unit Pond {label}2.0 硬件版本号为 1.0 重量") == {("Unit Pond", "13g")}
     assert not specs(f"Unit Pond 硬件版本号为 1.0 {label}1.0 重量")
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "不要返回",
+        "别给我返回",
+        "不要给我列出",
+        "不需要显示",
+        "别查一下",
+        "排除掉",
+        "除去",
+        "除了",
+        "去掉",
+        "不含",
+        "不包括",
+        "not",
+        "except for",
+        "exclude",
+        "without",
+        "omit",
+        "do not return",
+        "don't show me",
+    ],
+)
+def test_exclusion_phrases_before_and_after_a_request(specs, cue):
+    assert specs(f"请告诉我 Lime 的重量，{cue} Unit Pond") == {("Lime", "32g")}
+    assert specs(f"{cue} Unit Pond，Lime 重量") == {("Lime", "32g")}
+    assert specs(f"Unit Pond flash, {cue} Lime") == {("Unit Pond", "13MB")}
+    assert not specs(f"{cue} Unit Pond，只看 Unit Pond 的重量")
+
+
+@pytest.mark.parametrize(
+    "postfix", ["不要返回", "别给我显示", "排除掉", "去掉", "除外", "excluded", "omitted"]
+)
+def test_postfix_exclusion_stops_at_clause_end(specs, postfix):
+    assert specs(f"Lime 的重量，Unit Pond {postfix}") == {("Lime", "32g")}
+    assert specs(f"Unit Pond {postfix}，查 Lime 的重量") == {("Lime", "32g")}
+
+
+def test_exclusion_words_do_not_remove_positive_comparisons(specs):
+    for q in (
+        "区别 Lime 和 Unit Pond 的重量",
+        "分别返回 Lime 和 Unit Pond 的重量",
+        "分别给我列出 Unit Pond 与 Lime 的重量",
+        "Lime 和 Unit Pond 不要返回毛重，查产品重量",
+        "Lime 和 Unit Pond 的重量，不含包装",
+        "Weight of Lime and Unit Pond without packaging",
+        "Compare Lime and Unit Pond weight",
+    ):
+        assert specs(q) == WEIGHTS, q
+
+
+def test_positive_lists_and_multiple_exclusions(specs, store):
+    seed(store, SPEC + "| 产品重量 | 57g |", key="plum", product="Plum")
+    for q in (
+        "Compare the weight of not only Lime but also Unit Pond",
+        "除了 Lime 还要 Unit Pond 的重量",
+    ):
+        assert specs(q) == WEIGHTS, q
+    for q in (
+        "Lime 重量，排除掉 Unit Pond、Plum",
+        "Lime weight, omit Unit Pond and Plum",
+        "Lime weight, exclude Unit Pond, Plum",
+        "排除掉 Unit Pond 和 Plum，Lime 重量",
+    ):
+        assert specs(q) == {("Lime", "32g")}, q
