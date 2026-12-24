@@ -915,11 +915,14 @@ def admin(page, output):
     nav.select_option("keys")
     btn(page, "创建密钥").click()
     panel.locator('[name="name"]').fill("ephemeral")
-    panel.get_by_label("授权集合").select_option("example-collection")
-    panel.get_by_label("取原件").uncheck()
-    panel.get_by_label("读正文").uncheck()
-    expect(panel.get_by_label("检索")).to_be_checked()
-    btn(panel, "创建密钥").click()
+    panel.get_by_label("权限模板").select_option("search")
+    panel.locator('input[name="collections"][value="example-collection"]').check()
+    with page.expect_response("**/api/v1/admin/keys") as reply:
+        btn(panel, "创建密钥").click()
+    assert reply.value.status == 201
+    policy = reply.value.request.post_data_json
+    assert policy["scopes"] == ["search"]
+    assert policy["search_collections"] == ["example-collection"]
     expect(panel.get_by_label("访问密钥")).to_have_attribute("type", "password")
     page.keyboard.press("Escape")
     row = page.locator("tr").filter(has_text="ephemeral")

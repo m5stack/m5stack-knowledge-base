@@ -1,4 +1,4 @@
-import { api, button, collectionName, dialog, el, field, has, input, notify, run, select,
+import { api, button, collectionName, copy, dialog, el, field, has, input, notify, run, select,
   status, unique } from './core.js';
 
 const permissions = [
@@ -7,6 +7,14 @@ const permissions = [
   ['text_collections', 'text.read', '读正文'],
   ['write_collections', 'write', '写入'],
 ];
+
+const presets = {
+  reader: ['检索与正文', ['search', 'text.read'], '可检索和阅读正文，不能下载原件。'],
+  readonly: ['完整只读', ['files.read', 'search', 'text.read'], '可检索、阅读正文和下载原件。'],
+  search: ['仅检索', ['search'], '只能检索和查看结果片段。'],
+  files: ['仅原件', ['files.read'], '只能浏览文件和下载原件。'],
+  custom: ['自定义', [], '逐个集合设置权限，也可限定写入范围或授予管理权限。'],
+};
 
 export async function issueKey(path, body, submit) {
   const key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
@@ -68,7 +76,52 @@ function manualGrants(container) {
   };
 }
 
-function collectionGrants(container, collections) {
+function quickGrants(container, collections, count) {
+  const query = input('collection_filter', '输入集合名称或标识', 'search');
+  query.setAttribute('aria-label', '筛选集合');
+  query.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+  });
+  const list = el('div', 'collection-options');
+  const entries = [...collections.keys()].map(id => {
+    const box = input('collections', '', 'checkbox');
+    box.value = id;
+    const name = collectionName(id);
+    const label = field(name, box);
+    label.title = id;
+    list.append(label);
+    return { box, label, keywords: (name + ' ' + id).toLowerCase() };
+  });
+  const empty = el('p', 'sub', '没有匹配的集合，请换个关键词。');
+  const match = button('全选匹配项', () => {
+    for (const { box, label } of entries) if (!label.hidden) box.checked = true;
+    update();
+  }, 'text');
+  const clear = button('清空选择', () => {
+    for (const { box } of entries) box.checked = false;
+    update();
+  }, 'text');
+  const selected = () => entries.filter(item => item.box.checked).map(item => item.box.value);
+  function update() {
+    const term = query.value.trim().toLowerCase();
+    for (const item of entries) item.label.hidden = !item.keywords.includes(term);
+    const visible = entries.filter(item => !item.label.hidden);
+    const total = selected().length;
+    const hidden = total - visible.filter(item => item.box.checked).length;
+    count.textContent = '已选 ' + total + ' 个集合' + (hidden ? '（筛选外 ' + hidden + ' 个）' : '');
+    empty.hidden = visible.length > 0;
+    match.textContent = term ? '全选匹配项' : '全选 ' + entries.length + ' 项';
+    match.disabled = visible.every(item => item.box.checked);
+    clear.disabled = !total;
+  }
+  query.addEventListener('input', update);
+  list.addEventListener('change', update);
+  container.append(el('div', 'collection-filter', query, match, clear), list, empty);
+  update();
+  return selected;
+}
+
+function collectionGrants(container, collections, selected, defaults) {
   const items = [...collections].map(([id, mode]) => {
     const name = collectionName(id);
     const label = name === id ? name : name + ' · ' + id;
@@ -76,7 +129,7 @@ function collectionGrants(container, collections) {
   });
   const rows = new Set();
   const list = el('div', 'grant-list');
-  const add = button('添加集合权限', () => addRow().focus(), 'text', 'plus');
+  const add = button('添加集合权限', () => { addRow().focus(); sync(); }, 'text', 'plus');
   function sync() {
     const taken = new Set([...rows].map(row => row.menu.value).filter(Boolean));
     for (const { menu } of rows) {
@@ -87,8 +140,9 @@ function collectionGrants(container, collections) {
     add.disabled = taken.size === items.length || taken.size !== rows.size;
   }
 
-  function addRow() {
+  function addRow(id = '') {
     const menu = select('collection', items, '选择集合');
+    menu.value = id;
     menu.setAttribute('aria-label', '授权集合');
     const fields = permissions.map(([key]) => input(key, '', 'checkbox'));
     const switches = el('div', 'grant-scopes', ...permissions.map(([, , label], i) => field(label, fields[i])));
@@ -96,30 +150,28 @@ function collectionGrants(container, collections) {
     const remove = button('移除', () => {
       item.remove();
       rows.delete(record);
-      if (!rows.size) addRow().focus();
-      else {
-        sync();
-        (add.disabled ? [...rows].at(-1).menu : add).focus();
-      }
+      if (!rows.size) addRow();
+      sync();
+      (add.disabled ? [...rows].at(-1).menu : add).focus();
     }, 'text');
     const item = el('div', 'grant-row', menu, switches, remove);
     function selectScope() {
       for (const [index, control] of fields.entries()) {
         const write = permissions[index][1] === 'write';
         control.disabled = !menu.value || (write && collections.get(menu.value) !== 'upload');
-        control.checked = !!menu.value && !write;
+        control.checked = !!menu.value && defaults.includes(permissions[index][1]);
       }
-      sync();
     }
-    menu.addEventListener('change', selectScope);
+    menu.addEventListener('change', () => { selectScope(); sync(); });
     rows.add(record);
     list.append(item);
     selectScope();
     return menu;
   }
-  addRow();
-  container.append(el('p', 'sub', '选择集合后默认授予三项只读权限，可逐项取消。「写入」允许修改所选集合中的文档。'),
-    list, add);
+  if (selected.length) selected.forEach(id => addRow(id));
+  else addRow();
+  sync();
+  container.append(list, add);
   return policy => {
     for (const { menu, fields } of rows) {
       if (!menu.value) continue;
@@ -131,23 +183,47 @@ function collectionGrants(container, collections) {
   };
 }
 
-function grantPicker(signal) {
-  const root = el('fieldset', 'grant-picker', el('legend', '', '集合权限'));
+function grantPicker(signal, preset, count) {
+  const root = el('fieldset', 'grant-picker', el('legend', '', '授权集合'));
   const message = status();
   const controls = el('div');
   root.append(message, controls);
   const channels = new Map();
   let apply;
+  let selected;
+  let previous = preset.value;
+  const quick = el('div', 'quick-grants');
+  function switchMode() {
+    if (!selected) return;
+    if (preset.value === 'custom') {
+      controls.replaceChildren();
+      apply = collectionGrants(controls, channels, selected(), presets[previous][1]);
+    } else {
+      controls.replaceChildren(quick);
+      previous = preset.value;
+      apply = policy => {
+        const ids = selected();
+        for (const [key, scope] of permissions) {
+          if (presets[preset.value][1].includes(scope)) policy[key] = ids;
+        }
+      };
+    }
+  }
+  preset.addEventListener('change', switchMode);
   async function load() {
     notify(message, '正在读取集合…');
     try {
       channels.clear();
       for (let offset = 0; ; offset += 500) {
         const { results } = await api('/admin/collections?limit=500&offset=' + offset, { signal });
-        for (const { id, channel } of results) channels.set(id, channel);
+        for (const { id, channel } of results) {
+          // PDF extraction is an internal index. The API grants only the source collection.
+          if (id !== 'pdf-extractions') channels.set(id, channel);
+        }
         if (results.length < 500) break;
       }
-      apply = collectionGrants(controls, channels);
+      selected = quickGrants(quick, channels, count);
+      switchMode();
       notify(message);
     } catch (error) {
       if (!signal.aborted) notify(message, error.message, 'error', button('重新读取集合', load));
@@ -186,13 +262,32 @@ function targets(text, property) {
   });
 }
 
+function previewRequest(policy) {
+  const { content } = dialog('API 请求预览', 'key-preview');
+  const body = JSON.stringify(policy, null, 2);
+  const message = status();
+  const json = Object.assign(el('textarea'), { value: body, readOnly: true, rows: 12 });
+  content.append(
+    el('p', '', '预览不会签发密钥。请在可信的管理端使用带 admin.write 权限的密钥发送请求。'),
+    el('code', '', 'POST ' + location.origin + '/api/v1/admin/keys'),
+    el('code', '', 'Authorization: Bearer <管理员密钥>\nContent-Type: application/json\nIdempotency-Key: <本次签发的唯一标识>'),
+    field('JSON 请求体', json),
+    el('p', 'sub', '首次成功返回 201。请立即保存响应中的 token，同一请求标识重试只返回回执。'),
+    el('div', 'actions', button('复制 JSON', () => copy(body, message, '已复制请求体。'), 'primary'), message));
+}
+
 export function issue(done) {
   const { panel, content, signal } = dialog('创建访问密钥', 'create-key');
   const name = input('name', '例如产品文档助手');
   name.required = true;
   name.maxLength = 256;
   const expiry = input('expires_at', '', 'datetime-local');
-  const picker = grantPicker(signal);
+  const preset = select('preset', Object.entries(presets).map(([id, [label]]) => [id, label]));
+  if (!has('admin.read')) preset.value = 'custom';
+  const hint = el('p', 'sub');
+  const count = el('span', 'sub');
+  count.setAttribute('role', 'status');
+  const picker = grantPicker(signal, preset, count);
   const docs = Object.assign(el('textarea'), { rows: 2, placeholder: '集合标识/文档键', name: 'write_docs' });
   const paths = Object.assign(el('textarea'), { rows: 2, placeholder: '集合标识/相对目录/', name: 'write_prefixes' });
   const read = input('admin.read', '', 'checkbox');
@@ -200,16 +295,42 @@ export function issue(done) {
   const message = status();
   const summary = status();
   const create = button('创建密钥', null, 'primary', 'plus');
-  const form = el('form', 'entry',
-    el('div', 'form-grid', field('身份名称', name), field('失效时间（浏览器本地时间）', expiry)),
-    picker.root,
+  const preview = button('API 预览', () => {
+    if (!form.reportValidity()) return;
+    try {
+      const policy = buildPolicy();
+      notify(message);
+      previewRequest(policy);
+    } catch (error) {
+      notify(message, error.message, 'error');
+    }
+  }, 'text');
+  const advanced = el('fieldset', 'advanced-grants',
     el('details', 'extra', el('summary', '', '限定写入范围'),
       el('p', 'sub', '仅授予指定目标的写入权限。读取权限需在上方单独勾选。'),
       el('div', 'form-grid', field('文档，每行一项', docs), field('目录，每行一项', paths))),
     el('details', 'extra', el('summary', '', '授予全局管理权限'),
       el('p', 'sub', '管理权限独立于资料权限。系统管理员可签发其他密钥，请勿向普通读者或 Agent 授予该权限。'),
       el('div', 'actions', field('查看全局审计与授权', read), field('创建密钥、重建和撤回', write))),
-    summary, el('div', 'issue-actions', message, create));
+    summary);
+  const form = el('form', 'entry',
+    el('div', 'form-grid', field('身份名称', name),
+      has('admin.read') && field('权限模板', preset), field('失效时间（可选，本地时间）', expiry)),
+    has('admin.read') && hint, picker.root, advanced,
+    el('div', 'issue-actions', count, message, preview, create));
+  function switchPreset() {
+    advanced.hidden = advanced.disabled = preset.value !== 'custom';
+    count.hidden = !advanced.hidden;
+    if (advanced.hidden) {
+      docs.value = paths.value = '';
+      read.checked = write.checked = false;
+      for (const section of advanced.querySelectorAll('details')) section.open = false;
+    }
+    hint.textContent = presets[preset.value][2] + (advanced.hidden ? '' : '切回只读模板会恢复原选择并清除自定义设置。');
+    review();
+  }
+  preset.addEventListener('change', switchPreset);
+  switchPreset();
   content.append(form);
   name.focus();
   function review() {
@@ -225,27 +346,38 @@ export function issue(done) {
   picker.root.addEventListener('click', event => {
     if (event.target.closest('button')) review();
   });
+  function buildPolicy() {
+    const custom = preset.value === 'custom';
+    const policy = {
+      name: name.value.trim(), scopes: [],
+      write_docs: custom ? targets(docs.value, 'doc_key') : [],
+      write_prefixes: custom ? targets(paths.value, 'prefix') : [],
+    };
+    if (!policy.name) throw new Error('请输入身份名称。');
+    if (expiry.value) {
+      if (new Date(expiry.value).getTime() <= Date.now()) throw new Error('失效时间必须在当前时间之后。');
+      policy.expires_at = new Date(expiry.value).toISOString();
+    }
+    picker.fill(policy);
+    for (const [key, scope] of permissions) if (policy[key].length) policy.scopes.push(scope);
+    if ((policy.write_docs.length || policy.write_prefixes.length) && !policy.write_collections.length) {
+      policy.scopes.push('write');
+    }
+    if (custom && read.checked) policy.scopes.push('admin.read');
+    if (custom && write.checked) policy.scopes.push('admin.write');
+    if (!policy.scopes.length) throw new Error(custom ? '请授权至少一个集合或选择管理权限。' : '请至少选择一个集合。');
+    return policy;
+  }
   form.addEventListener('submit', event => {
     event.preventDefault();
     run(create, message, '正在创建…', async () => {
-      const policy = {
-        name: name.value.trim(), scopes: [],
-        write_docs: targets(docs.value, 'doc_key'), write_prefixes: targets(paths.value, 'prefix'),
-      };
-      if (!policy.name) throw new Error('请输入身份名称。');
-      if (expiry.value) {
-        if (new Date(expiry.value).getTime() <= Date.now()) throw new Error('失效时间必须在当前时间之后。');
-        policy.expires_at = new Date(expiry.value).toISOString();
+      preview.disabled = true;
+      let result;
+      try {
+        result = await issueKey('/admin/keys', buildPolicy(), create);
+      } finally {
+        preview.disabled = create.disabled;
       }
-      picker.fill(policy);
-      for (const [key, scope] of permissions) if (policy[key].length) policy.scopes.push(scope);
-      if ((policy.write_docs.length || policy.write_prefixes.length) && !policy.write_collections.length) {
-        policy.scopes.push('write');
-      }
-      if (read.checked) policy.scopes.push('admin.read');
-      if (write.checked) policy.scopes.push('admin.write');
-      if (!policy.scopes.length) throw new Error('请授权至少一个集合或选择管理权限。');
-      const result = await issueKey('/admin/keys', policy, create);
       if (!panel.open) {
         done({ discarded: true });
         return;

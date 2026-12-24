@@ -6,13 +6,14 @@ The model provider, network failures and damaged responses use fixtures.
 
 import argparse
 import hashlib
+import json
 import os
 import tempfile
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from traceback import extract_tb
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from zipfile import ZipFile
 
 import httpx
@@ -181,6 +182,95 @@ def take_secret(page):
     return {"token": value}
 
 
+def quick_grant(page):
+    btn(page, "创建密钥").click()
+    panel = page.get_by_role("dialog", name="创建访问密钥")
+    panel.get_by_label("身份名称").fill("快速授权助手")
+    preset = panel.get_by_label("权限模板")
+    expect(preset).to_have_value("reader")
+    expect(panel.get_by_text("授予全局管理权限", exact=True)).to_be_hidden()
+    selected = panel.locator('input[name="collections"]:checked')
+    products = panel.locator('input[name="collections"][value="products-docs"]')
+    progress = panel.locator('input[name="collections"][value="progress"]')
+    query = panel.locator('input[name="collection_filter"]')
+    expect(products).to_be_visible()
+    expect(selected).to_have_count(0)
+    progress.check()
+    query.fill("产品文档")
+    expect(progress).to_be_hidden()
+    expect(products).to_be_visible()
+    btn(panel, "清空选择").click()
+    expect(selected).to_have_count(0)
+    query.fill("products-docs")
+    btn(panel, "全选匹配项").click()
+    expect(selected).to_have_count(1)
+    expect(products).to_be_checked()
+    query.fill("")
+    progress.check()
+    assert panel.evaluate("node => node.scrollWidth <= node.clientWidth")
+
+    # Custom mode inherits only the selected read scopes. Its extra grants
+    # must never leak back into the quick preset, even when folded away.
+    preset.select_option("custom")
+    rows = panel.locator(".grant-row")
+    expect(rows).to_have_count(2)
+    by_id = {row.get_by_label("授权集合").input_value(): row for row in rows.all()}
+    assert set(by_id) == {"products-docs", "progress"}
+    for row in by_id.values():
+        expect(row.get_by_label("取原件")).not_to_be_checked()
+        expect(row.get_by_label("检索")).to_be_checked()
+        expect(row.get_by_label("读正文")).to_be_checked()
+    by_id["progress"].get_by_label("写入").check()
+    panel.get_by_text("限定写入范围", exact=True).click()
+    panel.locator('[name="write_docs"]').fill("daily-reports/notes")
+    panel.locator('[name="write_prefixes"]').fill("daily-reports/docs/")
+    admin = panel.get_by_text("授予全局管理权限", exact=True)
+    admin.click()
+    panel.locator('[name="admin.read"]').check()
+    panel.locator('[name="admin.write"]').check()
+    admin.click()
+    expect(panel.locator(".notice.warn")).to_contain_text("可签发其他密钥")
+    preset.select_option("reader")
+    expect(panel.locator(".notice.warn")).to_be_hidden()
+    expect(products).to_be_checked()
+    expect(progress).to_be_checked()
+    requests = []
+
+    def observe(request):
+        if request.method == "POST" and urlsplit(request.url).path == "/api/v1/admin/keys":
+            requests.append(request.post_data_json)
+
+    page.on("request", observe)
+    btn(panel, "API 预览").click()
+    preview = page.get_by_role("dialog", name="API 请求预览")
+    expect(preview).to_contain_text("Idempotency-Key")
+    raw = preview.get_by_label("JSON 请求体").input_value()
+    assert "token" not in raw and "Authorization" not in raw
+    btn(preview, "复制 JSON").click()
+    expect(preview.get_by_label("待复制的内容")).to_have_value(raw)
+    assert preview.evaluate("node => node.scrollWidth <= node.clientWidth")
+    page.keyboard.press("Escape")
+    expect(preview).to_have_count(0)
+    expect(btn(panel, "API 预览")).to_be_focused()
+    assert not requests
+    with page.expect_response("**/api/v1/admin/keys") as reply:
+        btn(panel, "创建密钥").click()
+    page.remove_listener("request", observe)
+    assert requests == [json.loads(raw)]
+    assert reply.value.status == 201
+    key = take_secret(page)
+    me = page.request.get(
+        urljoin(reply.value.url, "/api/v1/me"), headers={"Authorization": "Bearer " + key["token"]}
+    )
+    assert me.status == 200
+    for policy in (reply.value.request.post_data_json, me.json()):
+        assert policy["scopes"] == ["search", "text.read"]
+        for field in ("search_collections", "text_collections"):
+            assert sorted(policy[field]) == ["products-docs", "progress"]
+        for field in ("files_collections", "write_collections", "write_docs", "write_prefixes"):
+            assert not policy.get(field)
+
+
 def create(page, name, capture):
     # The first attempt to fetch the catalog fails. Retrying preserves the name.
     page.route("**/api/v1/admin/collections?*", lambda r: r.abort(), times=1)
@@ -193,6 +283,8 @@ def create(page, name, capture):
     submit = btn(panel, "创建密钥")
     submit.click()
     expect(panel.locator(".issue-actions .error")).to_be_visible()
+    panel.get_by_label("权限模板").select_option("readonly")
+    panel.get_by_label("权限模板").select_option("custom")
     first = panel.locator(".grant-row").first
     first.get_by_label("授权集合").select_option("products-docs")
     for operation in ("取原件", "检索", "读正文"):
@@ -321,6 +413,7 @@ def limited_grant(page):
     panel.locator('[name="name"]').fill("受限协作身份")
     expiry = panel.locator('[name="expires_at"]')
     expiry.fill("2000-01-01T00:00")
+    panel.get_by_label("权限模板").select_option("custom")
     panel.get_by_text("限定写入范围", exact=True).click()
     panel.locator('[name="write_docs"]').fill("progress/notes")
     panel.locator('[name="write_prefixes"]').fill("progress/docs/")
@@ -509,6 +602,7 @@ def journey(browser, base, auth, width, output):
         assert page.request.get(base + PACKAGE).status == 403
         btn(page, "前往密钥管理").click()
         lifecycle(browser, page, base, capture)
+        quick_grant(page)
         limited_grant(page)
         model_states(page, capture)
         logout(page)
