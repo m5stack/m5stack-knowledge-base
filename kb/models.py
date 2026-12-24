@@ -89,8 +89,11 @@ class Settings:
     concurrency: int = 4
     proxy_port: int = 0
     endpoint: str = "aihubmix"
+    strategy: str = "hybrid_jev"
 
     def __post_init__(self):
+        if self.strategy not in {"legacy", "hybrid_jev"}:
+            raise ValueError("Unsupported retrieval strategy")
         if not isinstance(self.endpoint, str) or self.endpoint not in ENDPOINTS:
             raise ValueError("Unsupported model endpoint")
 
@@ -125,6 +128,7 @@ class Settings:
             integer("KB_MODEL_CONCURRENCY", 4, 1, 16),
             integer("KB_MODEL_PROXY_PORT", 0, 0, 65535),
             os.getenv("KB_MODEL_ENDPOINT", "aihubmix"),
+            os.getenv("KB_RETRIEVAL_STRATEGY", "hybrid_jev"),
         )
 
     def authorization(self):
@@ -213,7 +217,11 @@ class Usage:
         self.settings = settings
 
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=0.5)
+        # A concurrent fsync can briefly hold the accounting lock. Allow
+        # longer interactive budgets to wait for it instead of discarding
+        # a paid response. _send rechecks its deadline before transmission.
+        timeout = max(0.5, min(2.0, self.settings.timeout / 4))
+        db = sqlite3.connect(self.path, timeout=timeout)
         try:
             db.execute("""CREATE TABLE IF NOT EXISTS usage(
             minute TEXT NOT NULL, operation TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,

@@ -112,7 +112,7 @@ kb query --lan-readonly --mcp --retrieval local 'SHT40 手册里的 Humidity 在
 
 1. 查不到时，保留型号、版本、引脚等条件，核对类名大小写、读写方向和触发时机。已知方法名可直接查 `UIFlow2 IMU.getAccel`。`related=true` 用于产品页，不适用于 API 方法。
 2. 查参数范围请用 `UIFlow2 ByteButtonUnit.set_led_brightness 的 brightness 取值范围是多少？`。出现 `ambiguous` 时，先按 `clarification` 确认方法。用完整的类名和方法名替换原问题中的类名，保留参数名，省略括号和调用示例。示例值与默认值不能证明有效范围。
-3. 只有问题可公开、用户明确允许使用外部模型时，才可另发 `{"q":"UIFlow2 I2C 怎么拿总线上所有应答设备的地址列表？","collections":["uiflow2-docs"],"retrieval":"semantic"}` 这类请求。写明 UIFlow2、一个完整类名和动作。自动模式不会请 JEV 补找方法。不得自动重试或更改用户的本地限制。
+3. 公开问题可用 `{"q":"UIFlow2 I2C 怎么拿总线上所有应答设备的地址列表？","collections":["uiflow2-docs"],"retrieval":"auto"}`。本地没有匹配方法且服务允许时，自动模式可请 JEV 从公开英文声明中补找候选。问题须写明 UIFlow2、一个完整类名和单一读取或扫描操作。仅限本地或无法确认问题可公开时，用 `retrieval="local"`。只有问题可公开且用户明确允许使用外部模型时，才可另发 `retrieval="semantic"` 请求。不得自动重试或更改用户的本地限制。
 4. 若 `retrieval.reason=method_candidate`，将 `review_required=true` 的片段作为候选。从同一条 `citation` 复制 `doc_id`、`asset_id`、`revision` 和 `line_start`，单独传给 `search` 的 `read`，最后一项改名为 `line`。核对同一修订下的声明、参数、返回值和适用条件。缺少 `text.read` 权限或原文仍不明确时，说明待核对。
 
 `UIFlow2 ATOMGPSBase.get_latitude` 是一个需要复核译文的例子。检查 `citation.method_notices`。中文引用若附有 `english`，可复制其中的 `doc_id`、`asset_id`、`revision` 并把 `line_start` 作为 `line` 传给 `search.read`。比较同一版的声明、参数和返回值，保留各自的来源。只搜中文、另一语言未命中或没有正文权限时，不会附带跨语言引用。两版都有疑点时，注明需要进一步核对。

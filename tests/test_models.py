@@ -416,3 +416,15 @@ def test_identification_and_checking_values_are_separate_decisions(adapter):
     with pytest.raises(Unavailable, match="input_policy"):
         rt.choose("Question", ["excerpt"], deadline(), prior="token=hidden")
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("seconds,ms", [(0.3, 500), (4.0, 1000), (9.5, 2000)])
+def test_shared_usage_wait_is_bounded_and_quota_is_unchanged(tmp_path, seconds, ms):
+    meter = models.Usage(tmp_path, settings(tmp_path, timeout=seconds, per_day=1))
+    with closing(meter.connect()) as db:
+        assert db.execute("PRAGMA busy_timeout").fetchone()[0] == ms
+    minute = meter.reserve("query")
+    meter.finish(minute, "query", 0.1, USAGE)
+    with pytest.raises(Unavailable, match="^budget$"):
+        meter.reserve("judge")
+    assert meter.today()["requests"] == 1

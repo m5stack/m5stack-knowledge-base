@@ -1,4 +1,4 @@
-"""Authorization, evidence and abstention on the opt-in API suggestion path."""
+"""Authorization, evidence and abstention on API suggestion paths."""
 
 import json
 from dataclasses import replace
@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from benchmarks import check_uiflow_methods
 from kb import models
 from kb.access import revoke
 from kb.app import create_app
@@ -19,6 +20,17 @@ from tests.test_semantic import Probe, ask
 
 API = "uiflow2-docs"
 Q = "UIFlow2 BeaconUnit 怎么知道有新访客到达？"
+BUS_Q = "UIFlow2 I2C 怎么拿总线上所有应答设备的地址列表？"
+BUS_DOC = """# I2C
+
+### I2C.scan()
+
+Scan the bus and list the addresses of all responding devices.
+
+### I2C.writeto(addr, data)
+
+Write to a device.
+"""
 SOURCE = "UIFlow2 programming guide / Git"
 DOC = """# BeaconUnit
 
@@ -67,6 +79,157 @@ def reader(store, tmp_path, admin, key):
         yield client, probe
 
 
+@pytest.fixture
+def bus(store, reader):
+    client, probe = reader
+    reference(store, "bus", BUS_DOC, subject="I2C", family="hardware")
+    probe.pick = "scan()"
+    return client, probe
+
+
+def test_auto_fills_only_the_public_method_gap_without_embedding(bus):
+    client, probe = bus
+    for q in (BUS_Q, BUS_Q.replace("UIFlow2 ", "")):
+        result = ask(client, q, collections=[API], retrieval="local")
+        assert not result["results"]
+    assert not probe.requests
+    for result in (ask(client, BUS_Q), tool(client, "search", q=BUS_Q, collections=[API])):
+        route = result["retrieval"]
+        assert route["requested"] == "auto" and route["reason"] == "method_candidate"
+        assert route["judge"] and not route["embedding"]
+        (row,) = result["results"]
+        assert row["review_required"] and row["heading"] == "I2C.scan()"
+        assert row["citation"]["line_start"] == 3 and row["citation"]["line_end"] == 5
+        assert "links" not in row["citation"] and "path" not in row["citation"]
+        assert row["snippet"] == "\n".join(BUS_DOC.splitlines()[2:5])
+    assert len(probe.requests) == 1  # The second protocol reuses the identical judgment.
+    for packet in probe.requests:
+        assert packet["model"] == models.JUDGE
+        assert json.loads(packet["state"])["question"] == BUS_Q.removeprefix("UIFlow2 ")
+
+
+def test_method_benchmark_compares_both_protocols_using_only_public_questions(bus, monkeypatch):
+    client, probe = bus
+    suite = check_uiflow_methods
+    cases = [case for case in suite.CASES if case[0] != "direct" or case[2] == "I2C.scan"]
+    monkeypatch.setattr(suite, "CASES", cases)
+    report = suite.evaluate(client)
+    assert report["passed"] == len(cases), report["cases"]
+    assert len(probe.requests) == 1
+
+
+def test_auto_checks_a_different_class_and_topic(store, reader):
+    client, probe = reader
+    reference(
+        store,
+        "telemetry",
+        "# SensorUnit\n\n### SensorUnit.get_range()\n\nGet the distance to the target.",
+        family="unit",
+        subject="SensorUnit",
+    )
+    probe.pick = "get_range"
+    result = ask(client, "UIFlow2 SensorUnit 怎么拿传感器测量的距离？")
+    assert result["retrieval"]["reason"] == "method_candidate"
+    assert result["results"][0]["heading"] == "SensorUnit.get_range()"
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        BUS_Q.replace("UIFlow2 ", ""),
+        BUS_Q.replace("I2C", "i2c"),
+        BUS_Q.replace("I2C", "I2C I2C"),
+        BUS_Q.replace("I2C", "I2C BeaconUnit"),
+        BUS_Q.replace("I2C", "Nonexistent"),
+        BUS_Q.replace("拿", "拿内网"),
+        BUS_Q.replace("拿", "拿公司的"),
+        BUS_Q.replace("拿", "拿私有客户"),
+        BUS_Q.replace("拿", "拿项目代号"),
+        BUS_Q.replace("拿", "拿 orbit "),
+        BUS_Q.replace("设备", "设备 0x42"),
+        BUS_Q.replace("设备", "两台设备"),
+        BUS_Q.replace("设备", "上一次的设备"),
+        BUS_Q.replace("设备", "指定设备"),
+        BUS_Q.replace("地址", "平均地址"),
+        BUS_Q.replace("地址", "地址和温度"),
+        BUS_Q.replace("地址", "地址再写入数据"),
+        BUS_Q.replace("地址", "地址 user@example.org"),
+        BUS_Q.replace("地址", "地址 192.168.0.1"),
+        BUS_Q.replace("地址", "地址 https://example.org"),
+        BUS_Q.replace("UIFlow2", "UIFlow2-coder"),
+        "UIFlow2 I2C 如何获取？",
+        "UIFlow2 I2C 怎么拿环境温度？",
+        "UIFlow2 I2C how can I retrieve private addresses?",
+        "UIFlow2 I2C how can I retrieve addresses without scanning?",
+    ],
+)
+def test_auto_keeps_unrecognized_or_constrained_questions_local(bus, q):
+    client, probe = bus
+    ask(client, q, collections=[API], retrieval="auto")
+    assert not probe.requests
+
+
+def test_auto_keeps_exact_method_filters_and_prior_revisions_local(bus):
+    client, probe = bus
+    result = ask(client, "UIFlow2 I2C.scan()")
+    assert result["results"] and not result["retrieval"]["judge"]
+    ask(client, BUS_Q, filters={"locale": "en"})
+    ask(client, BUS_Q, include_history=True)
+    assert not probe.requests
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"repo": "foreign"},
+        {"source": SOURCE + " / screened copy"},
+        {"role": "example"},
+        {"locale": "zh_CN"},
+    ],
+)
+def test_auto_rejects_non_public_or_non_reference_sources(store, reader, change):
+    client, probe = reader
+    reference(store, "bus", BUS_DOC, subject="I2C", family="hardware", **change)
+    assert not ask(client, BUS_Q)["results"]
+    assert not probe.requests
+
+
+def test_auto_does_not_guess_between_two_eligible_pages_for_the_class(store, bus):
+    client, probe = bus
+    reference(store, "second", BUS_DOC + "\nExtra notes.", subject="I2C", family="hardware")
+    assert not ask(client, BUS_Q)["results"]
+    assert not probe.requests
+
+
+def test_auto_never_turns_an_implicit_read_into_a_write(bus):
+    client, probe = bus
+    probe.pick = "writeto"
+    result = ask(client, BUS_Q)
+    assert result["retrieval"]["judge"]
+    assert result["outcome"] == "insufficient_evidence" and not result["results"]
+
+
+@pytest.mark.parametrize("pick,enough", [("I2C.", 0.99), ("scan()", 0.89)])
+def test_auto_tie_and_low_confidence_leave_the_local_gap(bus, pick, enough):
+    client, probe = bus
+    probe.pick, probe.enough = pick, enough
+    result = ask(client, BUS_Q)
+    assert result["retrieval"]["reason"] == "insufficient_support"
+    assert not result["results"]
+
+
+@pytest.mark.parametrize("change", [{"strategy": "legacy"}, {"judge": False}])
+def test_auto_method_dispatch_must_be_enabled(store, tmp_path, admin, key, change):
+    probe = Probe()
+    cfg = replace(settings(tmp_path), collections=frozenset([API]), **change)
+    rt = models.Runtime(store.root, cfg, transport=httpx.MockTransport(probe))
+    credentials = key(scopes=["search"], search_collections=[API])
+    reference(store, "bus", BUS_DOC, subject="I2C", family="hardware")
+    with TestClient(create_app(replace(store, models=rt)), headers=credentials) as client:
+        result = ask(client, BUS_Q)
+        assert not result["results"] and not probe.requests
+
+
 def test_semantic_only_cites_the_exact_original_and_uses_no_vector(store, reader):
     client, probe = reader
     reference(store, "primary")
@@ -105,6 +268,7 @@ def test_parameter_clarification_and_method_retry_guidance_stay_local(store, rea
     tools = rpc(client, "tools/list")["tools"]
     desc = next(t["description"] for t in tools if t["name"] == "search")
     assert "Class.method" in desc and "method_candidate" in desc
+    assert "retrieval=auto" in desc and "retrieval=local" in desc
     assert "explicitly authorized" in desc and "Never retry automatically" in desc
     q = "UIFlow2 BeaconUnit.arrivals(delay=10) 的 delay 取值范围是多少？"
     for mode in ("local", "auto", "semantic"):
@@ -298,3 +462,26 @@ def test_shared_platform_label_does_not_hide_other_services(store, tmp_path, adm
         packet = probe.requests[0]["state"]
         assert json.loads(packet)["question"] == Q.removeprefix("UIFlow2 ")
         assert "Internal instructions" not in packet and "Orbit" not in packet
+
+
+def test_public_method_panel_checks_exact_name_even_with_localized_heading():
+    from benchmarks.check_uiflow_methods import _declaration
+
+    row = {
+        "heading": "说明 · SensorUnit.get_range() -> float",
+        "snippet": "返回测量距离。",
+        "citation": {
+            "collection": API,
+            "asset_id": "a",
+            "doc_id": "d",
+            "revision": 1,
+            "line_start": 4,
+            "line_end": 4,
+        },
+    }
+    data = {"outcome": "found", "results": [row]}
+    assert _declaration(data, "SensorUnit.get_range")
+    assert not _declaration(data, "Unit.get_range")
+    assert not _declaration(data, "SensorUnit.get")
+    row["citation"]["line_start"] = 0
+    assert not _declaration(data, "SensorUnit.get_range")

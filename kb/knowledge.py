@@ -1525,7 +1525,7 @@ def query(
         )
         if (
             context is not None
-            and request.get("retrieval") == "semantic"
+            and request.get("retrieval") in ("auto", "semantic")
             and not matches
             and not guide.pages
             and not isinstance(guide, uiflow_lookup.ParameterFocus)
@@ -1534,7 +1534,7 @@ def query(
                 and (guide.op.board or guide.op.key or guide.op.literal or len(guide.op.actions) > 1)
             )
         ):
-            # A separate, opt-in declaration lookup only. Do not let an empty
+            # A separate, policy-gated declaration lookup only. Do not let an empty
             # method match fall through to general prose or title discovery.
             context.update(method_gap=True, scope=scope, family=family, scoped=False, rest=request["q"])
         return {

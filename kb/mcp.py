@@ -255,9 +255,11 @@ def list_tools(store, user):
                     ' in "uiflow2-docs". On ambiguous follow clarification. For parameter ranges'
                     " use Class.method and the argument name, without a sample call."
                     " If missing, keep all constraints and check the exact class spelling."
-                    " Only for public questions with explicitly authorized external model use,"
-                    " a separate retrieval=semantic query naming UIFlow2, one class and action"
-                    " may return method_candidate. Never retry automatically. Verify the declaration."
+                    " If local lookup has no match, retrieval=auto may ask JEV for a method_candidate"
+                    " for a public read query naming UIFlow2, one class and an operation."
+                    " Use retrieval=local to keep questions local. Only issue a separate"
+                    " retrieval=semantic request for public questions with explicitly authorized"
+                    " external model use. Never retry automatically. Verify the declaration."
                     " Check citation.method_notices for translation warnings."
                     " Where provided, verify the English declaration via the notice's english reference."
                 )

@@ -132,7 +132,7 @@ def _policy(rt, ctx, result, body, mode):
         return "structured"
     if ctx.get("method_gap"):
         if (
-            body.retrieval != "semantic"
+            (body.retrieval != "semantic" and rt.settings.strategy == "legacy")
             or not rt.settings.judge
             or mode != "search"
             or body.filters
@@ -149,6 +149,9 @@ def _policy(rt, ctx, result, body, mode):
         if ctx["api_scope"] or _SPECIAL.search(rest):
             return "identifier"
         if _protected_answer(ctx, result):
+            return "structured"
+        # A vote cannot replace a literal cell in _change.
+        if rt.settings.strategy != "legacy" and ctx["scoped"] and ctx["literal"]:
             return "structured"
         if not ctx["scoped"] and (len(rest) < 6 or not re.search(r"[\u3400-\u9fff]|\s", rest)):
             return "keyword"
@@ -331,6 +334,15 @@ def _change(result, body, ctx, choices, decision):
     return "supported_passages"
 
 
+def _unjudged(result, body, ctx, choices):
+    """Title-only deployments annotate local hits without promoting new passages."""
+    by_id = {ranking.point(c.row): c for c in choices}
+    for row in result["results"]:
+        if (item := _annotation(row, by_id)) is not None:
+            item.annotate(row)
+    result["retrieval"].update(route="hybrid", reason="titles_only")
+
+
 def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
     rt = store.models
     reason = _policy(rt, ctx, result, body, mode)
@@ -434,8 +446,32 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
                 if result["outcome"] == "not_found" and ctx["scoped"] and _MEASURE.search(rest):
                     result["outcome"] = "insufficient_evidence"
                 return
+        products = result["resolved_filters"].get("products")
+        check_fields = (
+            not products
+            and mode == "search"
+            and rt.settings.judge
+            and ctx["scoped"]
+            and not ctx["literal"]
+        )
+        balanced = check_fields and rt.settings.strategy != "legacy" and body.retrieval == "auto"
+        checks = ()
+        if check_fields:
+            missing = constraints.missing_fields(ctx, result)
+            if missing:
+                checks = constraints.requirements(ctx, missing=missing)
+                if balanced and not checks:
+                    meta["reason"] = "insufficient_support"
+                    return
+            elif balanced:
+                requirements = constraints.requirements(ctx)
+                if len(requirements) > 1:
+                    checks = requirements
+        # For a single page with explicit measurement predicates we can
+        # nominate rows directly. Title similarity cannot prove a reading.
+        direct = balanced and bool(checks) and len(scoped) == 1
         similarities = {}
-        if rt.settings.embedding:
+        if rt.settings.embedding and not direct:
             lookup = vectors.lookup(rt.root, nodes)
             if not lookup:
                 raise Unavailable("warming")
@@ -443,7 +479,6 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
             vector = rt.encode([rest], deadline=deadline, before_send=check_source)
             similarities = vectors.similarity(rt.root, nodes, vector, lookup=lookup)
             meta["embedding"] = True
-        products = result["resolved_filters"].get("products")
         if products:
             choices = []
             for name in products:
@@ -462,28 +497,33 @@ def apply(store, db, user, idx, body, mode, result, ctx, snapshot):
                     return
                 choices.extend(group_choices[: MAX_CANDIDATES // len(products)])
         else:
-            checks = ()
-            if (
-                mode == "search"
-                and rt.settings.judge
-                and ctx["scoped"]
-                and not ctx["literal"]
-                and (missing := constraints.missing_fields(ctx, result))
-            ):
-                checks = constraints.requirements(ctx, missing=missing)
             choices = ranking.pool(
-                idx, scoped, rest, required, result["results"], nodes, similarities, checks=checks
+                idx,
+                scoped,
+                rest,
+                required,
+                result["results"],
+                nodes,
+                similarities,
+                checks=checks,
+                balanced=balanced,
             )
+            if (
+                balanced
+                and checks
+                and result["outcome"] == "insufficient_evidence"
+                and any(not any(check(c.row) for c in choices) for check in checks)
+            ):
+                meta.update(reason="insufficient_support", candidates=len(choices))
+                if meta["embedding"]:
+                    meta["route"] = "hybrid"
+                return
         meta["candidates"] = len(choices)
         if not choices:
             meta["reason"] = "no_candidates"
             return
         if not rt.settings.judge:
-            by_id = {ranking.point(c.row): c for c in choices}
-            for row in result["results"]:
-                if (item := _annotation(row, by_id)) is not None:
-                    item.annotate(row)
-            meta.update(route="hybrid", reason="titles_only")
+            _unjudged(result, body, ctx, choices)
             return
         for sid in {ranking.point(c.row)[0] for c in choices}:
             verified_bytes(store, db, scoped[sid])

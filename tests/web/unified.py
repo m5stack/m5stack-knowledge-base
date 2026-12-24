@@ -183,7 +183,36 @@ def journey(browser, width, shots, limited=False):
     capture("home")
     expect(form.locator(".filter-drawer")).to_be_hidden()
     examples = page.locator(".suggestions button")
-    expect(examples).to_have_count(1 if limited else 5)
+    expect(examples).to_have_count(1 if limited else 6)
+    connection = "CoreS3 如何连接电脑？"
+    usage = examples.filter(has_text=connection)
+    expect(usage).to_have_count(0 if limited else 1)
+    if not limited:
+        # Ask across authorized sources. The example must preserve the reader's
+        # retrieval choice, including local-only, and never force a model call.
+        expect(form.get_by_role("radio", name="自动")).to_be_checked()
+        expect(form).to_contain_text("敏感问题请选择「仅本地」")
+        scope.select_option(INTERNAL)
+        route = {"route": "hybrid", "reason": "supported_passages", "embedding": True, "judge": True}
+        request = send(usage, {**answer(PRODUCT), "retrieval": route})
+        assert request == {"q": connection, "filters": {}, "include_history": False, "limit": 20}
+        expect(scope).to_have_value("")
+        expect(q).to_have_value(connection)
+        report = results.locator(".route-report")
+        for text in ("混合检索", "已计算查询向量", "已使用 JEV"):
+            expect(report).to_contain_text(text)
+        form.get_by_role("radio", name="仅本地").check()
+        expect(form).to_contain_text("不向外部模型发送")
+        local_route = {"route": "local", "reason": "requested", "embedding": False, "judge": False}
+        assert send(usage, {**answer(PRODUCT), "retrieval": local_route}) == {
+            **request,
+            "retrieval": "local",
+        }
+        expect(report).to_contain_text("本地检索")
+        expect(report).not_to_contain_text("已使用 JEV")
+        form.get_by_role("radio", name="语义").check()
+        expect(form).to_contain_text("条件不符时使用本地检索")
+        form.get_by_role("radio", name="自动").check()
     # A suggestion describes a complete query. Stale filters must not hide
     # the answer or redirect the example into a different collection.
     if not limited:
@@ -222,11 +251,23 @@ def journey(browser, width, shots, limited=False):
         button(form, "检索说明").press("Enter")
         detail = page.get_by_role("dialog")
         expect(detail).to_contain_text("仅当问题可公开且允许发给外部模型")
-        expect(detail).to_contain_text("自动模式不会执行这一步")
+        expect(detail).to_contain_text("向量索引只嵌入标题")
+        expect(detail).to_contain_text("JEV 从公开的英文声明中筛选候选方法")
+        expect(detail).to_contain_text("部分读取或扫描问题在自动模式下也可能")
+        expect(detail).to_contain_text("本地证据不足")
+        assert detail.evaluate("panel => panel.scrollWidth <= panel.clientWidth")
+        capture("retrieval-help")
         page.keyboard.press("Escape")
         expect(detail).to_have_count(0)
         assert len(mock.sent) == count
         expect(form.get_by_role("radio", name="自动")).to_be_checked()
+        candidate = {"route": "hybrid", "reason": "method_candidate", "embedding": False, "judge": True}
+        reply = answer({**TOPIC, "review_required": True})
+        request = ask(operation, {**reply, "retrieval": candidate})
+        assert "retrieval" not in request
+        for text in ("候选方法", "未采用向量", "已使用 JEV"):
+            expect(report).to_contain_text(text)
+        expect(results.locator(".review-required")).to_be_visible()
         ask("UIFlow2-coder", gap)
         expect(results).not_to_contain_text(hint)
         scope.select_option(INTERNAL)
@@ -277,7 +318,7 @@ def journey(browser, width, shots, limited=False):
         return
 
     expect(scope.locator("option[value=schematics]")).to_contain_text("仅文件")
-    expect(page.locator(".suggestions button")).to_have_count(5)
+    expect(page.locator(".suggestions button")).to_have_count(6)
     ask("UIFlow2 Probe.readInt", answer(TOPIC))
     group = results.get_by_role("region", name="同主题示例")
     expect(group.get_by_role("button")).to_have_count(2)

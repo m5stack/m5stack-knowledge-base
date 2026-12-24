@@ -47,6 +47,20 @@ uv run --frozen python -m benchmarks.measure_retrieval --live --suite v2 --retri
 
 退出码 0 表示全题通过，1 表示至少一题未通过，2 表示执行或配置异常。其余题组可替换为 `semantic`、`field`、`reserve`、`transfer-a`、`transfer-b` 或 `acceptance` 并去掉 `--read-back`。对 v2、迁移 B 和验收组只读汇总，保持冻结题目和原评分器独立。
 
+### 六种产品检索策略的隔离对照
+
+将 `KB_HOME` 保持为原模型运行目录，沿用已获准的产品模型配置和预算。`ISOLATED_HOME` 指向另一个已完成索引的冻结库，限 661 页公开产品文档。`BUNDLE` 是同版产品快照。入口逐件核对原件、修订和标题缓存，缺少向量时中止。仅复用标题向量，禁止正文向量化。模型请求会消耗共享配额，审计写入隔离库。
+
+```sh
+uv run --frozen python -m benchmarks.run_isolated --live \
+  --isolated-home "$ISOLATED_HOME" --bundle "$BUNDLE" \
+  --state-dir "$STATE" --run-id "$RUN_ID"
+```
+
+同一进程内依次运行 `local`、`legacy`、`lexical_jev`、`hybrid_jev`、`vector`、`hybrid`，最后两组关闭 JEV，分别按标题余弦和融合排名返回待复核原文。每组并发两题，HTTP 先发，MCP 后发，共用内存缓存。p95 只计进程内检索，排除证据回读。七组 295 题和成对证据 28 题分别统计。
+
+每次独立实验使用新的私有状态目录和运行标识。相同命令可续跑，追加 `--retry` 只重试请求或回读出错、降级及协议不一致的题。各策略保留 SQLite 断点、首轮 `*.first.json` 和最新 `*.latest.json`。退出码含义同上。
+
 ### 同一产品的两项证据
 
 [独立中英文题集](evidence-pairs.json)锁定了 17 个系列、28 个不同的产品、48 行核对目标。先将 661 页产品快照目录设为 `BUNDLE`，离线核对快照、题目摘要、SKU、原行及答案。线上分别比较两个工具和两种检索方式，不查看单题结果调参。

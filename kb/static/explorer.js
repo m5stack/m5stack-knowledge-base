@@ -44,7 +44,10 @@ function suggestions(form) {
   const collections = person.search_collections;
   if (collections.includes('internal-docs')) examples.push(['book', '内部文档', '如何申请 API Key？', 'internal-docs']);
   if (collections.includes(HANDBOOK)) examples.push(['book', '嵌软规范', '按键测试规范', HANDBOOK]);
-  if (collections.includes('products-docs')) examples.push(['chip', '产品规格', 'CoreS3 的 Flash 有多大？', 'products-docs']);
+  if (collections.includes('products-docs')) {
+    examples.push(['chip', '产品规格', 'CoreS3 的 Flash 有多大？', 'products-docs']);
+    examples.push(['book', '使用方法', 'CoreS3 如何连接电脑？']);
+  }
   if (collections.includes('docs-center')) examples.push(['code', '产品教程', '如何用 M5Burner 烧录固件？', 'docs-center']);
   if (canReadFile('schematics')) examples.push(['file', '查找文件', '找一下 CoreS3 的原理图', 'schematics']);
   else if (canReadFile('products-docs')) examples.push(['file', '查找文件', '下载 CoreS3 产品文档', 'products-docs']);

@@ -135,9 +135,15 @@ def test_count_evidence_alone_cannot_be_an_electrical_reading(product):
     ):
         local = ask(question, "local")
         result = ask(question)
-        assert result["retrieval"]["support"] == 0.99
+        assert not result["retrieval"]["judge"] and not result["retrieval"]["embedding"]
         assert result["outcome"] == "insufficient_evidence" and result["coverage"] == local["coverage"]
         assert locations(result) == [("fact", 7)]
+        explicit = ask(question, "semantic")
+        assert explicit["retrieval"]["support"] == 0.99
+        assert (
+            explicit["outcome"] == "insufficient_evidence" and explicit["coverage"] == local["coverage"]
+        )
+        assert locations(explicit) == [("fact", 7)]
 
 
 def test_current_is_bound_to_the_requested_operating_point_despite_a_count_elsewhere(product):
@@ -206,6 +212,7 @@ def test_each_missing_field_has_a_chance_within_the_existing_candidate_budget(pr
         vote=lambda text: positive or "PSRAM 4 MB" not in text,
     )
     answer = ask("Flash and PSRAM capacity?")
+    assert not answer["retrieval"]["embedding"]
     assert len(sent) == 1 and len(sent[0]) <= models.MAX_CANDIDATES
     assert any("PSRAM 4 MB" in value for value in sent[0])
     if positive:
@@ -220,6 +227,9 @@ def test_private_or_low_confidence_evidence_cannot_be_counted(product):
         SPEC + "| Flash | 8 MB |\n| 高速缓存 | PSRAM 4 MB，https://example.invalid/test |\n",
     )
     answer = ask("Flash and PSRAM capacity?")
+    assert not sent and not answer["retrieval"]["embedding"]
+    assert answer["outcome"] == "insufficient_evidence" and locations(answer) == [("fact", 7)]
+    answer = ask("Flash and PSRAM capacity?", "semantic")
     assert sent and all("example.invalid" not in row for row in sent[0])
     assert answer["outcome"] == "insufficient_evidence" and locations(answer) == [("fact", 7)]
 

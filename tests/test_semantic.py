@@ -389,3 +389,39 @@ def test_same_line_chunks_reach_judge_independently(live, store, key):
         row = ask(client, "Kale cobalt", retrieval="local", context_chars=n)["results"][0]
         assert "cobalt" in row["context"]["text"]
         assert row["context"]["citation"]["line_start"] == 5
+
+
+def test_explicit_strategy_and_rollback(monkeypatch):
+    monkeypatch.setenv("KB_MODEL_COLLECTIONS", PRODUCTS)
+    monkeypatch.delenv("KB_RETRIEVAL_STRATEGY", raising=False)
+    assert models.Settings.from_env().strategy == "hybrid_jev"
+    monkeypatch.setenv("KB_RETRIEVAL_STRATEGY", "legacy")
+    assert models.Settings.from_env().strategy == "legacy"
+    monkeypatch.setenv("KB_RETRIEVAL_STRATEGY", "vector")
+    with pytest.raises(ValueError, match="retrieval strategy"):
+        models.Settings.from_env()
+
+
+def test_local_measurement_checks_avoid_both_calls_and_keep_partial_facts(live):
+    client, probe, rt = live
+    question = "Board Seven 工作电流与待机电流分别是多少？"
+    local = ask(client, question, retrieval="local")
+    auto = ask(client, question)
+    assert auto["outcome"] == local["outcome"] == "insufficient_evidence"
+    assert auto["results"] == local["results"] and auto["coverage"] == local["coverage"]
+    assert not probe.requests
+    rt.settings = replace(rt.settings, strategy="legacy")
+    old = ask(client, question)
+    assert old["outcome"] == auto["outcome"] and old["coverage"] == auto["coverage"]
+    assert old["retrieval"]["embedding"] and old["retrieval"]["judge"]
+
+
+def test_distinct_clauses_nominate_individual_originals():
+    from kb.ranking import Candidate, _representatives
+
+    first = Candidate({"snippet": "连接电脑"})
+    second = Candidate({"snippet": "查看日志"})
+    ranked = [first, Candidate({"snippet": "连接电脑的步骤"}), second]
+    assert list(_representatives("如何连接电脑以及查看日志？", ranked)) == [first, second]
+    assert not list(_representatives("如何连接电脑？", ranked))
+    assert not list(_representatives("连接电脑和它", ranked))

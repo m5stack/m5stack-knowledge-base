@@ -214,9 +214,51 @@ def printed_modes(idx, scope):
     return {fold(row[0].strip().removeprefix("|").partition("|")[0]) for row in rows}
 
 
-def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=()):
+_JOIN = re.compile(
+    r"以及|还有|分别|[和与及、，；;？?]|(?<!\d),(?!\d)|\band\b", re.IGNORECASE | re.ASCII
+)
+_WORD = re.compile(r"[\u3400-\u9fff]|[a-z]+|\d+(?:\.\d+)?%?")
+
+
+def _representatives(rest, ranked):
+    """Reserve space for a second clause without a second embedding request."""
+    parts = _JOIN.split(fold(rest))
+    if not 2 <= len(parts) <= 6:
+        return
+    clauses = []
+    for part in parts:
+        words = set(_WORD.findall(knowledge._terms(part)))
+        words.difference_update("的了和有是各与及在后要请多少几能我你吗呢给个")
+        words.difference_update({"and", "are", "many", "much", "for", "in", "at"})
+        if len(words) >= 2 or any(len(w) >= 3 and w.isalpha() for w in words):
+            clauses.append(words)
+    if not 2 <= len(clauses) <= 3:
+        return
+    tokens = [set(_WORD.findall(fold(c.row["snippet"] + " " + c.field))) for c in ranked]
+    for words in clauses:
+        scores = [len(words & row) for row in tokens]
+        best = max(scores, default=0)
+        if best and best * 2 >= len(words):
+            yield ranked[scores.index(best)]
+
+
+def pool(
+    idx,
+    scope,
+    rest,
+    required,
+    results,
+    nodes,
+    similarities,
+    *,
+    checks=(),
+    balanced=False,
+    title_only=False,
+):
     terms = knowledge._terms(rest)
-    fts, _ = knowledge._passages(idx, scope, terms, MAX_HITS, required=required)
+    fts = []
+    if not title_only:
+        fts, _ = knowledge._passages(idx, scope, terms, MAX_HITS, required=required)
     hits = {point(row): row for row in fts}
     chosen = _selected_pages(scope, nodes, similarities, hits)
     raw = _raw_candidates(idx, scope, chosen, hits)
@@ -269,7 +311,8 @@ def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=())
             else:
                 yield point(row)
 
-    rank("local", local_points())
+    if not title_only:
+        rank("local", local_points())
     by_title = sorted(
         (k for k, c in options.items() if c.cosine is not None),
         key=lambda k: (
@@ -280,6 +323,8 @@ def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=())
         ),
     )
     rank("title", by_title)
+    if title_only:
+        return [options[k] for k in by_title[:MAX_CANDIDATES]]
     # Explicit matches on distinct query characters are useful when a short
     # CJK expression is split at a different bigram boundary than the table.
     query = set(re.findall(r"[\u3400-\u9fff]|[a-z]+|\d+(?:\.\d+)?%?", fold(terms)))
@@ -296,6 +341,12 @@ def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=())
         sorted((k for k in options if overlap_scores[k]), key=lambda k: (-overlap_scores[k], k)),
     )
     ranked = sorted((c for c in options.values() if c.ranks), key=lambda c: (-c.rrf, point(c.row)))
+    # A quantified row may use a different language from the query. On
+    # a bounded page the hard predicate can still nominate it for review.
+    if balanced and checks and not similarities:
+        ranked.extend(
+            c for c in options.values() if not c.ranks and any(test(c.row) for test in checks)
+        )
     # Keep room for close title-only hits and non-table explanations.
     selected = []
 
@@ -309,6 +360,9 @@ def pool(idx, scope, rest, required, results, nodes, similarities, *, checks=())
     if len(ranked) > MAX_CANDIDATES:
         for check in checks:
             add(next((c for c in ranked if check(c.row)), None))
+        if balanced:
+            for row in _representatives(rest, ranked):
+                add(row)
     for c in ranked[:6]:
         add(c)
     for k in by_title[:3]:

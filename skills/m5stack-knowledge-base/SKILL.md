@@ -68,7 +68,7 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 - UIFlow2 先用 `{"q":"UIFlow2 IMU.getAccel","collections":["uiflow2-docs"]}` 查方法和上下文。首条结果若有 `topic_examples`，可用 `items[].asset_id` 和 `sha256` 核对示例。`topic_only` 只说明同一主题引用过，须读代码确认开发板和方法。要指定 Python 示例或积木工程，按完整名称查，例如 `{"q":"下载 UIFlow2 示例 gps_core2_example.m5f2 原件"}`。区分 `.py` 和 `.m5f2`，重名时补全路径。查到示例不代表已验证设备运行。
 - 不知道方法名时，写出 UIFlow2、类或组件以及操作，例如 `{"q":"UIFlow2 M5Label 怎么改文字","collections":["uiflow2-docs"]}`。遇到 `citation.method_notices`，先说明存在译文或声明疑点。若有 `english`，用它的 `doc_id`、`asset_id`、`revision` 和 `line_start` 作为 `line` 回读英文，再核对参数、范围及返回值。没有另一种语言的依据时不要替用户补全。
 - 查参数范围用“UIFlow2 类名.方法名 的 参数名 取值范围是多少？”，省略括号和调用示例。遇到 `ambiguous` 时，按 `clarification` 确认用途，用完整的类名.方法名替换原问题中的类名，保留参数名和适用条件。示例值和默认值不能证明范围。
-- 未命中先核对类名大小写和读写方向，保留硬件、版本等约束。仅当问题可公开且用户明确允许外部模型时，才可另用 `retrieval="semantic"` 查询 UIFlow2、一个完整类名和操作。禁止自动重试。若 `retrieval.reason=method_candidate`，按 `citation` 单独回读英文声明。缺少正文权限或证据时保留待核对。
+- `auto` 在本地缺证时，可能将写明 UIFlow2 和单个类名的公开读取或扫描问题及候选声明交给 JEV。禁止外发时选 `local`。未命中先核对类名大小写和读写方向，保留硬件、版本等约束。仅当问题可公开且用户明确允许外部模型时，才可另用 `retrieval="semantic"` 查询 UIFlow2、一个完整类名和操作。禁止自动重试。若 `retrieval.reason=method_candidate`，按 `citation` 单独回读英文声明。缺少正文权限或证据时保留待核对。
 - `source_reference` 标记附件被哪种语言的产品页引用。`timing_diagram` 是时序图，`packaging_reference` 仅供查看包装外观，勿据此断言随附物品。
 - 结构件按完整文件名选取。多部件先用 `selection="list"`。`shared_design_bytes=true` 表示另一条设计记录的内容相同，须独立核对该 SKU 的来源、修订和许可，不能推断零件通用。
 - 产品相册可查 `{"q":"列出 CM4Stack 产品相册中的原图","selection":"list"}`。按 SKU 区分单一型号和联合页面，勿从图片推断硬件兼容。协议正文可限定 `product-protocols`，寄存器、地址与生效条件一起读。

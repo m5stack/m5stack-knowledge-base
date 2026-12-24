@@ -66,12 +66,16 @@ def test_high_votes_for_one_fact_cannot_complete_a_partial_answer(page, mode):
     ):
         local = paired(client, question, "local")
         result = paired(client, question, mode)
-        assert result["retrieval"]["support"] == 0.99
+        if mode == "semantic":
+            assert result["retrieval"]["support"] == 0.99
+            assert result["results"][0]["scores"]["jev"] == 0.98
+        else:
+            assert result["retrieval"]["reason"] == "insufficient_support"
+            assert not result["retrieval"]["judge"] and not result["retrieval"]["embedding"]
         assert result["outcome"] == local["outcome"] == "insufficient_evidence"
         assert result["coverage"] == local["coverage"]
         assert result["coverage"]["missing_attributes"] == {NAME: [missing]}
         assert result["results"] and facts(result["results"]) == facts(local["results"])
-        assert result["results"][0]["scores"]["jev"] == 0.98
 
 
 def test_distinct_fields_precede_duplicates_without_losing_evidence(page):
@@ -127,10 +131,15 @@ def test_current_states_can_share_a_noun_or_voltage_but_not_borrow_a_unit(page):
 )
 def test_one_measurement_cannot_prove_two_states(page, markdown):
     client = page(markdown)
-    answer = paired(client, "工作和待机电流分别是多少？")
-    assert answer["retrieval"]["support"] == 0.99
-    assert answer["outcome"] == "insufficient_evidence"
-    assert "current" in answer["coverage"]["missing_attributes"][NAME]
+    for mode in ("auto", "semantic"):
+        answer = paired(client, "工作和待机电流分别是多少？", mode)
+        if mode == "semantic":
+            assert answer["retrieval"]["support"] == 0.99
+        else:
+            assert not answer["retrieval"]["judge"] and not answer["retrieval"]["embedding"]
+            assert answer["retrieval"]["reason"] == "insufficient_support"
+        assert answer["outcome"] == "insufficient_evidence"
+        assert "current" in answer["coverage"]["missing_attributes"][NAME]
 
 
 def test_a_new_passage_cannot_replace_a_typed_reading(page):
