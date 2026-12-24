@@ -337,7 +337,7 @@ def management(page, origin, models):
     preset.select_option("custom")
     expect(dialog.get_by_label("授权集合")).to_have_value(DOCS)
     for label in ("取原件", "检索", "读正文"):
-        expect(dialog.get_by_label(label)).to_be_checked()
+        expect(dialog.get_by_label(label, exact=True)).to_be_checked()
     expect(dialog.get_by_label("写入", exact=True)).to_be_disabled()
     expect(dialog.locator('[name="admin.write"]')).not_to_be_checked()
     expect(button(dialog, "创建密钥")).to_be_enabled()
