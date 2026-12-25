@@ -271,7 +271,10 @@ def test_real_sdk_https_and_stdio_parity(live):
             httpx.AsyncClient(
                 verify=ssl.create_default_context(cafile=live.ca),
                 trust_env=False,
-                headers={"Authorization": "Bearer " + live.keys["reader"]["token"]},
+                headers={
+                    "Authorization": "Bearer " + live.keys["reader"]["token"],
+                    "X-M5KB-Response": "compact",
+                },
             ) as http,
             streamable_http_client(live.url + "/mcp", http_client=http) as (rx, tx, _),
             ClientSession(rx, tx) as direct,

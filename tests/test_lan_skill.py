@@ -99,7 +99,7 @@ def unpublish(lan):
 
 def test_read_field_allowlist_covers_the_published_schemas():
     bridge = runpy.run_path(str(SKILL / "scripts" / "mcp_client.py"))
-    names = set(catalog._FIELDS) | {"from", "to"}
+    names = set(catalog._FIELDS) | {"from", "to", "detail"}
     names.update(Criteria.model_fields)
     for name in READER:
         names.update(mcp.TOOLS[name][1].model_fields)
@@ -287,7 +287,9 @@ def test_guest_real_sdk_https_and_profile_stdio_parity(lan):
         )
         async with (
             httpx.AsyncClient(
-                verify=ssl.create_default_context(cafile=lan.ca), trust_env=False
+                verify=ssl.create_default_context(cafile=lan.ca),
+                trust_env=False,
+                headers={"X-M5KB-Response": "compact"},
             ) as http,
             streamable_http_client(lan.url + "/mcp", http_client=http) as (rx, tx, _),
             ClientSession(rx, tx) as direct,

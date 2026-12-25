@@ -6,6 +6,8 @@
 
 **先接一个工具就能查资料。** 有检索和文件权限时，调用 `search` 传 `{"q":"CoreS3 的 Flash 多大，再给我 K128 的原理图"}`。看 `results` 里的证据和 `files.results` 里的文件，分别核对 `outcome` 和 `files.outcome`。没有文件权限时，命中的正文不代表找到了原件。HTTP 应用可将同样的参数提交给 `POST /api/v1/search`。查内网文档见[查服务和教程](#从文档中心查服务和教程)。
 
+**节约 Agent 上下文。** 3.10.0 版 Skill 的 stdio 桥默认请求精简模式，直接连接 MCP 可设置请求头 `X-M5KB-Response: compact`。检索与文件列表默认返回 3 条，固定修订回读默认 1600 字。文件按原条件和页长传 `next_cursor` 为 `cursor`，正文传 `next_offset` 为 `offset`。内容检索出现 `has_more` 时可收窄条件或增大 `limit`。超出摘要预算会先省略靠后的上下文，保留引用并标记 `context_omitted`。若整组证据仍过大，`detail_required` 表示需要减少每页条数或查看完整响应，不能据此判断无结果。需要完整评分、引用摘要或默认长页时，加顶层 `"detail":"full"` 重查，文件续页仍须维持原页长。MCP 的文本与结构化返回承载相同 JSON，客户端只需选读一份。独立新版 `call`、网页和 HTTP API 的原默认格式不变。
+
 | 你使用的客户端 | 建议路径 |
 |---|---|
 | Codex 桌面或命令行，服务有自签名证书 | [安装 Skill 和本地桥接](#用-codex-和独立客户端) |

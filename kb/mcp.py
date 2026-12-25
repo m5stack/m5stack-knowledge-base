@@ -6,7 +6,7 @@ from fastapi import HTTPException, Request, Response
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, media, read_schedule
+from . import __version__, agent_view, media, read_schedule
 from .access import Collection, Model, Short
 from .center import CENTER, GUIDES, HANDBOOK, INTERNAL, LANGUAGES, overview
 from .db import canonical, digest
@@ -406,6 +406,9 @@ def register_mcp(app, store):
         if identifier is None:
             return fail(-32600, "Expected a request ID")
         user = req.state.identity
+        agent = req.headers.get("x-m5kb-response") == "compact" or (
+            req.headers.get("user-agent") == "m5kb-skill/2.2" and "x-m5kb-response" not in req.headers
+        )
         if method == "initialize":
             requested = params.get("protocolVersion")
             result = {
@@ -417,6 +420,8 @@ def register_mcp(app, store):
             result = {}
         elif method == "tools/list":
             result = {"tools": await run_in_threadpool(list_tools, store, user)}
+            if agent:
+                agent_view.advertise(result["tools"])
             # The v2.0 stdio guest bridge omits both params and User-Agent,
             # and rejects any extension to its fixed six-tool allowlist.
             # Keep discovery working until the caller upgrades. This only
@@ -437,6 +442,15 @@ def register_mcp(app, store):
             req.state.audit["query_hash"] = digest(canonical(args))
             error = False
             try:
+                brief = False
+                if name in agent_view.SUPPORTED:
+                    args = args.copy()
+                    detail = args.pop("detail", "compact" if agent else "full")
+                    if detail not in ("compact", "full"):
+                        raise HTTPException(400, "Expected compact or full detail")
+                    brief = detail == "compact"
+                    if brief:
+                        args = agent_view.first_page(name, args)
                 data = await read_schedule.dispatch(
                     req,
                     store,
@@ -446,6 +460,8 @@ def register_mcp(app, store):
                     req,
                     scheduled=name in {"search", "facts", "find_files", "list_files"},
                 )
+                if brief:
+                    data = agent_view.compact(name, data)
             except (ValueError, HTTPException) as exc:
                 status = exc.status_code if isinstance(exc, HTTPException) else 400
                 data = {

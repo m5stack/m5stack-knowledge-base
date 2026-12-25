@@ -15,6 +15,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 
 ## 首先用 search
 
+新版 stdio 默认精简返回，每页 3 条，固定修订每次回读 1600 字。遇到 `has_more` 按需加大 `limit`，文件用 `next_cursor` 保持页长翻页，正文用 `next_offset`。遇到 `context_omitted` 按引用回读。需要评分、摘要校验或完整字段，或出现 `detail_required`，传顶层 `detail="full"`。看到省略提示不可当作无结果或推断遗漏的证据。
+
 按本次身份的授权选择参数。检索用 `q`，仅有文件权限时用 `mode="files"` 和 `q`，仅有正文权限时用已有引用单独传 `read`。回读不能附带原来的问题、集合或 `retrieval`。
 
 同时查正文和文件可用 `{"q":"CoreS3 的 Flash 有多大，再给我 K128 的原理图"}`。看 `results` 和 `files.results`，分别检查 `outcome` 与 `files.outcome`。只找文件时 `results` 为空。响应缺少 `files` 时不可声称已找到或排除了原件。明确指定两种范围时可用 `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}`。

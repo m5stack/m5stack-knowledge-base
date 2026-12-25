@@ -41,6 +41,7 @@ READ_FIELDS = frozenset(
         "commit",
         "context_chars",
         "cursor",
+        "detail",
         "doc_date",
         "doc_id",
         "evidence_collections",
@@ -219,6 +220,7 @@ class Client:
             require(re.fullmatch(r"kb_[a-zA-Z0-9_-]+", token), "invalid_credential")
             self.auth = "Bearer " + token
         self.version = None
+        self.compact = False
 
     @contextmanager
     def request(self, path, body=None):
@@ -227,7 +229,9 @@ class Client:
             conn = http.client.HTTPSConnection(self.host, self.port, timeout=45, context=self.context)
         else:
             conn = http.client.HTTPConnection(self.host, self.port, timeout=45)
-        headers = {"Accept-Encoding": "identity", "User-Agent": "m5kb-skill/2.2"}
+        headers = {"Accept-Encoding": "identity", "User-Agent": "m5kb-skill/2.3"}
+        if self.compact:
+            headers["X-M5KB-Response"] = "compact"
         if self.auth:
             headers["Authorization"] = self.auth
         if body is not None:
@@ -483,6 +487,7 @@ def main():
                 "search_only",
             )
         if args.command == "stdio":
+            client.compact = True
             stdio(client)
             return 0
         if client.guest and args.command == "call":
