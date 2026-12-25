@@ -3,6 +3,7 @@ import { afterDialogClose, api, button, bytes, collectionName, dateTime, dialog,
 import { issue, issueKey, showToken } from './key-form.js';
 import { parseStates } from './original.js';
 import { retrievalOverview } from './retrieval.js';
+import { insights } from './insights.js';
 
 const sections = {
   status: '运行概况', keys: '访问密钥', retrieval: '检索与模型', collections: '集合', jobs: '任务',
@@ -109,8 +110,12 @@ function overview(data) {
     集合: data.collections, 当前文档: data.documents, 历史与当前修订: data.assets, 未解决的原件异常: data.incidents,
   })) cover.append(el('div', '', el('dt', 'sub', name), el('dd', '', count)));
   const statuses = Object.entries(data.parse_status || {}).map(([s, n]) => [state(s), n]);
-  return el('div', 'pad', cover, info([['目录代次', data.catalog_generation], ['索引代次', data.index_generation], ['累计任务', data.jobs]]),
-    el('h3', '', '当前正文解析状态'), statuses.length ? info(statuses) : el('p', 'sub', '暂无解析记录。'));
+  return el('div', 'pad library-status', el('h2', '', '知识库状态'), cover,
+    el('div', 'status-details',
+      el('section', '', el('h3', '', '目录与任务'),
+        info([['目录代次', data.catalog_generation], ['索引代次', data.index_generation], ['累计任务', data.jobs]])),
+      el('section', '', el('h3', '', '当前正文解析状态'),
+        statuses.length ? info(statuses) : el('p', 'sub', '暂无解析记录。'))));
 }
 
 function listing(section, records, done, previous) {
@@ -129,7 +134,7 @@ function listing(section, records, done, previous) {
     job_id: '任务标识', collection: '集合', doc_id: '文档标识', revision: '修订', status: '状态', parse_status: '正文',
     error: '异常', updated_at: '更新时间', scopes: '权限', created_at: '创建时间', expires_at: '失效时间',
     revoked_at: '撤销时间', timestamp: '时间', actor: '操作身份', action: '操作', result: '状态码', asset_id: '原件标识',
-    size_bytes: '大小', query_hash: '查询摘要', requests: '请求数', bytes: '传输量',
+    size_bytes: '大小', query_hash: '查询摘要', requests: '请求数', bytes: '登记大小',
   };
   function format(key, value) {
     if (value == null) return '—';
@@ -204,6 +209,7 @@ export function management() {
   }, 'outline', 'refresh');
   const toolbar = el('div', 'subnav', readable && section, readable && refresh);
   const message = status();
+  const activity = el('div');
   const body = el('div', 'admin-records');
   const next = button('下一页', () => requestPage(offset + 30));
   const prev = button('上一页', () => requestPage(offset - 30));
@@ -219,10 +225,10 @@ export function management() {
     : !writable ? '当前身份仅可查看管理信息。创建、轮换或撤销密钥需要系统管理权限。'
     : '可为同事和 Agent 创建独立密钥。管理权限与资料访问权限分别配置。';
   const root = el('section', 'management', heading('系统管理', explanation, readable && keys, writable && create),
-    el('div', 'panel', toolbar, message, body, pager));
+    el('div', 'panel', toolbar, message, activity, body, pager));
   let offset = 0;
   const before = new Map();
-  let inFlight;
+  let inFlight, report;
   if (writable) {
     toolbar.append(button('新建集合', () => addCollection(done)), button('重建索引', () => reindex(done)));
   }
@@ -247,6 +253,9 @@ export function management() {
     timezone.hidden = section.value === 'retrieval';
     offset = 0;
     before.clear();
+    report?.cancel();
+    report = null;
+    activity.replaceChildren();
     body.replaceChildren();
     pager.hidden = true;
     load(0, success);
@@ -265,6 +274,13 @@ export function management() {
     notify(message, '正在读取…');
     body.setAttribute('aria-busy', 'true');
     for (const btn of [prev, next, refresh]) setBusy(btn, true);
+    if (key === 'status') {
+      if (!report) {
+        report = insights();
+        activity.append(report.root);
+      }
+      report.load();
+    }
     try {
       const data = await api('/admin/' + key + suffix, { signal });
       if (signal.aborted) return;
@@ -277,7 +293,10 @@ export function management() {
       offset = start;
       const result = key === 'retrieval' ? retrievalOverview(data)
         : key === 'status' ? overview(data) : listing(key, data.results.slice(0, 30), done, body.firstElementChild);
-      if (body.firstElementChild !== result) body.replaceChildren(result);
+      if (key === 'usage' && data.filtered === true) {
+        body.replaceChildren(el('p', 'pad sub', '累计用量已剔除测试流量，来源待确认的历史记录暂不计入。'
+          + '登记大小仅统计成功请求的原件和 Skill 包，不代表实际传输量。审计记录和失败记录保持原样。'), result);
+      } else if (body.firstElementChild !== result) body.replaceChildren(result);
       pager.hidden = summary || (!start && data.results.length <= 30);
       number.textContent = `第 ${start / 30 + 1} 页`;
       prev.disabled = !start;

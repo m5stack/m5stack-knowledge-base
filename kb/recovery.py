@@ -796,6 +796,14 @@ def reconcile(authority, db):
         db.execute("ATTACH DATABASE ? AS audit_origin", (uri,))
         cleanup.callback(db.execute, "DETACH DATABASE audit_origin")
         check(_live_stamp(authority.root.resolve()) == stamp, 409, "Authority changed during restore")
+        # Restore metrics and their review boundary from the same authority
+        # as audit IDs. Remove child rows before comparing audit change counts.
+        request_audit.ensure_metrics(db)
+        db.execute("DELETE FROM main.request_metrics")
+        db.execute("DELETE FROM main.settings WHERE k GLOB 'usage:*'")
+        db.execute(
+            "INSERT INTO main.settings SELECT k,v FROM audit_origin.settings WHERE k GLOB 'usage:*'"
+        )
         db.execute("CREATE TEMP TABLE stale_audit(id INTEGER PRIMARY KEY)")
         stale = db.execute("""INSERT INTO temp.stale_audit
                               SELECT id FROM (
@@ -820,6 +828,12 @@ def reconcile(authority, db):
             409,
             "Audit copy failed",
         )
+        if db.execute(
+            "SELECT 1 FROM audit_origin.sqlite_master WHERE type='table' AND name='request_metrics'"
+        ).fetchone():
+            db.execute(
+                "INSERT INTO main.request_metrics SELECT audit_id,detail FROM audit_origin.request_metrics"
+            )
         db.execute("DELETE FROM settings WHERE k GLOB 'request-audit:*'")
         db.executemany(
             "INSERT INTO settings(k,v) VALUES(?,?)",

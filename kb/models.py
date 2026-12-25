@@ -19,6 +19,7 @@ from pathlib import Path
 
 import httpx
 
+from . import traffic
 from .db import canonical
 from .read_schedule import before_model_wait
 from .titles import public_text
@@ -295,6 +296,7 @@ class Usage:
                 (round(elapsed * 1000), received, emitted, minute, operation),
             )
             self.release(db, minute, operation)
+        traffic.completed(operation, received, emitted)
 
     def today(self):
         day = datetime.now(UTC).date().isoformat()

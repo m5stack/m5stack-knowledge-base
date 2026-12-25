@@ -20,7 +20,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, lan, models, read_schedule, request_audit, review_policy, vectors
+from . import (
+    __version__,
+    insights,
+    lan,
+    models,
+    read_schedule,
+    request_audit,
+    review_policy,
+    traffic,
+    vectors,
+)
 from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
 from .db import Store, advance, busy, canonical, check, digest, setting, transaction
 
@@ -129,9 +139,11 @@ def create_app(store: Store | None = None):
     async def reject_value(request, exc):
         return JSONResponse({"detail": "Invalid input or filter"}, status_code=400)
 
+    sampled_day = None
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        nonlocal ready
+        nonlocal ready, sampled_day
         started = time.perf_counter()
         if not ready:
             try:
@@ -152,6 +164,7 @@ def create_app(store: Store | None = None):
         actor = "anonymous"
         peer = None
         request.state.audit = {}
+        usage = {}
         try:
             if protected:
                 origin = request.headers.get("origin")
@@ -210,7 +223,8 @@ def create_app(store: Store | None = None):
                     length = request.headers.get("content-length", "")
                     check(length.isdecimal() and len(length) < 16, 411, "Content-Length required")
                     check(int(length) <= cap, 413, "Request too large")
-            response = await call_next(request)
+            with traffic.measure() as usage:
+                response = await call_next(request)
         except sqlite3.OperationalError as exc:
             if not busy(exc):
                 raise
@@ -235,6 +249,15 @@ def create_app(store: Store | None = None):
             route = getattr(request.scope.get("route"), "path", "auth")
             action = getattr(request.state, "operation", request.method + " " + route)
             awaiting_audit = time.perf_counter()
+            traffic.finish(request.state.audit, actor, action, peer, awaiting_audit - started)
+            if usage and action in traffic.ACTIONS:
+                request.state.audit.setdefault("_detail", {})["meter"] = usage.copy()
+            sample_day = None
+            if actor != "anonymous" and sampled_day != (day := traffic.today()):
+                size = insights.database_bytes(store.root)
+                if size is not None:
+                    sample_day = day
+                    request.state.audit.setdefault("_detail", {})["storage_sample"] = [day, size]
             if not await request_audit.dispatch(
                 getattr(request.state, "audit_writer", None),
                 store,
@@ -261,6 +284,8 @@ def create_app(store: Store | None = None):
                     status_code=503,
                     headers={"X-KB-Error": code},
                 )
+            elif sample_day is not None:
+                sampled_day = sample_day
             if timings and actor != "anonymous" and response.status_code == 200:
                 response.headers["Server-Timing"] = (
                     f"app;dur={(awaiting_audit - started) * 1000:.3f}, "
@@ -349,6 +374,19 @@ def register_admin(app, store):
     def retrieval_status(req: Request):
         req.state.identity.require("admin.read")
         return vectors.status(store, store.models)
+
+    @app.get(base + "/insights")
+    def insights_status(req: Request, days: int = 7):
+        req.state.identity.require("admin.read")
+        return insights.report(store, days)
+
+    @app.get(base + "/usage")
+    def usage_status(req: Request, limit: int = 100, offset: int = 0, before_id: int | None = None):
+        req.state.identity.require("admin.read")
+        check(1 <= limit <= 500 and offset >= 0 and before_id is None, 400, "Invalid page")
+        with store.connect() as db:
+            db.execute("BEGIN")
+            return traffic.usage(db, limit, offset)
 
     @app.get(base + "/status")
     def status(req: Request):
@@ -487,8 +525,6 @@ def register_admin(app, store):
                    FROM api_keys ORDER BY created_at DESC""",
         "audit": "SELECT * FROM audit ORDER BY id DESC",
         "logs": """SELECT timestamp,action,result FROM audit WHERE result>=400 ORDER BY id DESC""",
-        "usage": """SELECT action, count(*) AS requests, sum(coalesce(size_bytes,0)) AS bytes
-                    FROM audit GROUP BY action ORDER BY requests DESC""",
         "collections": "SELECT * FROM collections ORDER BY id",
         "snapshots": "SELECT * FROM snapshots ORDER BY created_at DESC",
         "jobs": jobs + " ORDER BY j.updated_at DESC,j.rowid DESC",

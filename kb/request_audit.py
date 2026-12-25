@@ -208,8 +208,51 @@ def _writer(store, stack):
             delay = min(delay * 2, 0.05)
 
 
+def _event(actor, action, code, fields):
+    entry = audit_values(actor, action, code, **fields)
+    detail = fields.get("_detail")
+    return entry + (canonical(detail),) if detail else entry
+
+
+def ensure_metrics(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS request_metrics(
+        audit_id INTEGER PRIMARY KEY REFERENCES audit(id) ON DELETE CASCADE,
+        detail TEXT NOT NULL CHECK(json_valid(detail)))""")
+
+
+def _insert(db, event):
+    # Legacy pending records have eleven items. The optional last item is
+    # stored separately, never returned by the raw audit or failure listings.
+    result = db.execute(AUDIT_INSERT, event[:11])
+    if result.rowcount == 1 and len(event) == 12:
+        if not isinstance(event[11], str):
+            raise sqlite3.DatabaseError("Invalid pending metrics")
+        fields = json.loads(event[11])
+        if not isinstance(fields, dict):
+            raise sqlite3.DatabaseError("Invalid pending metrics")
+        sample = fields.pop("storage_sample", None)
+        if sample is not None:
+            if not (
+                isinstance(sample, list)
+                and len(sample) == 2
+                and isinstance(sample[0], str)
+                and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", sample[0])
+                and type(sample[1]) is int
+                and sample[1] >= 0
+            ):
+                raise sqlite3.DatabaseError("Invalid storage sample")
+            db.execute(
+                "INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)",
+                ("usage:size:" + sample[0], str(sample[1])),
+            )
+        if fields:
+            ensure_metrics(db)
+            db.execute("INSERT INTO request_metrics VALUES(?,?)", (result.lastrowid, canonical(fields)))
+    return result
+
+
 def record(store, actor, action, code, fields):
-    _commit(store, [audit_values(actor, action, code, **fields)])
+    _commit(store, [_event(actor, action, code, fields)])
 
 
 def _commit(store, events):
@@ -224,7 +267,7 @@ def _commit(store, events):
             stage = target + "_insert"
             for event in events:
                 if target == "manifest":
-                    result = db.execute(AUDIT_INSERT, event)
+                    result = _insert(db, event)
                 else:
                     result = db.execute("INSERT INTO pending(event) VALUES(?)", (canonical(event),))
                 if result.rowcount != 1:
@@ -350,7 +393,7 @@ class _Group:
             raise OSError("Request audit shut down")
         # Waiting requests retain their own event. Only one blocking put may
         # reach the executor, even if storage stalls and the queue stays full.
-        event = audit_values(actor, action, code, **fields)
+        event = _event(actor, action, code, fields)
         self.waiting += 1
         cancelled = None
         try:
@@ -394,7 +437,7 @@ class _Group:
             raise cancelled
 
     def submit(self, actor, action, code, fields):
-        return self._admit(audit_values(actor, action, code, **fields))
+        return self._admit(_event(actor, action, code, fields))
 
     def _admit(self, event):
         done = Future()
@@ -495,9 +538,9 @@ def _merge(db, key, rows):
     for number, body in rows:
         if number > last:
             event = json.loads(body)
-            if not isinstance(event, list) or len(event) != 11:
+            if not isinstance(event, list) or len(event) not in (11, 12):
                 raise sqlite3.DatabaseError("Invalid pending audit")
-            if db.execute(AUDIT_INSERT, event).rowcount != 1:
+            if _insert(db, event).rowcount != 1:
                 raise sqlite3.DatabaseError("Incomplete audit replay")
     db.execute("INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)", (key, str(rows[-1][0])))
 

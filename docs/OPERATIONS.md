@@ -325,6 +325,20 @@ uv run python -m benchmarks.check_footprints --live --client .venv/bin/kb
 
 `uv run python -m ops.prepare_firmware FW ARCHIVE` 校验 CoreS3 Arduino 显示例程的 Git LFS 指针、原始字节、构建清单、构建说明及许可文件。只读取本机已准备好的受控归档。用独立的 `KB_HOME`、`licenses` 和 `firmware` 集合运行 `kb import FW/plan.json`，以仅能读取这两个集合的临时身份复验 `check_originals.py` 两种协议。未确认整包分发范围前不要向普通读者开放。该文件只适用于固定构建的显示例程，不能标成出厂或 UIFlow2 镜像。
 
+## 运营统计与测试剔除
+
+集成验收优先使用隔离副本。必须经过线上入口的验收应记录对应的审计编号，在服务端配置好目标 `KB_HOME` 后，从当前版本源码目录运行以下命令。编号为示例，先根据验收记录逐一核实，禁止按共享身份整批剔除。
+
+```bash
+python -m ops.review_usage 123 124
+python -m ops.review_usage 123 124 --apply
+python -m ops.review_usage 123 124 --restore --apply
+```
+
+第一条只预览计数变化。第二条提交排除，第三条撤回这两个编号的排除。命令只接受试点边界之后的资料操作，重复执行不会重复扣减，一批内存在不合格记录时整批拒绝。该工具仅更新清单中的运营筛选配置，审计表不变。客户端无法用请求头跳过统计。
+
+统计记录与请求审计一同进入清单或待合并队列。3.10 可读旧队列。降级到旧版前先停止接收请求，用当前版排空待合并审计并核对队列为空，再切回旧运行环境。备份恢复沿用当前授权清单中的审计、统计与排除规则。
+
 ## 回放历史与性能
 
 ```sh

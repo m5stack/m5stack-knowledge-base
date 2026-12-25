@@ -4,7 +4,9 @@
 
 ## 一个检索接口
 
-HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，请求参数相同。先发 `q` 就可以。内网读者通过已开放的 HTTPS 地址直连，个人身份按[接入指南](AGENT-SETUP.md)配置。
+HTTP 调用 `POST /api/v1/search`，MCP 调用 `search`，两者共用查询参数。先发 `q` 就可以。内网读者通过已开放的 HTTPS 地址直连，个人身份按[接入指南](AGENT-SETUP.md)配置。
+
+Agent 的 stdio 接入默认先返回 3 项，长正文按 1,600 字符分段。MCP 可在工具参数顶层加 `"detail":"full"` 恢复完整结果和原始默认页长。普通 HTTP 查询无需此参数。翻页、回读及省略标记见[接入指南](AGENT-SETUP.md)。
 
 | 目标 | 请求示例 |
 |---|---|

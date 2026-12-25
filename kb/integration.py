@@ -19,7 +19,7 @@ MEMBERS = {
     "docs/AGENT-SETUP.md": "2d5807ea5560e7be4dd53b3ac552149131431d618b21a68343c7004f76422ccc",
     "skills/m5stack-knowledge-base/SKILL.md": "199463fb1503b38914c4334df0c6612db066ca77c81c12173c638ad6047d3331",
     "skills/m5stack-knowledge-base/agents/openai.yaml": "c243c7303505f6a72438c4b77f5f2722806fae8025a5b62c185d01d7b2016b08",
-    "skills/m5stack-knowledge-base/scripts/mcp_client.py": "0bb4b50ae9e231d0aedf782ea0f099e38b5fd8502c2b4b5b5c225af8848027dc",
+    "skills/m5stack-knowledge-base/scripts/mcp_client.py": "7dbc55db680f7498a45f6c9051cc98ef5d531119fc8498fda68667564a6155ee",
 }
 
 

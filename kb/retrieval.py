@@ -30,6 +30,7 @@ from . import (
     read_schedule,
     semantic,
     titles,
+    traffic,
     uiflow,
     uiflow_review,
     variants,
@@ -763,12 +764,16 @@ def register_retrieval(app, store):
         from .unified import lookup
 
         req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
-        return await read_schedule.dispatch(req, store, lookup, body)
+        return traffic.observe(
+            req, await read_schedule.dispatch(req, store, lookup, body), body.collections
+        )
 
     @router.post("/facts")
     async def query_facts(req: Request, body: ContentQuery):
         req.state.audit["query_hash"] = digest(canonical(body.model_dump()))
-        return await read_schedule.dispatch(req, store, search, body, "facts")
+        return traffic.observe(
+            req, await read_schedule.dispatch(req, store, search, body, "facts"), body.collections
+        )
 
     @router.get("/docs/{doc_id}/revisions/{revision}/text")
     def read_text(

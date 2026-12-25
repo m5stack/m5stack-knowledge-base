@@ -425,3 +425,13 @@ def test_distinct_clauses_nominate_individual_originals():
     assert list(_representatives("如何连接电脑以及查看日志？", ranked)) == [first, second]
     assert not list(_representatives("如何连接电脑？", ranked))
     assert not list(_representatives("连接电脑和它", ranked))
+
+
+def test_operating_usage_counts_provider_receipts_once_across_cached_searches(live, admin):
+    client, probe, _ = live
+    for _ in range(2):
+        assert ask(client)["retrieval"]["judge"]
+    assert len(probe.requests) == 2
+    report = client.get("/api/v1/admin/insights", headers=admin).raise_for_status().json()
+    assert report["meter"] == {"calls": 2, "input_tokens": 22, "output_tokens": 6}
+    assert report["retrieval"]["embedding"] == report["retrieval"]["judge"] == 2

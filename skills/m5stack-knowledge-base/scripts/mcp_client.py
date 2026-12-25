@@ -147,7 +147,7 @@ def hello_params(version):
     return {
         "protocolVersion": version,
         "capabilities": {},
-        "clientInfo": {"name": "m5kb-skill", "version": "2.2"},
+        "clientInfo": {"name": "m5kb-skill", "version": "2.3"},
     }
 
 

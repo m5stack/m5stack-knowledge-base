@@ -6,7 +6,7 @@ from fastapi import HTTPException, Request, Response
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, agent_view, media, read_schedule
+from . import __version__, agent_view, media, read_schedule, traffic
 from .access import Collection, Model, Short
 from .center import CENTER, GUIDES, HANDBOOK, INTERNAL, LANGUAGES, overview
 from .db import canonical, digest
@@ -460,6 +460,8 @@ def register_mcp(app, store):
                     req,
                     scheduled=name in {"search", "facts", "find_files", "list_files"},
                 )
+                if name in {"search", "facts", "find_files"}:
+                    traffic.observe(req, data, args.get("collections"))
                 if brief:
                     data = agent_view.compact(name, data)
             except (ValueError, HTTPException) as exc:

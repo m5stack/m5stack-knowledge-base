@@ -30,6 +30,7 @@ from . import (
     protocol_files,
     read_schedule,
     structure_requests,
+    traffic,
     uiflow_examples,
     uiflow_review,
 )
@@ -1153,7 +1154,9 @@ def register_files(app, store):
     @router.post("/files/search")
     async def search(req: Request, query: FileQuery):
         req.state.audit["query_hash"] = digest(canonical(query.model_dump()))
-        return await read_schedule.dispatch(req, store, find_files, query)
+        return traffic.observe(
+            req, await read_schedule.dispatch(req, store, find_files, query), query.collections
+        )
 
     @router.get("/files")
     async def browse(

@@ -26,6 +26,8 @@ def test_compact_matches_pins_and_allows_full(client, store, key):
     raw = rpc(client, reader, "search", args)
     view = rpc(client, agent, "search", args)
     assert rpc(client, agent, "search", {**args, "detail": "full"}) == raw
+    assert rpc(client, {**reader, "User-Agent": "m5kb-skill/2.2"}, "search", args) == view
+    assert rpc(client, {**reader, "User-Agent": "m5kb-skill/2.3"}, "search", args) == raw
     assert view["detail"] == "compact" and view["outcome"] == raw["outcome"]
     assert "scores" in raw["results"][0] and "scores" not in view["results"][0]
     assert rpc(client, reader, "search", {**args, "detail": "compact"}) == view
