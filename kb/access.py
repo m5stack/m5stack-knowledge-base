@@ -18,6 +18,8 @@ from .db import Store, audit, canonical, check, digest, now, transaction, uid
 Scope = Literal["search", "files.read", "text.read", "write", "admin.read", "admin.write"]
 Collection = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$")]
 Short = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")]
+# Old pilot manifests can be restored, but their generated answers are retired.
+RETIRED = "support-guides"
 READ = {
     "files.read": "files_collections",
     "search": "search_collections",
@@ -91,7 +93,7 @@ class Identity:
 
     def allowed(self, scope: str) -> set[str]:
         return (
-            set(getattr(self.policy, READ[scope])) - {pdf_text.COLLECTION}
+            set(getattr(self.policy, READ[scope])) - {pdf_text.COLLECTION, RETIRED}
             if scope in self.policy.scopes
             else set()
         )
@@ -113,10 +115,16 @@ class Identity:
 
     def can_write(self, collection, key, path):
         p = self.policy
-        return "write" in p.scopes and (
-            collection in p.write_collections
-            or any(g.collection == collection and g.doc_key == key for g in p.write_docs)
-            or any(g.collection == collection and path.startswith(g.prefix) for g in p.write_prefixes)
+        return (
+            collection != RETIRED
+            and "write" in p.scopes
+            and (
+                collection in p.write_collections
+                or any(g.collection == collection and g.doc_key == key for g in p.write_docs)
+                or any(
+                    g.collection == collection and path.startswith(g.prefix) for g in p.write_prefixes
+                )
+            )
         )
 
     def recheck(self, db):
@@ -137,7 +145,9 @@ class Identity:
 
 def issue(db, policy: Policy, *, actor: str) -> dict:
     collections = {r[0] for r in db.execute("SELECT id FROM collections")}
-    check(policy.collections() <= collections - {pdf_text.COLLECTION}, 400, "Unknown collection")
+    check(
+        policy.collections() <= collections - {pdf_text.COLLECTION, RETIRED}, 400, "Unknown collection"
+    )
     expiry = (
         policy.expires_at.astimezone(UTC).isoformat(timespec="milliseconds")
         if policy.expires_at

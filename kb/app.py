@@ -31,7 +31,7 @@ from . import (
     traffic,
     vectors,
 )
-from .access import Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
+from .access import RETIRED, Collection, Identity, Model, Policy, Short, identify, issue, login, revoke
 from .db import Store, advance, busy, canonical, check, digest, setting, transaction
 
 BASE = "/api/v1"
@@ -57,9 +57,13 @@ def profile(db, identity: Identity):
     groups = [
         dict(row)
         for row in db.execute("SELECT id,channel FROM collections ORDER BY id")
-        if row["id"] in allowed
+        if row["id"] != RETIRED and row["id"] in allowed
     ]
     result = dict(identity.policy.model_dump(mode="json"), id=identity.id, collections=groups)
+    for name in ("search_collections", "files_collections", "text_collections", "write_collections"):
+        result[name] = [c for c in result[name] if c != RETIRED]
+    for name in ("write_docs", "write_prefixes"):
+        result[name] = [g for g in result[name] if g["collection"] != RETIRED]
     if isinstance(identity, lan.Reader):
         result["guest"] = True
     return result
@@ -471,6 +475,7 @@ def register_admin(app, store):
     def add_collection(req: Request, body: NewCollection):
         user = req.state.identity
         user.require("admin.write")
+        check(body.id != RETIRED, 400, "Retired collection")
         check(body.channel in {"upload", "sync"}, 400, "Unknown channel")
         with store.connect() as db, transaction(db):
             user.recheck(db)
@@ -525,7 +530,7 @@ def register_admin(app, store):
                    FROM api_keys ORDER BY created_at DESC""",
         "audit": "SELECT * FROM audit ORDER BY id DESC",
         "logs": """SELECT timestamp,action,result FROM audit WHERE result>=400 ORDER BY id DESC""",
-        "collections": "SELECT * FROM collections ORDER BY id",
+        "collections": "SELECT * FROM collections WHERE id != ? ORDER BY id",
         "snapshots": "SELECT * FROM snapshots ORDER BY created_at DESC",
         "jobs": jobs + " ORDER BY j.updated_at DESC,j.rowid DESC",
     }
@@ -538,7 +543,7 @@ def register_admin(app, store):
         check(section in listings, 404, "Unknown resource")
         check(1 <= limit <= 500 and offset >= 0, 400, "Invalid page")
         query = listings[section]
-        params = (limit, offset)
+        params = (RETIRED, limit, offset) if section == "collections" else (limit, offset)
         if before_id is not None:
             check(
                 section == "audit" and offset == 0 and 0 < before_id < 2**63,

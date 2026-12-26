@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .access import Collection, Model, Short, relative
+from .access import RETIRED, Collection, Model, Short, relative
 from .db import advance, audit, canonical, check, digest, now, transaction, uid
 from .originals import blob_path, code_head, current, metadata, publish, stage, valid_blob
 
@@ -134,6 +134,7 @@ def _activate(db, source, previous, reports):
 
 
 def sync(store, source: Source, base: Path):
+    check(source.collection != RETIRED, 400, "Retired collection")
     root = base / (source.root or ".")
     code = source.collection.startswith("code:")
     releasing = code and source.current_release

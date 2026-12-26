@@ -1,6 +1,6 @@
 # 企业知识库试用指南
 
-> **v3.12.0 使用入口** · [访问与密钥管理](ACCESS-AND-FILES.md) · [检索说明](RETRIEVAL-V2.md) · [客户端使用](QUERY.md) · [领取文件](FETCH.md) · [MCP 与 Skill](AGENT-SETUP.md)
+> **v3.15.0 使用入口** · [访问与密钥管理](ACCESS-AND-FILES.md) · [检索说明](RETRIEVAL-V2.md) · [客户端使用](QUERY.md) · [领取文件](FETCH.md) · [MCP 与 Skill](AGENT-SETUP.md)
 >
 > 前半部分按当前实现介绍操作。文末的 [v1 试点记录](#v1-试点记录)保留历史资料版本、测试范围和限制，不能用来判断当前部署的收录量、模型状态或响应时间。
 

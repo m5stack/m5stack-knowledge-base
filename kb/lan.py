@@ -13,7 +13,7 @@ from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_add
 from urllib.parse import urlsplit
 
 from . import pdf_text
-from .access import Identity, Policy
+from .access import RETIRED, Identity, Policy
 from .db import canonical, check, digest
 
 _PRIVATE = tuple(ip_network(s) for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
@@ -70,7 +70,7 @@ class Access:
     def from_env(cls):
         networks = tuple(ip_network(cidr, strict=True) for cidr in _values("KB_LAN_NETWORKS"))
         hosts = frozenset(_authority(h) for h in _values("KB_LAN_HOSTS"))
-        collections = list(_values("KB_LAN_COLLECTIONS"))
+        collections = [c for c in _values("KB_LAN_COLLECTIONS") if c != RETIRED]
         if not any((networks, hosts, collections)):
             return None
         if not all((networks, hosts, collections)):
