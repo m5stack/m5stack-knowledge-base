@@ -214,6 +214,10 @@ def by_collection(store, db, allowed, *, indexed=False, browse=False):
                 if collection in heads:
                     asset["is_current"] = asset.get("commit") == heads[collection]
                 groups[collection].append(asset)
+            if "uiflow2-docs" in groups:
+                from .uiflow_navigation import mark_common_inputs
+
+                mark_common_inputs(db, groups["uiflow2-docs"])
             sections.update(groups)
         if browse:
             (name,) = allowed

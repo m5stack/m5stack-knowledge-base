@@ -1,11 +1,66 @@
 """Optional local navigation on the best current UIFlow2 API result."""
 
 import json
+import re
 
 from .originals import blob_path, lookup, valid_blob
 
 PREFIX = "uiflow:examples:"
 _COLLECTION = "uiflow2-docs"
+
+
+def mark_common_inputs(db, pages):
+    """An unchanged projection may retain its older commit after a full sync.
+
+    Use only the source receipt, never examples, to identify a shared RST.
+    Require the latest complete snapshot, two exact current asset IDs, one
+    locale each, and the same file and input digest. No citation is rewritten.
+    """
+    eligible = {}
+    for a in pages:
+        a.pop("_shared_rst", None)
+        if (
+            a.get("role") == "api_reference"
+            and a.get("locale") in {"zh_CN", "en"}
+            and a.get("revision") == a.get("current_revision")
+            and a.get("availability") == "available"
+            and (a.get("path_in_repo") or "").endswith(".rst")
+        ):
+            eligible[a["asset_id"]] = a
+    if not eligible:
+        return
+    groups = {}
+    for key, value, snapshot, commit in db.execute(
+        """SELECT k,v,h.id,h.source_rev FROM settings JOIN snapshots h
+           ON h.rowid=(SELECT max(rowid) FROM snapshots WHERE collection=?)
+           WHERE h.complete=1 AND k GLOB ?""",
+        (_COLLECTION, PREFIX + "*"),
+    ):
+        page = eligible.get(key[len(PREFIX) :])
+        if not page:
+            continue
+        try:
+            record = json.loads(value)
+            if (
+                record["snapshot"] != snapshot
+                or record["commit"] != commit
+                or record["rst"] != page["path_in_repo"]
+                or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])
+            ):
+                continue
+            origin = (commit, record["rst"], record["sha256"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        groups.setdefault(origin, []).append(page)
+    for origin, pair in groups.items():
+        if (
+            len(pair) == 2
+            and {x["locale"] for x in pair} == {"zh_CN", "en"}
+            and len({x.get("source_rev") for x in pair}) == 2
+            and all(x.get("source_rev") for x in pair)
+        ):
+            for a in pair:
+                a["_shared_rst"] = origin
 
 
 def attach(store, db, user, result):

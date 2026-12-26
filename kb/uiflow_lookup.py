@@ -1002,7 +1002,14 @@ def bind(db, assets, text):
         a = assets[sid]
         source = _source(a)
         for weight, method, title, desc in _declarations(db, sid, a, named, rest):
-            sources[method].add((source, title["line_start"] if a.get("path_in_repo") else None))
+            # Only the same declaration at the same line in two projections
+            # verified from identical RST bytes may bridge a commit change.
+            origin = (
+                (a["_shared_rst"], title["heading"].removeprefix("说明 · "))
+                if a.get("_shared_rst")
+                else source
+            )
+            sources[method].add((origin, title["line_start"] if a.get("path_in_repo") else None))
             if weight is not None and qualifiers_supported(
                 required, title["heading"] + " " + (desc["snippet"] if desc else "")
             ):

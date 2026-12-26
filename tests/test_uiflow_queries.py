@@ -2037,3 +2037,86 @@ def test_an_english_switch_can_itself_be_the_subject_of_a_state_question(library
         ("How do I turn the switch off on ProbeUnit?", "disable_switch"),
     ):
         assert find("UIFlow2 " + ask)["results"][0]["heading"] == f"ProbeUnit.{leaf}()"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "snapshot",
+        "rst",
+        "sha256",
+        "commit",
+        "corrupt",
+        "missing",
+        "incomplete",
+        "revoked",
+        "same-locale",
+        "newest",
+    ],
+)
+def test_shared_rst_requires_a_current_pair_not_just_a_common_title(library, bad):
+    import json
+
+    from kb.uiflow_navigation import PREFIX, mark_common_inputs
+
+    add, find = library
+    doc = "docs/source/unit/range.rst"
+    en = add(
+        "### RangeUnit.get_distance() -> float\n\nGet distance in centimeters.",
+        family="unit",
+        subject="Range Unit",
+    )
+    zh = add(
+        "### 说明 · RangeUnit.get_distance() -> float\n\n获取以厘米为单位的距离。",
+        family="unit",
+        subject="Range Unit",
+        locale="zh_CN",
+    )
+    pages = [en, zh]
+    for n, page in enumerate(pages):
+        page.update(
+            source_rev=str(n) * 40, current_revision=1, availability="available", path_in_repo=doc
+        )
+    prompt = "UIFlow2 RangeUnit 怎么获取距离？"
+    assert not find(prompt)["results"]
+    with sqlite3.connect(":memory:") as db:
+        db.executescript("""
+            CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE snapshots (collection TEXT,id TEXT,source_rev TEXT,complete INTEGER);
+        """)
+        record = {"snapshot": "current", "commit": zh["source_rev"], "rst": doc, "sha256": "a" * 64}
+        db.execute(
+            "INSERT INTO snapshots VALUES('uiflow2-docs',?,?,1)", (record["snapshot"], record["commit"])
+        )
+        for page in pages:
+            db.execute(
+                "INSERT INTO settings VALUES(?,?)", (PREFIX + page["asset_id"], json.dumps(record))
+            )
+        mark_common_inputs(db, pages)
+        match = find(prompt)["results"][0]
+        assert match["heading"].endswith("RangeUnit.get_distance() -> float")
+        assert "厘米" in match["snippet"] and match["citation"]["asset_id"] == zh["asset_id"]
+        assert not find("UIFlow2 RangeUnit 如何以毫米为单位获取距离？")["results"]
+        if bad == "missing":
+            db.execute("DELETE FROM settings WHERE k=?", (PREFIX + en["asset_id"],))
+        elif bad == "incomplete":
+            db.execute("UPDATE snapshots SET complete=0")
+        elif bad == "newest":
+            db.execute("INSERT INTO snapshots VALUES('uiflow2-docs','new','later',1)")
+        elif bad == "revoked":
+            en["current_revision"] = 2
+        elif bad == "same-locale":
+            en["locale"] = "zh_CN"
+        else:
+            record[bad] = "b" * 64
+            db.execute(
+                "UPDATE settings SET v=? WHERE k=?",
+                ("{" if bad == "corrupt" else json.dumps(record), PREFIX + en["asset_id"]),
+            )
+        mark_common_inputs(db, pages)
+        assert all("_shared_rst" not in p for p in pages)
+        if bad == "revoked":
+            # Only the still-current standalone document remains in scope.
+            assert [x["citation"]["asset_id"] for x in find(prompt)["results"]] == [zh["asset_id"]]
+        else:
+            assert not find(prompt)["results"]
