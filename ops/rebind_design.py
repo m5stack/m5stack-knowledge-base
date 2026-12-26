@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+from urllib.parse import quote
 
 from fastapi import HTTPException
 
@@ -34,8 +35,9 @@ def _section(text, meta, sku):
         and meta["sku"] in [item.strip() for item in sku.split("/")],
         "wrong model or SKU",
     )
-    url = HOST + meta["path"]
-    require(text.count(url) == 1, "missing or repeated hardware link")
+    urls = {HOST + meta["path"], HOST + quote(meta["path"])}
+    require(sum(text.count(u) for u in urls) == 1, "missing or repeated hardware link")
+    url = next(u for u in urls if u in text)
     index = next(i for i, line in enumerate(lines) if url in line)
     heading = "## 结构文件" if meta["role"] == "mechanical" else "## PCB"
     require(lines.count(heading) == 1, "ambiguous section")

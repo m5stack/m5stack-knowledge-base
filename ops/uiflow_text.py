@@ -183,7 +183,9 @@ def render_rst(path: str, text: str, tables=None, withheld=()) -> str:
                 and re.match(r"^\w+\(", args)
             ):
                 args = owner + "." + args
-            if directive in _DECLARATIONS and args:
+            if directive == "autoclass" and owner:
+                output[i] = f"> `{owner}` — generated API members unavailable in this excerpt."
+            elif directive in _DECLARATIONS and args:
                 label = "class " if directive == "class" else ""
                 output[i] = "### `" + label + args + "`"
             elif directive == "list-table":

@@ -50,6 +50,7 @@ from .retrieval import (
     TextRequest,
     UnifiedQuery,
     authorize_content,
+    declaration_leads,
     read,
     ready,
     search,
@@ -576,6 +577,8 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             **({"index_generation": snapshot.index} if "trace" in files else {}),
         }
     result = search(store, db, user, query, mode)
+    if body.mode == "auto" and files is None and q == body.q:
+        declaration_leads(store, db, user, query, result)
     if requested != body.retrieval and "retrieval" in result:
         result["retrieval"].update(requested=requested, forced_local="lookup_prefix")
     if body.context_chars:

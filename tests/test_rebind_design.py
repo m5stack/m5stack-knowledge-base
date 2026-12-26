@@ -10,6 +10,17 @@ from ops import rebind_design as links
 from tests.test_structures import FOLDER, NAME, PAGE, PATH, PRODUCT, RAW, SKU, TEXT, mesh, stl
 
 
+def test_encoded_nonbreaking_hyphen_keeps_exact_identity():
+    path = "Products/A‑B/Structures/A-B.stl"
+    meta = {"role": "mechanical", "sku": "A", "product": "Probe", "path": path}
+    url = links.HOST + path.replace("‑", "%E2%80%91")
+    text = f'# Probe\n\n<span class="product-sku">SKU:A</span>\n## 结构文件\n<StlItem src="{url}" />'
+    assert links._section(text, meta, "A")[0] == 5
+    for bad in [text.replace("%E2%80%91", "-"), text + "\n" + links.HOST + path]:
+        with pytest.raises(ValueError, match="missing or repeated"):
+            links._section(bad, meta, "A")
+
+
 @pytest.fixture
 def edition(store, admin):
     license_path = stl.LICENSE["path"]

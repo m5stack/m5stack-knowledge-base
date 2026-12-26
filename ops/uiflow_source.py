@@ -341,7 +341,20 @@ def _documents(files, skipped, duplicates):
             # Do not import firmware code to populate Sphinx autodoc. The
             # official pre-rendered API pages live at this same Git commit.
             source = f"{SKILL}/{_topic(path)}.md"
-            check(source in files, 409, "Missing pre-rendered API")
+            if source not in files:
+                # Keep the authored text and example references. Never invent
+                # signatures or execute upstream firmware to fill autodoc.
+                text = render_rst(path, rst, tables, withheld)
+                check(
+                    re.search(r"^SKU: [A-Z]\d+", text, re.MULTILINE)
+                    and "Python example source: " in text
+                    and not re.search(r"^\s*\.\. (?:py:)?\w*method::", rst, re.MULTILINE),
+                    409,
+                    "Missing pre-rendered API",
+                )
+                skipped["missing_autodoc_members"] += 1
+                yield path, text.encode(), "rst", tables
+                continue
             original = files[source].decode("utf-8-sig")
             text = qualify(original)
             if _topic(path) == "m5ui/arc" and "m5ui.M5Switch(" in text:

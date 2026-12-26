@@ -33,6 +33,7 @@ from . import (
     titles,
     traffic,
     uiflow,
+    uiflow_declarations,
     uiflow_review,
     variants,
 )
@@ -275,6 +276,48 @@ def authorize_content(user, body, mode):
         body.q.strip() or body.filters or body.attribute.strip(), 400, "Provide q, filters or attribute"
     )
     return allowed, related
+
+
+def declaration_leads(store, db, user, body, result):
+    """Supplement an empty local lookup without promoting an API to a device fact."""
+    if (
+        result["outcome"] not in {"not_found", "insufficient_evidence"}
+        or result["results"]
+        or result.get("degraded")
+        or result.get("retrieval", {}).get("route") != "local"
+        or body.collections
+        or body.filters
+        or body.include_history
+        or body.attribute
+        or body.related
+        or body.criteria
+        or not (calls := uiflow_declarations.requested(body.q))
+        or "uiflow2-docs" not in user.restrict("search")
+    ):
+        return
+    pages = by_collection(store, db, ["uiflow2-docs"], indexed=True)
+    candidates = [a for a in pages if ready(a) and guide_review.eligible(a, body)]
+    try:
+        with store.connect(index=True) as idx:
+            matches = list(uiflow_declarations.leads(idx, candidates, calls))
+    except sqlite3.DatabaseError:
+        return
+    if not matches:
+        return
+    items = []
+    for page, item in matches[: body.limit]:
+        verified_bytes(store, db, page)
+        enrich(db, user, item["citation"], page)
+        items.append(item)
+    result.update(
+        results=items,
+        total=len(matches),
+        outcome="insufficient_evidence",
+        resolved_filters={},
+        review_required=True,
+        index_status={"ready": len(candidates)},
+    )
+    result["retrieval"]["reason"] = "uiflow_declarations"
 
 
 @consistent_read

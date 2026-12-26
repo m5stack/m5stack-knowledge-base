@@ -352,6 +352,31 @@ def test_document_screening_preserves_lines_and_never_rewrites_executable_bytes(
     assert not safe_example(PYTHON, "not valid python(")
 
 
+def test_unrendered_autodoc_preserves_authored_example_without_claiming_members(repo, tmp_path):
+    root, commit = repo
+    rst = f"""Probe Unit
+==========
+
+.. sku: U999
+
+Read the probe.
+
+.. literalinclude:: ../../../{PYTHON}
+
+.. autoclass:: unit.probe.Probe
+    :members:
+    :exclude-members: scan
+"""
+    rev = commit({RST: rst, PYTHON: "print('probe')\n"})
+    folder = tmp_path / "partial"
+    result = source.prepare(folder, root, rev)
+    assert result["skipped"]["missing_autodoc_members"] == 1
+    page = next(p for p in source.load_bundle(folder).pages if p.path == MD)
+    lines = source.read_page(folder, page).decode().splitlines()
+    assert PYTHON in lines[7] and "members unavailable" in lines[9]
+    assert "scan" not in "".join(lines)
+
+
 def test_dynamic_api_and_only_missing_declarations_are_retained(repo, tmp_path):
     root, commit = repo
     rst = """Gauge
@@ -461,3 +486,39 @@ def test_publish_cannot_race_the_preview(repo, store, tmp_path, admin, monkeypat
     with pytest.raises(HTTPException, match="changed during staging"):
         sync.refresh(store, folder, expected=preview["preview_sha256"])
     assert set(_rows(store)) == {"manual.md"}
+
+
+def test_compound_api_leads_are_scoped_and_incomplete(repo, store, tmp_path, client, key):
+    from kb.uiflow_declarations import requested
+
+    root, commit = repo
+    probe = API.replace("Probe", "Speaker").replace("readInt", "tone")
+    rev = commit({"docs/source/hardware/speaker.rst": probe})
+    out = tmp_path / "api"
+    source.prepare(out, root, rev)
+    _apply(store, out)
+    worker.run(store, once=True)
+    q = "UIFlow2 在陌生板子上 Speaker.tone(440) 和 Mic.record() 能同时用吗"
+    assert requested(q) == [("speaker", "tone"), ("mic", "record")]
+    for other in [
+        "UIFlow2 device.Speaker.tone()",
+        "UIFlow2 otherSpeaker.tone()",
+        "UIFlow2 Speaker.tone.cpp",
+        "UIFlow2.1 Speaker.tone()",
+        "UIFlow2 不要 Speaker.tone()",
+        "Arduino Speaker.tone()",
+    ]:
+        assert not requested(other)
+
+    def lookup(allowed, **options):
+        headers = key(scopes=["search"], search_collections=[allowed])
+        body = {"q": q, "retrieval": "local", **options}
+        return client.post("/api/v1/search", json=body, headers=headers).raise_for_status().json()
+
+    result = lookup(source.COLLECTION)
+    assert result["outcome"] == "insufficient_evidence" and result["review_required"]
+    (row,) = result["results"]
+    assert row["heading"] == "Speaker.tone()" and row["review_required"]
+    assert row["citation"]["source_rev"] == rev and "links" not in row["citation"]
+    assert not lookup("products-docs")["results"]
+    assert not lookup(source.COLLECTION, filters={"family": "unit"})["results"]
