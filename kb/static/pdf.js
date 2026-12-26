@@ -7,6 +7,39 @@ import { getBytes, pinnedFile, requestDownload } from './transfer.js';
 const segmentSize = 8000;
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 
+// Keep derived context outside the quoted source and the numbered lines.
+// A page response may contain other sections before and after this block.
+export function pdfContext({ citation: c, pdf_block: block, snippet, text }, title = '') {
+  if (!block || !c || !pageCitation(c) || (c.page_end ?? c.page) !== c.page
+      || !['paragraph', 'table', 'code', 'figure'].includes(block.kind)) return;
+  const end = c.line_end ?? c.line_start;
+  if (![c.line_start, end, block.line_start, block.line_end].every(n => integer(n) && n > 0)) return;
+  const first = Math.max(c.line_start, block.line_start);
+  const last = Math.min(end, block.line_end);
+  if (first > last) return;
+  const heading = typeof block.heading === 'string' ? block.heading.trim() : '';
+  const header = block.kind === 'table' && typeof block.header === 'string' ? block.header.trim() : '';
+  const clean = value => typeof value === 'string' ? value.trim().replace(/\s+/gu, ' ') : '';
+  const source = clean(snippet ?? text);
+  const showHeading = heading && !clean(title).includes(clean(heading))
+    && !(typeof snippet === 'string' && clean(snippet.split('\n', 1)[0]) === clean(heading));
+  const showHeader = header && !source.includes(clean(header)) && clean(heading) !== clean(header);
+  if (!showHeading && !showHeader) return;
+  const node = el('div', 'pdf-context');
+  const range = first > c.line_start || last < end ? `第 ${first}${last === first ? '' : '–' + last} 行` : '';
+  if (showHeading || range) {
+    const label = el('p', 'sub pdf-heading');
+    label.textContent = compact([range, showHeading ? heading : '']);
+    node.append(label);
+  }
+  if (showHeader) {
+    const label = el('p', 'sub pdf-header');
+    label.textContent = '表头　' + header;
+    node.append(label);
+  }
+  return { first, node };
+}
+
 function consistent(pin, part, number, pages, offset, previous) {
   const c = part?.citation;
   if (!c || !pageCitation(c) || typeof part.text !== 'string'
@@ -128,8 +161,10 @@ export function readPdf(pin, { visual = false } = {}) {
     const rows = part.text.split('\n');
     if (rows.at(-1) === '') rows.pop();
     const fragment = document.createDocumentFragment();
+    const context = pdfContext(part);
     for (const [index, line] of rows.entries()) {
       const lineNumber = c.line_start + index;
+      if (lineNumber === context?.first) fragment.append(context.node);
       const hit = cited && lineNumber >= pin.line_start && lineNumber <= (pin.line_end || pin.line_start);
       fragment.append(el('div', hit ? 'line marked' : 'line',
         el('span', 'line-number', lineNumber), el('span', '', line)));

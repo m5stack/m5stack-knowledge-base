@@ -38,6 +38,7 @@ from .files import (
     inventory_target,
     named_attachment,
     named_file,
+    named_pdf_delivery,
     resolve_attachment,
 )
 from .originals import BINARY_TYPES, TEXT_TYPES
@@ -372,6 +373,8 @@ def _plan(store, db, user, body):
         scope = set(body.collections or ())
         readable = user.allowed("files.read")
         search = user.allowed("search")
+        if readable and scope <= readable and named_pdf_delivery(store, db, user, body):
+            return None, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
         if (
             readable
             and (not scope or scope <= readable)

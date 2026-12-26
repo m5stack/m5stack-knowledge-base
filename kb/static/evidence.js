@@ -3,7 +3,7 @@ import { api, button, canReadFile, canReadText, collectionName, compact, dialog,
 import { scoreDetails } from './scores.js';
 import { canDownload } from './transfer.js';
 import { designNotice, distributionNotice, guideNotice, pageCitation, productPdf, sourceReview } from './media.js';
-import { readPdf } from './pdf.js';
+import { pdfContext, readPdf } from './pdf.js';
 import { catalogNotice, centerLabel, copyNotice, isCatalog, isCopy, languageNotice, onlinePage } from './center.js';
 import { HANDBOOK, handbookAttachments, handbookNotice } from './handbook.js';
 
@@ -216,6 +216,12 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     if (canReadText(c.collection)) link.setAttribute('aria-label', `读第 ${c.page} 页`);
     body.append(el('div', 'pdf-evidence', link, el('span', '', c.extraction === 'ocr' ? 'OCR 识别' : 'PDF 文字层')));
     if (c.extraction === 'ocr') body.append(el('p', 'sub', '数值、引脚号和单位请与 PDF 原页核对。'));
+    if (result.match_scope === 'pdf_visual' && result.review_required === true
+        && c.extraction === 'ocr' && typeof result.visual_match === 'string') {
+      body.append(el('p', 'media-note', '原页图中可见　' + result.visual_match));
+    }
+    const block = pdfContext(result, name.textContent);
+    if (block) body.append(block.node);
   }
   const review = result.review_required === true;
   if (handbook) {
@@ -230,7 +236,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     body.append(languageNotice(c));
   } else if (review && !c.method_notices?.length) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
-      c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
+      result.match_scope === 'pdf_visual' ? '此处按图中文字定位。下方 OCR 节选可能漏字，请查看原页。'
+        : c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
         : c.collection === 'component-notes' ? '请核对原表位置、芯片型号和工作模式。不能据此判定板卡兼容性。'
         : c.collection === 'product-protocols' ? '请对照协议原文，核对型号、固件版本和读写条件。'
         : result.scores?.jev != null ? '候选原文尚未确认，请核对来源和适用条件。' : '相关规格原文，请核对字段和适用条件。'));
@@ -401,8 +408,10 @@ export function readText(citation, productLabel = '') {
       const start = page.citation?.line_start;
       const lines = page.text.split('\n');
       if (lines.at(-1) === '') lines.pop();
+      const block = pdfContext(page);
       for (const [index, line] of lines.entries()) {
         const number = start != null ? start + index : null;
+        if (number === block?.first) text.append(block.node);
         const hit = ref && number >= ref && number <= (citation.line_end || ref);
         text.append(el('div', hit ? 'line marked' : 'line', el('span', 'line-number', number), el('span', '', line)));
       }

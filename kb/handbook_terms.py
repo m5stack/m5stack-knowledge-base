@@ -159,6 +159,30 @@ def _visible_packet(store, db, allowed, body):
     )
 
 
+def _visible_pdf_page(store, db, allowed, body):
+    """A chip interface or a test command can be the text sought on a PDF page."""
+    from . import media, pdf_query
+    from .catalog import filter_assets, named_pdf
+    from .files import by_collection
+    from .retrieval import ready
+
+    if not media.page_request(body.q):
+        return False
+    q, _ = pdf_query.quoted(body.q)
+    if ".pdf" in q.casefold():
+        sources = sorted(set(allowed) - {HANDBOOK, "daily-reports"})
+        return bool(named_pdf(by_collection(store, db, sources, indexed=True), q))
+    sources = sorted(set(allowed) & {media.PDFS, media.MANUALS, media.DRAWINGS})
+    if not sources or private(q.replace("芯片手册", "手册")):
+        return False
+    # A manual can name a part only in its filename. Use the same document
+    # binding as page_hits, without treating a handbook alias as a PDF owner.
+    visible = by_collection(store, db, sources, indexed=True)
+    rows = filter_assets(visible, {}, body.include_history)
+    matches, _, _ = media.pdf_candidates([a for a in rows if ready(a)], q)
+    return bool(matches)
+
+
 def preferred(store, db, allowed, body):
     """Weak 'check' hints must not displace an authorized, named product."""
     if HANDBOOK not in allowed:
@@ -175,13 +199,21 @@ def preferred(store, db, allowed, body):
         return bool(filter_assets(by_collection(store, db, [HANDBOOK]), body.filters))
     # A bare interface question is meaningful in either catalog. Resolve an
     # actual authorized component before routing, without guessing from a SKU.
-    if (
+    interface = (
         not body.collections
         and not body.filters
         and _PORT.search(body.q)
         and not (_OTHER.search(body.q) or _CHECK.search(body.q) or _FLOW.search(body.q))
         and re.search(r"[a-zA-Z][a-zA-Z_-]*\d", body.q)
-    ):
+    )
+    intent = requested(body)
+    if not (intent or interface):
+        return False
+    if body.collections or body.filters or _EXPLICIT.search(body.q):
+        return True
+    if _visible_pdf_page(store, db, allowed, body):
+        return False
+    if interface:
         from .files import by_collection
 
         text = norm(body.q)
@@ -193,10 +225,8 @@ def preferred(store, db, allowed, body):
                 for name in re.split(r"[/、]", a["aliases"][0])
             ):
                 return True
-    if not requested(body):
+    if not intent:
         return False
-    if body.collections or body.filters or _EXPLICIT.search(body.q):
-        return True
     q = body.q
     explicit = _explicit(q) and not _feature_question(q)
     # A request for a visible product attachment or command argument can

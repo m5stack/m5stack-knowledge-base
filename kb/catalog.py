@@ -1414,11 +1414,26 @@ def _identify(assets: list[dict], text: str, intent: _Intent) -> str:
     return remaining
 
 
-def _named_pdf(assets, text):
+_PDF_DELIVERY = re.compile(
+    r"(?:(?:请\s*)?(?:帮我\s*)?(?:下载|给我|取回|发我)\s*|(?:please\s+)?download\s+)"
+    r"([^/\\\r\n]+\.pdf)(?:\s*的?\s*(?:原件|原文件|原始文件))?[!！。]?"
+)
+
+
+def pdf_delivery(q):
+    """A possible basename only. Callers must check the authorized filename index."""
+    if ".pdf" in q.casefold() and (match := _PDF_DELIVERY.fullmatch(_fold(q.strip()))):
+        return match[1]
+
+
+def named_pdf(assets, q):
     """Protect a complete visible basename before parsing models and versions."""
-    if text.count(".pdf") != 1:
+    text = _fold(q)
+    # A repeated extension belongs to one basename, unlike two named documents.
+    suffix = re.search(r"(?:\.pdf)+", text)
+    if not suffix or ".pdf" in text[suffix.end() :]:
         return None
-    end = text.index(".pdf") + 4
+    end = suffix.end()
     if end < len(text) and text[end] in _ID_CHARS:
         return None
     names = (
@@ -1448,6 +1463,14 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         if "/" in name and _COMMIT.fullmatch(_fold(name.split("/", 1)[0])):
             intent.add("commit", name.split("/", 1)[0])
 
+    # Keep internal spaces exactly as published, even in a delivery request.
+    if (pdf := pdf_delivery(q)) and (
+        pdf in assets.files
+        if isinstance(assets, CatalogView)
+        else any(pdf == _fold(_value(row, "filename")) for row in assets)
+    ):
+        file_hint(pdf)
+        return intent
     # Recognize literal paths, including names with spaces, before splitting words.
     if isinstance(assets, CatalogView):
         name = (assets.paths if "/" in text else assets.files).get(text)
@@ -1475,7 +1498,7 @@ def _interpret(assets: list[dict], q: str) -> _Intent:
         intent.add(*_version_pair(match))
         return " "
 
-    if pdf := _named_pdf(assets, text):
+    if pdf := named_pdf(assets, text):
         start, end, name = pdf
         file_hint(name)
         # Keep every qualifier outside the basename except delivery wording.

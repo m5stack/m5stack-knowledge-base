@@ -790,7 +790,11 @@ def protocol_owners(assets, proofs):
 
 def pdf_candidates(assets, q):
     """Bind a drawing or named manual before considering words printed inside it."""
+    from . import pdf_protocol_pages
+
     rows = [a for a in assets if a.get("path", "").lower().endswith(".pdf")]
+    if protocol := pdf_protocol_pages.bind(rows, q):
+        return protocol
     text = q
     selected = {}
     folded = q.casefold()
@@ -828,6 +832,10 @@ def pdf_candidates(assets, q):
     )
     if _HANDBOOK.search(text) and not (locate and "芯片" in text):
         selected["role"] = "manual"
+    elif locate and not exact and "芯片" in text and re.search("方框图|框图", text):
+        # A component block diagram inside a datasheet is not a board attachment.
+        selected["kind"] = "datasheet"
+        text = text.replace("芯片", " ")
     elif _BLOCK_DIAGRAM.search(text) and not (locate and (exact or _MANUAL.search(text))):
         selected["role"] = "block_diagram"
         text = _BLOCK_DIAGRAM.sub(" ", text)
@@ -935,8 +943,8 @@ def pdf_candidates(assets, q):
     return unique, text, selected
 
 
-def page_hits(db, assets, request, limit, *, parents=()):
-    from . import knowledge, pdf_components
+def page_hits(db, assets, request, limit, *, parents=(), store=None):
+    from . import knowledge, pdf_components, pdf_protocol_pages, pdf_visual
 
     identification = []
     q, phrases = pdf_query.quoted(request["q"])
@@ -1007,6 +1015,8 @@ def page_hits(db, assets, request, limit, *, parents=()):
                         "citation": knowledge._citation(a, row["line_start"], row["line_end"], n),
                     }
                 )
+    elif n is None and rows and selected.get("role") == "protocol":
+        hits, count = pdf_protocol_pages.locate(db, rows, text, phrases, limit)
     elif n is None and rows:
         # A terse "file.pdf PART17 which page?" can name the exact subject
         # that the catalog already matched. A title alone proves no page.
@@ -1020,6 +1030,14 @@ def page_hits(db, assets, request, limit, *, parents=()):
         hits, count = knowledge._page_evidence(
             db, {a["asset_id"]: a for a in rows}, text, limit, bound=True, phrases=phrases
         )
+        if (
+            not hits
+            and store is not None
+            and len(rows) == 1
+            and len(phrases) == 1
+            and selected.keys() == {"filename"}
+        ):
+            hits, count = pdf_visual.locate(store, db, rows[0], request["q"], limit)
         if (
             not hits
             and not phrases

@@ -297,7 +297,41 @@ def evidence(row):
             location["sku_line"] = line
     if "table_cell" in row:
         item["table_cell"] = _protocol_cell(row, location)
-    if "match_scope" in row:
+    if "pdf_block" in row:
+        block = row["pdf_block"]
+        if (
+            not isinstance(block, dict)
+            or "page" not in location
+            or item["type"] != "passage"
+            or block.get("kind") not in ("paragraph", "table", "code", "figure")
+            or any(type(block.get(k)) is not int for k in ("line_start", "line_end"))
+            or not 1 <= block["line_start"] <= block["line_end"]
+            or block["line_end"] < location["line_start"]
+            or block["line_start"] > location["line_end"]
+            or any(
+                not isinstance(block.get(k, ""), str) or len(block.get(k, "")) > 150
+                for k in ("heading", "header")
+            )
+        ):
+            raise Failure("invalid_response")
+        item["pdf_block"] = {
+            k: block[k] for k in ("line_start", "line_end", "kind", "heading", "header") if k in block
+        }
+    if row.get("match_scope") == "pdf_visual" or "visual_match" in row:
+        label = row.get("visual_match")
+        if (
+            row.get("match_scope") != "pdf_visual"
+            or not isinstance(label, str)
+            or not 0 < len(label) <= 256
+            or not label.isprintable()
+            or item["type"] != "passage"
+            or not item.get("review_required")
+            or "page" not in location
+            or cite.get("extraction") != "ocr"
+        ):
+            raise Failure("invalid_response")
+        item.update(match_scope="pdf_visual", visual_match=label)
+    elif "match_scope" in row:
         scoped = strings(row, ("match_scope", "selected_sku", "requested_sku"))
         scope = scoped.get("match_scope")
         if location["collection"] != "products-docs" or scope not in {"product_page", "sku"}:

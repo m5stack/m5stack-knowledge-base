@@ -58,6 +58,10 @@ _PACKET = re.compile(
     r"(?:\s*(?:指令|命令)(?!格式|语法))?"
 )
 _AT_FORM = re.compile(r"(?<![a-z0-9_])at\+[a-z0-9_]+=(?:\?|[+-]?\d+(?:,\d+)*(?![a-z0-9_,.]))", _FLAGS)
+_AT_TEST = re.compile(
+    r"(?<![a-z0-9_.+-])(at\+[a-z0-9_]+)(?:\s+test\s+command\b|\s*的?\s*测试(?:指令|命令))",
+    _FLAGS,
+)
 _LITERAL_REQUEST = re.compile(
     r"(?<=页)\s*[里上中]?\s*有|(?:是否\s*)?(?:提及|提到|包含|写有|能找到|有没有)(?:了|过)?|"
     r"\b(?:mentions?|contains?|includes?)\b",
@@ -67,7 +71,7 @@ _JOIN = re.compile(r"(?<!校验)(?<!饱)和|与|以及|、|\band\b", _FLAGS)
 # Strip only conversational scaffolding. Numbers, part numbers and versions
 # on *either* side of a page number still require an exact binding.
 _INSTRUCTIONS = re.compile(
-    r"帮忙找找|帮忙找|给到|能给|想看|能查到|查到|"
+    r"帮忙找找|帮忙找|给到|能给到?|想看|能查到|查到|"
     r"请提供|提供|帮我看|查询|能不能|找找|翻一下|(?:能|可以)?告诉我|"
     r"\b(?:i(?:'m| am)? looking for|i need to|can (?:i|you)|please show me|tell me|look up|pull up|from the)\b|"
     r"请问|麻烦(?:你)?|请|(?:能不能|能否|可以|可否|能)?帮(?:忙|我)|给我|想要?|"
@@ -82,7 +86,7 @@ _MENTIONS = re.compile(
     r"是否(?:有|包含|提到|写有)|有(?:没有|无)|(?:能|可(?:以)?)?找到|标(?:明|出)|解释|能见到|"
     r"列(?:了|有)|给(?:出|了)|关于|位于|所在|(?:能|可以)?看到|提起|写明|调用|"
     r"(?:提到|写到|写着|引用|提及|标注|列出|描述|说明|介绍|讲到|(?<![大小读])写(?!入)|讲|画|包含|出现|包括)(?:了|过)?|"
-    r"\b(?:mentions?|contains?|lists?|appears?|includes?|describes?|shows?|features?|"
+    r"\b(?:has|mentions?|contains?|lists?|appears?|includes?|describes?|shows?|features?|"
     r"explains?|gives?|introduces?|covers?(?=\s+[a-z0-9])|trace|look up|discusses|talks? about)\b",
     _FLAGS,
 )
@@ -98,6 +102,7 @@ _REQUEST_WORDS = re.compile(
 )
 _HAN = r"[\u3400-\u9fff]"
 _SPACED_HAN = re.compile(rf"(?<={_HAN})\s+|\s+(?={_HAN})")
+_BRACKETS = re.compile(r" *([()[\]{}]) *")
 
 
 def quoted(q):
@@ -123,6 +128,7 @@ def quoted(q):
         if (
             value
             and len(value) <= 128
+            and not _AT_TEST.fullmatch(value)
             and (
                 not marker[0].strip().endswith("有")
                 or any(m.end() == len(before.rstrip()) for m in PAGE.finditer(before))
@@ -168,14 +174,19 @@ def clauses(text):
 
 def words(text, token):
     """Keep the command form intact even when the FTS index splits punctuation."""
+    # The test form of an extended AT command ends in =?. Treat this
+    # description as one operand, never as unrelated occurrences of "test"
+    # and "command" on a page containing the write form. Quotes bypass this.
+    text = _AT_TEST.sub(r"\1=?", text)
     if not _AT_FORM.search(text):
         return token.findall(text)
     return re.findall(_AT_FORM.pattern + "|" + token.pattern, text, _FLAGS)
 
 
 def normalized(text):
-    """PDF extractors often insert spaces between Chinese characters."""
-    return _SPACED_HAN.sub("", " ".join(fold(text).split()))
+    """Ignore typesetting spaces while preserving every bracket and operator."""
+    text = _BRACKETS.sub(r"\1", " ".join(fold(text).split()))
+    return _SPACED_HAN.sub("", text)
 
 
 def literal(phrase):
@@ -187,7 +198,8 @@ def literal(phrase):
         start = r"(?<![a-z0-9_.+-])"
         end = r"(?![a-z0-9_+]|[.-][a-z0-9])"
     if _AT_FORM.fullmatch(phrase):
-        end = r"(?![a-z0-9_,]|\s*,|\.\d)"
+        start = r"(?<![a-z0-9_.+-])"
+        end = r"(?![a-z0-9_+]|\s*,|[.-][a-z0-9])"
     return re.compile(start + re.escape(phrase) + end, re.ASCII)
 
 
@@ -202,6 +214,17 @@ def variants(term):
 
 
 def word(term):
+    if _AT_FORM.fullmatch(term):
+        # Spacing around a printed assignment can differ. Its operand,
+        # test marker and argument boundaries must remain identical.
+        return re.compile(literal(term).pattern.replace("=", r"\s*=\s*"), re.ASCII)
+    if re.fullmatch(r"[a-z][a-z0-9]*(_[a-z0-9]+)+", term, re.ASCII):
+        # Altium prints a numbered sheet name as e.g. A6-USB_BRIDGE.SchDoc.
+        # Only an unquoted whole stem can match this form.
+        sheet = (
+            r"(?<![a-z0-9_.+-])[a-z][0-9]{1,3}-" + re.escape(term) + r"\.sch(?:doc)?(?![a-z0-9_.+-])"
+        )
+        return re.compile(literal(term).pattern + "|" + sheet, re.ASCII)
     return re.compile("|".join(literal(v).pattern for v in variants(term)))
 
 
@@ -211,6 +234,8 @@ def mentions(text):
 
 
 def focus(text):
+    text = re.sub(r"页码(?:是)?多少|(?:原理图|电路图)(?:里|上|中)?查(?!看|询|找)", " ", text)
+    text = re.sub(r"(?<=[a-zA-Z0-9])\s*这颗芯片|(?<=[a-zA-Z0-9])\s*接线(?=是?在(?:哪|\s))", " ", text)
     text = LOCATION.sub(" ", text)
     text = _MENTIONS.sub(" ", text)
     return _REQUEST_WORDS.sub(" ", _INSTRUCTIONS.sub(" ", text))

@@ -41,6 +41,7 @@ from .catalog import (
     _spelling,
     _validate,
     filter_assets,
+    pdf_delivery,
     resolve_query,
     select_files,
     single_page_code,
@@ -598,6 +599,14 @@ def named_file(q, hints=None):
     return any(extension(hints.get(k, "")) in TEXT_TYPES | BINARY_TYPES for k in ("filename", "path"))
 
 
+def named_pdf_delivery(store, db, user, query):
+    """Filename tokens can look like test instructions, guide titles or model revisions."""
+    if not (name := pdf_delivery(query.q)):
+        return False
+    allowed = user.restrict("files.read", query.collections, query.filters)
+    return bool(allowed and name in by_collection(store, db, allowed, indexed=True).files)
+
+
 _INVENTORY = re.compile(
     r"(?:请\s*)?(?:帮我\s*)?(?:列出|列一下|查找|查一下|找一下|给我|查|找)?\s*"
     r"(.{1,160}?)\s*(?:的\s*)?(?:(?:所有|全部)\s*(?:的\s*)?(?:产品\s*)?(?:资料|文件)|"
@@ -814,7 +823,7 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     raw = query.model_dump(exclude_none=True)
     # A known filename, even a versioned or multilingual one, must pass
     # catalog checks. A guide merely mentioning its stems is not that file.
-    literal = named_file(query.q)
+    literal = named_file(query.q) or named_pdf_delivery(store, db, user, query)
     attachment = not literal and media.media_terms(query.q)
     protocol = attachment and attachment[0] != {media.MANUALS} and protocol_files.request(query.q)
     example = uiflow_examples.request(query.q)

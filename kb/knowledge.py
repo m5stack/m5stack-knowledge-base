@@ -1287,11 +1287,17 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
     for key in ("path", "filename"):
         if key in selected:
             text = text.replace(fold(selected[key]), " ")
+    text, figures, labels = pdf_topics.figure_labels(text)
     focus = pdf_query.focus(text)
     terms = list(dict.fromkeys(pdf_query.words(focus, _WORD)))
-    if len(terms) + len(phrases) > 16:
+    if len(terms) + len(phrases) + len(figures) > 16:
         return [], 0
-    probes = [pdf_query.literal(t) for t in phrases] + [pdf_query.word(t) for t in terms]
+    probes = [
+        *(pdf_query.literal(t) for t in phrases),
+        *figures,
+        *pdf_topics.parameter_commands(terms),
+        *(pdf_query.word(t) for t in terms),
+    ]
     if not probes:
         return [], 0
 
@@ -1313,23 +1319,38 @@ def _page_evidence(db, scope, rest, limit, *, bound=False, phrases=(), page=None
             if not pdfs:
                 return [], 0
 
-    query = " ".join([*phrases, *(v for t in terms for v in pdf_query.variants(t))])
+    query = " ".join([*phrases, labels, *(v for t in terms for v in pdf_query.variants(t))])
     if len(pdfs) <= 16:
         # OCR or typeset labels can be indexed as separate Han characters.
         # Include those postings for recall, but require the entire phrase.
         query += " " + " ".join(re.findall(r"[\u3400-\u9fff]", query))
     found = _printed_pages(
-        db, pdfs, query, probes, limit, page=page, packets=pdf_query.exact_packets(phrases)
+        db,
+        pdfs,
+        query,
+        probes,
+        limit,
+        page=page,
+        packets=pdf_query.exact_packets(phrases),
+        prefer_row=pdf_topics.priority(
+            terms, figures, explain=bool(re.search(r"\b(?:describe|explain)s?\b|解释|说明", text))
+        ),
     )
     if not bound or phrases or page is not None or len(pdfs) > 16:
         return found
-    if any(not pdf_topics.CONTENTS.search(item["snippet"]) for item in found[0]):
+    direct = any(not pdf_topics.CONTENTS.search(item["snippet"]) for item in found[0])
+    if direct and (
+        not pdf_topics.outline_request(terms)
+        or any(pdf_topics.standalone(item["snippet"]) for item in found[0])
+    ):
         return found
-    related = _topic_pages(db, pdfs, text, terms, limit)
+    related = _topic_pages(db, pdfs, text, terms, limit, figures, labels)
+    if direct and not any(pdf_topics.standalone(item["snippet"]) for item in related[0]):
+        return found
     return related if related[1] else found
 
 
-def _printed_pages(db, pdfs, query, probes, limit, *, page=None, packets=None):
+def _printed_pages(db, pdfs, query, probes, limit, *, page=None, packets=None, prefer_row=None):
     # A schematic or a wide table can put the requested labels in different
     # chunks. Combine only hits in the same authorized original and physical
     # page. Keep one real excerpt and its own line range, never a joined quote.
@@ -1361,7 +1382,7 @@ def _printed_pages(db, pdfs, query, probes, limit, *, page=None, packets=None):
             return True
         return False
 
-    found = _passages(db, pdfs, query, limit, support=supports, pages=True)
+    found = _passages(db, pdfs, query, limit, support=supports, pages=True, prefer_row=prefer_row)
     split = {key for key, seen in coverage.items() if seen == complete} - direct
     if split:
 
@@ -1373,19 +1394,19 @@ def _printed_pages(db, pdfs, query, probes, limit, *, page=None, packets=None):
                 return bool(next(witnesses(row)))
             return all(witnesses(row))
 
-        found = _passages(db, pdfs, query, limit, support=cooccurs, pages=True)
+        found = _passages(db, pdfs, query, limit, support=cooccurs, pages=True, prefer_row=prefer_row)
     return found
 
 
-def _topic_pages(db, pdfs, text, terms, limit):
+def _topic_pages(db, pdfs, text, terms, limit, figures, labels):
     """Return only printed excerpts for a paraphrased subject on a narrow scope."""
     if sum(map(len, terms)) > 128:
         return [], 0
     clauses = [pdf_query.words(pdf_query.focus(part), _WORD) for part in pdf_query.clauses(text)]
-    topic = pdf_topics.Topics(terms, clauses)
+    topic = pdf_topics.Topics(terms, clauses, figures)
     if not topic.hints and not topic.required:
         return [], 0
-    query = " ".join([*terms, topic.postings])
+    query = " ".join([labels, *terms, topic.postings])
 
     def observe(row, _):
         if row["page"]:
@@ -1400,7 +1421,9 @@ def _topic_pages(db, pdfs, text, terms, limit):
     def supported(row, _):
         return row["id"] in accepted
 
-    hits, count = _passages(db, pdfs, query, limit, support=supported, pages=True)
+    hits, count = _passages(
+        db, pdfs, query, limit, support=supported, pages=True, prefer_row=topic.priority
+    )
     for hit in hits:
         hit["review_required"] = True
     return hits, count

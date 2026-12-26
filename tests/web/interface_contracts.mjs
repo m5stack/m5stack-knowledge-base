@@ -45,6 +45,8 @@ const { makeQuery } = await import('../../kb/static/query.js');
 const { receipts, workspace } = await import('../../kb/static/write.js');
 const { issueKey } = await import('../../kb/static/key-form.js');
 const { management } = await import('../../kb/static/admin.js');
+const { evidence } = await import('../../kb/static/evidence.js');
+const { pdfContext } = await import('../../kb/static/pdf.js');
 Object.assign(person, {
   scopes: ['files.read', 'search', 'write', 'admin.read'], files_collections: ['shapes'],
   search_collections: ['docs'], write_docs: [], write_prefixes: [], write_collections: ['progress'],
@@ -132,6 +134,39 @@ async function auditPages() {
     ['limit=31', 'limit=31&before_id=71', 'limit=31&before_id=101', 'limit=31']);
 }
 
+function pdfSections() {
+  const citation = { collection: 'datasheets', page: 9, pages: 12, extraction: 'text', line_start: 341, line_end: 342 };
+  const row = { type: 'passage', title: 'Controller', citation, snippet: '1 VDD Positive supply' };
+  const block = {
+    line_start: 340, line_end: 348, kind: 'table', heading: '2 Pins › <b>Power</b>', header: 'Pin  Symbol Description',
+  };
+  const card = evidence({ ...row, pdf_block: block });
+  const visual = evidence({ ...row, citation: { ...citation, extraction: 'ocr' },
+    match_scope: 'pdf_visual', review_required: true, visual_match: 'Pin <b>SCLK</b>' });
+  assert.ok(visual.textContent.includes('原页图中可见　Pin <b>SCLK</b>'));
+  assert.equal(visual.nodes().find(node => node.tag === 'blockquote').textContent, row.snippet);
+  assert.ok(!visual.nodes().some(node => node.tag === 'b'));
+  const find = tag => card.nodes().find(node => node.tag === tag);
+  assert.equal(find('blockquote').textContent, row.snippet);
+  assert.equal(find('h3').textContent, row.title);
+  assert.ok(!find('b'));
+  assert.ok(card.textContent.includes(block.heading) && card.textContent.includes('表头　' + block.header));
+  for (const pdf_block of [null, {}, { ...block, line_end: 339 }, { ...block, line_start: 343 },
+    { ...block, kind: 'invalid' }, { ...block, heading: '', header: '' }, { ...block, line_end: '344' }]) {
+    assert.equal(evidence({ ...row, pdf_block }).textContent, evidence(row).textContent);
+  }
+  const ordinary = { ...row, citation: { ...citation, collection: 'products-docs' } };
+  assert.equal(evidence({ ...ordinary, pdf_block: block }).textContent, evidence(ordinary).textContent);
+  assert.equal(pdfContext({ ...row, pdf_block: block, snippet: 'Pin\nSymbol   Description\n1 VDD' },
+    'Controller · ' + block.heading), undefined);
+  const page = pdfContext({ citation, text: 'Power\nPin Symbol Description', pdf_block: { ...block, heading: 'Power' } });
+  assert.equal(page.node.textContent, 'Power');
+  const context = pdfContext({ citation, text: 'Text\nAT+CSQ', pdf_block: { ...block, line_start: 342, kind: 'code' } });
+  assert.equal(context.first, 342);
+  assert.equal(context.node.textContent, '第 342 行 · ' + block.heading);
+}
+
+pdfSections();
 await uncertainWrite();
 fileForms();
 await auditPages();

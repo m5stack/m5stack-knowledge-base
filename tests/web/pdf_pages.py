@@ -109,6 +109,7 @@ class Site:
         self.scopes = ["search", "text.read", "files.read"]
         self.files = [COLLECTION]
         self.citation = text(3)["citation"]
+        self.block = None
         self.calls = []
         self.errors = []
         self.headers = {}
@@ -173,6 +174,8 @@ class Site:
             return route.fulfill(json={"directories": [], "results": [self.file]})
         if path == "/api/v1/search":
             item = {"type": "passage", "citation": self.citation, "snippet": PAGES[2]}
+            if self.block:
+                item["pdf_block"] = self.block
             return route.fulfill(json={"outcome": "found", "results": [item], "total": 1})
         if path == DETAIL:
             assert not url.query
@@ -180,7 +183,10 @@ class Site:
         if path == TEXT:
             query = parse_qs(url.query)
             assert query["limit"] == ["8000"] and query["asset_id"] == [PIN["asset_id"]]
-            return route.fulfill(json=text(int(query["page"][0]), query.get("offset", [None])[0]))
+            part = text(int(query["page"][0]), query.get("offset", [None])[0])
+            if self.block and part["citation"]["page"] == 3:
+                part["pdf_block"] = self.block
+            return route.fulfill(json=part)
         if path == DETAIL + "/original":
             assert not url.query
             return route.fulfill(body=ORIGINAL, content_type="application/octet-stream")
@@ -264,7 +270,21 @@ def close(page):
 
 
 def reading(page, site, output):
+    site.block = {
+        "kind": "table",
+        "heading": "2 Pinout › <b>Power</b>",
+        "header": "Signal Description Voltage",
+        "line_start": 4,
+        "line_end": 4,
+    }
     panel = search(page)
+    for box in (page.locator(".evidence"), panel):
+        expect(box.locator(".pdf-heading")).to_have_text("第 4 行 · 2 Pinout › <b>Power</b>")
+        expect(box.locator(".pdf-header")).to_have_text("表头　Signal Description Voltage")
+        expect(box.locator(".pdf-context b")).to_have_count(0)
+    expect(page.locator(".evidence blockquote")).to_have_text(PAGES[2])
+    expect(panel.locator(".line")).to_have_count(2)
+    expect(panel.locator(".pdf-context + .line .line-number")).to_have_text("4")
     expect(panel.locator(".pdf-position")).to_contain_text("OCR 识别")
     expect(button(panel, "查看原页")).to_be_visible()
     capture(page, output, "text")
@@ -304,6 +324,7 @@ def reading(page, site, output):
     expect(panel.locator(".pdf-caution")).not_to_contain_text("OCR")
     button(panel, "查看文字").click()
     expect(panel.locator(".reading")).to_contain_text("🙂")
+    expect(panel.locator(".pdf-context")).to_have_count(0)
     button(panel, "下一段").click()
     expect(panel.locator(".reading")).to_contain_text("Continuation")
     button(panel, "查看原页").click()
@@ -314,6 +335,7 @@ def reading(page, site, output):
     expect(panel.locator(".reading")).to_contain_text("🙂")
     button(panel, "回到引用页").click()
     expect(panel.locator(".marked").last).to_contain_text("SENSOR REFERENCE")
+    expect(panel.locator(".pdf-context")).to_have_count(1)
     button(panel, "查看原页").click()
     sheet(panel, 3)
     frame.press("PageUp")

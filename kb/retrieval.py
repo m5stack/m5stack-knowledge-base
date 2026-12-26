@@ -22,6 +22,7 @@ from . import (
     knowledge,
     literal,
     media,
+    pdf_layout,
     portal,
     product_languages,
     product_pages,
@@ -538,8 +539,9 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                     idx,
                     list(candidates.values()),
                     body.model_dump(),
-                    body.limit,
+                    max(body.limit, 8),
                     parents=products.values(),
+                    store=store,
                 )
                 if result.get("identification"):
                     candidates.update(products)
@@ -577,6 +579,12 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             ):
                 product_languages.protocol_command(idx, result, lambda *_: True)
             terms = context.get("related_terms", body.q or body.attribute)
+            if physical:
+                pdf_layout.rank(
+                    idx, candidates, result, body.q, body.limit, knowledge._tokens, knowledge._WORD
+                )
+            else:
+                pdf_layout.annotate(idx, candidates, result["results"], terms, knowledge._tokens)
             titles.score(idx, terms, result["results"], knowledge._tokens)
             if result.get("identification"):
                 titles.score(idx, body.q, result["identification"], knowledge._tokens)
@@ -638,6 +646,15 @@ def read(store, db, user, body: TextRequest, *, page_focus=None, line_focus=None
                 page_focus=page_focus,
                 line_focus=line_focus,
             )
+            if result and result["citation"].get("page"):
+                pdf_layout.annotate(
+                    idx,
+                    {item["asset_id"]: item},
+                    [result],
+                    "",
+                    knowledge._tokens,
+                    focus=page_focus[0] if page_focus else body.line,
+                )
     except sqlite3.DatabaseError:
         check(False, 503, "Index unavailable")
     check(result, 409, "Text unavailable for this revision")
