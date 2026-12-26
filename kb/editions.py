@@ -81,6 +81,7 @@ _TOPICS = [
     (r"屏幕|屏总成|面壳", r"屏幕|面壳"),
 ]
 _TOPICS = [(re.compile(a, _FLAGS), re.compile(b, _FLAGS)) for a, b in _TOPICS]
+_CAPACITY = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*([kmgt]i?b)(?!\w)", _FLAGS)
 _DEVICE = re.compile(
     r"\b(?:[A-Z]{2,}\d+[\w-]*|ipex(?:-?4)?|fpc|micro[- ]?sd|psram|flash|uno q|atom-lite|rtc|joyc|usb|lpddr\w*)\b",
     _FLAGS,
@@ -115,6 +116,7 @@ def question(text):
         or _ATTRIBUTE.search(rest)
         or any(q.search(rest) for q, _ in _TOPICS)
         or _DEVICE.search(rest)
+        or _CAPACITY.search(rest)
         or len(labels) > 1
     ):
         return labels
@@ -200,7 +202,23 @@ def _markdown(raw):
 
 def _notice(text, owners):
     """A note may describe two mutually exclusive versions on the same line."""
-    return " ".join(part for part in re.split("[。;]", text) if owners.intersection(codes(part)))
+    parts = re.split("[。;]", text)
+    matched = []
+    for i, part in enumerate(parts):
+        if not owners.intersection(codes(part)):
+            continue
+        matched.append(part)
+        # A separately supplied component can be specified in the immediately
+        # following sentence. Never inherit another SKU's specifications.
+        if (
+            set(codes(part)) == owners
+            and re.search(r"不包含|不含|另购", part)
+            and i + 1 < len(parts)
+            and re.match(r"\s*(?:需|须|请)自备", parts[i + 1])
+            and not codes(parts[i + 1])
+        ):
+            matched.append(parts[i + 1])
+    return " ".join(matched)
 
 
 def sources(lines, targets):
@@ -368,6 +386,17 @@ def _piece_request(text):
     return _PIECE.search(text) or re.search("兼容|每套里的|其中的|配件本身", text)
 
 
+def _capacity_checks(text):
+    """Keep each capacity literal bound to its printed component, even on shared pages."""
+    for amount, unit in _CAPACITY.findall(text):
+        value = r"(?<![\w.])" + re.escape(amount) + r"\s*" + unit + r"(?!\w)"
+        if re.search(r"内存|运存|\b(?:RAM|LPDDR\w*)\b", text, _FLAGS):
+            value += r"\s*(?:LPDDR\w*|RAM|内存|运存)"
+        elif re.search(r"存储|闪存|\b(?:eMMC|flash)\b", text, _FLAGS):
+            value += r"\s*(?:eMMC|flash|存储|闪存)"
+        yield re.compile(value, _FLAGS)
+
+
 def _requirements(text, metrics):
     tests = [pattern for query, pattern in _TOPICS if query.search(text)]
     tests.extend(_FIELDS[key] for key in metrics if key in _FIELDS)
@@ -476,7 +505,14 @@ def evidence(db, page, codes_on_page, q, targets, body):
         _FLAGS,
     ):
         return response
-    checks = _requirements(text, metrics)
+    capacities = list(_capacity_checks(text))
+    if capacities and re.search(
+        r"保修|价格|售后|续航|存储卡|闪存卡|(?:SD|TF)\s*卡|\b(?:SSD|HDD|warranty|price|micro[- ]?sd|sd|tf|battery)\b",
+        text,
+        _FLAGS,
+    ):
+        return response
+    checks = _requirements(text, metrics) + capacities
     devices = {d.casefold() for d in _DEVICE.findall(text)}
     devices.update(c.casefold() for c in codes(text))
     compare = len(targets) > 1 or bool(_COMPARE.search(text))
@@ -505,6 +541,13 @@ def evidence(db, page, codes_on_page, q, targets, body):
             and not re.search("座|接口|连接器|ipex|fpc", text, _FLAGS)
         ):
             continue
+        if capacities:
+            if not all(test.search(line) for test in capacities):
+                continue
+            if re.search(r"自备|另购|不包含", line) and re.search(
+                r"标配|随附|自带|出厂|预装|comes? with", text, _FLAGS
+            ):
+                continue
         hits = sum(bool(t.search(line)) for t in checks)
         if devices and not all(
             re.search(r"(?<![\w.+-])" + re.escape(d) + r"(?![\w+-])", line, _FLAGS) for d in devices

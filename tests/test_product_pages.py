@@ -510,3 +510,31 @@ def test_shared_page_filter_blocks_sibling_before_passage_search(library):
         result = ask(library, q=f"{code} 每根多少 cm", filters=options)
         (row,) = result["results"]
         assert row["selected_sku"] == code and length in row["snippet"]
+
+
+def test_capacity_belongs_to_named_edition_and_component(library, store):
+    note = (
+        "#> 版本说明 | (SKU:X320) 包含计算单板 (2GB LPDDR4X + 16GB eMMC)。"
+        "(SKU:X320-B) 为扩展套件，不包含计算单板。需自备 2GB 或 4GB 版计算单板并自行安装。"
+    )
+    page = DOC.replace("## 包装内容", "## 包装内容\n\n" + note)
+    add(store, page, expected=1)
+    for q in ("X320-B 支持 4 GB 吗", "X320-B 4GB", "X320 2GB 内存", "X320 16GB eMMC"):
+        r = ask(library, q=q, retrieval="local")
+        assert r["outcome"] == "found", (q, r)
+        hit = r["results"][0]
+        assert hit["snippet"] == note and hit["selected_sku"] == q.split()[0]
+        assert page.splitlines()[hit["citation"]["line_start"] - 1] == note
+    for q in (
+        "X320 是否标配 4GB",
+        "X320-B 16GB eMMC",
+        "X320 16GB 内存",
+        "X320-B 4GB TF 卡",
+        "X320-B 4GB 保修",
+        "X320-B 4GB 蓝牙",
+        "X320-B 4GB SSD",
+        "X320-B 64GB",
+        "X320-B 4 GB 出厂标配",
+        "X320-B 和 X320 支持 4GB 吗",
+    ):
+        assert ask(library, q=q, retrieval="local")["outcome"] != "found", q
