@@ -15,7 +15,7 @@ from itertools import pairwise
 
 from . import technical
 from .parsers import PARSER_VERSION
-from .parsers_facts import _COUNT_START, QUESTIONS, choose_facts, fold
+from .parsers_facts import _COUNT_START, QUESTIONS, choose_facts, fold, requested_keys
 
 _MAX_FACTS = 64
 _MAX_CHUNKS = 256
@@ -962,47 +962,137 @@ def _passage_score(query, rows, units, quantitative, keys):
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
-def _nominal(query, facts, quantitative):
+_COUNT_PHRASE = re.compile(
+    r"([\u3400-\u9fff]{0,16}?)(?:一共|总共|总计)?(?:有|配有|带有|能支持|支持)?"
+    r"(?:几|多少)([个路])([\u3400-\u9fff]{2,16})?"
+)
+_COUNT_LABEL = re.compile(r"([\u3400-\u9fff]{2,16}?)(?:数量|个数)(?:是多少|是什么|多少)?")
+_COUNT_QUALIFIER = re.compile(r"不|未|没有|[和与及或]|排除|模式|状态|最大|最小|最多|最少|每")
+_COUNT_SUFFIX = re.compile(r"(?:数量|个数|(?<![参系指常])数)$")
+_SIMPLE_COUNT = re.compile(
+    # A parenthesis may list terminal labels. Do not admit arbitrary
+    # prose, since it could limit this reading to one option or mode.
+    rf"(\d{{1,9}})\s*(?:个|路|通道|[x×]\s*(?:\([a-z ,、/-]{{2,36}}{_PORT}\))?)?"
+)
+
+
+def count_noun(query):
+    """An unqualified count, preserving the entire noun on either side of 几个/几路."""
+    text = re.sub(r"\s+", "", fold(query)).strip("?!。").removeprefix("请问").removeprefix("的")
+    if match := _COUNT_PHRASE.fullmatch(text):
+        before, measure, after = match.groups("")
+        if before and after and after != "通道":
+            return None
+        noun = before.removesuffix("的") + after
+        if measure == "路" and not noun.endswith("通道"):
+            noun += "通道"
+    elif match := _COUNT_LABEL.fullmatch(text):
+        noun = match[1].removesuffix("的")
+    else:
+        return None
+    if (
+        len(noun) < 2
+        or noun in _BASIC
+        or _MODE.fullmatch(noun)
+        or _FEATURE.search(text)
+        or _COUNT_MODE.search(text)
+        or _SWITCH.search(text)
+        or _COUNT_QUALIFIER.search(text)
+    ):
+        return None
+    return noun
+
+
+def _count_fields(noun, facts):
+    """A printed count must describe this exact noun, including its qualifiers."""
+    rows = []
+    totals = {}
+    qualified = False
+    conflict = False
+    for row in facts:
+        label = _normalize(row["attribute"]).replace(" ", "").removeprefix("支持")
+        stem = _COUNT_SUFFIX.sub("", label)
+        if stem == label or not stem.endswith(noun):
+            continue
+        prefix = stem.removesuffix(noun)
+        if _MODE.fullmatch(prefix):
+            qualified = True
+        # Only 通道 can be left implicit by the classifier 路. A
+        # generic channel request must still distinguish competing rows.
+        elif prefix and (
+            noun != "通道"
+            or any(
+                pattern.search(prefix)
+                for pattern in (_MODE, _PER, _COUNT_MODE, _SWITCH, _COUNT_QUALIFIER)
+            )
+        ):
+            return [], False
+        value = fold(row["value"])
+        if (
+            row["unit"]
+            or row["condition"]
+            or not (amount := _SIMPLE_COUNT.fullmatch(value))
+            or (not noun.endswith("通道") and re.search("路|通道", value))
+        ):
+            return [], False
+        total = int(amount[1])
+        conflict |= totals.setdefault(stem, total) != total
+        rows.append(row)
+    # A lone qualified count cannot supply a total. Several can be
+    # displayed together for clarification before applying the page limit.
+    return ([], False) if qualified and len(totals) == 1 else (rows, conflict)
+
+
+def names_count_field(db, page, rest, noun):
+    """Resolve a field-like second name only with its own current specification row."""
+    from . import literal, product_pages
+    from .knowledge import _fact_results
+
+    if product_pages._shared_page(db, page):
+        return False
+    scope = {page["asset_id"]: page}
+    table = literal._labels(db, scope)
+    if not table:
+        return False
+    # Counts such as 双麦克风 need no separate 数量 field. Reuse the
+    # typed quantity checks only for a complete, unqualified component.
+    keys = requested_keys(rest, "")
+    if (keys == ["microphone_count"] and QUESTIONS["microphone"].fullmatch(noun)) or (
+        keys == ["key_count"] and QUESTIONS["key_count"].fullmatch("几个" + noun)
+    ):
+        rows, _ = _fact_results(db, scope, keys, rest)
+        return any(row["origin"] == "spec" for row in rows)
+    fields, _ = _count_fields(noun, (row for group in table.values() for row in group))
+    return bool(fields)
+
+
+def _type_fields(query, facts):
     """Resolve a grammatical head against an actual printed field, for review only."""
     text = query.strip(" ?。!").removeprefix("的").strip()
-    if quantitative:
-        # A plain count can supply an implicit 个 only for its own counted noun.
-        # Neither another classifier nor any unbound operating condition is optional.
-        match = re.fullmatch(
-            r"(?:一共|总共)?(?:有)?(?:几个|多少个)([\u3400-\u9fff]{2,16})"
-            r"|([\u3400-\u9fff]{2,16}?)(?:一共|总共)?(?:有|能支持|支持)?(?:几个|多少个)",
-            text,
-        )
-        suffixes = ("数量", "个数", "数")
-    else:
-        # A setup phrase before 哪种 can share words with other rows (e.g. a
-        # power supply's voltage). Only the complete following noun names the type.
-        match = re.search(r"(?:哪一?种|什么类型的)([\u3400-\u9fff]{2,16})$", text)
-        suffixes = ("类型", "种类")
+    # A setup phrase before 哪种 can share words with other rows (e.g. a
+    # power supply's voltage). Only the complete following noun names the type.
+    match = re.search(r"(?:哪一?种|什么类型的)([\u3400-\u9fff]{2,16})$", text)
     if not match or _parts(text) or _FEATURE.search(text) or _SWITCH.search(text):
         return []
-    noun = next(s for s in match.groups() if s)
+    noun = match[1]
     if noun in _BASIC or _MODE.fullmatch(noun):
         return []
-    fields = {}
+    fields = []
     for row in facts:
         if row["origin"] != "spec":
             continue
         label = _normalize(row["attribute"]).replace(" ", "").removeprefix("支持")
-        ending = next((noun + s for s in suffixes if label.endswith(noun + s)), None)
-        if not ending:
+        if not label.endswith((noun + "类型", noun + "种类")):
             continue
-        prefix = label.removesuffix(ending)
-        if prefix and not (quantitative and _MODE.fullmatch(prefix)):
+        if (
+            label[:-2] != noun
+            or row["condition"]
+            or fields
+            or re.search("暂无|未知|待确认", row["value"])
+        ):
             return []
-        if row["condition"] or prefix in fields or re.search("暂无|未知|待确认", row["value"]):
-            return []
-        if quantitative and (row["unit"] or not re.fullmatch(r"\d+\s*个?", row["value"])):
-            return []
-        fields[prefix] = row
-    # A lone qualified count must not answer a question about the total.
-    # Several qualified rows may be displayed together for clarification.
-    return list(fields.values()) if "" in fields or len(fields) > 1 else []
+        fields.append(row)
+    return fields
 
 
 def _table_excerpts(query, pool, facts, units, quantitative, *, nominal=None):
@@ -1129,7 +1219,7 @@ def _other_fields(db, scope, source, selected, missing):
     return excerpts
 
 
-def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
+def refine(db, scope, rest, keys, mode, response, *, limit=20, required=(), count_page=False):
     """Refine only unambiguous product-page searches, before returning a page.
 
     The caller must skip unresolved identifiers, partial names, explicit
@@ -1232,6 +1322,16 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
         return response
     from .knowledge import _passages, _terms
 
+    nominal = []
+    count_conflict = False
+    lookup = text
+    if groups == 1 and not (keys or required or units):
+        if count_page and quantitative and (noun := count_noun(text)):
+            nominal, count_conflict = _count_fields(noun, (r for r in source if r["origin"] == "spec"))
+            if nominal:
+                lookup = noun
+        elif not quantitative:
+            nominal = _type_fields(text, source)
     pool, total = rows, response["total"]
     if (
         keys
@@ -1239,18 +1339,18 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
         or (rows and rows[0]["type"] == "fact")
         or len(rows) < min(_POOL, response["total"])
     ):
-        pool, total = _passages(db, scope, _terms(rest), max(_POOL, limit), required=required)
+        terms = _terms(rest + " " + lookup if lookup != text else rest)
+        pool, total = _passages(db, scope, terms, max(_POOL, limit), required=required)
     # Evaluate the leading table excerpt and the best sentence before
     # pagination. A row retrieved by FTS is not an inferred fact.
     nearby = []
-    nominal = None
     if not keys and (groups == 1 or len(_parts(text)) >= 2):
-        if groups == 1 and not (required or units):
-            nominal = _nominal(text, source, quantitative)
-        nearby = _table_excerpts(text, pool[:_POOL], source, units, quantitative, nominal=nominal)
+        nearby = _table_excerpts(lookup, pool[:_POOL], source, units, quantitative, nominal=nominal)
     matched = _passage_score(text, pool[:_POOL], units, quantitative, keys)
     if nearby and (nominal or not matched or nearby[0]["citation"] == pool[0]["citation"]):
         result = {**response, "outcome": "found", "total": len(nearby), "results": nearby}
+        if count_conflict:
+            return {**result, "outcome": "conflict"}
         if len(nearby) > 1 and quantitative:
             result.update(
                 outcome="ambiguous", clarification="有多行相关规格，请确认所需的字段和适用条件。"
@@ -1276,3 +1376,72 @@ def refine(db, scope, rest, keys, mode, response, *, limit=20, required=()):
     ):
         return {**response, "outcome": "not_found", "total": 0, "results": []}
     return response
+
+
+# Full, single-property questions only. A qualifier must also occur in
+# the value, e.g. a nominal communication rate does not establish a maximum.
+_TRANSLATED = (
+    (
+        r"(?:which|what)(?:is(?:the)?)?audiocodec(?:chip)?(?:ison|doesuse|isusedby|isusedon|on|doesituse|isused)?",
+        r"音频编解码(?:芯片|器)|audiocodec",
+        r"[a-z][a-z0-9-]*[0-9][a-z0-9-]*",
+    ),
+    (
+        r"(?:の)?(?:電源電圧|供給電圧|供電電圧)(?:は)?(?:何(?:v|ボルト)|いくつ)?(?:ですか|でしょうか)?|(?:what(?:is)?(?:the)?)?supplyvoltage(?:of|for)?",
+        r"供电电压|电源电压",
+        r"\d+(?:\.\d+)?(?:v?[~–-]\d+(?:\.\d+)?)?v",
+    ),
+    (
+        r"(?:最高|最大)(?:通信|通讯)(?:速率|速度)(?:是多少|为多少|多少|有多快)?",
+        r"通[讯信]速率",
+        r"(?:高达|最大|最高|≤|upto)\d+(?:\.\d+)?[kmg]?(?:bps|bit/s)",
+    ),
+    (
+        r"外接dc电源(?:的)?电压范围(?:是多少|为多少|多少)?",
+        r"外接dc电源(?:电压)?",
+        r"\d+(?:\.\d+)?v?[~–-]\d+(?:\.\d+)?v",
+    ),
+)
+
+
+def table_prompt(rest):
+    q = re.sub(r"\s+", "", fold(rest)).removeprefix("请问").removeprefix("的").rstrip("?。")
+    return next(
+        ((label, value) for pattern, label, value in _TRANSLATED if re.fullmatch(pattern, q)), None
+    )
+
+
+def table_answer(db, page, prompt):
+    """Require one primary spec cell. Return the published line, never a converted value."""
+    from .knowledge import _passage
+
+    sid = page["asset_id"]
+    label, value = prompt
+    rows = [
+        r
+        for r in db.execute("SELECT * FROM facts WHERE asset_id=? AND origin='spec'", (sid,))
+        if re.fullmatch(label, re.sub(r"\s+", "", fold(r["attribute"])))
+    ]
+    if len(rows) != 1:
+        return None
+    fact = rows[0]
+    if (
+        fact["cell_column"] != 2
+        or fact["condition"]
+        or not re.fullmatch(value, re.sub(r"\s+", "", fold(fact["value"])))
+    ):
+        return None
+    row = db.execute(
+        "SELECT * FROM chunks WHERE asset_id=? AND line_start=? AND line_end=line_start",
+        (sid, fact["line"]),
+    ).fetchone()
+    if (
+        not row
+        or fact["attribute"] not in row["snippet"]
+        or fact["value"] not in row["snippet"]
+        or _SKIP.search(row["heading"])
+    ):
+        return None
+    hit = _passage(page, row, 1.0, {}, chunk_id=row["id"])
+    hit["review_required"] = True
+    return hit

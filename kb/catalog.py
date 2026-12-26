@@ -571,6 +571,22 @@ def names_in_query(assets: list[dict], q: str) -> list[str]:
     return _mentions(assets, q)[0]
 
 
+def leading_model(assets, q):
+    """Separate one unambiguous leading name without erasing any later aliases."""
+    text = _query_text(q)
+    labels = _labels(assets, text, mentions_only=True)
+    spans = _model_spans(text, labels)
+    if len(spans) < 2:
+        return None
+    start, end, label = spans[0]
+    if len(labels[label]) != 1 or text[:start].strip() not in {"", "请问", "请查", "帮我查一下"}:
+        return None
+    raw = " ".join(unicodedata.normalize("NFC", q).split())
+    if len(raw) != len(text):
+        return None
+    return next(iter(labels[label])), raw[end:]
+
+
 # Bind operators only at the edge of a complete model group. Token roles
 # separate polarity from listing verbs and optional politeness/quantifiers.
 # In particular, "分别" and "区别" do not contain a negative command.

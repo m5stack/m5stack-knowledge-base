@@ -218,6 +218,11 @@ _TOTAL = re.compile(r"数量|个数|键数|接口数|通道数|\b(?:count|quanti
 
 
 def _subject(query):
+    # A relay channel and a sampling channel can each have a printed
+    # count on the same page. Keep an explicit compound noun intact.
+    counted = lexical.count_noun(query)
+    if counted and counted.endswith("通道") and counted != "通道":
+        return re.compile(re.escape(counted))
     noun = lexical._PER.sub("", query)
     noun = re.split(r"[,;]", noun)[-1]
     noun = re.sub(r"(?:多少|几)\s*[个条种路台组根颗枚只档级]|数量|个数|how many|number of", "", noun)

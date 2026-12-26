@@ -38,6 +38,7 @@ from .catalog import (
     bind_text_scope,
     filter_assets,
     has_spoken_label,
+    leading_model,
     names_in_query,
     resolve_query,
     shared_target,
@@ -1016,6 +1017,7 @@ def _scope(assets, q, resolved, members, *, field_db=None, model_marker=" "):
     series_name = series_in_query(catalog, q)
     names = []
     family = False
+    count_rest = None
     partial = variants.partial_family(
         catalog, q, selected=bool(resolved.get("product") or resolved.get("sku")), series=series_name
     )
@@ -1030,8 +1032,26 @@ def _scope(assets, q, resolved, members, *, field_db=None, model_marker=" "):
         pattern = r"\s+".join(re.escape(word) for word in series_name.split())
         q = re.sub(pattern + r"\s*系列", " ", q, count=1, flags=re.IGNORECASE).strip()
     else:
-        names = names_in_query(text_records(catalog), q)
-        if owner := _field_owner(field_db, assets, catalog, names, q):
+        records = text_records(catalog)
+        names = names_in_query(records, q)
+        # A catalog alias can occur inside the counted noun, even when
+        # it is another name of this very product. Preserve that noun.
+        if (
+            field_db is not None
+            and names
+            and lexical.asks_count(q)
+            and (head := leading_model(records, q))
+        ):
+            owner, tail = head
+            if noun := lexical.count_noun(tail):
+                if len(names) == 1:
+                    count_rest = tail
+                else:
+                    ready = {a["asset_id"] for a in assets}
+                    page = _single_product_page(ready, catalog, {"product": owner})
+                    if page and lexical.names_count_field(field_db, page, tail, noun):
+                        names, count_rest = [owner], tail
+        if count_rest is None and (owner := _field_owner(field_db, assets, catalog, names, q)):
             names = [owner]
         # A component manual can name the chip used by several differently
         # rated boards. An explicit model stem must still ask which board.
@@ -1078,7 +1098,9 @@ def _scope(assets, q, resolved, members, *, field_db=None, model_marker=" "):
     # Only an entire label can establish a product. A bare part number
     # occurring inside an unrelated board's name cannot erase the constraint.
     rest = q
-    if names:
+    if count_rest is not None:
+        rest = model_marker + count_rest
+    elif names:
         common = catalog.common_label_row if isinstance(catalog, CatalogView) else None
         bound = (
             (common,)
@@ -1955,6 +1977,30 @@ def query(
     ):
         required = [w for w in unknown if not re.fullmatch(r"\d{2,5}x\d{2,5}", w)]
     unresolved = any(not technical.interface_word(word) for word in required)
+    if (
+        mode == "search"
+        and scoped
+        and not (
+            attribute
+            or api_question
+            or exact
+            or ask_condition
+            or conflict
+            or (required and required != ["used"])
+            or request.get("filters")
+            or request.get("include_history")
+        )
+        and (prompt := lexical.table_prompt(rest))
+        and (page := current_product())
+        and (hit := lexical.table_answer(db, page, prompt))
+        and all(
+            r["citation"]["asset_id"] == page["asset_id"]
+            and r["citation"]["line_start"] == hit["citation"]["line_start"]
+            for r in items
+            if r["type"] == "fact"
+        )
+    ):
+        return {**response, "outcome": "found", "total": 1, "results": [hit]}
     if context is not None:
         context.update(
             scope=scope,
@@ -1978,7 +2024,17 @@ def query(
         initial = dict(
             response, total=len(items) if passage_count is None else passage_count, results=items
         )
-        refined = lexical.refine(db, reading, rest, keys, mode, initial, limit=limit, required=required)
+        refined = lexical.refine(
+            db,
+            reading,
+            rest,
+            keys,
+            mode,
+            initial,
+            limit=limit,
+            required=required,
+            count_page=bool(mode == "search" and raw_count and len(reading) == 1 and current_product()),
+        )
         if refined is not initial:
             items = refined["results"]
             passage_count = refined["total"]

@@ -148,6 +148,13 @@ def _policy(rt, ctx, result, body, mode):
     if body.retrieval == "auto":
         if ctx["api_scope"] or _SPECIAL.search(rest):
             return "identifier"
+        if (
+            ctx.get("raw_count")
+            and result["outcome"] == "found"
+            and len(result["results"]) == 1
+            and result["results"][0].get("review_required")
+        ):
+            return "structured"
         if _protected_answer(ctx, result):
             return "structured"
         # A vote cannot replace a literal cell in _change.
