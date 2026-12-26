@@ -215,6 +215,16 @@ function fileRow(asset, ambiguous, showDetail, message, checkbox) {
   return row;
 }
 
+const evidenceNotes = {
+  uart_pin_mapping: '只核对串口信号和拨码位置。供电、机械配合和整机运行仍需另行验证。',
+  schematic_component: '器件规格适用于原理图标出的料号，成品表现需另行验证。',
+  integration_setup: '仅展示文档所链接的第三方集成示例，未检查你的实际连接。',
+  observed_interruption: '请核对原文中的触发方式、测试版本和观测条件。',
+  firmware_file_io: '请核对固件版本和写入模式，运行写入操作前请备份文件。',
+  firmware_wireless: '无线功能取决于所用固件及配置，请核对原文的模式限制。',
+  dimensions_only: '只找到二维尺寸参考，未找到相符的三维文件。',
+};
+
 function searchInfo(data, hasGaps) {
   const filters = Object.entries(data.resolved_filters || {}).map(([name, value]) => {
     if (hasGaps && ['product', 'products', 'attribute'].includes(name)) return '';
@@ -225,6 +235,9 @@ function searchInfo(data, hasGaps) {
     if (typeof value === 'object') return '';
     return value ? `${name === 'products' ? labels.product : labels[name] || name} ${value}` : '';
   });
+  if (data.retrieval?.reason === 'source_evidence' && Object.hasOwn(evidenceNotes, data.evidence_scope)) {
+    filters.push(evidenceNotes[data.evidence_scope]);
+  }
   return compact(filters);
 }
 

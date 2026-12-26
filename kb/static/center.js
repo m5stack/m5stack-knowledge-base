@@ -69,7 +69,38 @@ export function catalogNotice(asset) {
 
 // Only the server's source metadata can supply a live link. Never interpret the
 // snippet as HTML or a URL, or use a live page in place of a cited revision.
+function originalLink(asset) {
+  const { collection, commit, repo, source_url: url, path, line_start: start, line_end: end } = asset;
+  if (typeof url !== 'string' || /[\s\\\x00-\x1f\x7f]/.test(url)) return;
+  let label;
+  if (collection === 'public-references') {
+    if (url === 'https://chat.m5stack.com/') label = '查看服务说明';
+    else if (/^https:\/\/tech\.alpsalpine\.com\/c\/products\/detail\/[A-Z0-9_-]{2,80}\/$/.test(url)) {
+      label = '查看厂商规格';
+    }
+  } else if (collection === 'code:' + repo && commit === asset.source_rev && /^[a-f0-9]{40}$/.test(commit)
+      && typeof path === 'string' && path.split('/').every(p => /^[\w.-]+$/.test(p) && p !== '.' && p !== '..')) {
+    if (repo === 'nuxt-m5-docs' && /^static\/compatible\/product_[a-z_]+\.json$/.test(path)
+        && url === 'https://docs.m5stack.com/' + path.slice(7)) label = '查看官方数据';
+    const integration = repo === 'ha-mcp-for-xiaozhi';
+    const owner = integration ? 'c1pher-cn' : 'm5stack';
+    if ((integration || /^(M5Cardputer|M5Cardputer-UserDemo|M5GFX|M5Module-4-20mA-Internal-FW|StackChan|uiflow-micropython)$/.test(repo))
+        && Number.isSafeInteger(start) && start > 0 && Number.isSafeInteger(end) && end >= start
+        && url === 'https://github.com/' + owner + '/' + repo + '/blob/' + commit + '/' + path
+          + '#L' + start + (end > start ? '-L' + end : '')) {
+      label = integration ? '查看第三方插件原文' : '查看此提交原文';
+    }
+  }
+  if (label) return Object.assign(el('a', 'guide-link', label), {
+    href: url, target: '_blank', rel: 'noopener noreferrer', referrerPolicy: 'no-referrer',
+    title: '在新标签页打开 ' + new URL(url).hostname + '，在线页面可能已更新',
+  });
+}
+
 export function onlinePage(asset) {
+  if (asset?.collection === 'public-references' || String(asset?.collection).startsWith('code:')) {
+    return originalLink(asset);
+  }
   if (!isPage(asset) || isCopy(asset) || typeof asset.source_url !== 'string') return;
   if (asset.collection === 'internal-docs' || asset.collection === HANDBOOK) {
     const raw = asset.source_url;

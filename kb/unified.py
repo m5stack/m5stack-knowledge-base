@@ -17,7 +17,9 @@ from . import (
     media,
     page_filename,
     portal,
+    programming_evidence,
     semantic,
+    source_evidence,
     technical,
     uiflow,
     uiflow_declarations,
@@ -157,8 +159,41 @@ def _implicit_file(store, db, user, scope, body, *, specific=False):
     q = body.q
     if not q.strip() or (not specific and scope.intersection(center.GUIDES)):
         return False
+    if (
+        not specific
+        and not (
+            scope or body.filters or body.include_history or _FILE.search(q) or _FILE_TARGET.search(q)
+        )
+        and media.PRODUCTS in user.allowed("search")
+        and re.search(
+            r"机械(?:上|是否|能否)?(?:兼容|配合|适配)|mechanical(?:ly)? compatib", q, re.IGNORECASE
+        )
+    ):
+        return False
     if inventory_target(store, db, scope or user.allowed("files.read"), body):
         return True
+    if (
+        not specific
+        and not (scope or body.filters or body.include_history)
+        and (
+            ("uiflow2-docs" in user.allowed("search") and programming_evidence.call_not_filename(q))
+            or (
+                "code:M5GFX" in user.allowed("search")
+                and re.search(r"\bM5GFX\b.*\bdraw\w+\b", q, re.ASCII | re.IGNORECASE)
+                and re.search(
+                    r"参数|前两项|坐标|签名|原型|重载|声明|overload|parameter|signature",
+                    q,
+                    re.IGNORECASE,
+                )
+                and not re.search(
+                    r"下载|附件|源文件|文件名|\.bmp\b|\.png\b|\b(?:files?|download|pdf)\b",
+                    q,
+                    re.ASCII | re.IGNORECASE,
+                )
+            )
+        )
+    ):
+        return False
     # main.py and boot.py describe the startup process here. Keep explicit
     # delivery requests on the file path, including combined requests.
     if (
@@ -642,6 +677,13 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
     # Validate *both* branches before running a potentially metered search.
     files = find_files(store, db, user, plan) if plan is not None else None
     if files is not None and (q is None or plan.cursor):
+        if (
+            q is None
+            and not plan.cursor
+            and files["outcome"] == "not_found"
+            and (lead := source_evidence.drawing_lead(store, db, user, body, snapshot))
+        ):
+            return {**lead, "files": files, "catalog_generation": files["catalog_generation"]}
         return {
             "outcome": files["outcome"],
             "results": [],
@@ -651,10 +693,15 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             "retrieval": semantic.local(requested, "files"),
             **({"index_generation": snapshot.index} if "trace" in files else {}),
         }
-    result = search(store, db, user, query, mode)
+    result = None
+    if body.mode in {"auto", "search"} and files is None and q == body.q:
+        result = source_evidence.lookup(store, db, user, query, snapshot)
+    if not result:
+        result = search(store, db, user, query, mode)
     if body.mode == "auto" and files is None and q == body.q:
         declaration_leads(store, db, user, query, result)
         _image_declaration(store, db, user, query, result)
+        source_evidence.check_conditions(query, result)
     if requested != body.retrieval and "retrieval" in result:
         result["retrieval"].update(requested=requested, forced_local="lookup_prefix")
     if body.context_chars:

@@ -67,6 +67,7 @@ const reasons = {
   product_protocol: '已核对设备、总线和控制协议中的原文',
   component_notes: '在本地查找芯片参考资料，请核对工作模式和原表位置',
   product_page: '已按产品页登记型号、原文标题和规格行查找',
+  source_evidence: '已在本地按型号、接口或器件关联可核对的原文',
   pdf_pages: '按原件和物理页码检索 PDF',
   internal_docs: '检索内部文档的标题、路径和正文',
   handbook: '在本地检索嵌软规范与测试标准',

@@ -43,6 +43,7 @@ TEXT_TYPES = frozenset(
         "cc",
         "cpp",
         "cxx",
+        "dart",
         "h",
         "hpp",
         "py",
@@ -99,15 +100,20 @@ PARSED = {"md", "txt", "rst", "pdf"}
 
 
 def indexable(collection, path, media=None):
+    from .evidence_sources import CODE
+
     # This private backing store includes exact Markdown evidence. It must
     # never generate searchable product pages, including during restore.
-    if collection == pdf_text.COLLECTION:
+    if collection == pdf_text.COLLECTION or (
+        collection == "licenses" and path.startswith("public-code/")
+    ):
         return False
     if media:
         return bool(media.get("text_sha256"))
     ext = extension(path)
     return (
         ext in PARSED
+        or (collection in CODE and ext in {"c", "cc", "cpp", "dart", "h", "hpp", "py", "ino", "json"})
         or (collection == CENTER and path in DIRECTORIES)
         or (collection == "uiflow2-docs" and ext == "py")
     )

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 from . import identity, knowledge, packaging
 from .parsers import PARSER_VERSION
@@ -273,6 +274,79 @@ _PCS = re.compile(r"(?<![\w.])\d+\s*pcs?\b", _FLAGS)
 _METRIC = re.compile(r"尺寸|重量|毛重|净重")
 _WEIGHT = re.compile(r"多重|重多少|重量|净重|毛重|自重|几克|多少克|\bweight\b", _FLAGS)
 _PACK_MASS = re.compile(r"\d+(?:\.\d+)?\s*(?:mg|g|kg|克|千克)", _FLAGS)
+
+
+_METRES = re.compile(
+    r"(?<![\w.\-零一二两三四五六七八九十百点])(?P<amount>\d+(?:\.\d+)?|[一二两三四五六七八九十半])\s*"
+    r"(?P<unit>毫米|厘米|公分|米(?![零一二三四五六七八九点\d])|(?:mm|cm|m)\b)",
+    _FLAGS,
+)
+
+
+def _millimetres(match):
+    literal = match["amount"]
+    base = "一二三四五六七八九十"
+    amount = (
+        base.index(literal) + 1 if literal in base else {"半": "0.5", "两": "2"}.get(literal, literal)
+    )
+    unit = match["unit"].lower()
+    scale = 1 if unit in {"mm", "毫米"} else 10 if unit in {"cm", "厘米", "公分"} else 1000
+    return Decimal(amount) * scale
+
+
+def length_variant(text):
+    """Match one printed length and one mass kind, with no implicit SKU mapping."""
+    if not _WEIGHT.search(text) or codes(text) or _piece_request(text):
+        return
+    values = list(_METRES.finditer(text))
+    if len(values) != 1 or re.search(
+        r"约|范围|大于|小于|不超|至少|最长|最短|最多|最重|每米|单价|承重|负载|几条|多少条|几根|几件|"
+        r"和|以及|分别|包装盒|包装袋|包装纸|空盒|盒重|皮重|不确定|换算|电流|电压|灯珠|能否|是否|尺寸|总计|总共|盒子|每条|多条|包材|尺码|功率|价格|带负载|多根|几包|[一二三四五六七八九十0-9]+[根条件套包]|\d+\s*pcs|[~～±]|"
+        r"\b(?:and|or|per|each|maximum|minimum|capacity|approx|about)\b",
+        text,
+        _FLAGS,
+    ):
+        return
+    gross = bool(
+        re.search(
+            r"毛重|(?:带上?|含|连同?|算上|加上)(?:外)?包装|\b(?:gross|packaged|shipping)\b",
+            text,
+            _FLAGS,
+        )
+    )
+    net = bool(re.search(r"净重|裸重|本体|产品重量|\bnet\b", text, _FLAGS))
+    if gross == net or re.search(r"(?:不|无|去|除|减|拆|拿掉).{0,4}包装", text):
+        return
+    return _millimetres(values[0]), "毛重" if gross else "产品重量"
+
+
+def length_mass_line(lines, variant):
+    """Return a 1-based row only when all length / weight pairs are unambiguous."""
+    length, metric = variant
+    candidates = []
+    heading = ""
+    for i, line in enumerate(lines, 1):
+        if line.startswith("## "):
+            heading = line[3:].strip()
+        if heading not in {"规格参数", "产品参数", "规格"} or not line.startswith("|"):
+            continue
+        cells = _cells(line)
+        if len(cells) != 2 or re.sub(r"\s+", "", cells[0]) != "长度/" + metric:
+            continue
+        seen = set()
+        for part in re.split(r"\s*(?:<br\s*/?>|，|,)\s*", cells[1], flags=re.IGNORECASE):
+            key, _, value = part.partition("/")
+            point = _METRES.fullmatch(key.strip())
+            if not point or not _PACK_MASS.fullmatch(value.strip()):
+                return
+            mm = _millimetres(point)
+            if mm in seen:
+                return
+            seen.add(mm)
+        if length in seen and len(seen) > 1:
+            candidates.append(i)
+    if len(candidates) == 1:
+        return candidates[0]
 
 
 def _measure(text):

@@ -91,6 +91,8 @@ class IndexRequest(Model):
 
 
 def enrich(db, user, citation, asset, *, store=None, point=None):
+    from .evidence_sources import public_url
+
     uiflow_review.annotate(citation, asset)
     for key in ("source_rev", "sha256", "version", "hardware_version", "repo", "commit", "sku"):
         if asset.get(key):
@@ -109,6 +111,8 @@ def enrich(db, user, citation, asset, *, store=None, point=None):
         if asset.get("review_required"):
             citation["review_required"] = True
     if show_path:
+        if url := public_url(asset, citation):
+            citation["source_url"] = url
         if asset["collection"] == "uiflow2-docs":
             citation["path"] = asset["path"]
             if asset.get("path_in_repo"):
@@ -322,7 +326,13 @@ def declaration_leads(store, db, user, body, result):
 
 @consistent_read
 def search(store, db, user, body: ContentQuery, mode, *, snapshot):
+    from .evidence_sources import SOURCES
+
     allowed, related = authorize_content(user, body, mode)
+    # Code identifiers and snippets of build configuration are not hardware
+    # specifications. Unscoped code retrieval uses the local evidence path.
+    if not body.collections and not body.filters:
+        allowed = [name for name in allowed if name not in SOURCES]
     if (
         mode == "search"
         and center.HANDBOOK in allowed

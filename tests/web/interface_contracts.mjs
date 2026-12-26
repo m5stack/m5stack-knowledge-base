@@ -41,6 +41,23 @@ globalThis.Option = class { constructor(text, value) { Object.assign(this, { tex
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const { person, api } = await import('../../kb/static/core.js');
+const { onlinePage } = await import('../../kb/static/center.js');
+{
+  const commit = 'a'.repeat(40);
+  const source_url = 'https://github.com/m5stack/M5GFX/blob/' + commit + '/src/header.hpp#L7-L9';
+  const cite = { collection: 'code:M5GFX', repo: 'M5GFX', commit, source_rev: commit, source_url,
+    path: 'src/header.hpp', line_start: 7, line_end: 9 };
+  assert.equal(onlinePage(cite).href, source_url);
+  assert.equal(onlinePage(cite).referrerPolicy, 'no-referrer');
+  assert.equal(onlinePage(cite).rel, 'noopener noreferrer');
+  for (const overrides of [{ source_rev: 'b'.repeat(40) }, { line_end: 10 }, { collection: 'code:Other' },
+    { source_url: source_url.replace('github.com', 'github.com.invalid') }, { path: '../header.hpp' },
+    { source_url: source_url + '?q=1' }, { source_url: source_url.replace('m5stack', 'another-owner') }]) {
+    assert.equal(onlinePage({ ...cite, ...overrides }), undefined);
+  }
+  assert.equal(onlinePage({ collection: 'public-references', source_url: 'https://chat.m5stack.com/' }).target, '_blank');
+  assert.equal(onlinePage({ collection: 'public-references', source_url: 'https://chat.m5stack.com/out' }), undefined);
+}
 const { makeQuery } = await import('../../kb/static/query.js');
 const { receipts, workspace } = await import('../../kb/static/write.js');
 const { issueKey } = await import('../../kb/static/key-form.js');
