@@ -1,6 +1,6 @@
 # M5Stack 企业知识库
 
-**v3.16.0 · 内部试点**　[试用指南](docs/PILOT.md) · [部署与恢复](docs/OPERATIONS.md) · [Agent 接入](docs/AGENT-SETUP.md) · [版本变更](docs/CHANGELOG.md)
+**v3.16.1 · 内部试点**　[试用指南](docs/PILOT.md) · [部署与恢复](docs/OPERATIONS.md) · [Agent 接入](docs/AGENT-SETUP.md) · [版本变更](docs/CHANGELOG.md)
 
 这是 M5Stack 自建的中央文件库与知识检索服务。第 1 阶段的核心系统和试点能力已完成。网页、HTTP、命令行与 MCP 共用集合授权和修订记录。公开仓库提供服务代码和验收样例，企业原件由部署方另行管理。
 
