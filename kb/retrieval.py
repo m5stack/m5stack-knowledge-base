@@ -641,11 +641,18 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                     and result["results"][0]["citation"]["collection"] == media.PRODUCTS
                     and not constraints.supports_test_conditions(context["rest"], result["results"][0])
                 ):
-                    # Keep the original source available for inspection, but do
-                    # not certify a measurement at a different operating point.
-                    result["outcome"] = "insufficient_evidence"
-                    for row in result["results"]:
-                        row["review_required"] = True
+                    # Show only observations of this quantity as review leads.
+                    # A product heading or a weight row is not useful context
+                    # when the requested detection distance is undocumented.
+                    leads = [
+                        {**row, "review_required": True}
+                        for row in result["results"]
+                        if row["citation"]["collection"] == media.PRODUCTS
+                        and constraints.supports_test_conditions(
+                            context["rest"], row, related_only=True
+                        )
+                    ]
+                    result.update(outcome="insufficient_evidence", total=len(leads), results=leads)
             if (
                 not protocol
                 and result["outcome"] == "found"

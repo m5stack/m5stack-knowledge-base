@@ -80,6 +80,22 @@ def test_explicit_test_point_must_be_in_the_same_measurement(query, source, ok):
     assert constraints.supports_test_conditions(query, {"snippet": source}) is ok
 
 
+@pytest.mark.parametrize(
+    "query,observation",
+    [
+        ("1 m 处声压有多少分贝", "声压 | 66 dB (30cm)"),
+        ("零下10℃的探测距离", "最大探测距离 | 8 m"),
+        ("90℃时的测温误差", "测量精度 | ±2 ℃ (0 ~ 50°C)"),
+    ],
+)
+def test_wrong_test_points_are_review_leads_but_unrelated_dimensions_are_not(query, observation):
+    row = {"snippet": observation}
+    assert not constraints.supports_test_conditions(query, row)
+    assert constraints.supports_test_conditions(query, row, related_only=True)
+    for noise in ("## 产品特性", "产品重量 | 26 g", "尺寸 | 13 x 55 mm", "工作电流 | 12mA"):
+        assert not constraints.supports_test_conditions(query, {"snippet": noise}, related_only=True)
+
+
 @pytest.mark.parametrize("mode", ["local", "auto", "semantic"])
 def test_no_upgrade_of_unqualified_specs_even_with_a_relevant_passage(store, tmp_path, key, mode):
     probe = Probe()
@@ -119,6 +135,9 @@ def test_no_upgrade_of_unqualified_specs_even_with_a_relevant_passage(store, tmp
             result = ask(client, "Board Seven " + phrase + "?", retrieval=mode)
             assert result["outcome"] == "insufficient_evidence", (phrase, result)
             assert all(hit["review_required"] for hit in result["results"])
+            if mode == "local" and "声压" in phrase:
+                assert result["total"] == 1
+                assert "59 dB" in result["results"][0]["snippet"]
         direct = ask(client, "Board Seven 3V 下40cm处的声压级是多少分贝?", retrieval=mode)
         assert direct["outcome"] == "found" and "59 dB" in direct["results"][0]["snippet"]
         in_range = ask(client, "Board Seven 环境 10℃，物体 30℃ 时的测温误差?", retrieval=mode)

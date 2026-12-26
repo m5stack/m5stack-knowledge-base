@@ -60,11 +60,13 @@ def _temperatures(text):
     return [(Decimal(a), Decimal(b or a)) for a, b in _CELSIUS.findall(text)]
 
 
-def supports_test_conditions(query, row):
+def supports_test_conditions(query, row, *, related_only=False):
     """Reject out-of-condition results, even when locally retrieved before a model vote.
 
     This is a veto only. A temperature range alone is not an accuracy, and
     neither a second citation nor a neighbouring paragraph can supply a test point.
+    With related_only, select leads for manual review by the measured quantity
+    alone. Such matches must never be promoted to evidence for the requested point.
     """
     text = fold(query)
     sound = _SOUND.search(text)
@@ -78,13 +80,13 @@ def supports_test_conditions(query, row):
         return True
     snippet = fold(row.get("snippet"))
     for part in re.split(r"[;\n。]|<br\s*/?>", snippet):
-        if distances and not (
-            _SOUND.search(part)
-            and re.search(r"\d\s*(?:db\b|分贝)", part, re.ASCII)
-            and distances == _distances(part)
-            and technical.points(text) <= technical.points(part)
-        ):
-            continue
+        if distances:
+            if not (_SOUND.search(part) and re.search(r"\d\s*(?:db\b|分贝)", part, re.ASCII)):
+                continue
+            if not related_only and not (
+                distances == _distances(part) and technical.points(text) <= technical.points(part)
+            ):
+                continue
         if temperatures:
             if accuracy and not (
                 re.search("精度|误差|准确度|accuracy", part)
@@ -93,6 +95,8 @@ def supports_test_conditions(query, row):
                 continue
             if detection and not (re.search("探测|检测|感应|detection", part) and _METRES.search(part)):
                 continue
+            if related_only:
+                return True
             # Do not treat the widest of distinct ambient and object ranges
             # as applicable to both. Keep such a row as a lead for review.
             measured = set(_temperatures(part))
