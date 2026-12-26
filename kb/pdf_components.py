@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-from . import knowledge, media, pdf_query
+from . import knowledge, media, pdf_layout, pdf_query
+from .parsers import MAX_SNIPPET
 from .parsers_facts import fold
 
 _IC = re.compile(
@@ -74,6 +75,86 @@ def _distinct_boards(rows):
             for r in rows
         )
     )
+
+
+_MATRIX = re.compile(r"键盘矩阵|矩阵键盘|按键矩阵|(?:keyboard|keypad|key) matrix")
+_CHIPS = ("74hc138", "74hct138", "74lvc138", "74ls138")
+_DECODER = re.compile(r"(?:(" + "|".join(_CHIPS) + r")\s*)?(?:译码器|解码器|decoder)")
+_LEFT = r"(?<![a-z0-9_.+-])"
+_RIGHT = r"(?![a-z0-9_+]|[.-][a-z0-9])"
+_PIN = re.compile(_LEFT + r"(?:a[0-2]|y[0-7]|vcc|gnd)" + _RIGHT)
+_SWITCH = re.compile(_LEFT + r"((?:s|sw|k)[1-9]\d{0,3})\s+sw[-_](?:pb|push)" + _RIGHT)
+
+
+def _matrix_sheet(sheet, chip):
+    # Check the physical extraction once: overlapping search excerpts can
+    # repeat the same switch symbol. Two complete banks of independently
+    # designated switches distinguish an array from a few control buttons.
+    if len(set(_SWITCH.findall(sheet))) < 16:
+        return False
+    ic = re.compile(_LEFT + r"u[1-9]\d{0,3}\s+" + re.escape(chip) + _RIGHT)
+    for match in ic.finditer(sheet):
+        # A 3-to-8 decoder has three address inputs and eight outputs.
+        # Require the complete set plus both supply labels near its symbol.
+        start, stop = max(0, match.start() - MAX_SNIPPET), match.end() + MAX_SNIPPET
+        nearby = {m[0] for m in _PIN.finditer(sheet, start, stop + 2) if m.end() <= stop}
+        if len(nearby) == 3 + 8 + 2:
+            return True
+    return False
+
+
+def matrix_pages(db, rows, text, limit, *, query):
+    """Locate a keyboard array and its decoder without relying on a drawing title."""
+    text = fold(text)
+    if not (_MATRIX.search(text) and _DECODER.search(text)):
+        return None
+    labels = [
+        " ".join(pdf_query.focus(part).split()).strip(" .,!？?。") for part in pdf_query.clauses(text)
+    ]
+    labels = [re.sub(r"(?:电路|芯片| circuit(?:ry)?| chip)$", "", name) for name in labels]
+    if len(labels) != 2 or not _distinct_boards(rows):
+        return [], 0
+    matrix, decoder = labels if _MATRIX.fullmatch(labels[0]) else labels[::-1]
+    if not _MATRIX.fullmatch(matrix) or not (named := _DECODER.fullmatch(decoder)):
+        return [], 0
+    product = rows[0].get("product")
+    model = fold(product or "").removeprefix("m5stack ")
+    if (
+        not model
+        or not re.search(_LEFT + re.escape(model) + _RIGHT, fold(query))
+        or not pdf_query.LOCATION.search(query)
+        or pdf_query.PAGE.search(query)
+        or any(
+            r.get("product") != product
+            or r.get("kind") != "schematic_pdf"
+            or r.get("role") == "block_diagram"
+            for r in rows
+        )
+    ):
+        return [], 0
+
+    scope = {r["asset_id"]: r for r in rows}
+    chips = (named[1],) if named[1] else _CHIPS
+    part = re.compile(_LEFT + "(?:" + "|".join(chips) + ")" + _RIGHT)
+    verified = {}
+
+    def supported(row, _):
+        if not row["page"] or not (match := part.search(fold(row["snippet"]))):
+            return False
+        key = row["asset_id"], row["page"], match[0]
+        if key not in verified:
+            page = knowledge.read_text(
+                db, scope[row["asset_id"]], 0, pdf_layout.MAX_PAGE, page=row["page"]
+            )
+            verified[key] = bool(
+                page and page["next_offset"] is None and _matrix_sheet(fold(page["text"]), match[0])
+            )
+        return verified[key]
+
+    hits, count = knowledge._passages(db, scope, " ".join(chips), limit, support=supported, pages=True)
+    for hit in hits:
+        hit["review_required"] = True
+    return hits, count
 
 
 def _parent(rows, parents):

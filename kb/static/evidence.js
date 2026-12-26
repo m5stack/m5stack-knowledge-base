@@ -220,6 +220,10 @@ export function evidence(result, openAsset, { browse = false } = {}) {
         && c.extraction === 'ocr' && typeof result.visual_match === 'string') {
       body.append(el('p', 'media-note', '原页图中可见　' + result.visual_match));
     }
+    if (result.match_scope === 'pdf_variant' && result.review_required === true
+        && typeof result.matched_text === 'string') {
+      body.append(el('p', 'media-note', '近似匹配 · 原文为「' + result.matched_text + '」'));
+    }
     const block = pdfContext(result, name.textContent);
     if (block) body.append(block.node);
   }
@@ -236,7 +240,8 @@ export function evidence(result, openAsset, { browse = false } = {}) {
     body.append(languageNotice(c));
   } else if (review && !c.method_notices?.length) {
     body.append(el('p', 'review-required', el('strong', '', '待核对'),
-      result.match_scope === 'pdf_visual' ? '此处按图中文字定位。下方 OCR 节选可能漏字，请查看原页。'
+      result.match_scope === 'pdf_variant' ? '未找到逐字匹配，请核对原文写法、完整型号和适用条件。'
+        : result.match_scope === 'pdf_visual' ? '此处按图中文字定位。下方 OCR 节选可能漏字，请查看原页。'
         : c.collection === 'internal-docs' || c.collection === 'docs-center' ? '请打开相关章节核对具体步骤。'
         : c.collection === 'component-notes' ? '请核对原表位置、芯片型号和工作模式。不能据此判定板卡兼容性。'
         : c.collection === 'product-protocols' ? '请对照协议原文，核对型号、固件版本和读写条件。'

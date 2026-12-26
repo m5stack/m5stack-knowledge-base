@@ -6,6 +6,8 @@ from kb import knowledge, media, worker
 from kb import pdf_components as binding
 from tests import test_media_sync as sync
 
+pytest_plugins = ("tests.test_pdf_queries",)
+
 
 @pytest.fixture
 def linked(client, key, store, monkeypatch, tmp_path):
@@ -194,3 +196,85 @@ def test_conditional_unpopulated_or_conflicting_products_do_not_supply_a_pin(mon
         facts.append(fact)
     monkeypatch.setattr(knowledge, "_fact_results", lambda *a: (facts, False))
     assert binding.locate(None, [drawing], [product], "惯性传感器", 4) == ([], 0, [])
+
+
+_MATRIX_REQUEST = "我想看 Scout7 的键盘矩阵和译码器，原理图应当翻到哪一页？"
+_SYMBOL = (
+    "A0 1 A1 2 A2 3 E1 4 E2 5 E3 6 Y7 7 GND 8\n"
+    "Y6 9 Y5 10 Y4 11 Y3 12 Y2 13 Y1 14 Y0 15 VCC 16 U12 74HC138"
+)
+_KEYS = "\n".join(f"S{n} SW-PB" for n in range(1, 33))
+_SCHEMATIC = {
+    "source": "product-media",
+    "collection": media.DRAWINGS,
+    "kind": "schematic_pdf",
+    "role": "mainboard",
+}
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        _MATRIX_REQUEST,
+        _MATRIX_REQUEST.replace("译码器", "74HC138 译码器"),
+        "Scout7 原理图的解码器和按键矩阵在哪一页？",
+        "Which page of the Scout7 schematic shows the keyboard matrix and decoder?",
+    ],
+)
+def test_matrix_requires_the_complete_decoder_and_switch_array_before_limiting(pages, q):
+    add, ask = pages
+    sheet = _SYMBOL + "\n\n" + ("C1 100nF GND\n" * 48) + "\n\n" + _KEYS
+    board = add(
+        "Main.pdf",
+        [
+            "键盘矩阵 译码器 解码器 按键矩阵 keyboard matrix decoder",
+            _SYMBOL,
+            _KEYS,
+            _SYMBOL.replace("Y7", "XY7") + "\n" + _KEYS,
+            _SYMBOL.replace("A1", "A10") + "\n" + _KEYS,
+            _SYMBOL.replace("74HC138", "74HC1380") + "\n" + _KEYS,
+            _SYMBOL + "\n" + "S5 SW-PB\n" * 64,
+            sheet,
+        ],
+        **_SCHEMATIC,
+    )
+    other = add("Related.pdf", [sheet], product="Scout7 Plus", **_SCHEMATIC)
+    result = ask(q, board, other)
+    assert result["total"] == 1
+    (hit,) = result["results"]
+    assert hit["review_required"] and hit["snippet"] in sheet
+    assert "74HC138" in hit["snippet"]
+    assert hit["citation"]["page"] == 8 and hit["citation"]["asset_id"] == board["asset_id"]
+    assert not result.get("identification")
+
+
+def test_matrix_never_joins_boards_or_drops_a_model_or_condition(pages):
+    add, ask = pages
+    board = add("Decoder.pdf", [_SYMBOL], **_SCHEMATIC)
+    base = add("Keys.pdf", [_KEYS], **{**_SCHEMATIC, "role": "base"})
+    assert not ask(_MATRIX_REQUEST, board, base)["results"]
+    guide = add("Full.pdf", [_SYMBOL + "\n" + _KEYS], aliases=["Pocket"], **_SCHEMATIC)
+    for owner in (None, "", "  "):
+        assert binding.matrix_pages(
+            None,
+            [{**guide, "product": owner}],
+            "键盘矩阵和译码器",
+            1,
+            query=_MATRIX_REQUEST,
+        ) == ([], 0)
+    for label in ("Scout", "Scout7-Plus", "Scout7 v99", "Pocket", "K700", ""):
+        assert not ask(_MATRIX_REQUEST.replace("Scout7", label), guide)["results"], label
+    for target in (
+        "键盘矩阵和译码器和天线",
+        "键盘矩阵和未知译码器",
+        "键盘矩阵和74HCT138译码器",
+        "“键盘矩阵”和译码器",
+    ):
+        assert not ask(_MATRIX_REQUEST.replace("键盘矩阵和译码器", target), guide)["results"], target
+    for changes in (
+        {"source_review": "model_conflict"},
+        {"current_revision": 2},
+        {"source": "upload"},
+        {"role": "block_diagram"},
+    ):
+        assert not ask(_MATRIX_REQUEST, {**guide, **changes})["results"]

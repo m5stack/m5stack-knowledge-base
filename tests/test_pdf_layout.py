@@ -223,3 +223,24 @@ def test_filename_does_not_hide_an_exact_section_from_compact_search():
     )
     assert len(result["results"]) == 1
     assert result["results"][0]["pdf_block"]["heading"] == "Thermal Characteristics"
+
+
+def test_cli_variant_keeps_only_the_printed_match(sample):
+    _, _, row = sample
+    hit = {
+        "type": "passage",
+        "citation": {**row["citation"], "extraction": "text"},
+        "snippet": "2.1 Pin\nDescriptions",
+        "match_scope": "pdf_variant",
+        "review_required": True,
+        "matched_text": "Pin Descriptions",
+    }
+    assert query.evidence(hit)["matched_text"] == "Pin Descriptions"
+    for change in (
+        {"review_required": False},
+        {"matched_text": "Pin Assignment"},
+        {"matched_text": None},
+        {"match_scope": "pdf_visual"},
+    ):
+        with pytest.raises(query.Failure):
+            query.evidence(hit | change)

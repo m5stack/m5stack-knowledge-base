@@ -331,6 +331,20 @@ def evidence(row):
         ):
             raise Failure("invalid_response")
         item.update(match_scope="pdf_visual", visual_match=label)
+    elif row.get("match_scope") == "pdf_variant" or "matched_text" in row:
+        printed = row.get("matched_text")
+        if (
+            row.get("match_scope") != "pdf_variant"
+            or not isinstance(printed, str)
+            or not 0 < len(printed) <= 256
+            or not printed.isprintable()
+            or item["type"] != "passage"
+            or not item.get("review_required")
+            or "page" not in location
+            or printed not in " ".join(row["snippet"].split())
+        ):
+            raise Failure("invalid_response")
+        item.update(match_scope="pdf_variant", matched_text=printed)
     elif "match_scope" in row:
         scoped = strings(row, ("match_scope", "selected_sku", "requested_sku"))
         scope = scoped.get("match_scope")

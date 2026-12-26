@@ -141,6 +141,10 @@ function pdfSections() {
     line_start: 340, line_end: 348, kind: 'table', heading: '2 Pins › <b>Power</b>', header: 'Pin  Symbol Description',
   };
   const card = evidence({ ...row, pdf_block: block });
+  const variant = evidence({ ...row, match_scope: 'pdf_variant', review_required: true,
+    matched_text: 'AX20-<b>G</b>' });
+  assert.ok(variant.textContent.includes('近似匹配 · 原文为「AX20-<b>G</b>」'));
+  assert.ok(!variant.nodes().some(node => node.tag === 'b'));
   const visual = evidence({ ...row, citation: { ...citation, extraction: 'ocr' },
     match_scope: 'pdf_visual', review_required: true, visual_match: 'Pin <b>SCLK</b>' });
   assert.ok(visual.textContent.includes('原页图中可见　Pin <b>SCLK</b>'));

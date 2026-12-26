@@ -944,7 +944,7 @@ def pdf_candidates(assets, q):
 
 
 def page_hits(db, assets, request, limit, *, parents=(), store=None):
-    from . import knowledge, pdf_components, pdf_protocol_pages, pdf_visual
+    from . import knowledge, pdf_components, pdf_protocol_pages, pdf_variants, pdf_visual
 
     identification = []
     q, phrases = pdf_query.quoted(request["q"])
@@ -1017,6 +1017,14 @@ def page_hits(db, assets, request, limit, *, parents=(), store=None):
                 )
     elif n is None and rows and selected.get("role") == "protocol":
         hits, count = pdf_protocol_pages.locate(db, rows, text, phrases, limit)
+    elif (
+        n is None
+        and rows
+        and not phrases
+        and selected.get("kind") == "schematic_pdf"
+        and (matrix := pdf_components.matrix_pages(db, rows, text, limit, query=q)) is not None
+    ):
+        hits, count = matrix
     elif n is None and rows:
         # A terse "file.pdf PART17 which page?" can name the exact subject
         # that the catalog already matched. A title alone proves no page.
@@ -1032,12 +1040,17 @@ def page_hits(db, assets, request, limit, *, parents=(), store=None):
         )
         if (
             not hits
-            and store is not None
             and len(rows) == 1
             and len(phrases) == 1
-            and selected.keys() == {"filename"}
+            and "filename" in selected
+            and selected.keys() <= {"filename", "product"}
         ):
-            hits, count = pdf_visual.locate(store, db, rows[0], request["q"], limit)
+            if store is not None and "product" not in selected:
+                hits, count = pdf_visual.locate(store, db, rows[0], request["q"], limit)
+            if not hits:
+                hits, count = pdf_variants.locate(
+                    db, rows[0], request["q"], limit, product=selected.get("product")
+                )
         if (
             not hits
             and not phrases
