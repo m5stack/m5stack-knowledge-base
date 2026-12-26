@@ -18,6 +18,7 @@ import httpx
 
 from kb import originals, pdf_hints, review_policy
 from kb.db import Store
+from ops import pdf_public
 
 API = "https://mineru.net/api/v4/"
 OSS = "mineru.oss-cn-shanghai.aliyuncs.com"
@@ -34,16 +35,29 @@ def eligible(store, rows):
         a["sha256"] == digest
         and a["ext"] == "pdf"
         and a.get("source") == "product-media"
-        and a.get("evidence_collection") == "products-docs"
-        and a["collection"] in {"datasheets", "product-pdfs"}
+        and (
+            a.get("evidence_collection") in {"products-docs", "product-protocols", "pdf-extractions"}
+            or a.get("product_sources")
+        )
+        and a["collection"] in {"datasheets", "product-pdfs", "schematics"}
         and a["availability"] == "available"
         and a["parse_status"] == "ready"
         and not a.get("distribution_notice")
         and 0 < a["size_bytes"] <= store.max_bytes
-        and 1 <= a.get("media", {}).get("pages", 0) <= 600
+        and (a.get("media") or {}).get("method") in {"text", "ocr", "mixed"}
+        and 1 <= a["media"].get("pages", 0) <= 8192
         and a["media"]["pages"] == rows[0]["media"]["pages"]
         for a in rows
     )
+
+
+def _public(store, db, rows):
+    # Corrected references have lost the blob binding. They cannot provide
+    # evidence, and they must never become the group's representative.
+    active = [a for a in rows if a.get("sha256")]
+    if eligible(store, active):
+        return next((a for a in active if pdf_public.linked(store, db, a)), None)
+    return None
 
 
 def inventory(store, db):
@@ -56,7 +70,7 @@ def inventory(store, db):
         WHERE d.deleted_at IS NULL AND d.current_revision=a.revision AND d.path LIKE '%.pdf')"""
     ):
         groups[row["sha256"]].append(store.serving_asset(originals.as_asset(row)))
-    return {h: g[0] for h, g in groups.items() if eligible(store, g)}
+    return {h: a for h, g in groups.items() if (a := _public(store, db, g))}
 
 
 def plan(candidates, dest, budget):
@@ -177,7 +191,10 @@ def batch(client, key, store, assets, dest):
                     originals.ASSET + "AND a.revision=d.current_revision AND a.sha256=?", (h,)
                 )
             ]
-            if not eligible(store, matches):
+            if (
+                not (current := _public(store, db, matches))
+                or current["media"]["pages"] != a["media"]["pages"]
+            ):
                 raise ValueError("Review changed")
             body = originals.blob_path(store, h).read_bytes()
         if (

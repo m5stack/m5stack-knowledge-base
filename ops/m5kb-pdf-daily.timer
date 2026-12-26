@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the public PDF queue daily, including after downtime
+
+[Timer]
+OnCalendar=*-*-* 09:10:00 Asia/Shanghai
+Persistent=yes
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

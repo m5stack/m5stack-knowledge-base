@@ -1,0 +1,25 @@
+[Unit]
+Description=Process the reviewed public PDF snapshot and refresh page structure
+After=network-online.target
+ConditionPathIsMountPoint=%h/.local/share/m5kb
+StartLimitIntervalSec=8h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/m5kb/current
+Environment=KB_HOME=%h/.local/share/m5kb/state
+Environment=PYTHONPATH=%h/.local/share/m5kb/pdf-layout/deps
+EnvironmentFile=%h/.local/share/m5kb/config/review.env
+ExecStart=%h/.local/share/m5kb/env/bin/python -B -m ops.pdf_mineru_daily %h/.local/share/m5kb/pdf-layout/mineru --scope %h/.local/share/m5kb/pdf-layout/scope.json --pages 2000 --token-file %h/.local/share/m5kb/config/mineru.token --apply
+ExecStart=%h/.local/share/m5kb/env/bin/python -B -m ops.pdf_layout_refresh %h/.local/share/m5kb/pdf-layout/mineru %h/.local/share/m5kb/pdf-layout/active.sqlite
+ExecStartPost=/bin/sh -ec "if grep -q '\"state\": \"complete\"' '%h/.local/share/m5kb/pdf-layout/mineru/daily-status.json'; then systemctl --user --no-block disable --now m5kb-pdf-daily.timer; fi"
+TimeoutStartSec=10h
+Restart=on-failure
+RestartSec=30min
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=2G
+Nice=15
+IOSchedulingClass=idle

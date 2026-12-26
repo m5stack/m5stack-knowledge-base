@@ -32,7 +32,7 @@ def asset(label, pages=3, *, ocr=False, role="manual"):
         "filename": label + ".pdf",
         "parse_status": "ready",
         "availability": "available",
-        "media": {"pages": pages, "ocr_pages": [1] if ocr else [], "role": role},
+        "media": {"method": "text", "pages": pages, "ocr_pages": [1] if ocr else [], "role": role},
         "body": body,
     }
 
@@ -59,7 +59,8 @@ def policy(*rows):
         {"size_bytes": 1025},
         {"media": {}},
         {"media": {"pages": 0}},
-        {"media": {"pages": 601}},
+        {"media": {"method": "text", "pages": 8193}},
+        {"media": {"method": "restricted", "pages": 3}},
         {"media": {"pages": 2}},
     ],
 )
@@ -132,6 +133,7 @@ def job(tmp_path, monkeypatch):
             read_bytes=lambda: next(a["body"] for a in rows if a["sha256"] == digest)
         )
 
+    monkeypatch.setattr(jobs.pdf_public, "linked", lambda *_: True)
     store.connect = lambda: nullcontext(SimpleNamespace(execute=execute))
     store.serving_asset = lambda a: a
     monkeypatch.setattr(jobs, "Store", SimpleNamespace(from_env=lambda: store))
