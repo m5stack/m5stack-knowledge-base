@@ -169,3 +169,17 @@ def test_existing_target_race_cannot_be_overwritten(source, tmp_path, monkeypatc
         pdf_layout.build(store, output)
     assert output.read_bytes() == b"winner"
     assert not list(tmp_path.glob(".pdf-layout-*"))
+
+
+def test_model_depth_disagreement_cannot_erase_publisher_title():
+    from collections import Counter
+
+    label = "Custom Controls"
+    book = {"text": label, "source": "bookmark", "level": 2}
+    inferred = {"text": label, "source": "mineru", "level": 1}
+    stats = Counter()
+    blocks = pdf_layout.layout(
+        "Overview\nCustom Controls\nConnect the cable.", 1, [book], [inferred], stats
+    )
+    assert blocks[-1]["heading"] == "Overview › Custom Controls"
+    assert stats["bookmark_anchored"] == 1 and not stats["mineru_added_pages"]

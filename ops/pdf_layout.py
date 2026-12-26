@@ -124,7 +124,10 @@ def suggestions(directory, sha, count, stats):
 
 
 def layout(body, page, outline, extra, stats):
-    hints = outline + extra
+    # A publisher bookmark takes precedence when a model recognizes the
+    # same printed label but infers a different nesting depth.
+    native = {pdf_sections._key(h["text"]) for h in outline}
+    hints = outline + [h for h in extra if pdf_sections._key(h["text"]) not in native]
     blocks = pdf_sections.segment([body], {1: hints})
     for block in blocks:
         block["page"] = page
