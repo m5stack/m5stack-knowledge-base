@@ -522,3 +522,38 @@ def test_compound_api_leads_are_scoped_and_incomplete(repo, store, tmp_path, cli
     assert row["citation"]["source_rev"] == rev and "links" not in row["citation"]
     assert not lookup("products-docs")["results"]
     assert not lookup(source.COLLECTION, filters={"family": "unit"})["results"]
+
+
+def test_startup_query_is_content_even_when_files_are_readable(repo, store, tmp_path, client, key):
+    root, commit = repo
+    startup = """Startup and REPL
+================
+
+The default UiFlow2 ``boot.py`` reads ``boot_option`` from saved settings.
+It controls the automatic execution of ``/flash/main.py``.
+"""
+    rev = commit({RST: API, "docs/source/get-started/startup.rst": startup})
+    out = tmp_path / "startup"
+    source.prepare(out, root, rev)
+    _apply(store, out)
+    worker.run(store, once=True)
+
+    def lookup(q, allowed=source.COLLECTION, **options):
+        headers = key(
+            scopes=["search", "files.read"],
+            search_collections=[allowed],
+            files_collections=[source.COLLECTION],
+        )
+        body = {"q": q, "retrieval": "local", **options}
+        return client.post("/api/v1/search", json=body, headers=headers).raise_for_status().json()
+
+    query = "UIFlow2 main.py 自启动"
+    answer = lookup(query)
+    assert "files" not in answer
+    assert any(
+        "boot_option" in row["snippet"] and row["citation"]["source_rev"] == rev
+        for row in answer["results"]
+    )
+    assert "files" in lookup(query, mode="files")
+    assert "files" in lookup(query + " 源文件下载")
+    assert "files" in lookup(query, allowed="products-docs")

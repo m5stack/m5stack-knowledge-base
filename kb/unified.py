@@ -11,6 +11,7 @@ from . import (
     center_search,
     command_tables,
     file_constraints,
+    guide_review,
     handbook_terms,
     knowledge,
     media,
@@ -19,6 +20,7 @@ from . import (
     semantic,
     technical,
     uiflow,
+    uiflow_declarations,
     uiflow_navigation,
 )
 from .catalog import (
@@ -41,7 +43,7 @@ from .files import (
     named_pdf_delivery,
     resolve_attachment,
 )
-from .originals import BINARY_TYPES, TEXT_TYPES
+from .originals import BINARY_TYPES, TEXT_TYPES, verified_bytes
 from .parsers_facts import fold, requested_keys
 from .retrieval import (
     COMPONENTS,
@@ -51,6 +53,7 @@ from .retrieval import (
     UnifiedQuery,
     authorize_content,
     declaration_leads,
+    enrich,
     read,
     ready,
     search,
@@ -156,6 +159,19 @@ def _implicit_file(store, db, user, scope, body, *, specific=False):
         return False
     if inventory_target(store, db, scope or user.allowed("files.read"), body):
         return True
+    # main.py and boot.py describe the startup process here. Keep explicit
+    # delivery requests on the file path, including combined requests.
+    if (
+        not specific
+        and scope <= {"uiflow2-docs"}
+        and not body.filters
+        and not body.include_history
+        and "uiflow2-docs" in user.allowed("search")
+        and not (_FILE.search(q) or _FILE_TARGET.search(q))
+        and re.search(r"(?<![\w.])(?:main|boot)\.py(?![\w./])", q, re.ASCII | re.IGNORECASE)
+        and ("", "boot_option") in uiflow_declarations.requested(q)
+    ):
+        return False
     if not specific and not _file_request(q):
         if uiflow.explicit(q) or _REFERENCE.match(q) or not attachment_words.requested(q):
             return False
@@ -464,6 +480,65 @@ def _plan(store, db, user, body):
     return q, None
 
 
+# A library-qualified method in the image reference is a lead. In particular
+# the return types printed by some editions need review against the headers.
+_IMAGE_METHOD = re.compile(
+    r"\s*(?:Arduino\s+)?M5GFX(?:\s+|::)(draw[a-z]\w*)"
+    r"(?:\(\))?\s*(?:参数|用法|函数原型|从文件读取|怎么用|parameters?|usage)?[?？]?\s*",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _image_declaration(store, db, user, body, result):
+    if (
+        result["outcome"] not in {"not_found", "insufficient_evidence"}
+        or result["results"]
+        or result.get("degraded")
+        or result.get("retrieval", {}).get("route") != "local"
+        or body.collections
+        or body.filters
+        or body.include_history
+        or body.attribute
+        or body.related
+        or body.criteria
+        or not (match := _IMAGE_METHOD.fullmatch(body.q))
+        or center.CENTER not in user.restrict("search")
+    ):
+        return
+    pages = by_collection(store, db, [center.CENTER], indexed=True)
+    path = "zh_CN/arduino/m5gfx/m5gfx_image.md"
+    candidates = [a for a in pages if a["path"] == path and ready(a) and guide_review.eligible(a, body)]
+    if len(candidates) != 1:
+        return
+    page = candidates[0]
+    method = match[1]
+    prototype = re.compile(r"(?:void|bool)\s+" + re.escape(method) + r"\s*\(", re.IGNORECASE)
+    try:
+        with store.connect(index=True) as idx:
+            rows = idx.execute(
+                "SELECT * FROM chunks WHERE asset_id=? AND heading=? COLLATE NOCASE ORDER BY line_start",
+                (page["asset_id"], method),
+            )
+            row = next((r for r in rows if prototype.match(r["snippet"])), None)
+    except sqlite3.DatabaseError:
+        return
+    if row is None:
+        return
+    verified_bytes(store, db, page)
+    item = knowledge._passage(page, row, 1.0, {})
+    enrich(db, user, item["citation"], page)
+    item["review_required"] = True
+    result.update(
+        results=[item],
+        total=1,
+        outcome="insufficient_evidence",
+        resolved_filters={},
+        review_required=True,
+        index_status={"ready": 1},
+    )
+    result["retrieval"]["reason"] = "m5gfx_declarations"
+
+
 def _context(store, db, user, result, n, q):
     """Expand at most three rows. Never substitute an updated page for an older citation."""
     for row in result["results"][:3]:
@@ -579,6 +654,7 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
     result = search(store, db, user, query, mode)
     if body.mode == "auto" and files is None and q == body.q:
         declaration_leads(store, db, user, query, result)
+        _image_declaration(store, db, user, query, result)
     if requested != body.retrieval and "retrieval" in result:
         result["retrieval"].update(requested=requested, forced_local="lookup_prefix")
     if body.context_chars:

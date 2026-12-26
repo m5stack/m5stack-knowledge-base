@@ -227,3 +227,48 @@ def test_duplicate_moves_are_not_guessed(source, admin, store):
     apply(store, source({A: ZH, D: ZH}))
     folder = source({A: None, D: None, "zh_CN/guide/beta.md": ZH})
     assert center_sync.refresh(store, folder)["counts"] == {"withdrawn": 2, "added": 1}
+
+
+def test_exact_graphics_method_offers_only_a_reviewable_declaration(source, client, store, key):
+    path = "zh_CN/arduino/m5gfx/m5gfx_image.md"
+    page = """# 图像绘制
+
+### drawBmpFile
+
+```cpp
+void drawBmpFile(T &fs, const char *path)
+```
+
+### drawBmp
+
+```cpp
+bool drawBmp(const uint8_t *data, uint32_t len)
+```
+"""
+    folder = source({path: page, A: page.replace("bool", "int")})
+    apply(store, folder)
+    worker.run(store, once=True)
+
+    def lookup(q, allowed=COLLECTION, **options):
+        headers = key(scopes=["search"], search_collections=[allowed, "uiflow2-docs"])
+        body = {"q": q, "retrieval": "local", **options}
+        return client.post("/api/v1/search", json=body, headers=headers).raise_for_status().json()
+
+    for query, name in (
+        ("M5GFX drawBmp 参数", "drawBmp"),
+        ("M5GFX drawBmpFile 从文件读取", "drawBmpFile"),
+    ):
+        answer = lookup(query)
+        assert answer["outcome"] == "insufficient_evidence" and answer["review_required"]
+        (row,) = answer["results"]
+        assert row["heading"] == name and name + "(" in row["snippet"]
+        assert row["citation"]["source_rev"] == folder.name and "links" not in row["citation"]
+        assert row["review_required"] and not row["snippet"].startswith("int ")
+        assert not lookup(query, "products-docs")["results"]
+        assert not lookup(query, filters={"family": "unit"})["results"]
+    # Preserve existing hits and respect explicit collection routing.
+    scoped = lookup("M5GFX drawBmp 参数", collections=[COLLECTION])
+    assert scoped["outcome"] == "found" and scoped["results"]
+    assert scoped["retrieval"]["reason"] == "docs_center"
+    for query in ("UIFlow2 M5GFX drawBmp 参数", "M5GFX drawBmpExtra 参数", "other.drawBmp 参数"):
+        assert lookup(query)["retrieval"]["reason"] != "m5gfx_declarations"
