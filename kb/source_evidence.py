@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from . import catalog, guide_review, knowledge, semantic
-from .evidence_sources import REPOS, WEB, trusted_web
+from .evidence_sources import CODE, REPOS, WEB, trusted_web
 from .files import by_collection
 from .originals import verified_bytes, verify_index_source
 from .retrieval import enrich, ready
@@ -80,6 +80,8 @@ def check_conditions(body, result):
             needed.update(codes)
     if re.search(r"\b(?:getAccel|getGyro)\b|外接.*灯带|external.*strip", q, FLAGS):
         needed.update(_COMPONENT.findall(q.upper()))
+    if re.search(r"外接|外部|external", q, FLAGS) and re.search(r"\bChain\s+\w+", q, FLAGS):
+        needed.update(re.findall(r"\bChain\s+[A-Za-z0-9_-]+", q, FLAGS))
     if _FAMILY.search(q):
         needed.update(re.findall(r"\b(?:Speaker|Recorder|Imu)\.\w+\b", q, FLAGS))
     if not needed:
@@ -90,6 +92,7 @@ def check_conditions(body, result):
         for row in rows
         for s in (
             row.get("heading") or "",
+            row.get("product") or "",
             row.get("snippet") or "",
             row.get("sku") or "",
             row.get("citation", {}).get("sku") or "",
@@ -179,7 +182,7 @@ class Document:
 class Sources:
     def __init__(self, store, db, idx, user, body):
         self.store, self.db, self.idx, self.user, self.body = store, db, idx, user, body
-        self.allowed = set(user.restrict("search"))
+        self.allowed = set(user.restrict("search", body.collections, body.filters))
         self._items = {}
         self._text = {}
         self.q = unicodedata.normalize("NFKC", body.q.strip())
@@ -406,18 +409,28 @@ class Sources:
             return None
         rows = []
         size = 0
+        # Also verify the dispatch and binding files used to choose a range,
+        # even when they are outside the caller's result limit.
+        revisions = {}
+        for doc in self._text.values():
+            a = doc.asset
+            if a["collection"] in CODE:
+                rev = a.get("source_rev")
+                if not rev or revisions.setdefault(a["collection"], rev) != rev:
+                    return None
+            if a.get("media"):
+                verify_index_source(self.store, self.db, a)
+            else:
+                data = verified_bytes(self.store, self.db, a)
+                original = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+                if original != "\n".join(doc.lines):
+                    return None
         checked = set()
         for s in selected[: self.body.limit]:
             a = s.doc.asset
-            if a["asset_id"] not in checked:
-                if a.get("media"):
-                    verify_index_source(self.store, self.db, a)
-                else:
-                    data = verified_bytes(self.store, self.db, a)
-                    original = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-                    if original != "\n".join(s.doc.lines):
-                        return None
-                checked.add(a["asset_id"])
+            if self._text.get(a["asset_id"]) is not s.doc:
+                return None
+            checked.add(a["asset_id"])
             txt = s.doc.text(s)
             if size + len(txt) > 4800:
                 break
@@ -495,10 +508,10 @@ def drawing_lead(store, db, user, body, snapshot):
 
 
 def lookup(store, db, user, body, snapshot):
-    from . import board_evidence, programming_evidence
+    from . import board_evidence, programming_evidence, spec_evidence
 
     if (
-        body.collections
+        (body.collections and (body.collections != [PRODUCTS] or not spec_evidence.interested(body.q)))
         or body.filters
         or body.related
         or body.attribute
@@ -507,13 +520,19 @@ def lookup(store, db, user, body, snapshot):
         or body.retrieval == "semantic"
         or len(body.q) > 450
         or _EXPLICIT.search(body.q)
-        or not (programming_evidence.interested(body.q) or board_evidence.interested(body.q))
+        or not (
+            programming_evidence.interested(body.q)
+            or board_evidence.interested(body.q)
+            or spec_evidence.interested(body.q)
+        )
     ):
         return None
     try:
         with store.connect(index=True) as idx:
             src = Sources(store, db, idx, user, body)
-            result = programming_evidence.lookup(src) or board_evidence.lookup(src)
+            result = spec_evidence.lookup(src)
+            if not result and not body.collections:
+                result = programming_evidence.lookup(src) or board_evidence.lookup(src)
             if result:
                 result["index_generation"] = snapshot.index
                 return result

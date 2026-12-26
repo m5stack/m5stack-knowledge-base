@@ -9,6 +9,7 @@ from .source_evidence import FLAGS, UIFLOW, flat
 _INTEREST = re.compile(
     r"\b(?:m5gfx|m5cardputer|record_into|uiflow\s*2(?:\.0)?|micropython|"
     r"keyboard|userdemo|getaccel|getgyro|playraw|wateringunit)\b|"
+    r"应用列表|哪些应用|应用程序|哪些程序|预装|出厂.*(?:软件|应用|程序|App)|\buser[\s_-]*demo\b|\bpre-?installed.*apps?\b|"
     r"键盘|录音|写入.{0,10}(?:SD|存储)|(?:出厂|预装|原厂).*SD|SD.*出厂|M5Cardputer-UserDemo|"
     r"74HC138|Grove.*(?:线|引脚)|\bY[0-7]\b.*(?:扫描|选通)|\bRGB\(\)|接\s*Unit\b|\bUnit\s+\w+.*(?:ADC|电压)|I2C.*(?:scan|扫描)|(?:scan|扫描).*I2C",
     FLAGS,
@@ -194,9 +195,13 @@ def _key_reader(src, board):
     )
 
 
-def _storage(src, board):
+def _firmware(src, board):
     """Follow only a published firmware link and a call present in that app."""
-    if not board or not src.has(r"SD|存储卡") or not src.has(r"出厂|预装|原厂|default|userdemo"):
+    if not board or not src.has(r"出厂|预装|原厂|默认|default|pre-?installed|user[\s_-]*demo"):
+        return None
+    storage = src.has(r"\b(?:micro)?SD(?:card)?\b|存储卡")
+    listing = src.has(r"\bapps?\b|应用|哪些程序|什么程序|软件列表")
+    if not (storage or listing):
         return None
     match = r"github\.com/m5stack/([\w-]+-UserDemo)\b"
     link = board.near(match)
@@ -213,6 +218,33 @@ def _storage(src, board):
         )
     ):
         return None
+    if listing and not storage:
+        boot = src.code(repo, "main/main.cpp")
+        if not boot or not (start := boot.locate(r"\bapp_main\(void\)")):
+            return None
+        loop = boot.locate(r"^\s*while\s*\(", start=start)
+        calls = list(boot.positions(r"^\s*[\w().>_-]+\.installApp\(", start=start, stop=loop))
+        if not loop or not calls or calls != list(range(calls[0], calls[-1] + 1)):
+            return None
+        span = boot.span(calls[0], calls[-1])
+        if not span:
+            return None
+        specific = src.has(r"user[\s_-]*demo") and src.has(
+            r"列表|列出|哪些|注册了|包含.*程序|which|list|installed apps|what apps"
+        )
+        uncertain = src.has(
+            r"这台|批次|到手|实机|我的|重装|刷入|安装步骤|下载|菜单|功能|如何|怎么|运行|支持|"
+            r"\b(?:how|why|menu|missing|my|shipped|support|installing|flash|run|can|does)\b"
+        )
+        return src.result(
+            "firmware_registration",
+            link,
+            readme.near(r"/products/sku/"),
+            span,
+            complete=bool(
+                specific and not uncertain and not boot.locate(r"^\s*#if", start=start, stop=loop)
+            ),
+        )
     app = src.code(repo, "main/apps/app_sdcard/app_sdcard.cpp")
     hal = src.code(repo, "main/hal/hal.cpp")
     if not app or not hal:
@@ -381,8 +413,11 @@ def _audio(src, board):
         section = raw.between(
             r"^\.\. method:: Recorder\.create_pcm_buf\(", r"^\s*:rtype: bool", within=40
         )
-        if section and "Recorder.record_into(" in raw.text(section):
-            decl = section
+        constructor = raw.between(
+            r"^\.\. class:: (?:audio\.)?Recorder\(", r"^\s*:param bool stereo:", within=18
+        )
+        if section and constructor and "Recorder.record_into(" in raw.text(section):
+            decl, init = section, constructor
     examples = bool(src.has(r"示例|例程|例子|example|sample code"))
     contract_only = not src.has(
         r"停止|终止|重启|结束|错误|故障|出错|具体代码|录制时间|返回空|播放|音量|引脚|代码|录音文件|while|stop|end a recording|interrupt|cancel|save|wav|amr|code sample|streaming|loss"
@@ -538,7 +573,7 @@ def lookup(src):
         )
     ):
         board = src.single()
-        return _key_reader(src, board) or _storage(src, board)
+        return _key_reader(src, board) or _firmware(src, board)
     if src.has(r"Arduino|ESP[-_ ]?IDF|\bUIFlow1\b"):
         return None
     products = src.products()

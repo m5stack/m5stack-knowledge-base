@@ -14,7 +14,7 @@ from .evidence_sources import INTEGRATION, WEB
 from .source_evidence import FLAGS, PRODUCTS, flat
 
 _INTEREST = re.compile(
-    r"控制器型号|驱动芯片|控制芯片|分辨率|controller.*bus|display.*resolution|排针|hat\d*排|端口对应|引脚对应|对(?:应|接).{0,8}引脚|共用|回中|回位|复位机构|尼龙|表带|ベルト|バンド|邮票孔|焊盘|"
+    r"串口|外接.{0,12}chain|设备地址|设备编号|\bchain\b.{0,45}\b(?:external|id|address)\b|控制器型号|驱动芯片|控制芯片|分辨率|controller.*bus|display.*resolution|排针|hat\d*排|端口对应|引脚对应|对(?:应|接).{0,8}引脚|共用|回中|回位|复位机构|尼龙|表带|ベルト|バンド|邮票孔|焊盘|"
     r"供电|带载|实[际测]|3\.3\s*[vV]|电池|续航|充电|用多久|运行时长|工作时长|"
     r"兼容|主控|主机|适配|叠加|连接|能接|堆叠|跳线|共阴|共阳|预装|出厂|原厂|刷好固件|已充满|内存|"
     r"蓝牙|打断|离线|中文支持|支持中文|中文设置|手机.*语言|指示灯|Gamepad|Module\d+.*(?:和|与)|\b(?:I2S|I2C|BMI\d+|BMM\d+)\b|"
@@ -200,6 +200,33 @@ def _host_examples(src, pins):
             if len(signals) == 2:
                 examples.setdefault(signals, row)
     return list(examples.values())[:3]
+
+
+def _chain(src, products):
+    """An external node uses the Chain bus, not the host's onboard LED."""
+    if len(products) != 2 or not src.has(r"串口|外接|地址|编号|\b(?:UART|external|address|ID)\b"):
+        return None
+    if not all("/chain/" in a["path"] for a in products):
+        return None
+    docs = [src.open(a) for a in products]
+    if not all(docs):
+        return None
+    for host, node in (docs, docs[::-1]):
+        port = host.near(r"^\|\s*PORT\.CHAIN\s*\|.*UART", before=2)
+        bus = node.near(r"^\|\s*通[信讯]方式\s*\|.*UART")
+        if not port or not bus:
+            continue
+        link = node.locate(r"\]\(/zh_CN/arduino/projects/chain/[\w-]+\)")
+        example = None
+        if link and not src.has(r"UIFlow|Python|ESP-IDF|Home Assistant|ESPHome"):
+            topic = re.search(r"\]\(/zh_CN/(arduino/projects/chain/[\w-]+)\)", node.lines[link - 1])[1]
+            guide = src.tutorial(topic)
+            if guide and flat(node.asset["product"]) in flat(guide.lines[0]):
+                example = guide.between(r"\.getDeviceList\(", r"devices\[.*\]\.id\s*;", within=12)
+        # The peripheral tutorial can use another board. It does not prove a
+        # specific address on this user's physical chain.
+        return src.result("chain_addressing", port, bus, example)
+    return None
 
 
 def _bus(src, products):
@@ -643,7 +670,7 @@ def lookup(src):
     if sample := _audio_accessory(src, products):
         return sample
     if len(products) == 2:
-        return _bus(src, products)
+        return _chain(src, products) or _bus(src, products)
     doc = src.single()
     if not doc:
         if (

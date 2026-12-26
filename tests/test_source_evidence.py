@@ -223,6 +223,7 @@ def test_do_not_substitute_accessory_capacity_or_generic_dimensions(client, stor
         ("StickS3 排针的 Port A 和 Port B", "PORT.A", "PORT.B"),
         ("StickS3 Speaker.playRaw 如何用", "Speaker.tone", "Speaker.playRaw"),
         ("K765 的 IMU getAccel 单位", "IMU.getAccel()", "K765"),
+        ("Chain Alpha 外接 Chain Beta 的串口地址", "Chain Alpha UART", "Chain Beta"),
     ],
 )
 def test_related_passages_keep_unmatched_constraints(q, partial, missing):
@@ -479,3 +480,108 @@ def test_paired_specifications_must_be_distinct_current_lines(store, client, key
         _product(store, PINS + body, expected=n)
         worker.run(store, once=True)
         assert "evidence_scope" not in ask(client, q=prompt)
+
+
+def test_translation_of_joint_requests_only_returns_original_table_rows(client, store, key):
+    fields = "| 图像格式 | RGB   / YUV |\n| 分辨率 | 600 × 400 |\n| 刷新率 | 18 Hz |\n"
+    _product(store, PINS + fields)
+    worker.run(store, once=True)
+    client.headers.update(_read(key, PRODUCTS))
+    prompt = "Which image formats and refresh rates are listed for Magnolia?"
+    opts = {"q": prompt, "collections": [PRODUCTS], "retrieval": "local"}
+    rows = ask(client, **opts)
+    assert rows["outcome"] == "found"
+    assert rows["evidence_scope"] == "paired_specs"
+    assert rows == tool(client, "search", **opts)
+    assert {r["snippet"] for r in rows["results"]} == set(fields.splitlines()[::2])
+    for item in rows["results"]:
+        assert item["citation"]["collection"] == PRODUCTS
+        assert item["citation"]["line_start"] == item["citation"]["line_end"]
+    assert ask(client, q="K765 刷新率与图像格式", limit=1)["outcome"] == "insufficient_evidence"
+    for q in (prompt + " and software compatibility", prompt + " 玉米板", prompt + " or M789"):
+        assert "evidence_scope" not in ask(client, q=q)
+    # A partial table does not imply support for the missing feature.
+    partial = ask(client, q="Magnolia image format and sensor")
+    assert partial["outcome"] == "insufficient_evidence"
+    assert partial["review_required"] and len(partial["results"]) == 1
+    assert "evidence_scope" not in ask(client, q=prompt, filters={"sku": "K765"})
+    _product(store, PINS + fields + "| 传感器 | TBD |\n", expected=1)
+    worker.run(store, once=True)
+    assert ask(client, q="Magnolia image format and sensor")["outcome"] == "insufficient_evidence"
+    _product(store, PINS + fields + fields, expected=2)
+    worker.run(store, once=True)
+    assert "evidence_scope" not in ask(client, **opts)
+    client.headers.update(key(scopes=["files.read"], files_collections=[PRODUCTS]))
+    catalog = ask(client, **opts)
+    assert "files" in catalog and not catalog["results"] and "evidence_scope" not in catalog
+    assert client.post(URL, json={**opts, "mode": "search"}).status_code == 403
+
+
+def test_current_measurements_do_not_move_between_states_or_setpoints(client, store, key):
+    readings = "| 待机功耗 | DC 3.6V@40uA |\n| 工作功耗 | PWM70%:DC 3.6V@3mA<br/>PWM85%:DC 3.6V@5mA |\n"
+    _product(store, PINS + readings)
+    worker.run(store, once=True)
+    client.headers.update(_read(key, PRODUCTS))
+    q = "K765 在 3.6V 下待机和 PWM 70% 的电流"
+    complete = ask(client, q=q)
+    assert complete["outcome"] == "found" and complete["evidence_scope"] == "paired_specs"
+    assert {row["snippet"] for row in complete["results"]} == set(readings.splitlines())
+    missing = ask(client, q=q.replace("70%", "60%"))
+    assert missing["outcome"] == "insufficient_evidence"
+    assert [r["snippet"] for r in missing["results"]] == readings.splitlines()[:1]
+    assert "evidence_scope" not in ask(client, q=q.replace("3.6V", "3V"))
+    assert "evidence_scope" not in ask(client, q=q + " 最大电压")
+    plain = "| 工作电流 | DC 3.6V@7.2mA |\n"
+    _product(store, PINS + plain, expected=1)
+    worker.run(store, once=True)
+    partial = ask(client, q="K765 在 3.6V 和 3V 时工作电流分别是多少")
+    assert partial["outcome"] == "insufficient_evidence" and partial["total"] == 1
+    mixed = plain + "| 休眠电流 | DC 3V@3.5uA |\n"
+    _product(store, PINS + mixed, expected=2)
+    worker.run(store, once=True)
+    assert "evidence_scope" not in ask(client, q="K765 工作和休眠电流")
+    for query in ["K765 sleep and operating currents at 3 V", "K765 3.6V 工作和休眠电流"]:
+        r = ask(client, q=query)
+        assert r.get("review_required") and r["total"] == 1
+
+
+def test_address_sharing_requires_an_explicit_order_instruction(client, store, key):
+    note = "同地址模块需要切换通道，注意先后顺序。"
+    raw = PINS + "\n## 操作说明\n\n" + note + "\n"
+    _product(store, raw)
+    worker.run(store, once=True)
+    client.headers.update(_read(key, PRODUCTS))
+    q = "Magnolia 接同地址设备，编程顺序有要求吗？"
+    for prompt in [q, "K765: In what order should I switch channels for identical addresses?"]:
+        r = ask(client, q=prompt)
+        assert r.get("evidence_scope") == "address_order" and r["outcome"] == "found"
+        assert [v["snippet"] for v in r["results"]] == [note]
+    for suffix in ("和最大电压", " 寄存器", " and example code"):
+        assert "evidence_scope" not in ask(client, q=q + suffix)
+    _product(store, raw.replace("先后顺序", "电压"), expected=1)
+    worker.run(store, once=True)
+    assert "evidence_scope" not in ask(client, q=q)
+
+
+def test_controller_settings_and_pin_limits_are_not_interchangeable(store, client, key):
+    fields = (
+        "| 工作功耗 | 背光亮度30%:DC 6V@26mA<br>白灯亮度80%:DC 6V@78mA |\n"
+        "| 通信接口 | I2C @ 0x39 |\n"
+        "| 单引脚最大拉电流 | 10mA |\n"
+    )
+    _product(store, PINS + fields)
+    worker.run(store, once=True)
+    client.headers.update(_read(key, PRODUCTS))
+    msg = "K765 背光亮度 30% 和 80% 工作电流"
+    lead = ask(client, q=msg)
+    assert lead["outcome"] == "insufficient_evidence" and lead["total"] == 1
+    en = "Magnolia I2C address and maximum sink current per pin"
+    pin = ask(client, q=en)
+    assert pin["outcome"] == "insufficient_evidence" and pin["total"] == 1
+    assert "10mA" not in str(pin)
+    assert ask(client, q=en.replace("sink", "source"))["outcome"] == "found"
+    _product(store, PINS + fields.replace("白灯", "背光"), expected=1)
+    worker.run(store, once=True)
+    result = ask(client, q=msg)
+    assert result["outcome"] == "found" and result["total"] == 1
+    assert "背光亮度80%" in result["results"][0]["snippet"]
