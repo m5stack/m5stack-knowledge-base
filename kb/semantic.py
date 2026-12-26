@@ -211,6 +211,12 @@ def _change(result, body, ctx, choices, decision):
     for c, value in zip(choices, decision.scores, strict=True):
         if value < SUPPORT:
             continue
+        if (
+            ctx["scoped"]
+            and not ctx.get("procedure")
+            and not constraints.supports_test_conditions(ctx["rest"], c.row)
+        ):
+            continue
         matches = [check for check in checks if check(c.row)]
         if checks and not matches:
             continue

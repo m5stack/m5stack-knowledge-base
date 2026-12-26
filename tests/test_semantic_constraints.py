@@ -52,6 +52,97 @@ def confident(store, tmp_path, admin, key):
         yield client
 
 
+@pytest.mark.parametrize(
+    "query,source,ok",
+    [
+        ("30cm 处声压是多少", "声压级 | 66 dB (0.3 m)", True),
+        ("一米处声压是多少", "声压级 | 66 dB (10 cm)", False),
+        ("十五厘米处声压是多少", "声压级 | 66 dB (5 cm)", False),
+        ("四十厘米处声压是多少", "声压级 | 66 dB (0.4 m)", True),
+        ("5 V 半米声压", "声压 | 66dB 500mm 5V", True),
+        ("3 V 半米声压", "声压 | 66dB 500mm 5V", False),
+        ("一米外声压值", "声压 | 89dB 50cm\n测距 | 1m", False),
+        ("声压在 100cm 外呢", "测试距离| 1 m\n声压 | 65dB", False),
+        ("-5 ℃下的探测距离", "最大探测距离 | 4 m @ -5°C", True),
+        ("零下 5 ℃探测距离", "最大探测距离 | 7 m @ 5°C", False),
+        ("10°C 下感应距离", "工作温度 | -10 ~ 50°C\n感应距离 | 3m", False),
+        ("85°C的测温误差", "温度测量范围 | -50°C ~ 100°C", False),
+        ("0.5°C 的测温误差", "测量精度 | ±0.5 °C", False),
+        ("测温误差 28°C", "测量精度 | ±0.5 ℃ (0 ~ 45°C)", True),
+        ("测温误差 28°C", "测量精度 | ±0.5 ℃ (0°C ~ 45°C)", True),
+        ("周围20℃，工件75℃ 测温精度", "精度 | ±2°C（环境0~80℃，目标0～40℃）", False),
+        ("周围20℃，工件75℃ 测温精度", "精度 | ±2°C（环境和目标均为0～40℃）", False),
+        ("周围20℃，工件40℃ 测温精度", "精度 | ±2°C（环境和目标均为0～40℃）", True),
+        ("如何设置温度报警", "高温报警", True),
+    ],
+)
+def test_explicit_test_point_must_be_in_the_same_measurement(query, source, ok):
+    assert constraints.supports_test_conditions(query, {"snippet": source}) is ok
+
+
+@pytest.mark.parametrize("mode", ["local", "auto", "semantic"])
+def test_no_upgrade_of_unqualified_specs_even_with_a_relevant_passage(store, tmp_path, key, mode):
+    probe = Probe()
+    probe.pick = ""
+    rt = models.Runtime(store.root, settings(tmp_path), transport=httpx.MockTransport(probe))
+    seed(
+        store,
+        """# Board Seven
+## 规格参数
+| 参数 | 数值 |
+| --- | --- |
+| 图像传感器 | AC003 |
+| 工作电流 | 54mA |
+| 产品重量 | 46g |
+| 输出电流 | 额定 2A，峰值 4A |
+| 保护时间 | 65ms |
+| 声压级 | 59 dB (3 V, 40 cm) |
+| 物体测温范围 | 0 ~ 300°C |
+
+## 技术参数
+| 项目 | 参数 |
+| --- | --- |
+| 测量精度 | ±1°C（目标与环境 0 ~ 40°C） |
+""",
+    )
+    vectors.refresh(store, rt)
+    headers = key(scopes=["search"], search_collections=[PRODUCTS])
+    with TestClient(create_app(replace(store, models=rt)), headers=headers) as client:
+        for phrase in (
+            "图像传感器的暗电流",
+            "What is the specified dark current of the image sensor",
+            "称重最小能分辨多少克",
+            "4A 峰值能维持多少毫秒",
+            "3V 下两米处的声压级是多少分贝",
+            "环境 10℃，物体 90℃ 时的测温误差",
+        ):
+            result = ask(client, "Board Seven " + phrase + "?", retrieval=mode)
+            assert result["outcome"] == "insufficient_evidence", (phrase, result)
+            assert all(hit["review_required"] for hit in result["results"])
+        direct = ask(client, "Board Seven 3V 下40cm处的声压级是多少分贝?", retrieval=mode)
+        assert direct["outcome"] == "found" and "59 dB" in direct["results"][0]["snippet"]
+        in_range = ask(client, "Board Seven 环境 10℃，物体 30℃ 时的测温误差?", retrieval=mode)
+        assert in_range["outcome"] == "found" and "±1°C" in in_range["results"][0]["snippet"]
+
+
+@pytest.mark.parametrize(
+    "question,label,good,bad",
+    [
+        ("图像传感器暗电流", "暗电流", "30 nA", "48 mW"),
+        ("最小能分辨多少克重量", "分度值", "0.02 g", "70 g/s"),
+        ("4A 峰值能保持多少秒", "输出电流", "4A 峰值 2s", "峰值 3A 5s"),
+        ("摄像头视角", "视角", "85°", "83 ℃"),
+        ("测温精度", "测量精度", "±1°C", "±1% (25℃)"),
+    ],
+)
+def test_semantic_measurement_requires_same_value_and_label(question, label, good, bad):
+    keys = technical.properties(question, requested_keys(question, ""))
+    check = constraints.validator({"keys": keys, "rest": question})
+    assert check({"snippet": f"| {label} | {good} |"})
+    assert check({"snippet": f"{label}：{good}"})
+    assert not check({"snippet": f"| {label} | {bad} |\n| 其他 | {good} |"})
+
+
 @pytest.mark.parametrize("mode", ["auto", "semantic"])
 def test_hard_constraints_survive_unanimous_votes(confident, mode):
     for text in (

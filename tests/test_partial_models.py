@@ -39,6 +39,10 @@ ROWS = [entry(name, f"Z14{i}") for i, name in enumerate([*GAUGES, *HATS, "Unit O
         ("X8 不知道是不是 v1.1 版", HATS),
         ("X8 版本不确定", HATS),
         ("Hat X8 的旧版和 v1.1 混装了", HATS),
+        ("Hat X8 新旧版分不清", HATS),
+        ("Hat X8 没记版次", HATS),
+        ("Gauge 没说是哪一款", GAUGES),
+        ("Gauge 后缀有没有 -Data 不确定", GAUGES[:2]),
         ("Unit Gauge 和带 Data 后缀的弄混了", GAUGES[:2]),
         ("Orbit 看不清尾码", ["Unit Orbit", "Unit Orbit2"]),
         ("Gauge 后缀不清，Z142", [GAUGES[2]]),
@@ -76,6 +80,7 @@ def test_only_real_variants_and_conditions_survive(hint, names):
         "Unit Gauge-Lite 有多重？",
         "Hat X8 v1.1 有多重？",
         "Unit Gauge 的蓝牙版本不确定，电流多少？",
+        "Unit Gauge 的固件版本没记，电流多少？",
         "Unit Gauge 芯片型号看不清，重量多少？",
         "Unit Gauge 可能是 SPI 接口吗？",
         "Unit Gauge 可能是 ARM 架构吗？",
@@ -112,6 +117,24 @@ def test_abbreviated_sku_keeps_its_own_route():
     assert variants.variant_candidates(rows, q)[0] == ["Unit Gauge-A", "Unit Gauge-B"]
     q = "T411-Unknown 后缀不清，产品重量多少？"
     assert variants.partial_family(rows, q) == ([], q)
+
+
+def test_only_listed_code_requires_distinct_visible_exact_owners():
+    first, second = entry("Meter East", "P777"), entry("Meter West", "P777")
+    rows = [first, second, entry("Meter North", "P777-B"), entry("Meter South", "P777", deleted_at="1")]
+    q = "包装只印了 Ｐ７７７，电池多大？"
+    assert variants.partial_family(rows, q)[0] == ["Meter East", "Meter West"]
+    # Fullwidth spelling still resolves the single remaining visible owner.
+    assert variants.partial_family(rows[1:], q)[0] == ["Meter West"]
+    assert variants.partial_family(rows, q + " 确定是 Meter East") is None
+    assert variants.partial_family(rows, q.replace("Ｐ７７７", "P777-B")) is None
+    assert variants.partial_family(rows, "P777 的电池容量分别是多少") is None
+    assert variants.partial_family(rows, "P777 后缀是否带 -B 看不清")[0] == [
+        "Meter East",
+        "Meter North",
+        "Meter West",
+    ]
+    assert variants.partial_family(rows, "P777 后缀是否带 -C 看不清")[0] == []
 
 
 @pytest.mark.parametrize(

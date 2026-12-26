@@ -41,14 +41,25 @@ _VERSION = re.compile(
     r"|[一二三四五六七八九十0-9]+\s*版(?!本|次)|[\u2160-\u217f]",
     _FLAGS,
 )
-_PART = r"(?:后缀|尾号|尾码|末尾|后面(?:的)?(?:数字|字母|几位)|型号|版本(?:号)?|版次)"
+_PART = r"(?:后缀|尾号|尾码|末尾|后面(?:的)?(?:数字|字母|几位)|型号|版本(?:号)?|版次|新旧版)"
 _LOST = (
     r"(?:看不清|没看清|看不到|看不全|看不出|没拍到|没拍全|不完整|不全|模糊|糊了|磨掉|磨损|缺失|残缺|"
-    r"分不清|分辨不出|辨认不出|无法(?:分辨|辨认|确定|确认)|不确定|不清|不详|记不清|不记得|忘了|不知道)"
+    r"分不清|分辨不出|辨认不出|无法(?:分辨|辨认|确定|确认)|不确定|不清|不详|记不清|不记得|没记|忘了|不知道)"
 )
 _PARTIAL = re.compile(
     rf"{_PART}[\u3400-\u9fff]{{0,6}}{_LOST}|{_LOST}[\u3400-\u9fff]{{0,6}}{_PART}"
     r"|(?:只能|仅能|只)(?:辨认|认出|认得|看得清|看清)(?:出|了)?\s*(?=[a-zA-Z])|只记得(?:型号)?(?:前面|开头|前半)"
+    r"|(?:没说|没写|没标明|不清楚|不知道)(?:是)?哪一?款"
+)
+_MISSING_CODE = re.compile(
+    r"(?:仅|只)(?:写|标|印|记)(?:了|着|有)?\s*(?:SKU\s*[:：]?\s*)?"
+    r"(?P<code>[a-z]+-?\d+(?:-[a-z0-9]+)*)(?![a-z0-9_./+-])",
+    _FLAGS,
+)
+_TRAILING_DOUBT = re.compile(
+    rf"{_PART}(?:有没有|有无|带不带|是否(?:带|是))\s*"
+    rf"(?P<suffix>-[a-z0-9][a-z0-9.-]*|v\d+(?:\.\d+)*)\s*(?:还)?{_LOST}",
+    _FLAGS,
 )
 _OTHER_PART = re.compile(
     r"(?:蓝牙|固件|软件|驱动|协议|主控|芯片|传感器|SDK)的?\s*(?:型号|版本)", _FLAGS
@@ -194,6 +205,8 @@ def _sku_options(rows, stem, *, allow_partial):
 
 def _suffix_hint(text, titles):
     """A tentative protocol or model name is not itself a suffix."""
+    if maybe := _TRAILING_DOUBT.search(text):
+        return maybe
     if _MIXED.search(text) and (pair := _ALTERNATIVE.search(text)):
         return pair
     if not (maybe := _MAYBE.search(text)):
@@ -273,7 +286,23 @@ def partial_family(assets, q, *, selected=False, series=None):
         ):
             return [], q
         return sorted(names, key=lambda v: (_spelling(v), v)), rest
-    if not (series_hint or _PARTIAL.search(q) or _MAYBE.search(q) or _MIXED.search(q)):
+    if not (
+        series_hint
+        or _PARTIAL.search(q)
+        or _MAYBE.search(q)
+        or _MIXED.search(q)
+        or _TRAILING_DOUBT.search(text)
+    ):
+        # A shared, complete code can still be the only information on a
+        # label. Do not add suffix variants or reinterpret a comparison.
+        if not (selected or series or _COMPARE.search(text)) and (only := _MISSING_CODE.search(text)):
+            rows = _visible(assets)
+            options = _sku_options(rows, _spelling(only["code"]), allow_partial=False)
+            names = {name for name, tail in options or () if not tail}
+            start, end = only.span("code")
+            rest = (q[:start] + " " + q[end:]).strip()
+            if len(names) > 1 and not names_in_query(rows, rest):
+                return sorted(names, key=_spelling), rest
         return _alias_scope(assets, q, selected=selected, series=series)
     comparisons = re.sub(r"(?:两|多|几)款", "", q) if _MIXED.search(q) else q
     if _COMPARE.search(comparisons) or has_spoken_label(q):

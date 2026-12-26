@@ -26,6 +26,29 @@ _TERMS = {
         r"(?:空载|满载|带载|负载).{0,20}(?:工作温度|机身温度|温度)|工作温度.{0,12}(?:空载|满载)",
         r".{0,16}(?:满载|空载|负载|带载).{0,8}温度(?:范围)?",
     ),
+    "weighing_resolution": (
+        (
+            r"(?:称重|称量|重量|质量)(?:的|测量)?(?:分度值|分辨率|分辨力|最小刻度)"
+            r"|(?:最小|最少|最低|多小).{0,6}(?:分辨|区分|辨别).{0,14}(?:克|毫克|重量|质量|\bmg\b)"
+            r"|\b(?:weighing|weight|mass) (?:resolution|readability)\b"
+        ),
+        (
+            r"(?:称重|称量|质量|重量|最小|实际)?(?:分度值|分辨率|分辨力|最小刻度)"
+            r"|(?:(?:weighing|mass|weight) )?(?:resolution|readability)"
+        ),
+    ),
+    "dark_current": (
+        r"暗电流|\bdark[ -]current\b",
+        r"(?:图像传感器|传感器|光电二极管)?暗电流|(?:(?:image )?sensor )?dark[ -]current",
+    ),
+    "camera_angle": (
+        r"(?:摄像头|相机|图像传感器|\bcamera\b).{0,52}(?:视角|视场角|\bfov\b|field of view)",
+        r"(?:摄像头|镜头|相机)?(?:视角|视场角)|(?:camera )?(?:field of view|fov)",
+    ),
+    "temperature_accuracy": (
+        r"(?:测温|温度测量)的?(?:误差|精度|准确度)|\btemperature measurement accuracy\b",
+        r"(?:物体|目标)?(?:测温|温度|测量|温度测量)(?:误差|精度|准确度)|temperature (?:measurement )?accuracy",
+    ),
     "weighing_capacity": (
         WEIGHING_CAPACITY,
         (
@@ -48,7 +71,11 @@ _TERMS = {
         r"(?:额定|最小|最大)?(?:拉脱力|拉力|吸力|夹持力|推力|保持力|脱开力|脱离力)",
     ),
     "peak_duration": (
-        r"(?:峰值|过载|瞬时|最大)(?:输出)?(?:功率|电流|电压|负载).{0,42}(?:维持|保持|持续|坚持|时长|几秒|多少秒|多长时间|多久)",
+        (
+            r"(?:(?:峰值|过载|瞬时|最大)(?:输出)?(?:功率|电流|电压|负载)"
+            r"|(?:\d\s*(?:[mk]?[wav]|毫安|安培?|瓦特?|伏特?)(?:的)?\s*|(?:功率|电流|电压|负载)(?:的)?)"
+            r"(?:峰值|过载|瞬时)).{0,42}(?:维持|保持|持续|坚持|时长|(?:几|多少)(?:毫|微)?秒|多长时间|多久)"
+        ),
         r"(?:最大|输出)?(?:峰值|过载|瞬时)?(?:输出)?(?:功率|电流|电压|负载)(?:时长|持续时间|保持时间)?",
     ),
     "connector": (
@@ -204,6 +231,10 @@ _MEASURED = {
     "ambient_temperature",
     "load_temperature",
     "weighing_capacity",
+    "weighing_resolution",
+    "dark_current",
+    "camera_angle",
+    "temperature_accuracy",
     "payload",
     "force",
     "peak_duration",
@@ -307,6 +338,23 @@ def _measured(key, q, item):
     context = label + " " + fold(item.get("condition"))
     value = fold(item["value"])
     row = context + " " + value
+    if key == "temperature_accuracy":
+        # A generic accuracy label needs a temperature-valued accuracy,
+        # not just the ambient temperature in parentheses.
+        return bool(re.search(r"\d\s*(?:°\s*[cf]\b|摄氏度)", value.split("(")[0], FLAGS))
+    if key == "camera_angle":
+        return bool(re.search(r"\d\s*(?:°(?!\s*[cf]\b)|度|degrees?\b)", value, FLAGS))
+    if key == "weighing_resolution":
+        return bool(re.search(r"\d\s*(?:[mk]?g\b|毫克|千克|公斤|克)(?!\s*[/·])", value, FLAGS))
+    if key == "dark_current":
+        # The sensor part number and operating current do not measure dark current.
+        return bool(
+            re.search(
+                r"\d\s*(?:[fpnμµum]?a\b|[飞皮纳微毫]?安培?|e[-−⁻]?\s*/\s*(?:pixel/)?s\b)",
+                value,
+                FLAGS,
+            )
+        )
     if key in {"ambient_temperature", "load_temperature"}:
         if key == "load_temperature" and any(
             term in q and term not in row for term in ("空载", "满载", "室温")
@@ -454,6 +502,10 @@ def properties(q, keys):
         "ambient_temperature": {"temperature"},
         "load_temperature": {"temperature"},
         "peak_duration": {"current", "voltage", "output_voltage", "runtime"},
+        "weighing_resolution": {"product_weight", "gross_weight", "resolution"},
+        "dark_current": {"camera", "current"},
+        "camera_angle": {"camera"},
+        "temperature_accuracy": {"accuracy"},
         "connector": {"bus_type"},
         "snr": {"microphone", "microphone_count"},
         "sensor_temperature": {"temperature"},
@@ -488,11 +540,15 @@ def properties(q, keys):
         remove.update({"product_weight", "gross_weight"})
     if "snr" in keys and re.search(r"(?:几|多少)[个颗只路]|数量|how many", text):
         remove.discard("microphone_count")
-    if "payload" in keys:
+    if "payload" in keys or "weighing_resolution" in keys:
         if re.search("自重|自身|自己|产品重量|整机重量|机身重量|净重|net weight", text):
             remove.discard("product_weight")
         if re.search("毛重|包装重量|gross weight|shipping weight", text):
             remove.discard("gross_weight")
+    if "weighing_resolution" in keys and not re.search(
+        r"量程|范围|[上下]限|最大|最多|capacity|range", text
+    ):
+        remove.add("weighing_capacity")
     if "radio_distance" in keys and not re.search(r"wi-?fi|无线网络", text):
         # The word 无线通信 in 无线通信距离 does not require a second
         # specification about the Wi-Fi standard.

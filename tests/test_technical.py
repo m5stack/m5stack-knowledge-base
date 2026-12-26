@@ -538,6 +538,45 @@ def test_disallow_peak_power_without_matching_duration(sandbox):
         absent(ask(q.replace("152 W", other), [good]))
 
 
+@pytest.mark.parametrize("mode", ["facts", "search"])
+@pytest.mark.parametrize(
+    "question,unrelated,label,correct,wrong",
+    [
+        ("图像传感器暗电流是多少", "图像传感器 | XZ123", "暗电流", "3 nA", "600 mAh"),
+        (
+            "What is the dark current of the image sensor",
+            "摄像头 | XZ19",
+            "Dark current",
+            "2 pA",
+            "n/a",
+        ),
+        ("称重最小能区分多少毫克", "产品重量 | 120g", "分度值", "15 mg", "15 mg/s"),
+        ("质量分辨率多少", "产品重量 | 150g", "称重分辨率", "0.02 g", "120 x 120"),
+        ("相机的视场角有多少度", "图像传感器 | Q023", "视角", "92°", "92 °C"),
+        (
+            "输出 4A 峰值能持续多少毫秒",
+            "输出电流 | 峰值 4A",
+            "输出电流",
+            "峰值 4A 80ms",
+            "峰值 14A 80ms",
+        ),
+    ],
+)
+def test_measurement_needs_its_own_cell_and_units(
+    sandbox, mode, question, unrelated, label, correct, wrong
+):
+    add, ask = sandbox
+    distractor = add(SPEC + f"| {unrelated} |\n| 时间 | 80ms |\n| 输入电流 | 2mA |")
+    valid = add(SPEC + f"| {label} | {correct} |")
+    invalid = add(SPEC + f"| {label} | {wrong} |")
+    q = f"Probe7 {question}?"
+    absent(ask(q, [distractor], mode=mode))
+    absent(ask(q, [invalid], mode=mode))
+    result = ask(q, [distractor, valid], mode=mode)
+    assert result["outcome"] == "found"
+    assert [s["value"] for s in result["results"]] == [correct]
+
+
 def test_adjustable_bus_address_requires_an_explicit_range(sandbox):
     add, ask = sandbox
     fixed = add(SPEC + "| 通信方式 | I2C @ 0x40 |\n| 地址配置 | SPI 0x40 ~ 0x4F |")

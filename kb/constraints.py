@@ -1,4 +1,4 @@
-"""Hard evidence requirements for measurements proposed by semantic retrieval.
+"""Hard evidence requirements for measurements proposed by retrieval.
 
 A relevance vote can bridge terminology, but cannot supply a missing quantity,
 a unit conversion or an operating point from another row or column.
@@ -7,6 +7,7 @@ a unit conversion or an operating point from another row or column.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from . import lexical, literal, technical
 from .parsers import _cells
@@ -22,6 +23,88 @@ from .parsers_facts import (
 )
 
 CURRENT_KEYS = {"current", "standby_current", "sleep_current", "mode_current", "read_current"}
+_SOUND = re.compile(r"声压|sound pressure|\bspl\b", re.ASCII)
+_PRECISION = re.compile(r"(?:测温|温度测量|温度).{0,5}(?:误差|精度|准确度)|temperature accuracy")
+_DETECTION = re.compile(r"(?:探测|检测|感应).{0,8}(?:距离|多远)|detection (?:distance|range)")
+_DIGITS = "零一二三四五六七八九"
+_METRES = re.compile(
+    rf"(?<![a-z0-9.{_DIGITS}两十百千])(\d+(?:\.\d+)?|半|两|[一二三四五六七八九]?十[一二三四五六七八九]?|"
+    r"[一二三四五六七八九])\s*(毫米|厘米|公分|米|[cm]?m\b)",
+    re.ASCII,
+)
+_CELSIUS = re.compile(
+    r"(?<![\d.+±-])([+-]?\d+(?:\.\d+)?)(?:\s*(?:°\s*c|摄氏度)?\s*[~至–]\s*"
+    r"([+-]?\d+(?:\.\d+)?))?\s*(?:°\s*c\b|摄氏度)",
+    re.ASCII,
+)
+
+
+def _length(value):
+    if "十" in value:
+        tens, units = value.split("十")
+        return _DIGITS.index(tens or "一") * 10 + _DIGITS.index(units or "零")
+    if value in _DIGITS:
+        return _DIGITS.index(value)
+    return Decimal({"半": "0.5", "两": "2"}.get(value, value))
+
+
+def _distances(text):
+    scale = {"mm": 1, "毫米": 1, "cm": 10, "厘米": 10, "公分": 10, "m": 1000, "米": 1000}
+    return {_length(n) * scale[unit] for n, unit in _METRES.findall(text)}
+
+
+def _temperatures(text):
+    text = re.sub(r"(?:零下|−)\s*", "-", text)
+    # An accuracy such as ±0.5 °C is not a temperature at which the part was tested.
+    text = re.sub(r"±\s*\d+(?:\.\d+)?\s*(?:°\s*c|摄氏度)", " ", text)
+    return [(Decimal(a), Decimal(b or a)) for a, b in _CELSIUS.findall(text)]
+
+
+def supports_test_conditions(query, row):
+    """Reject out-of-condition results, even when locally retrieved before a model vote.
+
+    This is a veto only. A temperature range alone is not an accuracy, and
+    neither a second citation nor a neighbouring paragraph can supply a test point.
+    """
+    text = fold(query)
+    sound = _SOUND.search(text)
+    accuracy = _PRECISION.search(text)
+    detection = _DETECTION.search(text)
+    if not (sound or accuracy or detection):
+        return True
+    distances = _distances(text) if sound else set()
+    temperatures = _temperatures(text) if accuracy or detection else []
+    if not distances and not temperatures:
+        return True
+    snippet = fold(row.get("snippet"))
+    for part in re.split(r"[;\n。]|<br\s*/?>", snippet):
+        if distances and not (
+            _SOUND.search(part)
+            and re.search(r"\d\s*(?:db\b|分贝)", part, re.ASCII)
+            and distances == _distances(part)
+            and technical.points(text) <= technical.points(part)
+        ):
+            continue
+        if temperatures:
+            if accuracy and not (
+                re.search("精度|误差|准确度|accuracy", part)
+                and re.search(r"\d\s*(?:°\s*c|摄氏度)", part)
+            ):
+                continue
+            if detection and not (re.search("探测|检测|感应|detection", part) and _METRES.search(part)):
+                continue
+            # Do not treat the widest of distinct ambient and object ranges
+            # as applicable to both. Keep such a row as a lead for review.
+            measured = set(_temperatures(part))
+            if len(measured) != 1:
+                continue
+            lo, hi = next(iter(measured))
+            if not all(lo <= a <= b <= hi for a, b in temperatures):
+                continue
+        return True
+    return False
+
+
 _COUNT_KEYS = {"key_count", "microphone_count", "command_count"}
 _COUNT_ASK = re.compile(r"几[条枚颗只组根]|通道数(?!据|字)|(?:how many|number of)\b", re.ASCII)
 _CURRENT_ASK = re.compile(
@@ -308,6 +391,29 @@ def validator(ctx, *, state=None):
         return None
     keys = set(ctx["keys"])
     query = _SIDE.sub("每侧", lexical._reading(ctx["rest"].strip()))
+    if not state and keys & {
+        "peak_duration",
+        "camera_angle",
+        "weighing_resolution",
+        "dark_current",
+        "temperature_accuracy",
+    }:
+        # An unrelated current, mass, camera model or delay elsewhere on the
+        # page must not turn a missing typed measurement into a semantic hit.
+        # Use the same label, unit and level checks as the local fact reader.
+        def measured(row):
+            if len(keys) != 1 or _optional(row):
+                return False
+            for line in row["snippet"].splitlines():
+                cells = _cells(line) if "|" in line else re.split("[:：]", line, maxsplit=1)
+                if len(cells) != 2:
+                    continue
+                item = {"attribute": cells[0], "value": cells[1]}
+                if technical.label_key(item, keys, ctx["rest"]) and not item.get("_ask_condition"):
+                    return True
+            return False
+
+        return measured
     if "runtime" in keys:
         return None
     units = _units(query)

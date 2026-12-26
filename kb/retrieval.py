@@ -15,6 +15,7 @@ from . import (
     center,
     command_tables,
     component_notes,
+    constraints,
     dimensions,
     guide_review,
     handbook,
@@ -209,6 +210,14 @@ def _product_field(store, db, allowed, body, *, protocol_owner=None):
     pages = filter_assets(
         by_collection(store, db, ["products-docs"], indexed=True), body.filters, False
     )
+    # A kit name can also be a keyword in an unrelated application guide.
+    # Let the product route clarify an explicitly unresolved variant first.
+    if protocol_owner is None and not (body.filters.get("product") or body.filters.get("sku")):
+        partial = variants.partial_family(
+            pages, body.q, series=knowledge.series_in_query(pages, body.q)
+        )
+        if partial and len(partial[0]) > 1:
+            return True
     # Names such as "Guide Rail" are products as well as guide vocabulary.
     if protocol_owner is None and (intro := product_pages.request(body.q)):
         if intro.possible_name and product_pages.named(pages, intro.possible_name):
@@ -624,6 +633,19 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                     result["retrieval"] = semantic.local(body.retrieval, "product_page")
                 else:
                     semantic.apply(store, db, user, idx, original_body, mode, result, context, snapshot)
+                if (
+                    result["outcome"] == "found"
+                    and result["results"]
+                    and context.get("scoped")
+                    and not context.get("procedure")
+                    and result["results"][0]["citation"]["collection"] == media.PRODUCTS
+                    and not constraints.supports_test_conditions(context["rest"], result["results"][0])
+                ):
+                    # Keep the original source available for inspection, but do
+                    # not certify a measurement at a different operating point.
+                    result["outcome"] = "insufficient_evidence"
+                    for row in result["results"]:
+                        row["review_required"] = True
             if (
                 not protocol
                 and result["outcome"] == "found"

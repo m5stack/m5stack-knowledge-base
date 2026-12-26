@@ -2081,12 +2081,16 @@ def query(
             response["coverage"]["missing_attributes"] = missing_attributes
         if (missing or missing_attributes) and not conflict:
             response["outcome"] = "insufficient_evidence"
-    if family and not (unresolved or conflict):
+    if family and not conflict and (not unresolved or response["outcome"] == "found"):
         # Even a model with no answer is an option. The first page may contain
         # evidence for one model only; never infer a selection from that page.
         # Show only substantiated observations until the user selects a model.
         # An unscoped keyword match in e.g. a comparison table is not one.
-        items = [item for item in items if item["type"] == "fact" or item.get("matched_keys")]
+        items = (
+            []
+            if unresolved
+            else [item for item in items if item["type"] == "fact" or item.get("matched_keys")]
+        )
         passage_count = None
         response["outcome"] = "ambiguous"
         response["candidate_products"] = names
