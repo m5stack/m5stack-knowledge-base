@@ -354,6 +354,58 @@ def _pair(q):
     return None
 
 
+def _reference_sheet(store, db, user, body):
+    """Offer one authorized drawing as context for an unanswered engineering question."""
+    q = body.q
+    if (
+        body.mode != "auto"
+        or not media._SCHEMATIC.search(q)
+        or body.model_fields_set - {"mode", "q", "limit", "retrieval"}
+        or not _QUESTION.search(q)
+        or re.search(
+            r"\b(?:mustn['’]t|excluding|instead of|older|newer|earlier|latest)\b|不查|无需|而非|不想|禁用|除外|别给|禁止",
+            q,
+            re.IGNORECASE | re.ASCII,
+        )
+        or not user.allowed("files.read").intersection({media.DRAWINGS, media.IMAGES})
+        or media.PRODUCTS not in user.allowed("search")
+        or media.page_request(q)
+        or re.search(
+            r"不要|不需要|仅限|只要|除了|排除|不含|源文件|工程文件|底座|转接板|主板|历史|旧版|新版|版本|版次|第.+?页|"
+            r"\b(?:except|exclude|not|without|only|revision|version|boardfile|base|mainboard|pcb|cad|kicad|"
+            r"eagle|gerber|dxf|dwg|stl|step|svg|png|jpg|zip)\b|\.(?:pdf|sch|brd)\b",
+            q,
+            re.IGNORECASE | re.ASCII,
+        )
+        or file_constraints.parse(q)
+    ):
+        return None
+    pages = by_collection(store, db, [media.PRODUCTS], indexed=True)
+    names, target, rest = shared_target(pages, q)
+    if (
+        len(names) != 1
+        or not target
+        or re.search(r"(?i)(?a:\b[a-z]\d{3}\b)|(?<![0-9])\d+\.\d+\b", rest)
+        or schematic_evidence._VER.search(q)
+        or re.search(r"\d+(?:\.\d+)*\s*版|[a-z]\d{3}[-_]", q, re.ASCII | re.IGNORECASE)
+        or len(target) > 140
+    ):
+        return None
+    suffix = " PDF" if media._PDF.search(q) else " 图片" if media.has_image(q) else ""
+    suggested = find_files(store, db, user, FileQuery(q=target + " 原理图" + suffix, limit=body.limit))
+    if (
+        suggested["outcome"] != "found"
+        or len(suggested["results"]) != 1
+        or suggested.get("next_cursor")
+        or suggested.get("total", 1) != 1
+    ):
+        return None
+    item = suggested["results"][0]
+    if item.get("product") != names[0] or item.get("availability") != "available":
+        return None
+    return suggested
+
+
 def _edition(filters):
     return [
         label + filters[key]
@@ -782,6 +834,21 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
             and (lead := source_evidence.drawing_lead(store, db, user, body, snapshot))
         ):
             return {**lead, "files": files, "catalog_generation": files["catalog_generation"]}
+        if (
+            q is None
+            and not plan.cursor
+            and files["outcome"] == "not_found"
+            and (sheet := _reference_sheet(store, db, user, body))
+        ):
+            return {
+                "outcome": "insufficient_evidence",
+                "results": [],
+                "total": 0,
+                "files": sheet,
+                "catalog_generation": sheet["catalog_generation"],
+                "evidence_scope": "schematic_reference",
+                "retrieval": semantic.local(requested, "files"),
+            }
         return {
             "outcome": files["outcome"],
             "results": [],
@@ -804,6 +871,14 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
         result["retrieval"].update(requested=requested, forced_local="lookup_prefix")
     if body.context_chars:
         _context(store, db, user, result, body.context_chars, q)
+    if (
+        not files
+        and not result["results"]
+        and result["outcome"] in {"not_found", "insufficient_evidence"}
+        and (sheet := _reference_sheet(store, db, user, body))
+    ):
+        files = sheet
+        result.update(outcome="insufficient_evidence", evidence_scope="schematic_reference")
     files = attach_drawings(store, db, user, body, result, plan, files)
     if files is not None:
         result["files"] = files

@@ -73,6 +73,30 @@ def is_designator(code):
     return bool(_REF.fullmatch(code) and not _SKU.fullmatch(code))
 
 
+def _without_soc_suffix(q):
+    # A controller family such as ESP32-C6 must not be read as capacitor C6.
+    return re.sub(r"\besp32[-‐‑–_ ]?[cphs]\d+\b", " ", q, flags=_FLAGS)
+
+
+def _requires_pin_proof(q):
+    """A proposed connection needs a matching branch, unlike a general pinout query."""
+    if not _PIN.search(q):
+        return False
+    wire = re.search(
+        r"接(?:到|的|在|哪|至|是)|连(?:到|至)|数据线|哪个\s*(?:gpio|引脚|管脚)|"
+        r"\b(?:connect(?:s|ed)?|wired|mapped|which\s+(?:gpio|pin))\b",
+        q,
+        _FLAGS,
+    )
+    named = re.search(r"\b[a-z][a-z0-9]*_[a-z0-9_]+\b", q, _FLAGS)
+    return bool(
+        wire
+        and (_role(q)[0] or named or _PORT.search(q))
+        or named
+        and re.search(r"\bgpio\d*\b|接\s*(?:mcu|gpio)|哪[个一]?(?:引脚|管脚)", q, _FLAGS)
+    )
+
+
 def interested(q):
     """This is content intent. A bare request for a drawing is file intent."""
     if (
@@ -82,7 +106,7 @@ def interested(q):
         or re.search("仅(?:看|查|根据|用)产品页|不(?:需要|看|查)原理图", q)
     ):
         return False
-    text = _SKU.sub(" ", q)
+    text = _SKU.sub(" ", _without_soc_suffix(q))
     return bool(
         _REF.search(text)
         or _RESISTOR.search(text)
@@ -473,10 +497,9 @@ def lookup(db, idx, candidates, body):
     if not matches:
         if (
             _DRAWING.search(q)
-            or _REF.search(q)
+            or _REF.search(_without_soc_suffix(q))
             or _MARK.search(q)
-            or _PIN.search(q)
-            and (_labels(q, set()) or _role(q)[0])
+            or _requires_pin_proof(q)
             or _ADDRESS.search(q)
             and (_WIDTH.search(q) or _PART.search(q))
         ):

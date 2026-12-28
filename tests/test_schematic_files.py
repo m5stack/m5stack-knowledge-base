@@ -308,3 +308,30 @@ def test_current_and_joint_drawings_are_bound_to_named_owners():
     assert get(q)["outcome"] == "found"
     assert get(q, selection="one")["outcome"] == "ambiguous"
     assert get(q, filters={"sku": "M812"})["outcome"] == "ambiguous"
+
+
+def test_unsolved_question_can_cite_one_drawing_without_claiming_an_answer(
+    store, client, key, tmp_path, monkeypatch
+):
+    page = "# Point\n## 原理图\n[Point 主板原理图 PDF](point.pdf)\n"
+    drawings(store, key, tmp_path, monkeypatch, page, {"point.pdf": sync.pdf("main")}, sku="K961")
+    grant = key(
+        scopes=["search", "files.read"],
+        search_collections=[media.PRODUCTS],
+        files_collections=[media.DRAWINGS],
+    )
+    q = "According to the Point schematic, which GPIO is WIRE_SENSE connected to and what does that signal control?"
+    r = ask(client, grant, q)
+    assert r["outcome"] == "insufficient_evidence" and not r["results"], r
+    assert r["evidence_scope"] == "schematic_reference"
+    assert r["files"]["results"][0]["filename"] == "point.pdf"
+    for suffix in (
+        " v9.9",
+        " K961-V9",
+        " for U992",
+        " excluding the PDF",
+        " on the base",
+        " revision 2",
+    ):
+        assert ask(client, grant, q + suffix).get("evidence_scope") != "schematic_reference"
+    assert "files" not in ask(client, key(scopes=["search"], search_collections=[media.PRODUCTS]), q)

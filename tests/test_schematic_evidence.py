@@ -35,6 +35,8 @@ PAGE = """# Lab Board
 | --- | --- | --- |
 | 扩展口 | G43 | G8 |
 
+- PB_OUT 引脚连接扩展口。
+
 ## 其他器件
 - 外部 Flash 使用 NOR4001。
 """
@@ -366,3 +368,24 @@ def test_policy_propagates_to_direct_reads(store, client, key, condition):
         else:
             assert not answer["results"]
             assert read.status_code == 409 and fetch.status_code == 410
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Lab Board 的扩展口引脚定义",
+        "Lab Board 扩展口的 PB_OUT 引脚有什么用途？",
+        "Lab Board pinout for external connector",
+        "Lab Board WiFi with STA_IF",
+        "Lab Board ESP32-C6 communication",
+    ],
+)
+def test_general_pin_queries_keep_authorized_product_search(store, client, key, q):
+    add_bundle(store)
+    original = access(client, key, [PRODUCT])(q)
+    current = access(client, key, [PRODUCT, DESC])(q)
+    assert current.get("evidence_scope") != "schematic_description"
+    assert [(x["snippet"], x["citation"]["asset_id"]) for x in original["results"]] == [
+        (x["snippet"], x["citation"]["asset_id"]) for x in current["results"]
+    ]
+    assert not access(client, key, [DESC])(q)["results"]
