@@ -14,6 +14,7 @@ from tests.test_schematic_evidence import ART, DESC, PRODUCT, SHEET, access, add
 
 def sheet(extra=""):
     rows = """| M4 | BRIDGE342 | 核心模组 | 图 SHA / 第 1 页 / M4 |
+| D9 | D-PART | DATA_P 保护二极管 | 图 SHA / 第 1 页 / D9 DATA_N 附近 |
 | S2 | SWITCH32 | 复位按键 | 图 SHA / 第 1 页 / S2 |
 | J8 | FPC8/NC | 备用接口 | 图 SHA / 第 1 页 / J8 |
 | J4 | FPC4 | 主接口 | 图 SHA / 第 1 页 / J4 |
@@ -287,3 +288,40 @@ def test_agent_keeps_order_warnings_and_evidence(store, client, key):
         assert hit["review_required"]
         if tail.startswith("J8"):
             assert hit["assembly_notice"] == "check_population"
+
+
+def test_mechanical_sizes_and_brands_are_not_schematic_designators():
+    from kb import schematic_evidence, schematic_pins
+
+    for q in ("M5 手机连接", "M3 螺丝孔尺寸", "M12 镜头支持吗", "M5 开发库", "ESP32-C6"):
+        assert not schematic_evidence.interested(q)
+        assert not schematic_evidence.hardware(q)
+    for q in ("M4.7 接什么？", "M1 是 STAMP-S3-SMD 吗？", "S1 型号", "M1 第 7 脚"):
+        assert schematic_evidence.interested(q)
+    assert "6" not in schematic_pins.query_text("共有 6 个引脚")
+    assert "第 6 个引脚" in schematic_pins.query_text("J8 第 6 个引脚")
+
+
+def test_diode_model_requires_signal_in_function(pin_search):
+    ask, _ = pin_search
+    hit = ask("K961 DATA_P 的保护二极管是什么型号？")
+    assert hit["results"][0]["citation"]["refdes"] == "D9"
+    assert not ask("K961 DATA_N 的保护二极管是什么型号？")["results"]
+
+
+def test_designator_routing_preserves_wrong_owners_and_model_suffixes():
+    from kb import schematic_pins
+
+    for q in (
+        "M9 上的 RX 接哪个引脚？",
+        "M9 上哪个引脚是 RX？",
+        "M9 对应的 RX 在几号脚？",
+        "M9 接 RX 的是第几脚？",
+        "M1 和 J1 第 5 脚",
+        "S1/S2 型号",
+        "M1 是 STAMP-S3-SMD 吗？",
+        "M1 是 STAMP-S9-SMD 吗？",
+    ):
+        assert schematic_pins.query_text(q) == q
+    assert not schematic_pins.REFERENCE.search("ESP32-C6")
+    assert not schematic_pins.REFERENCE.search("M5-Series")

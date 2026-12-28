@@ -59,6 +59,7 @@ _ROLES = [
     ("adc", r"模数转换|\badc\b", r"模数转换|\badc\b"),
     ("light", r"光照传感|环境光", r"光照|环境光|light sensor"),
     ("joystick", r"摇杆|joystick", r"摇杆|joystick"),
+    ("protection_diode", r"保护二极管|静电二极管|\besd diode\b", r"保护二极管|\besd diode\b"),
     ("mosfet", r"\bmos(?:fet)?\b", r"mosfet|mos\s*管"),
     ("boost", r"升压|boost", r"升压|boost"),
     ("regulator", r"稳压|\bldo\b", r"稳压|\bldo\b|降压"),
@@ -106,7 +107,7 @@ def interested(q):
         or re.search("仅(?:看|查|根据|用)产品页|不(?:需要|看|查)原理图", q)
     ):
         return False
-    text = _SKU.sub(" ", _without_soc_suffix(q))
+    text = schematic_pins.query_text(_SKU.sub(" ", _without_soc_suffix(q)))
     return bool(
         _REF.search(text)
         or _RESISTOR.search(text)
@@ -127,6 +128,7 @@ def hardware(q):
         _FLAGS,
     ):
         return False
+    q = schematic_pins.query_text(_without_soc_suffix(q))
     return bool(
         _DRAWING.search(q)
         or _RESISTOR.search(q)
@@ -293,7 +295,7 @@ def _bound(asset, q, filters):
     text = catalog._without(folded, spans)
     if _VER.search(text) or _SKU.search(text):
         return None
-    return text
+    return schematic_pins.query_text(text)
 
 
 def _role(text):
@@ -429,6 +431,8 @@ def _matches(rows, q):
                 and not marked
                 and parsers._component(row.function) != _DIRECT[role]
             ):
+                continue
+            if role == "protection_diode" and not all(_literal(t, row.function) for t in terms):
                 continue
             if not refs and pattern and not pattern.search(re.split(r"[,，。;；]", row.function)[0]):
                 continue

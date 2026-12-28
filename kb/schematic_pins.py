@@ -21,8 +21,8 @@ _FLAGS = re.ASCII | re.IGNORECASE
 # Keep three-digit M/S codes for the SKU matcher. A controller suffix (-S3)
 # or a version number is not a switch reference.
 REFERENCE = re.compile(
-    r"\b(?:(?:U|UE|IC|R|C|Q|D|J|K|L|X|SW|FB|LED|MK|CN|JP|TP|P|F|LCD|CTP)\d{1,3}"
-    r"|(?<![-.])[MS]\d{1,2})\b",
+    r"(?<!esp32[-‐‑–_ ])\b(?:(?:U|UE|IC|R|C|Q|D|J|K|L|X|SW|FB|LED|MK|CN|JP|TP|P|F|LCD|CTP)\d{1,3}"
+    r"|(?<![-.])[MS]\d{1,2}(?!-[a-z]))\b",
     _FLAGS,
 )
 _PIN = re.compile(
@@ -79,6 +79,44 @@ def _ordinal(m):
     if len(first) == 1 and not separator:
         return "第" + str(digits.index(first))
     return m[0]
+
+
+# S and M also occur in model families, brands, threads and lens mounts.
+# Admit these short tokens as designators only with local electrical context.
+_SHORT = re.compile(r"(?<![-.])\b[MS]\d{1,2}\b(?!-[a-z])", _FLAGS)
+_FOLLOWING = re.compile(
+    r"\s*(?:[.-]\d+\b|(?:上的?|的|是|有|是什么|是什么样的)?\s*"
+    r"(?:第|哪|几|\d+\s*(?:号)?脚|引脚|管脚|针脚|脚位|脚号|"
+    r"型号|料号|位号|芯片|开关|主控|按键|器件|NC\b|电源|焊盘|"
+    r"(?:rx|tx|gpio\d*|pins?\d*|pinout|part|model|connected)\b|"
+    r"[a-z]+[a-z0-9_+-]*_[a-z0-9_]+|接(?:的|在|什么|哪|到)|"
+    r"是\s*[a-z]+[a-z0-9_-]*\d+[a-z0-9_-]*\b))",
+    _FLAGS,
+)
+_PRECEDING = re.compile(
+    r"(?:位号|图中|器件|开关|按键|主控|引脚|管脚|脚|\bpins?\s+(?:on|of)|\bref)\s*$", _FLAGS
+)
+
+
+def query_text(q):
+    def keep(m):
+        before, after = q[: m.start()], q[m.end() :]
+        if re.match(r"\s*(?:、|和|与|/|及|,|and\b)\s*[a-z]+\d+\b", after, _FLAGS):
+            return m[0]
+        if _FOLLOWING.match(after) or _PRECEDING.search(before):
+            return m[0]
+        if not after.strip(" ?？。，") and re.search(r"原理图|schematic", before, _FLAGS):
+            return m[0]
+        return " "
+
+    # A reverse lookup must never lose its owner and match another device.
+    text = q if interested(q) else _SHORT.sub(keep, q)
+    # A count ("6 个引脚") has no ordinal. Preserve "第 6 个引脚".
+    return re.sub(
+        rf"(?:第\s*{_LIST}|\d+)\s*个(?=\s*(?:引脚|针脚|管脚|脚))",
+        lambda m: m[0] if m[0].startswith("第") else " ",
+        text,
+    )
 
 
 def interested(q):
