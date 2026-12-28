@@ -583,6 +583,32 @@ def _named_parts(row):
     return set(_board_parts(label.replace(owner, " ")))
 
 
+_PAGE_SUFFIX = re.compile(r"[_ -](?:page|sch)[_ -](0*[1-9][0-9]{0,3})$")
+
+
+def cited_pdf(row, drawings, query):
+    """Resolve a numbered sheet image only on its own versioned source page."""
+    if not (page := _source_page(row)):
+        return None
+    stem, _, ext = catalog._fold(catalog._value(row, "filename")).rpartition(".")
+    suffix = _PAGE_SUFFIX.search(stem)
+    if not suffix or ext != catalog._fold(catalog._value(row, "ext")):
+        return None
+    links = _drawing_links(drawings, query)
+    candidates = links.get((page, stem[: suffix.start()]), ())
+    if len(candidates) != 1 or (page, stem) in links:
+        return None
+    [pdf] = candidates
+    if int(suffix[1]) > (pdf["media"].get("pages") or 0):
+        return None
+    for key in ("hardware_version", "version", "commit"):
+        if row.get(key) and pdf.get(key) and not catalog._equal(key, row[key], pdf[key]):
+            return None
+    if any(role != pdf.get("role") for role, _ in _named_parts(row) | _named_parts(pdf)):
+        return None
+    return pdf
+
+
 def _matches_part(row, part, links):
     """Return None for an unproven association, including conflicting roles."""
     if not (page := _source_page(row)):
@@ -592,7 +618,7 @@ def _matches_part(row, part, links):
         return None
     # Only strip a terminal page suffix, retaining every version and model
     # token. The full stem may also be a real PDF name; do not break that tie.
-    stems = {stem, re.sub(r"[_ -]page[_ -]0*[1-9][0-9]*$", "", stem)}
+    stems = {stem, _PAGE_SUFFIX.sub("", stem)}
     proofs = [r for name in stems for r in links.get((page, name), ())]
     if len(proofs) > 1:
         return None
@@ -615,9 +641,11 @@ def _matches_part(row, part, links):
     return True
 
 
-def select(assets: catalog.CatalogView, query: FileQuery, *, drawings=()) -> dict | None:
+def select(
+    assets: catalog.CatalogView, query: FileQuery, *, drawings=(), schematic=False
+) -> dict | None:
     """Select raw image rows. Leave projection, delivery and pagination to files."""
-    if not requested(query.q):
+    if not schematic and not requested(query.q):
         return None
     filters = catalog._validate(query.filters)
 
@@ -658,10 +686,18 @@ def select(assets: catalog.CatalogView, query: FileQuery, *, drawings=()) -> dic
     text = _format_request(_CONTEXT.sub(" ", catalog._without(text, spans)))
     if codes:
         text = re.sub(r"\bsku\b", " ", text, flags=_FLAGS)
-    role = _role(text)
+    if schematic:
+        # The file planner has already checked the format. Apply the same
+        # owner, sheet, ordinal and album rules as for explicit images.
+        text, count = media._SCHEMATIC.subn(" ", text)
+        if count != 1:
+            return missing()
+        role = "schematic"
+    else:
+        role = _role(text)
     if not role:
         return missing()
-    if role in {"dimension", "schematic"} and len(_DRAWING.findall(text)) != 1:
+    if not schematic and role in {"dimension", "schematic"} and len(_DRAWING.findall(text)) != 1:
         return missing()
     parts = list(_board_parts(text)) if role == "schematic" else []
     if len(parts) > 1:

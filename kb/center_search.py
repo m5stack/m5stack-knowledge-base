@@ -576,6 +576,7 @@ def intent(q: str) -> bool:
         or (
             re.search(r"\b(?:arduino|espidf)\b", text, re.ASCII)
             and re.search(r"\b[a-z]+\d[a-z0-9]*\b", text, re.ASCII)
+            and not media._SCHEMATIC.search(text)
             and not re.search(r"支持|规格|多少|兼容|support|specification|compatible", text)
         )
     )

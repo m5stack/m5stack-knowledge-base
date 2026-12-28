@@ -267,14 +267,28 @@ def _links(text):
     return sorted(links.items())
 
 
-def _role(kind, section, label, gallery, viewer):
+_SCHEMATIC = "原理图|电路图|schematic|回路図"
+_DATASHEET = "数据手册|规格书|datasheet"
+_SHEET_LINK = _DATASHEET + r"|data[ _-]+sheet"
+
+
+def _role(kind, section, label, gallery, viewer, filename=""):
     if gallery and kind == "image":
         return "gallery"
+    # Adjacent native headings retain their own meaning. A genuinely mixed
+    # heading cannot by itself identify *any* PDF as a board schematic.
+    if kind == "pdf" and mixed_heading(section):
+        link = label + " " + filename
+        drawing = re.search(_SCHEMATIC + r"|(?<![a-z0-9])sch(?![a-z0-9])", link, re.IGNORECASE)
+        sheet = re.search(_SHEET_LINK, link, re.IGNORECASE)
+        if bool(drawing) == bool(sheet):
+            return "other"
+        return "schematic" if drawing else "datasheet"
     for pattern, role in [
         ("尺寸图|机械尺寸|外形尺寸|model[ _-]?size|dimension", "dimension"),
         ("管脚|引脚|pin[ _-]?(?:out|map)", "pinout"),
-        ("原理图|电路图|schematic|回路図", "schematic"),
-        ("数据手册|规格书|datasheet", "datasheet"),
+        (_SCHEMATIC, "schematic"),
+        (_DATASHEET, "datasheet"),
         ("协议|手册|manual|说明书", "manual"),
         ("教程|快速上手|使用示例", "tutorial"),
         ("示意图|接线图|框图|连接图|拓扑图|diagram", "diagram"),
@@ -284,6 +298,23 @@ def _role(kind, section, label, gallery, viewer):
     if viewer:
         return "diagram"
     return "illustration" if kind == "image" else "other"
+
+
+def mixed_heading(section):
+    return bool(
+        re.search(_SCHEMATIC, section, re.IGNORECASE) and re.search(_SHEET_LINK, section, re.IGNORECASE)
+    )
+
+
+def drawing_links(section, body, role):
+    """Restrict mixed sections to links classified using the same attachment rules."""
+    kind = "pdf" if role == "pdf" else "image"
+    for _, (raw, label) in _links(_masked(body)):
+        candidate = address(raw, "static/zh_CN/index.md")
+        if not candidate or candidate["kind"] != kind or candidate["status"] != "pending":
+            continue
+        if _role(kind, section, _clean(label), False, False, candidate["filename"]) == "schematic":
+            yield raw
 
 
 def extract(page, revision, text):
@@ -326,7 +357,7 @@ def extract(page, revision, text):
             "series": page.series,
             "label": title,
             "section": scope[:256],
-            "role": _role(candidate["kind"], scope, title, gallery, viewer),
+            "role": _role(candidate["kind"], scope, title, gallery, viewer, candidate["filename"]),
             "sha256": None,
             "size_bytes": None,
             "mime": None,

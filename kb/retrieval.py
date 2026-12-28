@@ -30,6 +30,7 @@ from . import (
     protocol_context,
     protocols,
     read_schedule,
+    schematic_evidence,
     semantic,
     titles,
     traffic,
@@ -42,7 +43,7 @@ from .access import Collection, Model, Short
 from .catalog import CatalogView, _spelling, filter_assets, names_in_query, select_files
 from .db import canonical, check, consistent_read, digest, transaction
 from .files import FileQuery, Query, Revision, by_collection, link
-from .originals import ASSET, as_asset, verified_bytes, verify_index_source
+from .originals import ASSET, as_asset, serving_asset, verified_bytes, verify_index_source
 from .parsers_facts import LABELS, fold, requested_keys
 from .worker import reindex
 
@@ -98,6 +99,8 @@ def enrich(db, user, citation, asset, *, store=None, point=None):
     for key in ("source_rev", "sha256", "version", "hardware_version", "repo", "commit", "sku"):
         if asset.get(key):
             citation[key] = asset[key]
+    if citation.get("edition_notice"):
+        citation["sku"] = "/".join(citation["schematic_skus"])
     show_path = db.execute(
         "SELECT show_path FROM collections WHERE id=?", (asset["collection"],)
     ).fetchone()[0]
@@ -430,6 +433,12 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             return guide
     if collection in allowed:
         allowed = [collection] if notes else [k for k in allowed if k != collection]
+    sheet_request = (
+        lookup
+        and not notes
+        and schematic_evidence.COLLECTION in allowed
+        and schematic_evidence.interested(body.q)
+    )
     protocol_eligible = lookup and media.PROTOCOLS in allowed
     inline = lookup and (protocol_eligible or media.PRODUCTS in allowed) and protocols.inline(body.q)
     protocol = protocol_eligible and protocols.explicit(body.q)
@@ -437,7 +446,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
     if protocol and (field := _PROTOCOL_FIELD.fullmatch(fold(body.q))):
         protocol = not _product_field(store, db, allowed, body, protocol_owner=field[1])
     command_result = None
-    if protocol_eligible and not (inline or notes):
+    exact_sheet = (
+        schematic_evidence.selected(store, db, body)
+        if sheet_request and not (inline or protocol)
+        else None
+    )
+    sheet_owner = exact_sheet and schematic_evidence.hardware(body.q)
+    if protocol_eligible and not (inline or notes or sheet_owner):
         column = not protocol and protocols.possible_column(body.q)
         command = not body.include_history and command_tables.possible(body.q)
         contextual = not body.include_history and protocol_context.possible(body.q)
@@ -481,8 +496,16 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             # unrelated product claims and must not fall through to a model.
             return _guides(store, db, user, body, snapshot, guide, examined)
         allowed = [name for name in allowed if name not in center.GUIDES]
+    sheet_request = sheet_request and not protocol
     if not protocol:
         allowed = media.text_scope(allowed, body, mode)
+    if schematic_evidence.COLLECTION in allowed and not sheet_request:
+        # Keep derived descriptions out of unrelated product specifications,
+        # title-ranking and programming routes. A legacy pilot may also hold
+        # ordinary Markdown in this collection; retain its existing behavior.
+        sheets = by_collection(store, db, [schematic_evidence.COLLECTION], indexed=True)
+        if sheets and all(a.get("schematic_sources") for a in sheets):
+            allowed = [a for a in allowed if a != schematic_evidence.COLLECTION]
     visible = by_collection(store, db, allowed, indexed=True)
     originals = {}
     if physical and media.PROTOCOLS in allowed and media.PDFS in allowed:
@@ -492,6 +515,13 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             originals = {a["asset_id"]: a for a in visible if a["asset_id"] in owners}
             visible = [owners.get(a["asset_id"], a) for a in visible]
     rows = filter_assets(visible, body.filters, body.include_history)
+    if (
+        exact_sheet
+        and not protocol
+        and exact_sheet.get("is_current") is False
+        and exact_sheet not in rows
+    ):
+        rows = [*rows, exact_sheet]
     original_body = body
     if not (physical or protocol or notes):
         filters = dict(body.filters)
@@ -573,11 +603,34 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
                 or a.get("subject") in names
                 or set(a.get("related_products", [])).intersection(names)
             ]
+    drawings = {}
+    if schematic_evidence.COLLECTION in allowed:
+        if sheet_request and not partial and not series:
+            drawings = {a["asset_id"]: a for a in rows if a.get("schematic_sources") and ready(a)}
+        # Partial models and mixed pilot/verified collections must never
+        # leak an unreviewed section through the general passage ranker.
+        rows = [a for a in rows if not a.get("schematic_sources")]
+    if (
+        len(drawings) == 1
+        and protocol_eligible
+        and media.PROTOCOLS not in allowed
+        and re.search("地址|address", body.q, re.IGNORECASE)
+    ):
+        # Only supplement the circuit comparison. A failed comparison must
+        # not expand the scope of an ordinary product-field lookup.
+        members = by_collection(store, db, [media.PROTOCOLS], indexed=True)
+        scoped = filter_assets(members, body.filters, body.include_history)
+        owner = next(iter(drawings.values()))["product"]
+        drawings.update(
+            (r["asset_id"], r)
+            for r in scoped
+            if ready(r) and (r.get("product") == owner or owner in r.get("related_products", []))
+        )
     candidates = {a["asset_id"]: a for a in rows if ready(a)}
     state = Counter(
         r["parse_status"] if r["availability"] == "available" else r["availability"] for r in rows
     )
-    if not candidates and not pages:
+    if not candidates and not pages and not drawings:
         result = knowledge.query(None, [], body.model_dump(), mode, members=rows)
         result["retrieval"] = semantic.local(body.retrieval, "scope")
         result.update(index_generation=int(index_generation), index_status=state)
@@ -590,6 +643,12 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             ):
                 result = product_pages.sku_mismatch(body)
                 result["retrieval"] = semantic.local(body.retrieval, "product_page")
+            elif drawings and (
+                result := schematic_evidence.lookup(db, idx, {**candidates, **drawings}, body)
+            ):
+                candidates.update(drawings)
+                state["ready"] += len(drawings)
+                result["retrieval"] = semantic.local(body.retrieval, "schematic_description")
             elif pages and (result := product_pages.lookup(idx, pages, focus, body)):
                 candidates.update(pages)
                 result["retrieval"] = semantic.local(body.retrieval, "product_page")
@@ -687,6 +746,8 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
         cite = row["citation"]
         asset = originals.get(cite["asset_id"]) or candidates[cite["asset_id"]]
         if asset["asset_id"] not in checked:
+            if asset.get("schematic_sources"):
+                asset = serving_asset(store, db, asset, verify=True)
             verify_index_source(store, db, asset)
             checked.add(asset["asset_id"])
         enrich(db, user, cite, asset)
@@ -711,7 +772,7 @@ def read(store, db, user, body: TextRequest, *, page_focus=None, line_focus=None
         db.execute(ASSET + "AND a.doc_id=? AND revision=?", (body.doc_id, body.revision)).fetchone()
     )
     check(item and item["collection"] in user.allowed("text.read"), 404, "Unknown revision")
-    item = store.serving_asset(item)
+    item = serving_asset(store, db, item, verify=True)
     check(body.asset_id is None or body.asset_id == item["asset_id"], 409, "Citation mismatch")
     check(ready(item), 409, "Text unavailable for this revision")
     verify_index_source(store, db, item)

@@ -21,6 +21,8 @@ description: 用 MCP 的 search 查询 M5Stack 企业知识库。查内网服务
 
 同时查正文和文件可用 `{"q":"CoreS3 的 Flash 有多大，再给我 K128 的原理图"}`。看 `results` 和 `files.results`，分别检查 `outcome` 与 `files.outcome`。只找文件时 `results` 为空。响应缺少 `files` 时不可声称已找到或排除了原件。明确指定两种范围时可用 `{"q":"CoreS3 Flash","collections":["products-docs"],"files":{"q":"K128 原理图","collections":["schematics"]}}`。
 
+原理图可按产品、完整 SKU、硬件版、位号或网络名检索。泛问可返回图片，明确要 PDF 时只认 PDF。先核对 `citation.schematic_skus`、`drawing_references` 中的原件摘要、类型和页码，再看各段的 `review_required`、`assembly_notice` 和停产标记。图片页码属于图片自身。需要实装、固件配置或实测值时另外查相应来源，NC、DNP、选配和待核不能当成已装器件。若产品页与图纸冲突，请并列原文、版次和适用条件。保留 `distribution_notice`，内网资料禁止转发给外部模型。
+
 ## 查内网文档和产品教程
 
 `guide_review` 仅为目录记录，不可作操作依据。见到 `guide_notice` 时，按提示检查标题、版次、SKU、功能和链接。`check_title` 和 `check_claim` 只能作为待核线索。遇到 `check_uart_pins` 时核对原理图和 TX、RX 方向。遇到 `check_printer_commands` 时核对打印位置、二维码纠错和行距参数，勿直接下发指令。核对产品与版次后再引用其他语言的资料。

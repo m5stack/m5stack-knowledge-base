@@ -508,7 +508,7 @@ def drawing_lead(store, db, user, body, snapshot):
 
 
 def lookup(store, db, user, body, snapshot):
-    from . import board_evidence, programming_evidence, spec_evidence
+    from . import board_evidence, programming_evidence, schematic_evidence, spec_evidence
 
     if (
         (body.collections and (body.collections != [PRODUCTS] or not spec_evidence.interested(body.q)))
@@ -526,6 +526,15 @@ def lookup(store, db, user, body, snapshot):
             or spec_evidence.interested(body.q)
         )
     ):
+        return None
+    if (
+        not body.collections
+        and schematic_evidence.COLLECTION in user.allowed("search")
+        and schematic_evidence.part_request(body.q)
+        and schematic_evidence.selected(store, db, body)
+    ):
+        # A device implementation can mention a scan matrix or bus, but
+        # cannot establish the part number printed at a board location.
         return None
     try:
         with store.connect(index=True) as idx:

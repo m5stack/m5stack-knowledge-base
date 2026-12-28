@@ -179,14 +179,17 @@ def _component(function: str) -> str | None:
     """Only unambiguous component functions, not connectors or incidental mentions."""
     description = re.split(r"[,，。;；]", function)[0]
     if re.search(
-        r"拓展|扩展|接口|排针|卡座|转接|编码器|连接器|connector|expander", description, re.IGNORECASE
+        r"拓展|扩展|接口|排针|卡座|转接|编码器|连接器|connector|expander|偏置|滤波|电阻|磁珠|电容|"
+        r"开关|保护|放大|编解码|模数转换|稳压|电源轨|\b(?:adc|ldo|codec|amp)\b",
+        description,
+        re.IGNORECASE | re.ASCII,
     ):
         return None
     for label, pattern in (
         ("电源管理芯片", r"电源管理(?:芯片|IC|单元)|\bPM(?:IC|U)\b"),
         ("主控", r"主控(?:模组|制器|芯片|核心)?$"),
-        ("麦克风", r"麦克风|microphone"),
-        ("IMU", r"\bIMU\b|惯性测量单元|六轴姿态传感器"),
+        ("麦克风", r"(?:麦克风|microphone)$"),
+        ("IMU", r"(?:\bIMU|惯性测量单元|六轴姿态传感器|六轴惯性传感器)(?:$|[，, ]?地址)"),
         ("摄像头", r"(?:摄像头|图像传感器)$"),
     ):
         if re.search(pattern, description, re.IGNORECASE):
@@ -283,6 +286,19 @@ def _table(
         and heading == "主要器件"
         and header[:3] == ["位号", "型号", "作用"]
     ):
+        # A location marked as optional or not fitted is useful as drawing
+        # evidence, but can never establish an installed component. Pinned
+        # descriptions are served by the sheet-aware reader, not as specs.
+        if (
+            asset.get("schematic_sources")
+            or re.search(
+                r"\b(?:NC|DNP|DNI|optional)\b|选配|可选|预留|未装|未标|待确认|未焊",
+                " ".join(row[:3]),
+                re.ASCII | re.IGNORECASE,
+            )
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.+-]*\d[A-Za-z0-9_.+-]*", row[1])
+        ):
+            return
         label = _component(row[2])
         if label:
             add(owner, label, row[1], 2, "component", refdes=row[0])

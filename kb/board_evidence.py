@@ -148,16 +148,28 @@ def _pins(doc, table):
     """Map paired positions to the signal cells on *their own* side."""
     if not table:
         return {}
-    pins = {}
+    pairs = []
     for line in doc.text(table).splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) not in {4, 6}:
             continue
         mid = len(cells) // 2
         left, right = cells[mid - 1 : mid + 1]
-        if left.isdigit() and right.isdigit() and int(left) + 1 == int(right):
-            pins[left] = " ".join(cells[: mid - 1])
-            pins[right] = " ".join(cells[mid + 1 :])
+        if left.isascii() and left.isdigit() and right.isascii() and right.isdigit():
+            pairs.append((left, right, " ".join(cells[: mid - 1]), " ".join(cells[mid + 1 :])))
+    # Hat headers can number down each column. Infer that layout only from
+    # two complete, disjoint runs starting at 1, never from the pin offset alone.
+    n = len(pairs)
+    column_major = n >= 2 and all(
+        (left, right) == (str(i), str(i + n)) for i, (left, right, _, _) in enumerate(pairs, 1)
+    )
+    pins = {}
+    for left, right, ls, rs in pairs:
+        if len(left) > 4 or len(right) > 4 or left in pins or right in pins:
+            return {}
+        if not column_major and int(left) + 1 != int(right):
+            return {}
+        pins[left], pins[right] = ls, rs
     return pins
 
 
@@ -482,7 +494,7 @@ def _software(src, doc):
 
 
 def _electrical(src, doc):
-    if src.has(r"5\s*V") and src.has(r"实际|实测|带载|measured") and src.has(r"ext|扩展"):
+    if src.has(r"5\s*V|电压|voltage") and src.has(r"实际|实测|带载|measured") and src.has(r"ext|扩展"):
         port = doc.between(r"^### EXT\b", r"\b5VOUT\b", within=14)
         if port:
             for sheet in src.schematics(doc):

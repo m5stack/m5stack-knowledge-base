@@ -18,6 +18,7 @@ from . import (
     page_filename,
     portal,
     programming_evidence,
+    schematic_evidence,
     semantic,
     source_evidence,
     technical,
@@ -36,6 +37,7 @@ from .catalog import (
 from .db import check, consistent_read
 from .files import (
     FileQuery,
+    attach_drawings,
     attachment_target,
     by_collection,
     find_files,
@@ -73,6 +75,11 @@ _INTRO = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _DELIVER = re.compile(r"(?:也|一并)?(?:发一下|给我|发给我|发我|给我一份)[么吗]?$")
+_SHEET_AND_PAGE = re.compile(
+    r"(给我|提供|发给我|发我)\s*(?:对应的?)?\s*((?:原理图|电路图)\s*(?:PDF)?)"
+    r"\s*(?:和|与|以及|并(?:标明|注明))\s*页码[。！!？?]*$",
+    re.IGNORECASE,
+)
 _REFERENCE = re.compile(
     r"^(?:(?:请)?(?:帮我)?(?:根据|依据|按照|参考|通过|查看|阅读|从|核对|对照|查阅|查证)|"
     r"(?:please\s+)?(?:according to|based on|consult|refer to|check|using)\b)",
@@ -120,6 +127,20 @@ _LOOKUP_PREFIX = re.compile(
 
 def _file_request(q):
     if media.page_request(q) or portal.procedure(q):
+        return False
+    if (
+        media._SCHEMATIC.search(q)
+        and schematic_evidence.interested(q)
+        and (
+            _QUESTION.search(q)
+            or re.search(r"一致|图[中里上]|标注|对应|接到", q)
+            or any(
+                schematic_evidence.is_designator(t)
+                for t in re.findall(r"\b\w+\b", media._SCHEMATIC.split(q)[-1], re.ASCII)
+            )
+            and not re.search(r"给我|下载|原件|\b(?:download|pdf)\b", q, re.IGNORECASE | re.ASCII)
+        )
+    ):
         return False
     if media.media_terms(q):
         return True
@@ -333,6 +354,40 @@ def _pair(q):
     return None
 
 
+def _edition(filters):
+    return [
+        label + filters[key]
+        for key, label in (("sku", ""), ("hardware_version", "硬件版本 "), ("version", "版本 "))
+        if key in filters
+    ]
+
+
+def _drawing_edition(assets, text):
+    scope = _edition(resolve_query(assets, text))
+    rest = shared_target(assets, text)[2]
+    scope.extend(
+        code
+        for code in knowledge.unbound_codes(rest, named=True)
+        if schematic_evidence._SKU.fullmatch(code) or re.fullmatch(r"v\d+(?:\.\d+)*", code)
+    )
+    return " ".join(scope)
+
+
+def _same_board(assets, targets, other):
+    if names := names_in_query(assets, other):
+        return names == targets
+    # A drawing description can cover a strict subset of its product page.
+    # Retain another edition's SKU as a constraint even if the page itself
+    # is outside the search grant. Never count it as a supported alias.
+    codes = {s.casefold() for s in schematic_evidence._SKU.findall(other)}
+    return bool(codes) and any(
+        a.get("schematic_skus")
+        and a.get("product") == targets[0]
+        and any(c.casefold() in codes for c in schematic_evidence._page_editions(a))
+        for a in assets
+    )
+
+
 def _inherit(store, db, user, body, grant, text, other):
     """Only use product identities visible to the branch receiving the name."""
     if named_file(text) or named_file(other):
@@ -343,10 +398,13 @@ def _inherit(store, db, user, body, grant, text, other):
         allowed, _ = media.files(
             allowed, {"q": text, "filters": body.filters, "collections": body.collections}, False
         )
+        if media._SCHEMATIC.search(text) and not media._PDF.search(text) and media.IMAGES in authorized:
+            allowed = sorted(set(allowed) | {media.IMAGES})
     else:
         allowed = media.text_scope(allowed, body, "search")
     assets = by_collection(store, db, allowed, indexed=True)
-    if not names_in_query(assets, text):
+    targets = names_in_query(assets, text)
+    if not targets:
         names, product, rest = shared_target(assets, other)
         if not names and grant == "files.read" and not body.filters:
             # "Download files" in a procedure does not identify a deliverable.
@@ -359,23 +417,42 @@ def _inherit(store, db, user, body, grant, text, other):
             if codes and grant == "files.read":
                 keys = technical.properties(rest, requested_keys(rest, ""))
                 codes = technical.scoped_identifiers(codes, keys)
+                if media._SCHEMATIC.search(text):
+                    # U2 or SW1 qualifies the answer, not the requested
+                    # board. Preserve three-digit SKUs and unknown variants.
+                    codes = [c for c in codes if not schematic_evidence.is_designator(c)]
             elif grant == "search":
                 codes = [code for code in codes if code != "3d"]
             product = " ".join([product, *dict.fromkeys(codes)])
             if len(product) + 1 + len(text) <= 2048:
                 return product + " " + text
             return None
+    elif (
+        len(targets) == 1
+        and media._SCHEMATIC.search(text + " " + other)
+        and _same_board(assets, targets, other)
+        and not _drawing_edition(assets, text)
+        and (code := _drawing_edition(assets, other))
+    ):
+        # The other clause can name the precise SKU of the same visible
+        # product. Independently named products retain their own scopes.
+        return (code + " " + text) if len(code) + len(text) < 2048 else None
     return text
 
 
 def _separate(store, db, user, body):
+    q = body.q
+    # A second explicit delivery request can ask for both an original and
+    # the page of an identified component. Standalone page lookups stay intact.
+    if (m := _SHEET_AND_PAGE.search(q)) and schematic_evidence.interested(q[: m.start()]):
+        q = q[: m.start()] + m[1] + m[2]
     if (
-        portal.procedure(body.q)
-        or media.page_request(body.q)
+        portal.procedure(q)
+        or media.page_request(q)
         or (body.collections and set(body.collections) <= center.GUIDES)
     ):
         return None
-    if attachment_words.one_request(body.q) or not (parts := _pair(body.q)):
+    if attachment_words.one_request(q) or not (parts := _pair(q)):
         return None
     question, file = parts
     if "尺寸" in question and re.fullmatch(r"(?:发下)?图纸\s*(?:pdf)?", file, re.IGNORECASE):
@@ -384,7 +461,9 @@ def _separate(store, db, user, body):
     if not target:
         return None
     keys = requested_keys(question, "")
-    if (keys or _REFERS_BACK.match(question)) and not knowledge.UNRESOLVED_TARGET.search(question):
+    if (
+        keys or _REFERS_BACK.match(question) or schematic_evidence.interested(question)
+    ) and not knowledge.UNRESOLVED_TARGET.search(question):
         question = _inherit(store, db, user, body, "search", question, file)
         if not question:
             return None
@@ -438,13 +517,32 @@ def _plan(store, db, user, body):
             and not uiflow.explicit(q)
         ):
             extra = conditions.question if search and scope <= search else None
+            args = body.model_dump(include=set(FileQuery.model_fields))
+            drawing = media._SCHEMATIC.search(conditions.target)
             if (
                 extra
-                and (requested_keys(extra, "") or _REFERS_BACK.match(extra))
+                and (
+                    requested_keys(extra, "")
+                    or _REFERS_BACK.match(extra)
+                    or drawing
+                    and schematic_evidence.interested(extra)
+                )
                 and not knowledge.UNRESOLVED_TARGET.search(extra)
             ):
-                extra = _inherit(store, db, user, body, "search", extra, conditions.target)
-            return extra, FileQuery.model_validate(body.model_dump(include=set(FileQuery.model_fields)))
+                target = conditions.target
+                if drawing and not conditions.conflict:
+                    # Preserve the complete condition clauses for find_files.
+                    inherited = _inherit(store, db, user, body, "files.read", target, extra)
+                    if (
+                        inherited
+                        and q.count(target) == 1
+                        and len(q) + len(inherited) - len(target) <= 2048
+                    ):
+                        args["q"] = q.replace(target, inherited)
+                        target = inherited
+                    target = " ".join([*_edition(conditions.include), target])
+                extra = _inherit(store, db, user, body, "search", extra, target)
+            return extra, FileQuery.model_validate(args)
         if (
             (not scope or scope <= readable)
             and handbook_terms.files_only(scope or readable, body)
@@ -706,6 +804,7 @@ def lookup(store, db, user, body: UnifiedQuery, *, snapshot):
         result["retrieval"].update(requested=requested, forced_local="lookup_prefix")
     if body.context_chars:
         _context(store, db, user, result, body.context_chars, q)
+    files = attach_drawings(store, db, user, body, result, plan, files)
     if files is not None:
         result["files"] = files
     elif not (mode == "facts" or body.related or body.include_history or body.attribute):

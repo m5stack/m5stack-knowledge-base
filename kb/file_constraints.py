@@ -47,7 +47,7 @@ _ORDINAL = re.compile(
 # Unknown ranges and compound restrictions must never get detached as an
 # independent question. Only a completely recognized condition enables a file.
 _LIMIT = re.compile(
-    r"只(?:能|要|限|需|接受)|仅(?:限|要|需)|必须|不接受|需要的是|如果|型号(?:必须|只|是|为|不|[:：])|"
+    r"只(?:能|要|限|需|接受)|仅(?:限|要|需)|必须|不接受|需要的是|如果|型号(?:必须|只|[是为](?!\s*(?:什么|哪))|不|[:：])|"
     r"^(?:版本|硬件版|v[0-9]+\.[0-9]|sku\b|version\b)|"
     r"(?:不要|排除)\s*(?:[a-z0-9]|旧|新|版本|第)|"
     r"\b(?:require|except|excluding|only)\b",

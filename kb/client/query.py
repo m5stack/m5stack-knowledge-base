@@ -33,6 +33,7 @@ from .fetch_original import (
     lan_option,
     metadata,
     page_limit,
+    schematic_editions,
     verify_reader,
 )
 
@@ -205,6 +206,51 @@ def _protocol_cell(row, location):
     return {**target, "selector": {**checked(selector, k), "column": k}}
 
 
+def _drawing_references(cite):
+    """Keep the exact digest and authorized file pin. Never relay arbitrary links."""
+    rows = cite["drawing_references"]
+    if not schematic_editions(cite) or not isinstance(rows, list) or not rows:
+        raise Failure("invalid_response")
+    refs = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise Failure("invalid_response")
+        ref = strings(row, ("role", "sha256"))
+        page = row.get("page")
+        if (
+            ref.get("role") not in {"pdf", "image"}
+            or not SHA.fullmatch(ref.get("sha256", ""))
+            or type(page) is not int
+            or page < 1
+            or ref["role"] == "image"
+            and page != 1
+        ):
+            raise Failure("invalid_response")
+        ref["page"] = page
+        if set(row) != set(ref):
+            pin = strings(row, ("collection", "asset_id", "filename"))
+            name = pin.get("filename", "")
+            asset = pin.get("asset_id", "")
+            limits = distribution(row)
+            if (
+                pin.get("collection") != ("schematics" if ref["role"] == "pdf" else "product-images")
+                or not name
+                or not name.isprintable()
+                or "/" in name
+                or "\\" in name
+                or not ID.fullmatch(asset)
+                or type(row.get("revision")) is not int
+                or row["revision"] < 1
+                or row.get("links") != {"original": f"/api/v1/files/{asset}/original"}
+                or limits
+                and limits != distribution(cite)
+            ):
+                raise Failure("invalid_response")
+            ref.update(pin, revision=row["revision"], **limits)
+        refs.append(ref)
+    return refs
+
+
 def evidence(row):
     """Only return a fact or excerpt with a revision-bound location."""
     item = strings(row, ("type", "product", "sku", "hardware_version", "version"))
@@ -239,6 +285,17 @@ def evidence(row):
     cite = row["citation"]
     location = strings(cite, ("collection", "doc_id", "asset_id", "refdes"))
     location.update(guide_fields(cite), **distribution(cite), **dimension_fields(cite, citation=True))
+    location.update(schematic_editions(cite))
+    if "drawing_references" in cite:
+        if item["type"] != "passage" or not item.get("review_required"):
+            raise Failure("invalid_response")
+        location["drawing_references"] = _drawing_references(cite)
+        location.update(strings(cite, ("edition_notice",)))
+        if "lifecycle_notice" in cite or cite.get("is_current") is False:
+            if cite.get("lifecycle_notice") != "EOL" or cite.get("is_current") is not False:
+                raise Failure("invalid_response")
+            location.update(is_current=False, lifecycle_notice="EOL")
+        item.update(strings(row, ("evidence_scope", "assembly_notice", "confidence")))
     if not location["collection"] or not all(ID.fullmatch(location[k]) for k in ("doc_id", "asset_id")):
         raise Failure("invalid_response")
     for key in ("revision", "line_start", "line_end", "column", "header_line", "page"):
@@ -261,7 +318,7 @@ def evidence(row):
             )
         ):
             raise Failure("invalid_response")
-    if "page" in location and "sha256" in cite:
+    if ("page" in location or "drawing_references" in location) and "sha256" in cite:
         if not isinstance(cite["sha256"], str) or not SHA.fullmatch(cite["sha256"]):
             raise Failure("invalid_response")
         location["sha256"] = cite["sha256"]

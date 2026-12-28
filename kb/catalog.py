@@ -80,6 +80,9 @@ def _shared(asset):
 
 
 def _skus(asset: dict) -> list[str]:
+    if asset.get("schematic_skus"):
+        # A product page can cover editions absent from its cited drawing.
+        return asset["schematic_skus"]
     if sources := _shared(asset):
         # Only for recognizing whole labels. Filtering uses each original pair.
         return [source["sku"] for source in sources]
@@ -439,6 +442,10 @@ def _base_labels(assets, *, mention_in=None):
         if product:
             folded = _fold(product)
             bind(canonical, folded, product)
+            if " " in folded:
+                # Documentation titles also appear as full page stems. Never
+                # rewrite a SKU or split an arbitrary unrecognized identifier.
+                bind(names, folded.replace(" ", "_"), product)
             if not product.isascii():
                 bind(names, _spelling(product), product)
                 bind(names, " ".join(folded.split()), product)
@@ -1121,9 +1128,18 @@ _LOCATION = re.compile(
 )
 
 
+_DRAWING_NOTE = re.compile(
+    r"((?:原理图|电路图)\s*(?:pdf)?)\s*[，,；;]\s*(?:并|请)?(?:注明|标明|附上)"
+    r"(?:图纸|原理图)(?:版本|版次)[。！!？?]*$",
+    re.IGNORECASE,
+)
+
+
 def file_location_target(q: str) -> str:
     """Drop only a request for the file's location, never its model or revision."""
-    return _LOCATION.sub("", q).strip() or q
+    # The response already includes the edition. An explicit version value
+    # or condition must remain part of the selection.
+    return _LOCATION.sub("", _DRAWING_NOTE.sub(r"\1", q)).strip() or q
 
 
 _DESIGN_FILE = re.compile(
@@ -1763,7 +1779,9 @@ def _matches(row: dict, intent: _Intent, filters: dict, related: bool) -> bool:
             return False
     if intent.terms:
         grouped = row.get("media", {}).get("grouped")
-        attachment = filters.get("role") in {"dimension", "pinout", "gallery", "manual"}
+        attachment = filters.get("role") in {"dimension", "pinout", "gallery", "manual"} or (
+            filters.get("kind") == "schematic_pdf" and row.get("source") == "product-media"
+        )
         # A missing primary device may still be a word in its accessory's
         # name. Do not establish ownership from that word or a file path.
         if (
@@ -1865,6 +1883,30 @@ def _merge_hints(assets: list[dict], filters: dict, intent: _Intent) -> None:
             intent.inconsistent = True
 
 
+def _drawing_pair(assets, request, accepts):
+    """Two separately named originals must not share a single SKU filter."""
+    text = _query_text(request.get("q", ""))
+    if len(re.findall(_SCHEMATIC, text)) != 2 or _FILE_WORD.search(text):
+        return
+    parts = re.split(_AND, text)
+    if len(parts) != 2 or not all(re.search(_SCHEMATIC, part) for part in parts):
+        return
+    owners = [names_in_query(assets, part) for part in parts]
+    if any(len(group) != 1 for group in owners):
+        return
+    results = [select_files(assets, dict(request, q=part), accepts=accepts) for part in parts]
+    if any(r["resolved_filters"].get("kind") != "schematic_pdf" for r in results):
+        return
+    rows = {a["asset_id"]: a for r in results for a in r["results"]}
+    if not rows:
+        return
+    filters = {**request.get("filters", {}), "kind": "schematic_pdf"}
+    response = {"outcome": "found", "resolved_filters": filters, "results": list(rows.values())}
+    if request.get("selection") == "one" or any(r["outcome"] != "found" for r in results):
+        response.update(outcome="ambiguous", clarification="请分别确认两份图纸的型号、版次和用途。")
+    return response
+
+
 def select_files(assets: list[dict], request: dict, *, accepts=None) -> dict:
     """Resolve all visible candidates; callers paginate *after* deciding ambiguity."""
     q = request.get("q") or ""
@@ -1889,6 +1931,8 @@ def select_files(assets: list[dict], request: dict, *, accepts=None) -> dict:
         and (not filters.get("author") or not isinstance(filters.get("doc_date"), str))
     ):
         raise ValueError("daily reports require author and a single doc_date")
+    if q and (pair := _drawing_pair(assets, request, accepts)):
+        return pair
     intent = _interpret(assets, q)
     selection = request.get("selection", "list" if intent.many else "one")
     if selection not in ("one", "list"):
@@ -1925,7 +1969,19 @@ def select_files(assets: list[dict], request: dict, *, accepts=None) -> dict:
         or intent.purpose
     ):
         candidates = _filter(assets, filters, related=related, intent=intent)
-        rows = [a for a in candidates if _matches(a, intent, filters, related)]
+        # Include separately named boards in a complete set without turning
+        # the primary product constraint into a search for compatible hosts.
+        complete_set = (
+            selection == "list"
+            and filters.get("kind") == "schematic_pdf"
+            and not (intent.purpose or intent.terms)
+        )
+        rows = [
+            a
+            for a in candidates
+            if not (complete_set and a.get("role") == "block_diagram")
+            and _matches(a, intent, filters, related or complete_set)
+        ]
         if intent.joint_roles:
             # A dock may be related to its host. Another compatible host's
             # primary drawing cannot satisfy the mainboard half of the query.
@@ -1966,6 +2022,19 @@ def select_files(assets: list[dict], request: dict, *, accepts=None) -> dict:
                 _versions(rows, False, separate_products=len(intent.products) > 1) + explicit_releases
             )
         rows = list({r["asset_id"]: r for r in rows}.values())
+        # A withdrawn page link remains retrievable by its SKU. Only
+        # prefer an explicitly identified current hardware revision over
+        # archived links for the same board, never guess between live SKUs.
+        if (
+            filters.get("kind") == "schematic_pdf"
+            and selection == "one"
+            and not (history or intent.versions or filters.keys() - {"product", "kind", "ext"})
+            and len(rows) > 1
+            and len({(r.get("product"), r.get("role")) for r in rows}) == 1
+        ):
+            current = [r for r in rows if not r.get("media", {}).get("legacy")]
+            if len(current) == 1 and current[0].get("hardware_version"):
+                rows = current
         # 先选当前资料再排除，避免排除新版时复活历史版；随后才判定歧义。
         if accepts:
             rows = [row for row in rows if accepts(row)]

@@ -54,13 +54,26 @@ class Review:
 
     def project(self, asset):
         handbook = asset.get("source") == "embedded-handbook" and asset.get("ext") == "pdf"
-        if not (sha := asset.get("sha256")) or (self.decisions is None and not handbook):
+        if not (sha := asset.get("sha256")):
             return asset
-        mode = (self.decisions or {}).get(sha)
-        if mode is None:
-            if not handbook and (asset.get("source") != "product-media" or asset.get("ext") != "pdf"):
-                return asset
-            mode = "source_only"
+        decisions = self.decisions or {}
+        reviewed_pdf = (
+            self.decisions is not None
+            and asset.get("source") == "product-media"
+            and asset.get("ext") == "pdf"
+        )
+        mode = decisions.get(sha, "source_only" if handbook or reviewed_pdf else "approved")
+        # Descriptions inherit the strictest current decision across all
+        # sheets. Reconfiguration cannot erase the restriction at issuance.
+        if sources := asset.get("schematic_sources"):
+            modes = {mode, asset.get("schematic_notice")}
+            for sheet in sources:
+                reviewed = self.decisions is not None and sheet["role"] == "pdf"
+                modes.add(decisions.get(sheet["sha256"], "source_only" if reviewed else "approved"))
+            if "source_only" in modes:
+                mode = "source_only"
+            elif "intranet_only" in modes:
+                mode = "intranet_only"
         if mode == "approved":
             return asset
         # Apply to duplicates and historical revisions too. Binding metadata

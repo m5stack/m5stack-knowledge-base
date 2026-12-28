@@ -49,9 +49,10 @@ def _row(row):
         if v is not None and k not in {"scores", "score", "title_source", "created_at", "doc_key"}
     }
     if "citation" in row and isinstance(row["citation"], dict):
-        result["citation"] = {
-            k: v for k, v in row["citation"].items() if k not in {"links", "parser_version", "sha256"}
-        }
+        omitted = {"links", "parser_version"}
+        if row["citation"].get("collection") not in {"schematics", "schematic-desc"}:
+            omitted.add("sha256")
+        result["citation"] = {k: v for k, v in row["citation"].items() if k not in omitted}
     return result
 
 

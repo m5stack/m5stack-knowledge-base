@@ -31,6 +31,7 @@ from .models import (
     Settings,
     Unavailable,
     model_slot,
+    public_asset,
 )
 from .originals import ASSET, as_asset, verified_bytes
 
@@ -145,7 +146,7 @@ def allowed_sources(db, settings):
 def eligible(a, allowed):
     return (
         a["collection"] in allowed
-        and not a.get("distribution_notice")
+        and public_asset(a)
         and a["revision"] == a["current_revision"]
         and a["availability"] == "available"
         and a["parse_status"] == "ready"

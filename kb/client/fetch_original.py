@@ -166,6 +166,21 @@ def distribution(row):
     return {"distribution_notice": mode}
 
 
+def schematic_editions(row):
+    if "schematic_skus" not in row:
+        return {}
+    editions = row["schematic_skus"]
+    if (
+        row.get("collection") != "schematic-desc"
+        or not isinstance(editions, list)
+        or not 1 <= len(editions) <= 100
+        or not all(isinstance(s, str) and s.isprintable() and s.strip() for s in editions)
+        or len(set(editions)) != len(editions)
+    ):
+        raise Failure("invalid_response")
+    return {"schematic_skus": editions}
+
+
 def dimension_fields(row, *, citation=False):
     if not {"dimension_scope", "dimension_note", "dimension_drawing"}.intersection(row):
         return {}
@@ -704,6 +719,7 @@ def file_results(body):
         ):
             raise Failure("invalid_response")
         item.update(guide_fields(row), **distribution(row), **design_fields(row))
+        item.update(schematic_editions(row))
         item.update(language_fields(row))
         if "pdf_preview" in row:
             from .preview import available

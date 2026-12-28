@@ -11,8 +11,18 @@ from kb import media_corrections, pdf_text
 from kb.db import Store, canonical, check, digest, generation, now, transaction, uid
 from kb.handbook import claimed_manuals
 from kb.originals import ASSET, Blob, blob_path, publish, stage, valid_blob
-from ops.media_bindings import COLLECTIONS, MEDIA, plan
-from ops.media_bundle import IMAGES, PDFS, PRODUCTS, PROTOCOLS, SOURCE, load
+from ops.media_bindings import COLLECTIONS, DRAWING_EDITIONS, MEDIA, plan
+from ops.media_bundle import (
+    IMAGES,
+    PDFS,
+    PRODUCTS,
+    PROTOCOLS,
+    SOURCE,
+    Object,
+    load,
+    verify_retired_drawing,
+)
+from ops.media_policy import REJECTED
 from ops.product_sync import _heads
 
 
@@ -248,6 +258,66 @@ def _changes(store, current, previous, withdrawn, records):
     return writes, dict(actions), changes, blocked
 
 
+def _retain_drawings(store, db, current, previous, records, rows, objects):
+    """Carry an approved edition's own archived files, never a missing live link."""
+    approved = {}
+    for identity, (meta, _) in records.items():
+        path = meta.get("evidence_path")
+        edition = DRAWING_EDITIONS.get((path, meta.get("evidence_sha256")))
+        if (
+            edition
+            and identity in previous
+            and identity[0] in ("schematics", IMAGES)
+            and meta.get("media", {}).get("role") == "schematic"
+            and not meta["media"].get("legacy")
+            and (meta.get("sku"), meta.get("hardware_version")) == edition
+        ):
+            approved[path] = meta["product"]
+    if not approved:
+        return
+    urls = {
+        path: {r["url"] for r in rows if r["path"] == path and r["part"] == "media"}
+        for path in approved
+    }
+
+    def keep(identity, expected):
+        old = current.get(identity)
+        check(
+            old
+            and old["availability"] == "available"
+            and expected
+            and old["sha256"] == expected
+            and expected not in REJECTED,
+            409,
+            "Check archived drawing or text",
+        )
+        if identity in records:
+            check(records[identity][1] == expected, 409, "Conflicting archived text")
+            return
+        records[identity] = previous[identity], expected
+        path = str(blob_path(store, expected).relative_to(store.root))
+        objects.setdefault(expected, Object(store.root, path, expected, old["size_bytes"]))
+
+    for identity, meta in previous.items():
+        path = meta.get("evidence_path")
+        info = meta.get("media", {})
+        if (
+            identity in records
+            or identity[0] not in ("schematics", IMAGES)
+            or not identity[1].startswith("link-")
+            or not info.get("legacy")
+            or info.get("role") != "schematic"
+            or path not in approved
+            or approved[path] != meta.get("product")
+        ):
+            continue
+        verify_retired_drawing(store, db, meta, urls[path])
+        h = current[identity]["sha256"]
+        keep(identity, h)
+        if text := info.get("text_sha256"):
+            keep((pdf_text.COLLECTION, "pdf-" + h), text)
+
+
 def _stage(store, objects, writes):
     staged = {}
     for values, h, _ in writes.values():
@@ -333,6 +403,7 @@ def refresh(
             previous=previous,
             retired={(c, key) for c, key, *_ in withdrawn},
         )
+        _retain_drawings(store, db, current, previous, records, rows, objects)
         retained = _reuse(store, records, current, previous, target) if reuse_unchanged else None
         writes, actions, changes, blocked = _changes(store, current, previous, withdrawn, records)
         claims = claimed_manuals(db)

@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kb import pdf_text
-from kb.db import canonical, check
+from kb.catalog import _skus
+from kb.db import canonical, check, digest
 from kb.importer import read_local
 from kb.originals import validate_file
 from ops import media_verify
@@ -103,8 +104,7 @@ def bound_rows(part, original, manifest):
     return rows
 
 
-def historical(db, store, row):
-    """A retired link is eligible only with its original immutable page still present."""
+def _historical_page(db, store, path, page_sha256, revision):
     from kb.originals import ASSET, as_asset, blob_path
 
     page = as_asset(
@@ -113,7 +113,7 @@ def historical(db, store, row):
             + """ AND d.collection='products-docs' AND d.path=?
         AND a.availability='available' AND a.sha256=? AND json_extract(a.metadata,'$.source_rev')=?
         AND a.revision<d.current_revision""",
-            (row["path"], row["page_sha256"], row["source_rev"]),
+            (path, page_sha256, revision),
         ).fetchone()
     )
     check(page, 409, "Historical product page unavailable")
@@ -122,11 +122,49 @@ def historical(db, store, row):
     source = Page(
         sha256=page["sha256"], **{key: page[key] for key in ("path", "product", "series", "sku")}
     )
-    refs = [
-        ref
-        for ref in extract(source, row["source_rev"], raw.decode("utf-8-sig"))
-        if position(ref) == position(row)
+    return source, raw.decode("utf-8-sig")
+
+
+def verify_retired_drawing(store, db, meta, current_urls):
+    """Retain only a direct drawing proven on an earlier edition of this page."""
+    info = meta.get("media") or {}
+    check(
+        current_urls
+        and meta.get("source") == SOURCE
+        and meta.get("evidence_collection") == PRODUCTS
+        and info.get("role") == "schematic"
+        and not (meta.get("related_products") or meta.get("drawing_sources")),
+        409,
+        "Expected a direct drawing with a current replacement",
+    )
+    revision = meta.get("evidence_source_rev")
+    page, text = _historical_page(
+        db, store, meta.get("evidence_path"), meta.get("evidence_sha256"), revision
+    )
+    matches = [
+        r["url"]
+        for r in extract(page, revision, text)
+        if r["status"] == "pending"
+        and r["role"] == "schematic"
+        and r["line"] == meta.get("evidence_line")
+        and r["filename"] == info.get("filename")
+        and digest(r["url"]) == info.get("link_sha256")
+        and (meta.get("kind"), r["kind"]) in {("image", "image"), ("schematic_pdf", "pdf")}
     ]
+    check(
+        page.product == meta.get("product")
+        and meta.get("sku") in _skus({"sku": page.sku})
+        and len(matches) == 1
+        and matches[0] not in current_urls,
+        409,
+        "Check historical drawing link, product and revision",
+    )
+
+
+def historical(db, store, row):
+    """A retired link is eligible only with its original immutable page still present."""
+    source, text = _historical_page(db, store, row["path"], row["page_sha256"], row["source_rev"])
+    refs = [ref for ref in extract(source, row["source_rev"], text) if position(ref) == position(row)]
     check(len(refs) == 1, 409, "Missing historical link")
     match(row, refs[0])
 

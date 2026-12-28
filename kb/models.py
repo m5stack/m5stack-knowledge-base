@@ -39,6 +39,15 @@ PUBLIC_SOURCES = frozenset({"products-docs", "uiflow2-docs", "schematic-desc"})
 JEV_VERSION = re.compile(r"(?:typesafe/)?jev-(?:latest|\d{1,3}(?:\.\d{1,3}){1,3}(?:-\d{8})?)")
 
 
+def public_asset(asset):
+    """Keep bound schematic evidence local, including derived titles and historical revisions."""
+    return not (
+        asset.get("distribution_notice")
+        or asset.get("schematic_notice")
+        or asset.get("schematic_sources")
+    )
+
+
 class Unavailable(Exception):
     """Safe local cause. Upstream errors and user text must never reach clients or logs."""
 

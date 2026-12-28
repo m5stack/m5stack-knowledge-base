@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import Field, StrictInt, TypeAdapter
 
 from . import pdf_text
 from .access import Collection, Identity, Model, Short, relative
@@ -126,6 +126,14 @@ class LicenseRef(Model):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class SchematicSource(Model):
+    """Sheet references in a derived description, never a download grant."""
+
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    role: Literal["pdf", "image"]
+    pages: list[StrictInt] = Field(min_length=1, max_length=pdf_text.MAX_PAGES)
+
+
 class ProductSource(Model):
     """One product's explicit link to a shared component manual."""
 
@@ -209,6 +217,9 @@ class Metadata(Model):
     handbook: Provenance | None = None
     source_review: Short | None = None
     drawing_sources: list[ProductSource] | None = Field(default=None, min_length=2, max_length=100)
+    schematic_sources: list[SchematicSource] | None = Field(default=None, min_length=1, max_length=100)
+    schematic_skus: list[Short] | None = Field(default=None, min_length=1, max_length=100)
+    schematic_notice: Literal["intranet_only"] | None = None
     role: Short | None = None
     subject: Short | None = None
     product: Short | None = None
@@ -288,6 +299,42 @@ def metadata(collection, key, values):
         )
     m = Metadata.model_validate(values)
     m.path = relative(m.path)
+    if (
+        m.schematic_sources
+        or m.schematic_skus
+        or m.schematic_notice
+        or m.role == "schematic-description"
+    ):
+        from .catalog import _skus
+
+        sources = m.schematic_sources or []
+        skus = m.schematic_skus or []
+        check(
+            collection == "schematic-desc"
+            and m.role == "schematic-description"
+            and m.source == "M5Stack schematic-desc"
+            and m.kind == "document"
+            and m.path.endswith(".md")
+            and m.product
+            and m.sku
+            and m.evidence_collection == "products-docs"
+            and m.evidence_source_rev
+            and m.evidence_sha256
+            and skus
+            and len(set(skus)) == len(skus)
+            and set(skus) <= {s for s in _skus({"sku": m.sku}) if "/" not in s and ":" not in s}
+            and sources
+            and (not m.schematic_notice or any(s.role == "pdf" for s in sources))
+            and len({s.sha256[:12] for s in sources}) == len(sources)
+            and all(
+                s.pages == sorted(set(s.pages))
+                and all(0 < p <= pdf_text.MAX_PAGES for p in s.pages)
+                and (s.role != "image" or s.pages == [1])
+                for s in sources
+            ),
+            400,
+            "Expected pinned product, explicit drawing editions and unambiguous sheet references",
+        )
     if m.original_sha256:
         check(
             collection in {CENTER, "internal-docs", LANGUAGES, HANDBOOK} and m.source == collection,
@@ -833,6 +880,99 @@ def as_asset(row):
     return item
 
 
+def _sheet_bindings(store, db, digests):
+    """One indexed query for the whole catalog, no per-sheet manifest walk."""
+    bindings = {}
+    if digests:
+        # Fix SQLite's join order. Starting at the collection index instead
+        # would scan the image library even for a single referenced hash.
+        rows = db.execute(
+            """SELECT a.*,d.doc_key,d.collection,d.current_revision
+               FROM json_each(?) pins CROSS JOIN assets a ON a.sha256=pins.value
+               CROSS JOIN documents d USING(doc_id)
+               WHERE d.deleted_at IS NULL AND d.collection IN ('products-docs','schematics','product-images')
+                 AND a.revision=d.current_revision AND a.availability='available'
+                 AND EXISTS (SELECT 1 FROM collections WHERE id=d.collection AND channel='sync')""",
+            (canonical(sorted(digests)),),
+        )
+        for row in rows:
+            item = store.serving_asset(as_asset(row))
+            if item["availability"] == "available":
+                bindings.setdefault(item["sha256"], []).append(item)
+    return bindings
+
+
+def _bound_artwork(store, db, item, source, *, bindings=None):
+    collection = "schematics" if source["role"] == "pdf" else "product-images"
+    if bindings is None:
+        bindings = _sheet_bindings(store, db, {source["sha256"]})
+    for drawing in bindings.get(source["sha256"], ()):
+        media = drawing.get("media") or {}
+        if (
+            drawing["collection"] != collection
+            or drawing.get("source") != "product-media"
+            or drawing.get("evidence_collection") != "products-docs"
+            or media.get("role") != "schematic"
+            or media.get("legacy")
+            or (media.get("pages") or 1) < max(source["pages"])
+            or drawing.get("distribution_notice")
+            and drawing.get("distribution_notice") != item.get("distribution_notice")
+        ):
+            continue
+        if any(
+            owner.get("product") == item["product"]
+            and owner.get("sku") in {item["sku"], *item["schematic_skus"]}
+            and owner.get("evidence_path") == item["evidence_path"]
+            for owner in drawing.get("drawing_sources") or [drawing]
+        ):
+            return drawing
+    return None
+
+
+def _digests(item):
+    yield item["evidence_sha256"]
+    for source in item["schematic_sources"]:
+        yield source["sha256"]
+
+
+def serving_descriptions(store, db, items):
+    hashes = {sha for item in items if item.get("schematic_sources") for sha in _digests(item)}
+    bindings = _sheet_bindings(store, db, hashes)
+    return [serving_asset(store, db, item, bindings=bindings) for item in items]
+
+
+def serving_asset(store, db, item, *, verify=False, bindings=None):
+    """Apply serving policy to the entire description and its pinned inputs.
+
+    A search or read grant on the description is independent of the drawing
+    grant. Resolve only its availability here, never return a parent's path,
+    file ID or URL. A replaced or withdrawn source invalidates the whole text,
+    including direct access by a previously known description revision.
+    """
+    item = store.serving_asset(item)
+    if not item.get("schematic_sources") or item["availability"] != "available":
+        return item
+    unavailable = dict(item, availability="reference_only", parse_status="skipped")
+    if bindings is None:
+        bindings = _sheet_bindings(store, db, set(_digests(item)))
+    if not any(
+        p["collection"] == "products-docs"
+        and p["path"] == item["evidence_path"]
+        and p.get("source_rev") == item["evidence_source_rev"]
+        and p.get("product") == item["product"]
+        and p.get("sku") == item["sku"]
+        for p in bindings.get(item["evidence_sha256"], ())
+    ):
+        return unavailable
+    for source in item["schematic_sources"]:
+        drawing = _bound_artwork(store, db, item, source, bindings=bindings)
+        if not drawing:
+            return unavailable
+        if verify:
+            verify_index_source(store, db, drawing)
+    return item
+
+
 def code_head(db, collection):
     row = db.execute("SELECT v FROM settings WHERE k=?", ("head:" + collection,)).fetchone()
     return row[0] if row else None
@@ -931,6 +1071,9 @@ def publish(
                 "handbook",
                 "source_review",
                 "drawing_sources",
+                "schematic_sources",
+                "schematic_skus",
+                "schematic_notice",
                 "evidence_sha256",
                 "language_parent_sha256",
                 "protocol_sources",

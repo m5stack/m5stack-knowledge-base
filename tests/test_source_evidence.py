@@ -585,3 +585,16 @@ def test_controller_settings_and_pin_limits_are_not_interchangeable(store, clien
     result = ask(client, q=msg)
     assert result["outcome"] == "found" and result["total"] == 1
     assert "背光亮度80%" in result["results"][0]["snippet"]
+
+
+def test_header_numbers_may_run_down_columns_but_both_columns_must_be_complete(store, client, key):
+    column_order = PINS.replace("1 | 2", "1 | 3").replace("3 | 4", "2 | 4")
+    _product(store, column_order)
+    worker.run(store, once=True)
+    client.headers.update(_read(key, PRODUCTS))
+    result = ask(client, q=QUERY)
+    assert result["outcome"] == "found" and result["evidence_scope"] == "port_and_header"
+    assert "| G51 | 1 | 3 | G20 |" in result["results"][1]["snippet"]
+    _product(store, column_order.replace("2 | 4", "2 | 5"), expected=1)
+    worker.run(store, once=True)
+    assert ask(client, q=QUERY)["outcome"] == "insufficient_evidence"

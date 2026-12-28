@@ -40,6 +40,15 @@ ROLES = {
 MEDIA = ("schematics", "datasheets", PDFS, IMAGES)
 COLLECTIONS = (*MEDIA, PROTOCOLS, pdf_text.COLLECTION)
 
+# This exact product-page revision assigns the drawings to the first SKU.
+# PRJ V1B is the project identifier, independent of the board revision.
+DRAWING_EDITIONS = {
+    (
+        "static/zh_CN/CardputerZero.md",
+        "e4753f37bfd9d58c4887e3fcdcab80e4a4036bec25a37c3993f238d16c918919",
+    ): ("C154-V1", "v1.0"),
+}
+
 
 def _clean(name):
     # The original link name remains in media.filename. The archive name uses
@@ -469,6 +478,35 @@ def _key(row):
     return "link-" + digest(canonical([row["path"], row["role"], row["url"]]))
 
 
+def _published_edition(db, row, key, previous):
+    """A full refresh may reuse an exact, already reviewed board assignment."""
+    if row["role"] != "schematic" or row["part"] != "media":
+        return
+    collection = _type(row)[0]
+    old = previous.get((collection, key))
+    if not old or not old.get("hardware_version") or old.get("media", {}).get("legacy"):
+        return
+    edition = DRAWING_EDITIONS.get((old.get("evidence_path"), old.get("evidence_sha256")))
+    if not edition:
+        return
+    check(
+        key == _key(row)
+        and old["source"] == SOURCE
+        and old.get("product") == row["product"]
+        and old.get("evidence_collection") == PRODUCTS
+        and old["evidence_path"] == row["path"]
+        and old["evidence_sha256"] == row["page_sha256"]
+        and old["media"]["link_sha256"] == digest(row["url"])
+        and old["sku"] in _skus(row)
+        and (old["sku"], old["hardware_version"]) == edition
+        and old.get("version") == edition[1]
+        and current(db, collection, key)["sha256"] == row["sha256"],
+        409,
+        "Review changed drawing edition",
+    )
+    return old
+
+
 def _embedded_key(row, collection, key, meta, records, previous, retired):
     """Find the old product link even on later runs after a move into MarkdownPreview."""
     if row["part"] != "protocol-media" or (collection, key) in previous:
@@ -625,6 +663,8 @@ def plan(store, db, folder, rev, rows, objects, rejected=(), *, previous=None, r
             )
             add(old["collection"], key, proof, None)
             continue
+        if not old and previous:
+            old = _published_edition(db, row, key, previous)
         collection, meta = _metadata(row, group, old)
         bound = _embedded_key(row, collection, key, meta, result, previous or {}, retired)
         if key != bound:

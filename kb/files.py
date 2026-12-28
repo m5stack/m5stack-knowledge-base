@@ -36,6 +36,7 @@ from . import (
 )
 from .access import Collection, Identity, Model, Short, relative
 from .catalog import (
+    _JOINT_ROLES,
     CatalogView,
     _skus,
     _spelling,
@@ -52,6 +53,7 @@ from .originals import (
     BINARY_TYPES,
     TEXT_TYPES,
     Blob,
+    _bound_artwork,
     as_asset,
     blob_path,
     check_revision,
@@ -63,6 +65,8 @@ from .originals import (
     metadata,
     notices,
     publish,
+    serving_asset,
+    serving_descriptions,
     source_notice,
     stage,
     unavailable,
@@ -143,6 +147,8 @@ def _refresh_catalog(cache, db):
             changed = {key for key, delta in changes.items() if delta}
             if media.PRODUCTS in changed:
                 changed.add(media.PROTOCOLS)
+            if changed.intersection({media.PRODUCTS, media.DRAWINGS, media.IMAGES}):
+                changed.add("schematic-desc")
             cache.pop("pdf_proofs", None)
             cache.pop("portal_index", None)
             cache.pop("directories", None)
@@ -209,11 +215,15 @@ def by_collection(store, db, allowed, *, indexed=False, browse=False):
                 for r in db.execute("SELECT k,v FROM settings WHERE k LIKE 'head:code:%'")
             }
             for row in db.execute(sql, (canonical(missing),)):
-                asset = store.serving_asset(as_asset(row))
+                asset = as_asset(row)
                 collection = asset["collection"]
+                if collection != "schematic-desc":
+                    asset = store.serving_asset(asset)
                 if collection in heads:
                     asset["is_current"] = asset.get("commit") == heads[collection]
                 groups[collection].append(asset)
+            if descriptions := groups.get("schematic-desc"):
+                groups["schematic-desc"] = serving_descriptions(store, db, descriptions)
             if "uiflow2-docs" in groups:
                 from .uiflow_navigation import mark_common_inputs
 
@@ -407,6 +417,8 @@ def project(store, db, user, asset, *, links=True, pages=None, filters=None, evi
         "language_parent_sha256",
         "handbook",
         "source_references",
+        "schematic_sources",
+        "schematic_notice",
     }
     item = {k: v for k, v in asset.items() if k not in private}
     uiflow_review.annotate(item, asset)
@@ -780,6 +792,70 @@ def resolve_attachment(store, db, resolver, assets, query, allowed):
     return resolver.select(assets, query)
 
 
+def _schematic_images(store, db, allowed, query, result, conditions):
+    """Consider image originals before pagination, retaining explicit formats."""
+    if (
+        media.IMAGES not in allowed
+        or media._PDF.search(query.q)
+        or query.filters.get("kind") not in {None, "image"}
+        or query.filters.get("role") not in {None, "schematic"}
+        or query.filters.get("ext", "").lower() == "pdf"
+        or not media._SCHEMATIC.search(query.q)
+        or not (
+            result["resolved_filters"].get("kind") in {"schematic_pdf", "image"}
+            or media._board_part(query.q)
+        )
+    ):
+        return result
+    images = by_collection(store, db, [media.IMAGES], indexed=True)
+    drawings = ()
+    if (
+        media.DRAWINGS in allowed
+        and (not query.evidence_collections or media.DRAWINGS in query.evidence_collections)
+        and any(picture_requests._board_parts(query.q))
+    ):
+        drawings = by_collection(store, db, [media.DRAWINGS], indexed=True)
+    pictures = picture_requests.select(images, query, drawings=drawings, schematic=True)
+    if not pictures or not pictures["results"]:
+        return result
+    if conditions:
+        pictures["results"] = [r for r in pictures["results"] if conditions.accepts(r)]
+        if not pictures["results"]:
+            return result
+    if not result["results"]:
+        return pictures
+
+    # A PDF already includes its page previews. Keep other editions
+    # distinct. A grouped album cannot prove a further board revision.
+    def covered(image):
+        # Preview rows often lack the release number printed on the PDF.
+        parts = {role for role, _ in picture_requests._named_parts(image)}
+        return any(
+            image.get("product") == row.get("product")
+            and (
+                image.get("media", {}).get("legacy")
+                and row.get("hardware_version")
+                and not row.get("media", {}).get("legacy")
+                or image.get("sku") == row.get("sku")
+                and all(
+                    not image.get(k) or image[k] == row.get(k) for k in ("hardware_version", "version")
+                )
+            )
+            and (not parts or row.get("role") in parts)
+            for row in result["results"]
+        )
+
+    extra = [r for r in pictures["results"] if not r.get("media", {}).get("grouped") and not covered(r)]
+    if extra:
+        result["results"].extend(extra)
+        result["resolved_filters"].pop("kind", None)
+        if query.selection != "list" and not re.search(
+            r"全部|所有|列出|列表|\b(?:all|list)\b", query.q, re.IGNORECASE | re.ASCII
+        ):
+            result.update(outcome="ambiguous", clarification="请确认所需的产品版次和图纸格式。")
+    return result
+
+
 def named_attachment(store, db, allowed, query):
     """A visible product and explicit file request can override an incidental guide hint."""
     if (
@@ -927,6 +1003,8 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
             result = select_files(assets, raw, accepts=conditions.accepts)
         else:
             result = select_files(assets, raw)
+        if not literal and (not attachment or attachment[0] == {media.DRAWINGS}):
+            result = _schematic_images(store, db, requested_collections, query, result, conditions)
         if literal and result["outcome"] == "not_found" and "design-sources" in allowed:
             result = structure_requests.model_filename(assets, query) or result
         if attachment:
@@ -990,6 +1068,87 @@ def find_files(store, db, user: Identity, query: FileQuery, *, snapshot):
     ]
     result["catalog_generation"] = generation
     return result
+
+
+def attach_drawings(store, db, user, body, result, plan, files):
+    """Resolve cited originals in this caller's current file scope only."""
+    evidence = [
+        item for item in result["results"] if item.get("citation", {}).get("drawing_references")
+    ]
+    if not evidence:
+        return files
+    allowed = user.allowed("files.read") & {media.DRAWINGS, media.IMAGES}
+    if body.collections:
+        allowed.intersection_update(body.collections)
+    if plan and plan.collections:
+        allowed.intersection_update(plan.collections)
+    if not allowed:
+        return files
+    descriptions = {}
+    projected = {}
+    images = {}
+    for item in evidence:
+        citation = item["citation"]
+        for ref in citation["drawing_references"]:
+            collection = media.DRAWINGS if ref["role"] == "pdf" else media.IMAGES
+            if collection not in allowed:
+                continue
+            asset_id = citation["asset_id"]
+            if asset_id not in descriptions:
+                descriptions[asset_id] = store.serving_asset(lookup(db, asset_id))
+            key = asset_id, collection, ref["sha256"]
+            if key not in projected:
+                desc = descriptions[asset_id]
+                source = next(
+                    (
+                        s
+                        for s in desc["schematic_sources"]
+                        if s["sha256"] == ref["sha256"] and s["role"] == ref["role"]
+                    ),
+                    None,
+                )
+                row = source and _bound_artwork(store, db, desc, source)
+                projected[key] = project(store, db, user, row) if row else {}
+                if row and collection == media.IMAGES:
+                    images[row["asset_id"]] = row
+            if "links" in projected[key]:
+                if notice := projected[key].get("distribution_notice"):
+                    ref["distribution_notice"] = citation["distribution_notice"] = notice
+                ref.update(
+                    {
+                        k: projected[key][k]
+                        for k in ("collection", "asset_id", "revision", "filename", "links")
+                    }
+                )
+    # An automatic second arm can ask for the sheet behind a component.
+    # Only disambiguate against its exact original, with the same constraints.
+    if (
+        not files
+        or files["outcome"] != "ambiguous"
+        or result["outcome"] != "found"
+        or body.files
+        or plan.selection
+        or plan.include_history
+        or "asset_id" in plan.filters
+        or result["results"][0] is not evidence[0]
+        or len(media._SCHEMATIC.findall(plan.q)) != 1
+        or _JOINT_ROLES.search(plan.q.casefold())
+        or files["resolved_filters"].get("kind") != "schematic_pdf"
+        or files["resolved_filters"].get("product") != evidence[0]["product"]
+    ):
+        return files
+    refs = evidence[0]["citation"]["drawing_references"]
+    ids = {ref.get("asset_id") for ref in refs}
+    if len(ids) == 1 and media.DRAWINGS in allowed and (image := images.get(next(iter(ids)))):
+        drawings = by_collection(store, db, [media.DRAWINGS], indexed=True)
+        if pdf := picture_requests.cited_pdf(image, drawings, plan):
+            ids = {pdf["asset_id"]}
+    if len(ids) == 1 and ids.intersection(r["asset_id"] for r in files["results"]):
+        pin = {**plan.filters, "asset_id": ids.pop()}
+        bound = find_files(store, db, user, plan.model_copy(update={"filters": pin}))
+        if bound["outcome"] == "found":
+            return bound
+    return files
 
 
 def _display_path(row):
@@ -1071,7 +1230,7 @@ def authorize_asset(store, db, user, asset_id):
     user.require("files.read")
     item = lookup(db, asset_id)
     check(item and item["collection"] in user.allowed("files.read"), 404, "Original not found")
-    return store.serving_asset(item)
+    return serving_asset(store, db, item, verify=True)
 
 
 def revision_header(value, expected=None):
@@ -1271,6 +1430,11 @@ def register_files(app, store):
                     + quote(asset["filename"], safe=""),
                     "ETag": '"' + asset["sha256"] + '"',
                     "X-Content-SHA256": asset["sha256"],
+                    **(
+                        {"X-KB-Distribution-Notice": asset["distribution_notice"]}
+                        if asset.get("distribution_notice")
+                        else {}
+                    ),
                 },
             )
 
