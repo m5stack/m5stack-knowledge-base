@@ -54,7 +54,7 @@ _POPULATION_QUESTION = re.compile(
 )
 _UNSUPPORTED = re.compile(
     r"实测|电流|电压|功率|驱动能力|上拉|下拉|分流|"
-    r"电阻|有效电平|高电平|低电平|复用功能|\b(?:voltage|current|resistor)\b",
+    r"电阻|有效电平|高电平|低电平|复用功能|\b(?:voltage|current|resistor|measured)\b",
     _FLAGS,
 )
 # Pin queries allow 1/2/3 and explicit lists. A partial parse of an unsupported
@@ -101,7 +101,11 @@ _PRECEDING = re.compile(
 def query_text(q):
     def keep(m):
         before, after = q[: m.start()], q[m.end() :]
-        if re.match(r"\s*(?:、|和|与|/|及|,|and\b)\s*[a-z]+\d+\b", after, _FLAGS):
+        if re.match(r"\s*(?:、|和|与|/|及|,|以及|and\b)\s*[a-z]+\d+\b", after, _FLAGS):
+            return m[0]
+        if re.match(r"\s*的?\s*(?:作用|功能|用途)", after) and re.search(
+            r"\b[a-z]+\d+\s*(?:、|和|与|及|,|以及|and)\s*$", before, _FLAGS
+        ):
             return m[0]
         if _FOLLOWING.match(after) or _PRECEDING.search(before):
             return m[0]
@@ -117,6 +121,10 @@ def query_text(q):
         lambda m: m[0] if m[0].startswith("第") else " ",
         text,
     )
+
+
+def has_number(q):
+    return bool(_NUMBERED.search(_ORDINAL.sub(_ordinal, _separate_pins(fold(q)))))
 
 
 def interested(q):

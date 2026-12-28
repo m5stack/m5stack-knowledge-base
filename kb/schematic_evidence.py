@@ -36,9 +36,10 @@ _PIN = re.compile(
 _PORT = re.compile(r"(?<![a-z0-9])(?:g(?:pio)?\d+|p[a-z]\d+)(?![a-z0-9])", _FLAGS)
 _PART = re.compile(r"\b[a-z]{2,}-?\d{2,}[a-z0-9]*(?:-[a-z0-9]+)*\b", _FLAGS)
 _WIDTH = re.compile(r"\b([78])\s*[- ]?\s*(?:位|bits?)", _FLAGS)
+_MEASURED = re.compile(r"实测|\bmeasured\b", _FLAGS)
 _SKIP = re.compile(
-    r"手册|寄存器|示例|教程|固件|代码|实测|实际|带载|功耗|最大|最小|量程|精度|续航|兼容|如何使用|"
-    r"\b(?:uiflow\w*|arduino|micropython|sdk|datasheet|register|example|firmware|measured)\b",
+    r"手册|寄存器|示例|教程|固件|代码|实际|带载|功耗|最大|最小|量程|精度|续航|兼容|如何使用|"
+    r"\b(?:uiflow\w*|arduino|micropython|sdk|datasheet|register|example|firmware)\b",
     _FLAGS,
 )
 # Wording for the requested function and the corresponding role printed in
@@ -108,6 +109,9 @@ def interested(q):
     ):
         return False
     text = schematic_pins.query_text(_SKU.sub(" ", _without_soc_suffix(q)))
+    # A generic PDF match cannot substantiate a measured value on a specific pin.
+    if _MEASURED.search(q):
+        return bool(_REF.search(text) and schematic_pins.has_number(text))
     return bool(
         _REF.search(text)
         or _RESISTOR.search(text)
@@ -454,6 +458,34 @@ def _matches(rows, q):
         yield score, row
 
 
+def _component_list(rows, q, limit):
+    """Join only independent part/role requests, never a claimed connection."""
+    refs = [r.upper() for r in _REF.findall(q)]
+    if len(refs) < 2 or not re.fullmatch(
+        r"\s*#(?:\s*(?:和|与|及|、|,|以及|and)\s*#)+\s*的?\s*(?:作用|用途|功能|型号|料号)"
+        r"\s*(?:分别)?\s*(?:是什么|是哪些|是什么型号)?\s*[？?。]?\s*",
+        _REF.sub("#", q),
+        _FLAGS,
+    ):
+        return None
+    if len(refs) > limit or len(set(refs)) != len(refs):
+        return []
+    selected = []
+    for ref in refs:
+        matches = [row for row in rows if row.ref.upper() == ref]
+        if len(matches) != 1:
+            return []
+        row = matches[0]
+        if (
+            not (row.function and row.value)
+            or _UNKNOWN.search(row.snippet)
+            or _MARK.search(row.snippet)
+        ):
+            return []
+        selected.append(row)
+    return selected
+
+
 def _response(rows, limit, product, status="found"):
     result = {
         "outcome": status,
@@ -528,6 +560,16 @@ def lookup(db, idx, candidates, body):
             and not (body.filters.get("sku") or _SKU.search(body.q))
         )
         return _response(hits, body.limit, owner, "ambiguous" if ambiguous else "found")
+    components = _component_list(evidence, q, body.limit)
+    if components is not None:
+        if not components:
+            return missing
+        hits = [row.passage(asset, 5) for row in components]
+        if any(hit["citation"].get("edition_notice") for hit in hits) and not (
+            body.filters.get("sku") or _SKU.search(body.q)
+        ):
+            return _response(hits, body.limit, owner, "ambiguous")
+        return _response(hits, body.limit, owner)
     matches = sorted(_matches(evidence, q), key=lambda m: -m[0])
     if not matches:
         if (

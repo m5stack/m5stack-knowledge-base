@@ -491,6 +491,14 @@ def search(store, db, user, body: ContentQuery, mode, *, snapshot):
             and not (set(allowed) - center.GUIDES and uiflow.unsupported_api(body.q))
             and (guide := center.manual(store, db, allowed, body, search_text=True, examined=examined))
             and not _product_field(store, db, allowed, body)
+            # A named net can look like an API. Respect explicit guide scope,
+            # but let an exact sheet handle unscoped component questions.
+            and not (
+                guide == center.CENTER
+                and sheet_owner
+                and not (body.collections or body.filters)
+                and schematic_evidence.part_request(body.q)
+            )
         ):
             # A missing API, register or software build is not answered by
             # unrelated product claims and must not fall through to a model.

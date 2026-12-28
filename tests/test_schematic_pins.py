@@ -127,6 +127,18 @@ def test_assembly_never_substitutes_for_an_electrical_connection(pin_search):
         assert not ask("K961 " + tail)["results"], tail
 
 
+def test_measured_pin_requires_more_than_a_drawing(pin_search):
+    from kb import schematic_evidence
+
+    ask, _ = pin_search
+    for q in ("K961 J8 第 1 脚实测电压是多少？", "K961 measured voltage at J8 pin 1?"):
+        assert schematic_evidence.interested(q)
+        result = ask(q)
+        assert not result["results"] and result["outcome"] != "found"
+    for q in ("K961 J8 实测电压", "K961 实测引脚 1", "K961 J8 第 1 脚实测示例代码"):
+        assert not schematic_evidence.interested(q)
+
+
 def test_wrong_pair_cannot_fall_back_to_a_component_or_other_row(pin_search):
     ask, _ = pin_search
     for tail in (
@@ -325,3 +337,27 @@ def test_designator_routing_preserves_wrong_owners_and_model_suffixes():
         assert schematic_pins.query_text(q) == q
     assert not schematic_pins.REFERENCE.search("ESP32-C6")
     assert not schematic_pins.REFERENCE.search("M5-Series")
+
+
+def test_named_net_does_not_force_guide_scope(store, client, key):
+    from kb import center
+
+    add_bundle(store, description=sheet().replace("DATA_P", "USB_DATA_P"))
+    with store.connect() as db:
+        db.execute("INSERT INTO collections VALUES(?, 'sync', 1)", (center.CENTER,))
+    ask = access(client, key, [PRODUCT, DESC, center.CENTER])
+    question = "Lab Board USB_DATA_P 的保护二极管是什么型号？"
+    answer = ask(question)
+    assert answer["results"][0]["citation"]["refdes"] == "D9", answer
+    assert not ask(question, collections=[center.CENTER])["results"]
+
+
+def test_separate_roles_require_all_cited_rows(pin_search):
+    ask, _ = pin_search
+    q = "K961 D9 和 S2 作用是什么？"
+    answer = ask(q)
+    assert answer["outcome"] == "found", answer
+    assert [h["citation"]["refdes"] for h in answer["results"]] == ["D9", "S2"]
+    assert not ask(q, limit=1)["results"]
+    for tail in ("D9 和 S9 作用是什么？", "D9 和 J8 型号", "D9 和 S2 的引脚连接是什么？"):
+        assert not ask("K961 " + tail)["results"]
