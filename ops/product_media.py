@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+from kb.drawing_names import author_icon
 from kb.importer import read_local
 from ops.product_sync import LIMIT, Bundle, _bytes, _public_path
 
@@ -273,6 +274,8 @@ _SHEET_LINK = _DATASHEET + r"|data[ _-]+sheet"
 
 
 def _role(kind, section, label, gallery, viewer, filename=""):
+    if kind == "image" and author_icon(filename):
+        return "illustration"
     if gallery and kind == "image":
         return "gallery"
     # Adjacent native headings retain their own meaning. A genuinely mixed

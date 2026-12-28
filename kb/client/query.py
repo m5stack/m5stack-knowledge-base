@@ -251,6 +251,24 @@ def _drawing_references(cite):
     return refs
 
 
+def _pin_connections(row, cite):
+    pins = row["pin_connections"]
+    if not cite.get("refdes") or not isinstance(pins, list) or not pins:
+        raise Failure("invalid_response")
+    result = []
+    for pin in pins:
+        if not isinstance(pin, dict) or type(pin.get("pin")) is not int or pin["pin"] < 1:
+            raise Failure("invalid_response")
+        fields = strings(pin, ("value", "name"))
+        if not fields.get("value") or any(
+            f"`pin{pin['pin']}{'_name' if k == 'name' else ''}={v}`" not in row["snippet"]
+            for k, v in fields.items()
+        ):
+            raise Failure("invalid_response")
+        result.append({"pin": pin["pin"], **fields})
+    return result
+
+
 def evidence(row):
     """Only return a fact or excerpt with a revision-bound location."""
     item = strings(row, ("type", "product", "sku", "hardware_version", "version"))
@@ -290,6 +308,8 @@ def evidence(row):
         if item["type"] != "passage" or not item.get("review_required"):
             raise Failure("invalid_response")
         location["drawing_references"] = _drawing_references(cite)
+        if "pin_connections" in row:
+            item["pin_connections"] = _pin_connections(row, cite)
         location.update(strings(cite, ("edition_notice",)))
         if "lifecycle_notice" in cite or cite.get("is_current") is False:
             if cite.get("lifecycle_notice") != "EOL" or cite.get("is_current") is not False:

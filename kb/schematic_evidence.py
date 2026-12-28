@@ -11,13 +11,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import catalog, drawing_pdf, knowledge, parsers
+from . import catalog, drawing_pdf, knowledge, parsers, schematic_pins
 from .files import _evidence_page, by_collection
 from .parsers_facts import fold
 
 COLLECTION = "schematic-desc"
 _FLAGS = re.ASCII | re.IGNORECASE
-_REF = re.compile(r"\b(?:U|UE|IC|R|C|Q|D|J|K|L|X|SW|FB|LED|MK|CN|JP|TP|P|F|LCD|CTP)\d{1,3}\b", _FLAGS)
+_REF = schematic_pins.REFERENCE
 _SKU = re.compile(r"\b[ACMKSU]\d{3}(?:-[A-Z0-9]+)*\b", _FLAGS)
 _VER = re.compile(r"\b(?:v|rev\.?|version)\s*\d+(?:\.\d+)*[a-z]?\b", _FLAGS)
 _SOURCE = re.compile(r"图\s*([a-f0-9]{12})\s*/\s*第\s*(\d{1,4})\s*页")
@@ -111,6 +111,7 @@ def interested(q):
         _REF.search(text)
         or _RESISTOR.search(text)
         or _PIN.search(text)
+        or schematic_pins.interested(text)
         or (_ADDRESS.search(text) and re.search(r"i[2i²]c", text, _FLAGS))
         or (_DRAWING.search(text) and re.search(r"什么|哪个|怎么|是否|一致|标注|连接|料号|型号", text))
         or (_MODEL.search(text) and any(rx.search(text) for _, rx, _ in _ROLES))
@@ -129,6 +130,8 @@ def hardware(q):
     return bool(
         _DRAWING.search(q)
         or _RESISTOR.search(q)
+        or schematic_pins.interested(q)
+        and _REF.search(q)
         or _PIN.search(q)
         and re.search(r"接|引脚|管脚|连|\bpins?\b", q, _FLAGS)
         or _MODEL.search(q)
@@ -328,6 +331,8 @@ def _pin_linked(row, terms, parts, q):
     # Keep the question's signal and its endpoint in the same clause. A
     # neighboring clock, disconnected interrupt or grid label is not a pin.
     targets = terms - parts - {"PDM", "I2S", "SPI", "UART"}
+    if not row.ref:
+        targets.update(_REF.findall(q))
     body = row.function if row.ref else row.snippet.partition("- 证据：")[0]
     for clause in re.split(r"[,，;；。\n]", body):
         if not _PORT.search(clause) or re.search("未连|未接|悬空|unconnected", clause, _FLAGS):
@@ -493,7 +498,33 @@ def lookup(db, idx, candidates, body):
         or ref["indexed_version"] != parsers.PARSER_VERSION
     ):
         return missing
-    matches = sorted(_matches(list(_rows(idx, asset)), q), key=lambda m: -m[0])
+    evidence = list(_rows(idx, asset))
+    pins = schematic_pins.lookup(evidence, q, _MARK, _UNKNOWN, _role(q)[1])
+    if pins is not None:
+        if not pins:
+            return missing
+        hits = []
+        for item, selected in pins:
+            hit = item.row.passage(asset, 5)
+            hit["citation"]["refdes"] = item.reference
+            if selected:
+                hit["pin_connections"] = [p.project() for p in selected]
+            # An NC component can have explicitly wired pads. Do not equate
+            # electrical NC on a pin with non-population of the whole device.
+            if item.population or any(
+                row.ref.upper() == item.reference and _MARK.search(row.value + " " + row.function)
+                for row in evidence
+            ):
+                hit["assembly_notice"] = "check_population"
+            else:
+                hit.pop("assembly_notice", None)
+            hits.append(hit)
+        ambiguous = len(pins) > 1 or (
+            hits[0]["citation"].get("edition_notice")
+            and not (body.filters.get("sku") or _SKU.search(body.q))
+        )
+        return _response(hits, body.limit, owner, "ambiguous" if ambiguous else "found")
+    matches = sorted(_matches(evidence, q), key=lambda m: -m[0])
     if not matches:
         if (
             _DRAWING.search(q)

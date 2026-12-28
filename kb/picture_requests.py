@@ -11,6 +11,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from . import catalog, editions, identity, media
+from .drawing_names import author_icon
 
 if TYPE_CHECKING:
     from .files import FileQuery
@@ -407,6 +408,8 @@ def _eligible(row, role, terms, text):
     if info.get("context") or info.get("language_proof"):
         return False
     if role == "schematic":
+        if author_icon(info.get("filename") or catalog._value(row, "filename")):
+            return False
         # A block diagram can sit in the schematic section of a product page.
         label = " ".join((catalog._value(row, "filename"), info.get("label") or ""))
         if media._BLOCK_DIAGRAM.search(label.replace("_", " ")):
@@ -525,6 +528,7 @@ def _source_page(row):
     line = row.get("evidence_line")
     if (
         info.get("role") != "schematic"
+        or author_icon(info.get("filename") or catalog._value(row, "filename"))
         or any(info.get(k) for k in ("grouped", "legacy", "context", "language_proof"))
         or row.get("evidence_collection") != media.PRODUCTS
         or type(line) is not int

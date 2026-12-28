@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from kb.access import relative
 from kb.catalog import _skus
 from kb.db import canonical, check, digest
+from kb.drawing_names import author_icon
 from kb.importer import read_local
 from ops.expand_products import _public_path
 from ops.product_media import drawing_links, mixed_heading
@@ -61,7 +62,7 @@ def drawings(text, role):
             selected.update(
                 url for url in urls if urlsplit(url).path.lower().endswith(".pdf") == (role == "pdf")
             )
-    return selected
+    return {url for url in selected if not author_icon(url)}
 
 
 def read_description(raw):
