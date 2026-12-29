@@ -21,7 +21,7 @@ _FLAGS = re.ASCII | re.IGNORECASE
 # Keep three-digit M/S codes for the SKU matcher. A controller suffix (-S3)
 # or a version number is not a switch reference.
 REFERENCE = re.compile(
-    r"(?<!esp32[-‐‑–_ ])\b(?:(?:U|UE|IC|R|C|Q|D|J|K|L|X|SW|FB|LED|MK|CN|JP|TP|P|F|LCD|CTP)\d{1,3}"
+    r"(?<!esp32[-‐‑–_ ])\b(?:(?:U|UE|IC|R|C|Q|D|J|K|L|X|SW|FB|LED|MK|CN|JP|TP|P|F|LCD|CTP|USB)\d{1,3}"
     r"|(?<![-.])[MS]\d{1,2}(?!-[a-z]))\b",
     _FLAGS,
 )
