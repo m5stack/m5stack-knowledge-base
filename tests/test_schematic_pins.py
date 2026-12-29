@@ -61,6 +61,30 @@ def pin_search(store, client, key):
     return access(client, key, [PRODUCT, DESC]), doc
 
 
+def test_numbered_usb_connector(store, client, key):
+    extra = """### USB1 接口
+
+USB1 接口的供电与差分信号。
+
+- 参数与网络：`reference=USB1`；`pin1=USB_5V`；`pin2=USB1_D_N`；`pin3=USB1_D_P`；`pin4=GND`
+- 证据：图 SHA / 第 1 页 / USB1
+
+"""
+    add_bundle(store, description=sheet(extra))
+    ask = access(client, key, [PRODUCT, DESC])
+    for query, pin, net in [
+        ("USB1 第 1 脚是什么？", 1, "USB_5V"),
+        ("usb1 pin 2", 2, "USB1_D_N"),
+        ("USB1 第 3 脚", 3, "USB1_D_P"),
+        ("USB1 pin 4", 4, "GND"),
+    ]:
+        hit = ask("Lab Board " + query)["results"][0]
+        assert hit["citation"]["refdes"] == "USB1"
+        assert [(x["pin"], x["value"]) for x in hit["pin_connections"]] == [(pin, net)]
+    for q in ("USB2 pin 2", "USB1 pin 8"):
+        assert not any(x.get("pin_connections") for x in ask("Lab Board " + q)["results"])
+
+
 def test_precise_mapping_and_reverse(pin_search):
     ask, doc = pin_search
     for tail, ref, expected in [
